@@ -5,15 +5,19 @@ use super::chat::{Message as ChatMessage, Scroll};
 use super::conversation::{Answer, CallState, EntryKind};
 use super::keybinds::Action;
 use super::layout_text::encode;
-use super::settings::{Message as SettingsMessage, ProfileId};
+use super::projects::{Message as ProjectMessage, Purpose};
+use super::saved::Work;
+use super::settings::ProfileId;
 use super::tabs::Message as TabMessage;
-use super::thread::{Draft, UNTITLED};
+use super::thread::{Draft, Known, UNTITLED};
 use super::threads::Message as ThreadMessage;
 use super::windows::Message as WindowMessage;
 use super::*;
 use crate::agent::{
-    ApprovalRequest, CallId, Command, Decision, Event, Question, RequestId, Tool, TurnOutcome,
+    ApprovalRequest, CallId, Command, Decision, Event, Past, PlanStep, Question, RequestId,
+    StepState, Tool, TurnOutcome,
 };
+use nsh_core::prelude::SharedString;
 
 const MAIN: WindowId = WindowId::MAIN;
 const LOGIN: ThreadId = ThreadId(1);
@@ -22,7 +26,7 @@ const LIMITS: ThreadId = ThreadId(4);
 const RESTING: ThreadId = ThreadId(8);
 
 fn model() -> Model {
-    Model::new(0, Settings::default(), None)
+    crate::testing::world()
 }
 
 fn area() -> Size<Points> {
@@ -97,36 +101,11 @@ fn command(line: &'static str) -> Tool {
 fn approval(request: u32) -> Event {
     Event::ApprovalAsked(ApprovalRequest {
         request: RequestId(request),
+        call: None,
         tool: command("make"),
         reason: "Builds it.".into(),
+        always: true,
     })
-}
-
-#[test]
-fn the_demo_world_has_threads_in_every_state_and_two_long_ones() {
-    let model = model();
-    for status in [
-        Status::Idle,
-        Status::Running,
-        Status::AwaitsApproval,
-        Status::AwaitsAnswer,
-        Status::Done,
-        Status::Failed,
-    ] {
-        assert!(
-            model.threads.values().any(|thread| thread.status == status),
-            "{status:?}"
-        );
-    }
-    let lengths = [8, 10].map(|id| model.threads[&ThreadId(id)].conversation.len());
-    assert!(lengths.iter().all(|&length| length >= 300), "{lengths:?}");
-    // Nothing in the past is still open but what a thread waits for.
-    for thread in model.threads.values() {
-        assert_eq!(thread.awaited().is_some(), thread.status.awaits_user());
-        assert!(thread.changed_at <= 0, "{}", thread.title);
-    }
-    assert_eq!(select::counts(&model).waiting, 2);
-    assert_eq!(select::counts(&model).running, 3);
 }
 
 #[test]
@@ -167,7 +146,7 @@ fn a_chunk_reaches_its_own_entry_and_nothing_else() {
             },
             Event::ToolOutput {
                 call,
-                chunk: "ok\n".into(),
+                output: "ok\n".into(),
             },
         ],
     );
@@ -190,7 +169,7 @@ fn a_message_begins_a_turn_and_names_a_thread_that_has_no_title() {
         &mut model,
         ThreadMessage::Started {
             window: MAIN,
-            profile: Some(ProfileId(2)),
+            profile: Some(ProfileId(1)),
             project: Some(ProjectId(1)),
         },
     );
@@ -201,11 +180,12 @@ fn a_message_begins_a_turn_and_names_a_thread_that_has_no_title() {
     assert_eq!(model.threads[&id].title, UNTITLED);
 
     let sent = say_to(&mut model, id, "Fix the cover\nplease");
-    let [Command::Prompt { text, setup }] = orders(&sent)[..] else {
+    let [Command::Prompt { text, setup, .. }] = orders(&sent)[..] else {
         panic!("one prompt goes out, not {:?}", sent.effects);
     };
     assert_eq!(text.as_str(), "Fix the cover\nplease");
-    assert_eq!(setup.folder.as_str(), "~/Work/618player");
+    assert_eq!(setup.model.as_str(), "google/flash");
+    assert_eq!(setup.folder.as_str(), "/nowhere/618player");
     let thread = &model.threads[&id];
     assert_eq!(thread.title.as_str(), "Fix the cover");
     assert_eq!(thread.status, Status::Running);
@@ -353,11 +333,14 @@ fn an_approval_is_decided_once() {
 fn what_is_sent_to_a_question_answers_it() {
     let mut model = model();
     // A file is no answer, and stays for the message after it.
-    threads(&mut model, ThreadMessage::Attached(LIMITS, "a.log".into()));
+    threads(
+        &mut model,
+        ThreadMessage::Attached(LIMITS, vec!["a.log".into()]),
+    );
     assert!(!model.can_send(LIMITS));
     let sent = say_to(&mut model, LIMITS, "At once");
     assert_eq!(
-        model.threads[&LIMITS].desk.draft.attachments,
+        model.threads[&LIMITS].desk.draft.files,
         ["a.log"].map(SharedString::from)
     );
     let [Command::Reply { text, .. }] = orders(&sent)[..] else {
@@ -372,6 +355,7 @@ fn what_is_sent_to_a_question_answers_it() {
         request,
         text: "Which?".into(),
         choices: vec!["This".into()],
+        many: false,
     };
     report(&mut model, LIMITS, [Event::QuestionAsked(question)]);
     let replied = threads(
@@ -527,7 +511,7 @@ fn an_unused_thread_goes_with_its_tab_and_a_begun_one_stays() {
 fn an_archived_thread_stops_and_leaves_every_list() {
     let mut model = model();
     let archived = threads(&mut model, ThreadMessage::Archived(LOGIN));
-    assert_eq!(orders(&archived), [&Command::Stop]);
+    assert_eq!(orders(&archived), [&Command::Stop, &Command::Leave]);
     assert_eq!(model.windows.window_of(tab(LOGIN)), None);
     assert!(!model.recent.contains(&LOGIN));
     let listed = select::by_project(&model);
@@ -547,7 +531,7 @@ fn the_windows_are_restored_as_they_were_saved() {
     windows(&mut model, sized);
     let second = WindowId(1);
     windows(&mut model, WindowMessage::SidebarToggled(second));
-    // One begun in this run is not there in the next.
+    // One that is gone by the next run has no tab there.
     threads(
         &mut model,
         ThreadMessage::Started {
@@ -559,7 +543,7 @@ fn the_windows_are_restored_as_they_were_saved() {
 
     let saved = serde_json::to_string(&model.windows.saved()).unwrap();
     let saved: windows::SavedLayout = serde_json::from_str(&saved).unwrap();
-    let mut restored = Model::new(0, Settings::default(), Some(&saved));
+    let mut restored = crate::testing::restored(Some(&saved));
     assert_eq!(layout(&restored, MAIN), "h(t(thread-1,agents,settings*))");
     assert_eq!(select::focused(&restored, MAIN), Some(Kind::Settings));
     let sidebar = restored.windows.get(MAIN).unwrap().sidebar;
@@ -574,7 +558,7 @@ fn the_windows_are_restored_as_they_were_saved() {
     let broken = r#"{"windows":[{"id":0,"layout":"nonsense","focus":null,
         "sidebar":{"shown":true,"share":0.2}}]}"#;
     let broken: windows::SavedLayout = serde_json::from_str(broken).unwrap();
-    let model = Model::new(0, Settings::default(), Some(&broken));
+    let model = crate::testing::restored(Some(&broken));
     assert_eq!(layout(&model, MAIN), "h()");
 }
 
@@ -666,37 +650,215 @@ fn a_scroll_is_kept_and_told_only_as_it_leaves_the_end() {
     assert_eq!(scrolled(Scroll::End), Reach::Nothing);
 }
 
-#[test]
-fn every_thread_streams_while_stressed_and_the_reset_ends_it() {
-    let mut model = model();
-    let settings = |model: &mut Model, message| update(model, 5_000, Message::Settings(message));
-    let on = settings(&mut model, SettingsMessage::StressChosen(true));
-    assert_eq!(orders(&on).len(), 7);
-    assert!(model.threads.values().all(|thread| thread.status.in_turn()));
-    // One that finishes goes on.
-    let ended = report(
-        &mut model,
-        RESTING,
-        [Event::TurnEnded(TurnOutcome::Finished)],
-    );
-    assert_eq!(orders(&ended).len(), 1);
+fn projects(model: &mut Model, message: ProjectMessage) -> Outcome {
+    update(model, 1_000, Message::Projects(message))
+}
 
-    // The tab of a thread begun since goes, and its window with it.
+#[test]
+fn several_things_asked_for_at_once_wait_until_the_last_is_answered() {
+    let mut model = model();
+    let question = Question {
+        request: RequestId(9_003),
+        text: "Which?".into(),
+        choices: Vec::new(),
+        many: false,
+    };
+    let asked = [
+        approval(9_001),
+        approval(9_002),
+        Event::QuestionAsked(question),
+        approval(9_004),
+    ];
+    report(&mut model, LOGIN, asked);
+    let mut seen = Vec::new();
+    for request in [9_004, 9_001] {
+        let request = RequestId(request);
+        let decided = ThreadMessage::Decided {
+            thread: LOGIN,
+            request,
+            decision: Decision::AllowOnce,
+        };
+        threads(&mut model, decided);
+        seen.push(model.threads[&LOGIN].status);
+    }
+    // What the agent does meanwhile does not hide that it waits.
+    let call = CallId(9_000);
+    let tool = command("make");
+    report(&mut model, LOGIN, [Event::ToolStarted { call, tool }]);
+    assert_eq!(model.threads[&LOGIN].doing.as_str(), "Which?");
+    let sent = say_to(&mut model, LOGIN, "This one");
+    assert!(matches!(orders(&sent)[..], [Command::Reply { .. }]));
+    seen.push(model.threads[&LOGIN].status);
+    report(&mut model, LOGIN, [Event::Withdrawn(RequestId(9_002))]);
+    seen.push(model.threads[&LOGIN].status);
+    use Status::{AwaitsAnswer, AwaitsApproval, Running};
+    assert_eq!(seen, [AwaitsAnswer, AwaitsAnswer, AwaitsApproval, Running]);
+}
+
+#[test]
+fn what_is_learned_of_a_call_is_so_of_what_asks_for_it() {
+    let mut model = model();
+    let call = CallId(9_000);
+    let mut asked = approval(9_001);
+    if let Event::ApprovalAsked(asked) = &mut asked {
+        asked.call = Some(call);
+    }
+    let tool = command("make all");
+    report(
+        &mut model,
+        LOGIN,
+        [asked, Event::ToolChanged { call, tool }],
+    );
+    let EntryKind::Approval { asked, .. } = last(&model, LOGIN) else {
+        panic!("it asks");
+    };
+    assert_eq!(asked.tool, command("make all"));
+}
+
+#[test]
+fn the_first_thread_waits_for_a_folder_to_begin_in() {
+    let mut model = Model::new(Settings::default(), &Work::default(), 0, None);
+    assert_eq!(layout(&model, MAIN), "h(t(agents*))");
     let start = ThreadMessage::Started {
         window: MAIN,
         profile: None,
         project: None,
     };
-    threads(&mut model, start);
-    let begun = select::focused(&model, MAIN).unwrap();
-    windows(&mut model, WindowMessage::Moved(begun, None));
-    settings(&mut model, SettingsMessage::DemoReset);
-    assert_eq!(layout(&model, MAIN), "h(t(thread-1,thread-2,agents*))");
-    assert_eq!(model.windows.iter().count(), 1);
-    assert!(!model.settings.stress);
+    let purpose = Purpose::NewThread(MAIN, None);
+    let asks = threads(&mut model, start);
+    assert_eq!(asks.effects, [Effect::ChooseFolder(purpose)]);
+    assert!(model.threads.is_empty());
+
+    let chosen = ProjectMessage::Chosen("/home/me/app/".into(), purpose);
+    projects(&mut model, chosen.clone());
+    let begun = select::current(&model, MAIN).expect("it begins");
+    assert_eq!(select::projects(&model)[0].1.as_str(), "app");
+    // The same folder is the same project.
+    projects(&mut model, chosen);
+    assert_eq!(model.projects.len(), 1);
+
+    // It can go elsewhere until something is said in it.
+    let other = ProjectMessage::Chosen("/home/me/other".into(), Purpose::Thread(begun));
+    projects(&mut model, other);
+    let there = model.threads[&begun].desk.project;
+    assert_eq!(model.project(there).unwrap().name.as_str(), "other");
+    say_to(&mut model, begun, "Hello");
+    threads(
+        &mut model,
+        ThreadMessage::ProjectChosen(begun, ProjectId(0)),
+    );
+    assert_eq!(model.threads[&begun].desk.project, there);
+
+    // Nor can its folder go while it is listed.
+    projects(&mut model, ProjectMessage::Removed(there));
+    assert_eq!(model.projects.len(), 2);
+    threads(&mut model, ThreadMessage::Archived(begun));
+    projects(&mut model, ProjectMessage::Removed(there));
+    assert_eq!(model.projects.len(), 1);
+}
+
+#[test]
+fn a_thread_is_there_in_the_next_run_and_is_read_as_its_tab_shows() {
+    let mut model = model();
+    report(&mut model, LOGIN, [Event::SessionNamed("s-1".into())]);
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(LOGIN, "Half".into()),
+    );
+    threads(&mut model, ThreadMessage::Archived(OPUS));
+    // This run began at 10 minutes, the next one an hour after it.
+    let kept = serde_json::to_string(&model.work(600_000)).unwrap();
+    let work: Work = serde_json::from_str(&kept).unwrap();
+    let mut next = Model::new(Settings::default(), &work, 4_200_000, None);
+
+    let thread = &next.threads[&LOGIN];
+    assert_eq!(thread.title.as_str(), "Fix login");
+    assert_eq!(thread.desk.draft.text, "Half");
+    assert_eq!(thread.status, Status::Idle);
+    assert_eq!(thread.known, Known::Unread);
+    assert_eq!(
+        thread.changed_at,
+        model.threads[&LOGIN].changed_at - 3_600_000
+    );
+    assert!(next.threads[&OPUS].archived && !next.recent.contains(&OPUS));
+
+    let shown = threads(&mut next, ThreadMessage::Shown(LOGIN));
+    let [Command::Remember(setup)] = orders(&shown)[..] else {
+        panic!("its agent is asked, not {:?}", shown.effects);
+    };
+    assert_eq!(setup.session.as_ref().map(|id| id.as_str()), Some("s-1"));
+    // Once is enough.
+    let again = threads(&mut next, ThreadMessage::Shown(LOGIN));
+    assert!(orders(&again).is_empty());
+
+    // What is said meanwhile goes after what was said before.
+    assert!(orders(&say_to(&mut next, LOGIN, "Go on")).is_empty());
+    let past = vec![
+        Past::Prompt {
+            at: -5_000,
+            text: "Fix it".into(),
+        },
+        Past::Event {
+            at: -4_000,
+            event: Event::TextChunk("Fixed.".into()),
+        },
+        Past::Event {
+            at: -4_000,
+            event: Event::TurnEnded(TurnOutcome::Finished),
+        },
+    ];
+    let told = report(&mut next, LOGIN, [Event::Remembered(Ok(past))]);
+    assert!(matches!(orders(&told)[..], [Command::Prompt { .. }]));
+    let said: Vec<_> = next.threads[&LOGIN]
+        .conversation
+        .iter()
+        .filter_map(|(_, entry)| match &entry.kind {
+            EntryKind::User { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, ["Fix it", "Go on"]);
+}
+
+#[test]
+fn a_conversation_that_cannot_be_told_is_asked_for_again() {
+    let mut model = model();
+    report(&mut model, LOGIN, [Event::SessionNamed("s-1".into())]);
+    let mut next = Model::new(Settings::default(), &model.work(0), 0, None);
+    threads(&mut next, ThreadMessage::Shown(LOGIN));
+    report(&mut next, LOGIN, [Event::Remembered(Err("No.".into()))]);
+    assert_eq!(next.threads[&LOGIN].known, Known::Lost("No.".into()));
+    assert!(orders(&threads(&mut next, ThreadMessage::Shown(LOGIN))).is_empty());
+    let again = threads(&mut next, ThreadMessage::ReadAgain(LOGIN));
+    assert!(matches!(orders(&again)[..], [Command::Remember(_)]));
+}
+
+#[test]
+fn nothing_of_a_plan_goes_on_once_its_turn_ended() {
+    let mut model = model();
+    let step = |state| PlanStep {
+        text: "Look".into(),
+        state,
+    };
+    let steps = vec![step(StepState::Done), step(StepState::Doing)];
+    let ended = Event::TurnEnded(TurnOutcome::Finished);
+    report(&mut model, LOGIN, [Event::PlanChanged(steps), ended]);
+    let mut entries = model.threads[&LOGIN].conversation.iter().rev();
+    let plan = entries.find_map(|(_, entry)| match &entry.kind {
+        EntryKind::Plan(steps) => Some(steps.iter().map(|step| step.state).collect::<Vec<_>>()),
+        _ => None,
+    });
+    assert_eq!(plan.unwrap(), [StepState::Done, StepState::Waiting]);
+}
+
+#[test]
+fn an_agent_that_wakes_by_itself_works_again() {
+    let mut model = model();
+    report(&mut model, RESTING, [Event::TextChunk("Late".into())]);
     assert_eq!(model.threads[&RESTING].status, Status::Idle);
-    assert_eq!(select::counts(&model).running, 3);
-    // Its times are counted from now.
-    let began = |model: &Model| model.threads[&LOGIN].turn_began.unwrap();
-    assert_eq!(began(&model), began(&self::model()) + 5_000);
+    let woken = [Event::Woke, Event::TextChunk("It is built.".into())];
+    report(&mut model, RESTING, woken);
+    assert_eq!(model.threads[&RESTING].status, Status::Running);
+    assert!(matches!(last(&model, RESTING),
+        EntryKind::Assistant { text, .. } if text == "It is built."));
 }

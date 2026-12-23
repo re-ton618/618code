@@ -1,19 +1,23 @@
-//! 618code: a prototype for driving several coding agents, in the 618
-//! style. The agents are simulated. One Rust UI, which `nsh run`,
-//! `nsh package` and `cargo run` mount: `nsh.json`'s `"root"` names
-//! [`App`].
+//! 618code: drives several coding agents at once, in the 618 style. The
+//! agents are OMP's ([`omp`]). One Rust UI, which `nsh run`, `nsh package`
+//! and `cargo run` mount: `nsh.json`'s `"root"` names [`App`].
 
 mod agent;
 pub mod app;
 mod format;
+mod git;
 mod model;
+mod omp;
 mod plain;
 mod shell;
-mod simulator;
 mod storage;
 mod store;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod ui;
+
+use std::sync::Arc;
 
 use nsh_core::prelude::*;
 
@@ -25,13 +29,25 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// The app's root: the store (which draws the app in its saved theme), and
-/// a window for each the model has. They share the store and nothing else.
+/// The app's root, as the last run left it.
 #[component]
 pub fn App() -> impl IntoElement {
+    let layout = storage::load_layout();
+    let model = model::Model::new(
+        storage::load_settings(),
+        &storage::load_work(),
+        store::Store::epoch(),
+        layout.as_ref(),
+    );
+    root(model, Arc::new(omp::process::Installed))
+}
+
+/// The store, which draws the app in its theme, and a window for each that
+/// `model` has. They share the store and nothing else.
+fn root(model: model::Model, programs: Arc<dyn omp::process::Programs>) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new();
+    let store = store::Store::new(model, programs);
     provide_context(store);
     let windows = store.select(|model| {
         model

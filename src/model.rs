@@ -26,12 +26,15 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
+pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
 pub(crate) mod conversation;
 pub(crate) mod input;
 pub(crate) mod keybinds;
 pub(crate) mod layout_text;
+pub(crate) mod projects;
+pub(crate) mod saved;
 pub(crate) mod select;
 pub(crate) mod settings;
 pub(crate) mod tabs;
@@ -44,30 +47,17 @@ pub(crate) mod windows;
 use std::collections::BTreeMap;
 
 use nsh_core::geometry::{Points, Size};
-use nsh_core::prelude::SharedString;
 
 pub(crate) use crate::agent::{Millis, ThreadId};
-use crate::agent::{Order, Report, Usage};
-use crate::simulator;
+use crate::agent::{Order, Report};
 pub(crate) use conversation::EntryId;
+pub(crate) use projects::{Project, ProjectId};
+use saved::Work;
 use settings::Settings;
 use tabs::Kind;
 pub(crate) use thread::{Desk, Status, Thread};
 pub(crate) use windows::WindowId;
 use windows::Windows;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct ProjectId(pub(crate) u32);
-
-/// A folder the agents work in.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Project {
-    pub(crate) id: ProjectId,
-    pub(crate) name: SharedString,
-    /// Where it is, as the user writes it: `~/Work/harbor`.
-    pub(crate) folder: SharedString,
-    pub(crate) branches: Vec<SharedString>,
-}
 
 pub(crate) struct Model {
     pub(crate) projects: Vec<Project>,
@@ -75,16 +65,11 @@ pub(crate) struct Model {
     /// The number of the next thread. None is given twice: what the views
     /// and the agents keep of a thread that is gone is not another's.
     next_thread: u32,
-    /// How often the demo data was reset: the entries of a thread are then
-    /// others, though the thread and their places are the same.
-    pub(crate) resets: u32,
     /// The threads the user looked at, the last one first.
     pub(crate) recent: Vec<ThreadId>,
-    /// What is used up of each provider's limits.
-    pub(crate) usage: Vec<Usage>,
+    pub(crate) offers: catalog::State,
     pub(crate) windows: Windows,
     pub(crate) settings: Settings,
-    pub(crate) chat: chat::State,
     pub(crate) chrome: chrome::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
@@ -96,6 +81,8 @@ pub(crate) enum Message {
     /// Everything the agents reported since the last frame.
     Agents(Vec<Report>),
     Threads(threads::Message),
+    Projects(projects::Message),
+    Offers(catalog::Message),
     Windows(windows::Message),
     Settings(settings::Message),
     Chat(chat::Message),
@@ -119,8 +106,12 @@ pub(crate) enum Message {
 pub(crate) enum Effect {
     /// Tells the agent of a thread.
     Order(Order),
-    /// Tells the simulator what no agent is told.
-    Simulate(simulator::Control),
+    /// Lets the user choose a folder.
+    ChooseFolder(projects::Purpose),
+    /// Looks up what is checked out in the folders.
+    ReadBranches,
+    /// Asks what is left of the providers' limits.
+    AskUsage,
     /// Brings the window to the front.
     FocusWindow(WindowId),
     /// Gives the keyboard to the pane of the window that shows the tab.
@@ -134,6 +125,8 @@ pub(crate) enum Effect {
     FocusComposer(ThreadId),
     SaveSettings,
     SaveLayout,
+    /// Keeps the folders and the threads.
+    SaveWork,
     ApplyTheme(crate::theme::Id),
 }
 
@@ -180,8 +173,10 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Agents(reports) => threads::reported(model, reports),
         Message::Threads(message) => threads::update(model, now, message),
         Message::Windows(message) => windows::update(model, message),
-        Message::Settings(message) => settings::update(model, now, message),
-        Message::Chat(message) => chat::update(model, now, message),
+        Message::Projects(message) => projects::update(model, now, message),
+        Message::Offers(message) => catalog::update(model, message),
+        Message::Settings(message) => settings::update(model, message),
+        Message::Chat(message) => chat::update(model, message),
         Message::Chrome(message) => chrome::update(model, message),
         Message::Key {
             window,
@@ -197,47 +192,34 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 }
 
 impl Model {
-    /// The demo world, in the windows and with the settings of the last
-    /// run, if there was one.
+    /// The app as the last run left it, if there was one. `epoch` is when
+    /// this one started, in milliseconds of the system's clock.
     pub(crate) fn new(
-        now: Millis,
         settings: Settings,
+        work: &Work,
+        epoch: Millis,
         layout: Option<&windows::SavedLayout>,
     ) -> Self {
-        let world = simulator::world::demo(now);
-        let projects: Vec<Project> = world
-            .projects
-            .iter()
-            .zip(0..)
-            .map(|(project, id)| Project {
-                id: ProjectId(id),
-                name: project.name.into(),
-                folder: project.folder.into(),
-                branches: project.branches.iter().map(|&name| name.into()).collect(),
-            })
+        let threads: BTreeMap<_, _> = work.threads(epoch).map(|of| (of.id, of)).collect();
+        let mut recent: Vec<ThreadId> = threads
+            .values()
+            .filter(|thread| !thread.archived)
+            .map(|thread| thread.id)
             .collect();
-        let threads: BTreeMap<_, _> = world
-            .threads
-            .into_iter()
-            .map(|seed| (seed.id, Thread::remembered(seed, &settings.profiles)))
-            .collect();
-        let mut recent: Vec<ThreadId> = threads.keys().copied().collect();
         recent.sort_by_key(|id| std::cmp::Reverse(threads[id].changed_at));
-        let windows = Windows::restored(layout, |thread| threads.contains_key(&thread));
+        let listed = |thread| threads.get(&thread).is_some_and(|of| !of.archived);
+        let windows = Windows::restored(layout, listed);
         let mut model = Self {
-            projects,
-            next_thread: threads.keys().next_back().map_or(1, |id| id.0 + 1),
+            projects: work.projects(),
+            next_thread: work.next_thread(),
             threads,
-            resets: 0,
             recent,
-            usage: world.usage,
+            offers: catalog::State::default(),
             windows,
             settings,
-            chat: chat::State::default(),
             chrome: chrome::State::default(),
             opening: None,
         };
-        model.take_touched();
         model.look_at_focused();
         model
     }
@@ -266,7 +248,7 @@ impl Model {
 
     /// The thread in front of the user is looked at: what it finished is
     /// read, and it is the last one used.
-    fn look_at_focused(&mut self) {
+    pub(crate) fn look_at_focused(&mut self) {
         let front = self
             .windows
             .focused()

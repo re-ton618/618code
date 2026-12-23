@@ -15,7 +15,7 @@
 //! └─────────────┘ └────────────────────────────────────────────────┘
 //!   8
 //! ┌────────┬────────────┬─────────┬────────────────────────────┬───┐
-//! │ 3 run  │ Fix login  │ model   │ Editing session.ts     12s │ ◔ │  40  bottom_bar
+//! │ 3 run  │ Fix login  │ harbor  │ Editing 12s │ Tests    3m │ ◔ │  40  bottom_bar
 //! └────────┴────────────┴─────────┴────────────────────────────┴───┘
 //! ```
 //!
@@ -27,6 +27,7 @@ mod agents;
 mod bottom_bar;
 mod chat;
 mod keys;
+mod model_list;
 mod open_tab;
 mod parts;
 mod settings;

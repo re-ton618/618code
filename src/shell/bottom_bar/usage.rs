@@ -11,7 +11,7 @@ use crate::model::chrome::{self, NEARLY_USED};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{Icon, Popup, bar_popup, chrome_cell, hint, progress, section_title};
+use crate::ui::{Icon, Popup, bar_popup, chrome_cell, hint, progress, section_title, strip};
 
 const POPUP_WIDTH: f32 = 320.0;
 /// A limit: its line of text over its line of progress.
@@ -45,8 +45,7 @@ pub(super) fn usage_cell() -> impl IntoElement {
         )
         .tooltip(hint(move || match tight.get() {
             Some((provider, window, used)) => SharedString::from(format!(
-                "{} \u{b7} {window}: {} used",
-                provider.label(),
+                "{provider} \u{b7} {window}: {} used",
                 percent(used)
             )),
             None => "Usage limits".into(),
@@ -66,22 +65,29 @@ fn percent(used: f32) -> String {
 
 fn limits() -> impl IntoElement {
     let Here { store, .. } = here();
-    let count = store.select(|model| model.usage.len());
-    view().w_full().child(dynamic(move || {
-        (0..count.get())
-            .map(|at| {
-                let usage = store.select(move |model| model.usage.get(at).cloned());
-                untracked(|| provider(usage))
-            })
-            .collect::<Vec<_>>()
-    }))
+    let count = store.select(|model| model.offers.usage.len());
+    let none = computed(move || count.get() == 0);
+    view()
+        .w_full()
+        .child(when(none, || {
+            strip("None of your providers tells of a limit.")
+        }))
+        .child(dynamic(move || {
+            (0..count.get())
+                .map(|at| {
+                    let usage = store.select(move |model| model.offers.usage.get(at).cloned());
+                    untracked(|| provider(usage))
+                })
+                .collect::<Vec<_>>()
+        }))
 }
 
 /// A provider's limits under its name.
 fn provider(usage: Memo<Option<Usage>>) -> View {
     let (name, windows) = usage.with(|usage| {
-        usage.as_ref().map_or(("", 0), |usage| {
-            (usage.provider.label(), usage.windows.len())
+        let usage = usage.as_ref();
+        usage.map_or_else(Default::default, |usage| {
+            (usage.provider.clone(), usage.windows.len())
         })
     });
     view()
@@ -128,13 +134,11 @@ fn limit(window: Memo<Option<UsageWindow>>) -> View {
                 .child(
                     line(text(move || {
                         window.with(|window| {
-                            window
-                                .as_ref()
-                                .map(|window| {
-                                    let until = format::until(window.resets_at - clock.get());
-                                    SharedString::from(format!("Resets {until}"))
-                                })
-                                .unwrap_or_default()
+                            let resets_at = window.as_ref().and_then(|window| window.resets_at);
+                            resets_at.map_or_else(SharedString::default, |at| {
+                                let until = format::until(at - clock.get());
+                                format!("Resets {until}").into()
+                            })
                         })
                     }))
                     .flex_shrink_0()

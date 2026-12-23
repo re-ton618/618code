@@ -3,18 +3,17 @@
 
 use nsh_core::prelude::SharedString;
 
+use super::catalog;
 use super::conversation::EntryKind;
+use super::projects::Purpose;
 use super::settings::{Profile, ProfileId};
 use super::tabs::{Kind, Message as TabMessage};
-use super::thread::{Desk, Draft, Setup, Thread};
+use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
 use super::{chat, select};
 use crate::agent::{
     Command, Decision, Effort, Event, Order, Permission, Report, RequestId, TurnOutcome, TurnSetup,
 };
-
-/// What a thread that streams for the stress of it is told, over and over.
-const STRESS_PROMPT: &str = "Keep going.";
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
@@ -26,9 +25,13 @@ pub(crate) enum Message {
         profile: Option<ProfileId>,
         project: Option<ProjectId>,
     },
+    /// Its tab shows: what was said in it is to be there.
+    Shown(ThreadId),
+    /// The agent is to be asked once more for what it could not tell.
+    ReadAgain(ThreadId),
     DraftChanged(ThreadId, String),
-    /// A file is to go with the next message.
-    Attached(ThreadId, SharedString),
+    /// These files are to go with the next message.
+    Attached(ThreadId, Vec<SharedString>),
     /// The file at this place is not.
     Detached(ThreadId, usize),
     /// What is typed goes to the agent: now, as the answer it waits for, or
@@ -55,8 +58,8 @@ pub(crate) enum Message {
     ModelChosen(ThreadId, SharedString),
     EffortChosen(ThreadId, Effort),
     PermissionChosen(ThreadId, Permission),
+    /// Only one nothing was said in can go elsewhere.
     ProjectChosen(ThreadId, ProjectId),
-    BranchChosen(ThreadId, SharedString),
     /// The thread leaves the lists; its tab closes and its turn stops.
     Archived(ThreadId),
 }
@@ -68,25 +71,33 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             profile,
             project,
         } => return model.start(now, window, profile, project).into(),
+        Message::Shown(id) => {
+            let unread = |thread: &Thread| thread.known == Known::Unread;
+            if !model.threads.get(&id).is_some_and(unread) {
+                return Reach::Nothing.into();
+            }
+            model.read(id).into_iter().collect()
+        }
+        Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
             if let Some(desk) = model.desk_mut(target) {
                 desk.draft.text = text;
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
-        Message::Attached(target, name) => {
+        Message::Attached(target, files) => {
             if let Some(desk) = model.desk_mut(target) {
-                desk.draft.attachments.push(name);
+                desk.draft.files.extend(files);
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::Detached(target, at) => {
             if let Some(desk) = model.desk_mut(target)
-                && at < desk.draft.attachments.len()
+                && at < desk.draft.files.len()
             {
-                desk.draft.attachments.remove(at);
+                desk.draft.files.remove(at);
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::Sent(id) => {
             if !model.can_send(id) {
@@ -137,41 +148,32 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if let (Some(desk), Some(setup)) = (model.desk_mut(target), setup) {
                 desk.setup = setup;
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
-        Message::ModelChosen(target, name) => {
+        Message::ModelChosen(target, selector) => {
+            let effort = model.desk(target).map(|desk| desk.setup.effort);
+            let effort = catalog::effort_for(model, &selector, effort.unwrap_or_default());
             if let Some(desk) = model.desk_mut(target) {
-                desk.setup.model = name;
+                desk.setup.model = selector;
+                desk.setup.effort = effort;
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::EffortChosen(target, effort) => {
             if let Some(desk) = model.desk_mut(target) {
                 desk.setup.effort = effort;
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::PermissionChosen(target, permission) => {
             if let Some(desk) = model.desk_mut(target) {
                 desk.setup.permission = permission;
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::ProjectChosen(target, id) => {
-            let branch = model
-                .project(id)
-                .and_then(|project| project.branches.first().cloned());
-            if let (Some(desk), Some(branch)) = (model.desk_mut(target), branch) {
-                desk.project = id;
-                desk.branch = branch;
-            }
-            Vec::new()
-        }
-        Message::BranchChosen(target, branch) => {
-            if let Some(desk) = model.desk_mut(target) {
-                desk.branch = branch;
-            }
-            Vec::new()
+            model.work_in(target, id);
+            vec![Effect::SaveWork]
         }
         Message::Archived(id) => {
             let mut effects = model.stop(now, id);
@@ -181,6 +183,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             thread.archived = true;
             model.recent.retain(|&other| other != id);
             effects.extend(model.close_everywhere(Kind::Thread(id)));
+            effects.push(order(id, Command::Leave));
+            effects.push(Effect::SaveWork);
             effects
         }
     };
@@ -192,32 +196,56 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
     let mut reach = Reach::Nothing;
     let mut effects = Vec::new();
     for Report { thread, at, event } in reports {
-        if let Event::UsageChanged(usage) = event {
-            match model
-                .usage
-                .iter_mut()
-                .find(|known| known.provider == usage.provider)
-            {
-                Some(known) => *known = usage,
-                None => model.usage.push(usage),
-            }
-            reach = Reach::Model;
-            continue;
-        }
         let Some(of) = model.threads.get_mut(&thread) else {
             continue;
         };
-        // Late: the turn was stopped.
-        if !of.status.in_turn() {
-            continue;
-        }
-        let finished = event == Event::TurnEnded(TurnOutcome::Finished);
-        let ended = matches!(event, Event::TurnEnded(_));
-        reach = reach.max(of.apply(at, event));
-        if finished {
-            effects.extend(model.next_turn(at, thread));
-        } else if ended {
-            of.unqueue_all();
+        match event {
+            Event::SessionNamed(session) => {
+                if of.session.as_ref() != Some(&session) {
+                    of.session = Some(session);
+                    effects.push(Effect::SaveWork);
+                }
+                continue;
+            }
+            Event::ModelNamed(selector) => {
+                if of.desk.setup.model.is_empty() {
+                    of.desk.setup.model = selector;
+                    reach = Reach::Model;
+                    effects.push(Effect::SaveWork);
+                }
+                continue;
+            }
+            Event::Remembered(past) => {
+                if of.known == Known::Reading {
+                    of.remember(past);
+                    reach = Reach::Model;
+                    // What was typed meanwhile.
+                    effects.extend(model.next_turn(at, thread));
+                }
+                continue;
+            }
+            Event::Woke => {
+                if !of.status.in_turn() {
+                    of.woke(at);
+                    reach = Reach::Model;
+                }
+                continue;
+            }
+            // Late: the turn was stopped.
+            _ if !of.status.in_turn() => continue,
+            event => {
+                let finished = event == Event::TurnEnded(TurnOutcome::Finished);
+                let ended = matches!(event, Event::TurnEnded(_));
+                reach = reach.max(of.apply(at, event));
+                if ended {
+                    effects.extend([Effect::SaveWork, Effect::ReadBranches, Effect::AskUsage]);
+                }
+                if finished {
+                    effects.extend(model.next_turn(at, thread));
+                } else if ended {
+                    of.unqueue_all();
+                }
+            }
         }
     }
     Outcome { reach, effects }
@@ -240,10 +268,16 @@ impl Model {
         if self.windows.get(window).is_none() {
             return Vec::new();
         }
+        let of = |thread: &ThreadId| Some(self.desk(*thread)?.project);
         let project = project
-            .or_else(|| Some(self.desk(select::current(self, window)?)?.project))
+            .or_else(|| of(&select::current(self, window)?))
+            .or_else(|| of(self.recent.first()?))
             .and_then(|id| self.project(id))
-            .unwrap_or(&self.projects[0]);
+            .or(self.projects.first());
+        // It begins once there is a folder for it.
+        let Some(project) = project else {
+            return vec![Effect::ChooseFolder(Purpose::NewThread(window, profile))];
+        };
         let mut desk = Desk::first(&self.settings, project);
         if let Some(profile) = profile.and_then(|id| self.settings.profile(id)) {
             desk.setup = Setup::of(profile);
@@ -275,10 +309,16 @@ impl Model {
         };
         // The end of the list is what the user now wants to see.
         thread.view.scroll = chat::Scroll::default();
+        effects.push(Effect::SaveWork);
+        if thread.known == Known::Reading {
+            // What was said before it is on its way.
+            thread.enqueue(draft);
+            return effects;
+        }
         match thread.status {
             Status::AwaitsAnswer => {
                 // The files stay for the next message.
-                thread.desk.draft.attachments.extend(draft.attachments);
+                thread.desk.draft.files.extend(draft.files);
                 let asked = thread
                     .awaited()
                     .and_then(|entry| thread.conversation.get(entry))
@@ -302,47 +342,44 @@ impl Model {
 
     /// Begins a turn of the thread.
     fn prompt(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Option<Effect> {
+        let setup = self.setup(id)?;
+        let text = SharedString::from(draft.text);
+        let files = draft.files;
+        self.threads
+            .get_mut(&id)?
+            .prompted(now, text.clone(), files.clone());
+        Some(order(id, Command::Prompt { text, files, setup }))
+    }
+
+    /// What the agent of the thread runs with.
+    fn setup(&self, id: ThreadId) -> Option<TurnSetup> {
         let thread = self.threads.get(&id)?;
         let chosen = &thread.desk.setup;
-        let setup = TurnSetup {
+        Some(TurnSetup {
             folder: self.project(thread.desk.project)?.folder.clone(),
-            provider: self.profile_of(thread)?.provider,
+            session: thread.session.clone(),
             model: chosen.model.clone(),
             effort: chosen.effort,
             permission: chosen.permission,
-        };
-        let text = SharedString::from(draft.text);
-        self.threads
-            .get_mut(&id)?
-            .prompted(now, text.clone(), draft.attachments);
-        Some(order(id, Command::Prompt { text, setup }))
+        })
+    }
+
+    /// Asks the agent for what was said in the thread before.
+    fn read(&mut self, id: ThreadId) -> Option<Effect> {
+        let setup = self.setup(id)?;
+        self.threads.get_mut(&id)?.known = Known::Reading;
+        Some(order(id, Command::Remember(setup)))
     }
 
     /// What goes on in the thread as its turn finished: the message that
-    /// waited longest or, while every thread is to stream, one more.
+    /// waited longest.
     fn next_turn(&mut self, now: Millis, id: ThreadId) -> Option<Effect> {
         let thread = self.threads.get_mut(&id)?;
-        if !thread.queue.is_empty() {
-            let draft = thread.queue.remove(0).draft;
-            return self.prompt(now, id, draft);
+        if thread.queue.is_empty() {
+            return None;
         }
-        if self.settings.stress && !thread.archived {
-            return self.prompt(now, id, stress());
-        }
-        None
-    }
-
-    /// Every thread at rest begins to stream.
-    pub(super) fn stream_everywhere(&mut self, now: Millis) -> Vec<Effect> {
-        let idle: Vec<ThreadId> = self
-            .threads
-            .values()
-            .filter(|thread| !thread.archived && !thread.status.in_turn())
-            .map(|thread| thread.id)
-            .collect();
-        idle.into_iter()
-            .filter_map(|id| self.prompt(now, id, stress()))
-            .collect()
+        let draft = thread.queue.remove(0).draft;
+        self.prompt(now, id, draft)
     }
 
     /// Ends the thread's turn at once; what the agent still tells of it is
@@ -357,7 +394,7 @@ impl Model {
         }
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
         thread.unqueue_all();
-        vec![order(id, Command::Stop)]
+        vec![order(id, Command::Stop), Effect::SaveWork]
     }
 
     /// The profile a thread runs with.
@@ -371,12 +408,5 @@ impl Model {
             Some(window) => self.arrange(window, TabMessage::Close(kind)),
             None => Vec::new(),
         }
-    }
-}
-
-fn stress() -> Draft {
-    Draft {
-        text: STRESS_PROMPT.to_owned(),
-        attachments: Vec::new(),
     }
 }

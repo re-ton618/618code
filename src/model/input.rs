@@ -153,6 +153,10 @@ impl Model {
             Pick::Tab(kind) => kind,
             Pick::NewThread(profile) => {
                 effects = self.start(now, window, Some(profile), None);
+                // It waits for a folder, and is then a tab.
+                if self.projects.is_empty() {
+                    return effects;
+                }
                 match self.windows.get(window).and_then(|of| of.tabs.focus()) {
                     Some(kind) => kind,
                     None => return effects,

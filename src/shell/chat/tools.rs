@@ -11,11 +11,14 @@ use crate::model::conversation::{CallState, Entry, EntryKind, ToolCall};
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::Icon;
+use crate::ui::{Icon, caption};
 
 /// The most of an output that shows at once; the rest scrolls.
 const MOST_HEIGHT: f32 = 240.0;
 const PADDING_Y: f32 = 8.0;
+/// The name of a file over what changed in it.
+const PATH_TEXT_SIZE: f32 = 10.0;
+const PATH_PADDING_Y: f32 = 6.0;
 /// The numbers of lines, up to 9999, are in the column of the marks; the
 /// signs of a diff in the room before the code.
 const NUMBER_PADDING: f32 = 4.0;
@@ -35,7 +38,8 @@ pub(super) fn icon(tool: &Tool) -> Icon {
         Tool::Command { .. } => Icon::Terminal,
         Tool::Read { .. } => Icon::File,
         Tool::Search { .. } => Icon::Search,
-        Tool::Edit(_) => Icon::Edit,
+        Tool::Edit(_) | Tool::Write(_) => Icon::Edit,
+        Tool::Other { .. } => Icon::Settings,
     }
 }
 
@@ -45,8 +49,9 @@ fn line(entry: &Entry) -> Line {
         return Line::default();
     };
     let note = match &call.tool {
-        Tool::Search { path, .. } => format!("in {path}").into(),
-        Tool::Command { .. } | Tool::Read { .. } | Tool::Edit(_) => SharedString::default(),
+        Tool::Search { path, .. } if !path.is_empty() => format!("in {path}").into(),
+        Tool::Other { about, .. } => about.lines().collect::<Vec<_>>().join(" \u{b7} ").into(),
+        _ => SharedString::default(),
     };
     let of = |loudness| Mark::Of(icon(&call.tool), loudness);
     let (mark, verb, outcome, time) = match call.state {
@@ -84,7 +89,7 @@ fn line(entry: &Entry) -> Line {
     Line {
         mark,
         verb: verb.into(),
-        target: call.tool.target().clone(),
+        target: call.tool.target(),
         code: true,
         note,
         outcome,
@@ -95,22 +100,28 @@ fn line(entry: &Entry) -> Line {
 /// What came of a call that did what it should.
 fn came_of(call: &ToolCall) -> Outcome {
     match &call.tool {
-        Tool::Edit(diff) => Outcome::Changed(diff.added, diff.removed),
-        Tool::Search { .. } => {
-            let found = match call.output.lines().count() {
-                0 => "No matches".into(),
-                1 => "1 match".into(),
-                count => SharedString::from(format!("{count} matches")),
+        Tool::Edit(files) | Tool::Write(files) => Outcome::Changed(
+            files.iter().map(|file| file.added).sum(),
+            files.iter().map(|file| file.removed).sum(),
+        ),
+        Tool::Search {
+            found: Some(found), ..
+        } => {
+            let found = match found {
+                0 => "Nothing found".into(),
+                1 => "1 found".into(),
+                count => SharedString::from(format!("{count} found")),
             };
             Outcome::Said(found, Loudness::Quiet)
         }
         Tool::Read {
-            lines: (from, to), ..
+            lines: Some((from, to)),
+            ..
         } => {
             let lines = format!("Lines {from}\u{2013}{to}");
             Outcome::Said(lines.into(), Loudness::Faint)
         }
-        Tool::Command { .. } => Outcome::None,
+        _ => Outcome::None,
     }
 }
 
@@ -121,34 +132,53 @@ pub(super) fn tool(thread: ThreadId, id: EntryId) -> View {
     row::unfolding(thread, id, line, move || body(thread, id))
 }
 
-/// What a call unfolds.
+/// What a call unfolds. More may be learned of what it does while it does
+/// it: then it is drawn anew.
 fn body(thread: ThreadId, id: EntryId) -> AnyElement {
     let Here { store, .. } = here();
-    // A call is of one tool for good, and what an edit changes is known as
-    // it begins.
-    let tool = store.peek(|model| {
-        let entry = model.threads.get(&thread)?.conversation.get(id)?;
+    let tool = store.entry(thread, id, |entry| {
         call(entry).map(|call| call.tool.clone())
     });
-    let output = |trimmed: fn(&str) -> &str| {
-        store.entry(thread, id, move |entry| {
-            let output = call(entry).map(|call| trimmed(&call.output).to_owned());
+    let failed = store.entry(thread, id, |entry| {
+        call(entry).is_some_and(|call| {
+            matches!(
+                call.state,
+                CallState::Ended {
+                    succeeded: false,
+                    ..
+                }
+            )
+        })
+    });
+    let printed = move || {
+        let output = store.entry(thread, id, |entry| {
+            let output = call(entry).map(|call| call.output.trim_matches('\n').to_owned());
             SharedString::from(output.unwrap_or_default())
+        });
+        let running = store.entry(thread, id, |entry| {
+            call(entry).is_some_and(|call| call.state == CallState::Running)
+        });
+        command(output, running).into_element()
+    };
+    let body = move || {
+        // Why it failed is what it printed.
+        let tool = tool.get().filter(|_| !failed.get());
+        untracked(|| match tool {
+            Some(Tool::Edit(files) | Tool::Write(files)) => diffs(&files).into_element(),
+            Some(Tool::Read {
+                path,
+                lines: Some((from, _)),
+            }) => {
+                let lines = store.entry(thread, id, |entry| {
+                    let lines = call(entry).map(|call| call.output.trim_end_matches('\n'));
+                    SharedString::from(lines.unwrap_or_default().to_owned())
+                });
+                read(&path, from, lines).into_element()
+            }
+            _ => printed(),
         })
     };
-    match tool {
-        Some(Tool::Edit(changed)) => diff(&changed).into_element(),
-        Some(Tool::Read {
-            path,
-            lines: (from, _),
-        }) => read(path, from, output(|lines| lines.trim_end_matches('\n'))).into_element(),
-        _ => {
-            let running = store.entry(thread, id, |entry| {
-                call(entry).is_some_and(|call| call.state == CallState::Running)
-            });
-            command(output(|printed| printed.trim_matches('\n')), running).into_element()
-        }
-    }
+    view().w_full().child(dynamic(body)).into_element()
 }
 
 /// A box under a row, as tall as what is in it up to [`MOST_HEIGHT`].
@@ -189,10 +219,11 @@ fn command(output: Memo<SharedString>, running: Memo<bool>) -> impl IntoElement 
 }
 
 /// The lines of a file, numbered.
-fn read(path: SharedString, from: u32, lines: Memo<SharedString>) -> impl IntoElement {
+fn read(path: &str, from: u32, lines: Memo<SharedString>) -> impl IntoElement {
     let language: SharedString = path
         .rsplit_once('.')
-        .map(|(_, extension)| extension.to_owned())
+        // Which lines were wanted comes after it.
+        .map(|(_, end)| end.split(':').next().unwrap_or(end).to_owned())
         .unwrap_or_default()
         .into();
     let numbers = move || {
@@ -226,10 +257,36 @@ fn read(path: SharedString, from: u32, lines: Memo<SharedString>) -> impl IntoEl
     )
 }
 
+/// What an edit changed in each of its files, under their names where there
+/// are several.
+pub(super) fn diffs(files: &[FileDiff]) -> View {
+    let named = files.len() > 1;
+    view().w_full().children(
+        files
+            .iter()
+            .map(|file| {
+                view()
+                    .w_full()
+                    .when(named, |of| {
+                        of.child(
+                            caption(file.path.clone(), PATH_TEXT_SIZE)
+                                .w_full()
+                                .pl(px(MARK_COLUMN))
+                                .pr(px(END_PADDING))
+                                .py(px(PATH_PADDING_Y))
+                                .text_color(move || theme().muted_foreground),
+                        )
+                    })
+                    .child(diff(file))
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// What an edit changed: the numbers and the signs of its lines, which stay
 /// as the lines scroll sideways, and the lines. Their tints go up to the
 /// lines over and under it.
-pub(super) fn diff(diff: &FileDiff) -> Scroll {
+fn diff(diff: &FileDiff) -> Scroll {
     let tint = |change: Change| {
         move || match change {
             Change::Same => AdaptiveColor::TRANSPARENT,
@@ -251,11 +308,14 @@ pub(super) fn diff(diff: &FileDiff) -> Scroll {
             .flex_row()
             .bg(tint(change))
             .child(
-                cell(line.number.to_string().into())
-                    .w(px(MARK_COLUMN))
-                    .pr(px(NUMBER_PADDING))
-                    .text_right()
-                    .text_color(tokens::text_faint),
+                cell(match line.number {
+                    0 => SharedString::default(),
+                    number => number.to_string().into(),
+                })
+                .w(px(MARK_COLUMN))
+                .pr(px(NUMBER_PADDING))
+                .text_right()
+                .text_color(tokens::text_faint),
             )
             .child(
                 cell(

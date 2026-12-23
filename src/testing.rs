@@ -1,0 +1,462 @@
+//! What the tests run the app on: a few projects with threads in every
+//! state one can be in, and a stand-in for OMP that says what a test has it
+//! say.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use nsh_core::prelude::*;
+use serde_json::{Value, json};
+
+use crate::agent::{
+    ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis, Offered,
+    Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
+};
+use crate::model::Model;
+use crate::model::catalog::{Asked, Catalog};
+use crate::model::projects::{Project, ProjectId};
+use crate::model::saved::Work;
+use crate::model::settings::{Profile, ProfileId, Settings};
+use crate::model::thread::{Desk, Draft, Setup, Thread};
+use crate::model::windows::SavedLayout;
+use crate::omp::process::{Frame, Heard, Line, Pipe, Programs};
+use crate::storage;
+use crate::store::Store;
+
+const MINUTE: Millis = 60_000;
+const HOUR: Millis = 60 * MINUTE;
+const DAY: Millis = 24 * HOUR;
+
+/// What the main window shows when nothing else is asked for.
+const LAYOUT: &str = r#"{"windows":[{"id":0,"layout":"h(t(thread-1*,thread-2,agents))",
+    "focus":"thread-1","sidebar":{"shown":true,"share":0.18}}]}"#;
+
+/// The model of the test world, as it is when nothing is kept.
+pub(crate) fn world() -> Model {
+    restored(None)
+}
+
+/// The same, with the windows of `layout`.
+pub(crate) fn restored(layout: Option<&SavedLayout>) -> Model {
+    model(Settings::default(), layout)
+}
+
+fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
+    let profile = |(id, (name, model)): (u32, (&'static str, &'static str))| Profile {
+        id: ProfileId(id),
+        name: name.into(),
+        model: model.into(),
+        effort: Effort::Medium,
+        permission: Permission::Ask,
+    };
+    let names = [("Claude", "anthropic/opus"), ("Google", "google/flash")];
+    settings.profiles = (0..).zip(names).map(profile).collect();
+
+    let first: SavedLayout = serde_json::from_str(LAYOUT).unwrap();
+    // The threads have to be there for their tabs to be.
+    let mut work = Work::default();
+    work.stand_in(1..=12);
+    let mut model = Model::new(settings, &work, 0, Some(layout.unwrap_or(&first)));
+    model.projects = ["harbor", "618player", "lattice", "fieldnotes"]
+        .into_iter()
+        .zip(0..)
+        .map(|(name, id)| Project::new(ProjectId(id), format!("/nowhere/{name}")))
+        .collect();
+    model.threads = CAST
+        .iter()
+        .zip(1..)
+        .map(|(cast, id)| (ThreadId(id), cast.thread(ThreadId(id), &model.settings)))
+        .collect();
+    model.recent = model.threads.keys().copied().collect();
+    let changed_at = |id: &ThreadId| std::cmp::Reverse(model.threads[id].changed_at);
+    model.recent.sort_by_key(changed_at);
+    model.offers.asked = Asked::Told;
+    model.offers.catalog = catalog();
+    model.offers.usage = usage();
+    model.take_touched();
+    model.look_at_focused();
+    model
+}
+
+fn catalog() -> Catalog {
+    use Effort::{High, Low, Medium, Off};
+    let offered = |selector: &'static str, name: &'static str, provider: &'static str| Offered {
+        selector: selector.into(),
+        name: name.into(),
+        provider: provider.into(),
+        context: 200_000,
+        efforts: vec![Off, Low, Medium, High],
+    };
+    Catalog {
+        models: vec![
+            offered("anthropic/opus", "Opus", "Anthropic"),
+            offered("anthropic/sonnet", "Sonnet", "Anthropic"),
+            offered("google/flash", "Gemini Flash", "Google"),
+        ],
+        default: Some(("anthropic/opus".into(), Medium)),
+        version: "1.0.0".into(),
+    }
+}
+
+fn usage() -> Vec<Usage> {
+    let window = |label: &'static str, used, resets_in| UsageWindow {
+        label: label.into(),
+        used,
+        resets_at: Some(resets_in),
+    };
+    vec![
+        Usage {
+            provider: "Anthropic".into(),
+            windows: vec![
+                window("5 hours", 0.62, HOUR + 48 * MINUTE),
+                window("Week", 0.34, 4 * DAY),
+            ],
+        },
+        Usage {
+            provider: "OpenAI".into(),
+            windows: vec![window("5 hours", 0.87, 41 * MINUTE)],
+        },
+    ]
+}
+
+/// How a thread is found.
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    /// At rest, and read.
+    Read,
+    /// Finished, and not looked at yet.
+    Unread,
+    Running,
+    AsksToRun,
+    AsksWhich,
+    Failed,
+}
+
+struct Cast {
+    title: &'static str,
+    project: u32,
+    /// The turns that finished before the last one.
+    earlier: usize,
+    state: State,
+    /// How long ago it last did something.
+    ago: Millis,
+    draft: &'static str,
+}
+
+const fn cast(title: &'static str, project: u32, state: State, ago: Millis) -> Cast {
+    Cast {
+        title,
+        project,
+        earlier: 1,
+        state,
+        ago,
+        draft: "",
+    }
+}
+
+const CAST: [Cast; 12] = [
+    cast("Fix login", 0, State::Running, 0),
+    cast("Gapless playback of Opus", 1, State::AsksToRun, 3 * MINUTE),
+    cast("Chart axis", 2, State::Unread, 11 * MINUTE),
+    cast(
+        "Rate limit the token endpoint",
+        0,
+        State::AsksWhich,
+        6 * MINUTE,
+    ),
+    cast(
+        "Cover art blinks during a scan",
+        1,
+        State::Unread,
+        34 * MINUTE,
+    ),
+    cast("Crosshair picks the wrong candle", 2, State::Running, 0),
+    Cast {
+        draft: "Try it again, but ",
+        ..cast("Move sessions to Redis", 0, State::Failed, 2 * HOUR)
+    },
+    Cast {
+        earlier: 60,
+        ..cast("Flaky checkout test", 0, State::Read, 5 * HOUR)
+    },
+    cast("Merge notes edited offline", 3, State::Running, 0),
+    cast("Split the renderer", 2, State::Read, 26 * HOUR),
+    cast("How does the audio thread work?", 1, State::Read, 2 * DAY),
+    cast("Release notes for 2.4", 3, State::Read, 3 * DAY),
+];
+
+/// What a thread that finished ends with.
+const ANSWER: &str = "The labels fall on round values and no longer touch.\n\n```rust\n\
+    fn round_step(rough: f64) -> f64 {\n    rough.ceil()\n}\n```\n\nThat is all.";
+
+impl Cast {
+    fn thread(&self, id: ThreadId, settings: &Settings) -> Thread {
+        let desk = Desk {
+            draft: Draft {
+                text: self.draft.to_owned(),
+                files: Vec::new(),
+            },
+            setup: Setup::of(&settings.profiles[0]),
+            project: ProjectId(self.project),
+        };
+        let mut thread = Thread::new(id, desk, 0);
+        let mut number = id.0 * 1_000;
+        let mut at = -self.ago - (self.earlier as Millis + 1) * MINUTE;
+        for _ in 0..self.earlier {
+            thread.prompted(at, self.title.into(), Vec::new());
+            look_around(&mut thread, at, &mut number);
+            thread.apply(at, Event::TurnEnded(TurnOutcome::Finished));
+            at += MINUTE;
+        }
+        thread.title = self.title.into();
+        thread.prompted(at, self.title.into(), Vec::new());
+        look_around(&mut thread, at, &mut number);
+        at = -self.ago;
+        let request = RequestId(number + 1);
+        let ending = match self.state {
+            State::Read | State::Unread => {
+                for path in ["src/axis/linear.rs", "src/axis/time.rs"] {
+                    number += 1;
+                    call(&mut thread, at, number, Tool::Edit([diff(path)].into()), "");
+                }
+                thread.apply(at, Event::TextChunk(ANSWER.to_owned()));
+                Event::TurnEnded(TurnOutcome::Finished)
+            }
+            State::Running => Event::TextEnded,
+            State::AsksToRun => Event::ApprovalAsked(ApprovalRequest {
+                request,
+                call: None,
+                tool: Tool::Command {
+                    line: "cargo test audio::decoder".into(),
+                },
+                reason: "Runs the tests of the decoder.".into(),
+                always: true,
+            }),
+            State::AsksWhich => Event::QuestionAsked(Question {
+                request,
+                text: "What should a client over the limit get?".into(),
+                choices: ["Error at once", "Wait up to a second"]
+                    .map(SharedString::from)
+                    .into(),
+                many: false,
+            }),
+            State::Failed => Event::TurnEnded(TurnOutcome::Failed(
+                "The provider is overloaded. Try again in a moment.".into(),
+            )),
+        };
+        thread.apply(at, ending);
+        if self.state == State::Read {
+            thread.seen();
+        }
+        thread
+    }
+}
+
+/// How every turn begins.
+fn look_around(thread: &mut Thread, at: Millis, number: &mut u32) {
+    thread.apply(at, Event::ThinkingChunk("It goes through a route.".into()));
+    thread.apply(at, Event::TextChunk("I will look at it first.".into()));
+    *number += 1;
+    let read = Tool::Read {
+        path: "src/auth/callback.ts".into(),
+        lines: Some((12, 13)),
+    };
+    let lines = "export async function callback(request: Request) {\n}";
+    call(thread, at, *number, read, lines);
+    thread.apply(at, Event::ContextChanged { used: 40_000 });
+}
+
+fn call(thread: &mut Thread, at: Millis, number: u32, tool: Tool, output: &str) {
+    let call = CallId(number);
+    let output = output.to_owned();
+    for event in [
+        Event::ToolStarted { call, tool },
+        Event::ToolOutput { call, output },
+        Event::ToolEnded {
+            call,
+            succeeded: true,
+        },
+    ] {
+        thread.apply(at, event);
+    }
+}
+
+fn diff(path: &'static str) -> FileDiff {
+    let line = |change, text: &'static str| DiffLine {
+        change,
+        number: 41,
+        text: text.into(),
+    };
+    FileDiff::new(
+        path.into(),
+        vec![
+            line(Change::Removed, "let step = span / count;"),
+            line(Change::Added, "let step = round_step(span / count);"),
+        ],
+    )
+}
+
+/// OMP as the tests have it: it starts a process for whoever asks, keeps
+/// what that is told, and says what the test has it say.
+#[derive(Default)]
+pub(crate) struct Fake {
+    processes: Mutex<Vec<Process>>,
+    /// What it prints for the arguments it is run with.
+    pub(crate) prints: Mutex<BTreeMap<String, String>>,
+}
+
+struct Process {
+    args: Vec<String>,
+    heard: Heard,
+    told: Arc<Mutex<Told>>,
+}
+
+#[derive(Default)]
+struct Told {
+    lines: Vec<Line>,
+    /// Its pipe was dropped.
+    ended: bool,
+}
+
+struct Kept(Arc<Mutex<Told>>);
+
+impl Pipe for Kept {
+    fn send(&self, line: Line) {
+        self.0.lock().unwrap().lines.push(line);
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().ended = true;
+    }
+}
+
+impl Programs for Fake {
+    fn start(&self, folder: &str, args: &[String], heard: Heard) -> Result<Box<dyn Pipe>, String> {
+        if folder.ends_with("gone") {
+            return Err(format!("{folder} is not there."));
+        }
+        let told = Arc::new(Mutex::new(Told::default()));
+        self.processes.lock().unwrap().push(Process {
+            args: args.to_vec(),
+            heard,
+            told: told.clone(),
+        });
+        Ok(Box::new(Kept(told)))
+    }
+
+    fn ask(&self, args: &[&str]) -> Result<String, String> {
+        let prints = self.prints.lock().unwrap();
+        let printed = prints.get(&args.join(" "));
+        printed
+            .cloned()
+            .ok_or_else(|| "It is not there.".to_owned())
+    }
+}
+
+impl Fake {
+    /// How many processes were started.
+    pub(crate) fn started(&self) -> usize {
+        self.processes.lock().unwrap().len()
+    }
+
+    /// What the last process was started with, in one line.
+    pub(crate) fn args(&self) -> String {
+        let processes = self.processes.lock().unwrap();
+        processes.last().expect("one was started").args.join(" ")
+    }
+
+    /// Whether the process of this number, from 0, was told to end.
+    pub(crate) fn ended(&self, process: usize) -> bool {
+        self.processes.lock().unwrap()[process]
+            .told
+            .lock()
+            .unwrap()
+            .ended
+    }
+
+    /// What the last process was told since this was last asked.
+    pub(crate) fn told(&self) -> Vec<Line> {
+        let processes = self.processes.lock().unwrap();
+        let last = processes.last().expect("one was started");
+        std::mem::take(&mut last.told.lock().unwrap().lines)
+    }
+
+    /// The last process says this.
+    pub(crate) fn says(&self, said: Value) {
+        self.says_from(self.started() - 1, said);
+    }
+
+    /// The process of this number, from 0, says this.
+    pub(crate) fn says_from(&self, process: usize, said: Value) {
+        (self.processes.lock().unwrap()[process].heard)(Frame::Said(said));
+    }
+
+    /// The last process tells of its state: it is ready.
+    pub(crate) fn is_ready(&self, model: &str) {
+        let (provider, id) = model.split_once('/').expect("a selector");
+        self.says(json!({
+            "type": "response", "id": "state", "command": "get_state", "success": true,
+            "data": { "sessionId": "s-1", "model": { "provider": provider, "id": id } },
+        }));
+    }
+
+    /// The process of this number, from 0, is gone.
+    pub(crate) fn is_gone(&self, process: usize, complaint: &str) {
+        let processes = self.processes.lock().unwrap();
+        (processes[process].heard)(Frame::Gone(complaint.to_owned()));
+    }
+
+    /// The id of the prompt that was among what it was `told`.
+    pub(crate) fn prompt(told: &[Line]) -> Option<String> {
+        told.iter().find_map(|line| match line {
+            Line::Prompt { id, .. } => Some(id.clone()),
+            Line::Json(_) => None,
+        })
+    }
+}
+
+/// What each app of the tests runs on, by its number: an app is made on a
+/// thread of its own, of plain data.
+static BENCHES: Mutex<Vec<(Arc<Fake>, bool)>> = Mutex::new(Vec::new());
+
+#[derive(Debug, Clone, PartialEq, Props)]
+pub(crate) struct TestAppProps {
+    bench: Prop<u32>,
+}
+
+/// The root of an app on the test world or, `empty`, on what is kept, with
+/// `fake` in OMP's place.
+pub(crate) fn root(fake: Arc<Fake>, empty: bool) -> nsh_engine::Root {
+    let mut benches = BENCHES.lock().unwrap();
+    let bench = benches.len() as u32;
+    benches.push((fake, empty));
+    nsh_engine::Root::new::<TestApp>(move || TestAppProps {
+        bench: bench.into(),
+    })
+}
+
+#[component]
+pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
+    let bench = props.bench.get_untracked() as usize;
+    let (fake, empty) = BENCHES.lock().unwrap()[bench].clone();
+    let layout = storage::load_layout();
+    let settings = storage::load_settings();
+    let model = if empty {
+        let work = storage::load_work();
+        Model::new(settings, &work, Store::epoch(), layout.as_ref())
+    } else {
+        model(settings, layout.as_ref())
+    };
+    crate::root(model, fake)
+}
+
+/// The words for a decision, as OMP offers them.
+pub(crate) fn words(decision: Decision) -> &'static str {
+    match decision {
+        Decision::AllowOnce => "Approve",
+        Decision::AllowAlways => "Approve bash for this session",
+        Decision::Deny => "Deny",
+    }
+}

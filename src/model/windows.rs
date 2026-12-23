@@ -23,7 +23,7 @@ const MOST_SIDEBAR_SHARE: f32 = 0.33;
 const LEAST_SIDEBAR: f32 = 200.0;
 
 /// What the main window shows the first time.
-const FIRST_LAYOUT: &str = "h(t(thread-1*,thread-2,agents))";
+const FIRST_LAYOUT: &str = "h(t(agents*))";
 
 /// Given once in a run, and kept in the saved layout: the system knows the
 /// window's place by it.
@@ -222,7 +222,11 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         }
         Message::Moved(kind, to) => model.move_tab(kind, to).into(),
         Message::Closed(window) => model.close_window(window).into(),
-        Message::Focused(window) => model.windows.has_keyboard(Some(window)).into(),
+        // The user may have been at the folders since.
+        Message::Focused(window) => Outcome {
+            reach: model.windows.has_keyboard(Some(window)),
+            effects: vec![Effect::ReadBranches],
+        },
         // The one that got it may have said so first.
         Message::Blurred(window) if model.windows.focused == Some(window) => {
             model.windows.has_keyboard(None).into()
@@ -299,8 +303,7 @@ impl Windows {
         }
         if windows.list.is_empty() {
             let first = decode(FIRST_LAYOUT).expect("the first layout is one");
-            let mut tabs = tabs::State::from_node(&first);
-            tabs.retain(|kind| kind.thread().is_none_or(&exists));
+            let tabs = tabs::State::from_node(&first);
             windows.list.push(Window {
                 id: WindowId::MAIN,
                 tabs,
@@ -485,7 +488,7 @@ impl Model {
     fn forget_unused(&mut self) {
         let windows = &self.windows;
         self.threads.retain(|&id, thread| {
-            !thread.conversation.is_empty()
+            thread.begun()
                 || !thread.desk.draft.is_empty()
                 || windows.window_of(Kind::Thread(id)).is_some()
         });
@@ -501,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_narrow_window_has_a_choice_of_its_own_about_the_sidebar() {
-        let mut model = Model::new(0, crate::model::settings::Settings::default(), None);
+        let mut model = crate::testing::world();
         let mut send = |message| {
             let effects = update(&mut model, 0, ModelMessage::Windows(message)).effects;
             let sidebar = model.windows.get(WindowId::MAIN).unwrap().sidebar;

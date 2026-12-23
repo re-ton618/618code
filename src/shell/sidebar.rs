@@ -10,15 +10,17 @@ use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, quiet_color, status_m
 use super::{Here, here};
 use crate::model::chrome::{self, Message as ChromeMessage, Section};
 use crate::model::keybinds::Action;
+use crate::model::projects::{self, Message as ProjectMessage, Purpose};
 use crate::model::select::{self, ThreadLine};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Message, ProjectId, Status, ThreadId};
+use crate::store::Store;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{
-    Icon, Tone, caption, chrome_button, hint, menu_divider, menu_row, pressable, strip,
-    subject_menu, tag,
+    Icon, Tone, accent_button, caption, chrome_button, hint, menu_divider, menu_row, pressable,
+    strip, subject_menu, tag,
 };
 
 const PADDING: f32 = 10.0;
@@ -37,17 +39,43 @@ const LINE_SIZE: f32 = 10.0;
 pub(super) fn sidebar() -> impl IntoElement {
     let Here { store, window } = here();
     let sections = store.select(move |model| chrome::sections(model, window));
-    let none = computed(move || sections.with(Vec::is_empty));
+    let empty = store.select(|model| model.projects.is_empty());
+    let none = computed(move || sections.with(Vec::is_empty) && !empty.get());
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(header())
         .child(when(none, || strip("No threads found.")))
+        .child(when(empty, no_folders))
         .child(scroll().flex_1().min_h(px(0.0)).child(each(
             sections,
             |section: &Section| section.project,
             |section, _| project(section),
         )))
+}
+
+/// Where to begin: agents work in folders.
+fn no_folders() -> View {
+    let Here { store, .. } = here();
+    let border = move || theme().border;
+    view()
+        .w_full()
+        .child(
+            strip("Add a folder for your agents to work in.")
+                .border_b_1()
+                .border_color(border),
+        )
+        .child(
+            accent_button("Add a folder", move || add_folder(store))
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .border_b_1()
+                .border_color(border),
+        )
+}
+
+fn add_folder(store: Store) {
+    store.dispatch(Message::Projects(ProjectMessage::Wanted(Purpose::List)));
 }
 
 /// "2 waiting", as the headers say it.
@@ -105,6 +133,18 @@ fn header() -> View {
         .child(next)
         .child(
             chrome_button(
+                Icon::Folder,
+                BAR_ICON_SIZE,
+                "Add a folder",
+                Tone::Quiet,
+                move || add_folder(store),
+            )
+            .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+            .border_l_1()
+            .border_color(border),
+        )
+        .child(
+            chrome_button(
                 Icon::Agents,
                 BAR_ICON_SIZE,
                 "Show all agents",
@@ -120,14 +160,23 @@ fn header() -> View {
 /// A project: its header, which folds its threads away, and their rows.
 fn project(section: ReadSignal<Section>) -> impl IntoElement {
     let id = section.with_untracked(|section| section.project);
-    view()
-        .w_full()
-        .child(project_header(id, section))
-        .child(each(
-            move || section.with(|section| section.threads.clone()),
-            |thread| *thread,
-            move |thread, _| row(thread.get_untracked()),
-        ))
+    let Here { store, .. } = here();
+    let header = subject_menu(project_header(id, section), move |rows| {
+        let rows = rows.child(menu_row("Add a folder\u{2026}", move || add_folder(store)));
+        // Its threads would have nowhere to work.
+        if store.peek(|model| projects::can_remove(model, id)) {
+            rows.child(menu_row("Remove this folder", move || {
+                store.dispatch(Message::Projects(ProjectMessage::Removed(id)));
+            }))
+        } else {
+            rows
+        }
+    });
+    view().w_full().child(header).child(each(
+        move || section.with(|section| section.threads.clone()),
+        |thread| *thread,
+        move |thread, _| row(thread.get_untracked()),
+    ))
 }
 
 fn project_header(id: ProjectId, section: ReadSignal<Section>) -> View {

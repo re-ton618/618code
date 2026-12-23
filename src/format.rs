@@ -1,5 +1,7 @@
 //! Times and figures as the views write them.
 
+use std::path::Path;
+
 use nsh_core::prelude::SharedString;
 
 use crate::agent::Millis;
@@ -46,6 +48,21 @@ pub(crate) fn until(time: Millis) -> SharedString {
     } else {
         format!("in {}d", time / DAY).into()
     }
+}
+
+/// Where something is, from the user's own folder on: `~/Work/harbor`.
+pub(crate) fn path(path: &str) -> SharedString {
+    let home = std::env::home_dir();
+    match home.and_then(|home| Path::new(path).strip_prefix(home).ok()) {
+        Some(rest) => Path::new("~").join(rest).display().to_string().into(),
+        None => path.to_owned().into(),
+    }
+}
+
+/// The name of the file at `path`.
+pub(crate) fn file_name(path: &str) -> SharedString {
+    let name = Path::new(path).file_name().and_then(|name| name.to_str());
+    name.unwrap_or(path).to_owned().into()
 }
 
 #[cfg(test)]

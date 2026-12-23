@@ -1,15 +1,18 @@
-//! About: what this is, and what it is not.
+//! About: what this is, and what it runs.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::{CELL_PADDING, TEXT_SIZE};
 use crate::TITLE;
+use crate::model::catalog::Asked;
+use crate::shell::{Here, here};
 use crate::ui::{label_column_row, section_title, strip, warning_strip};
 
 pub(super) fn page() -> View {
+    let Here { store, .. } = here();
     let border = move || theme().border;
-    let row = move |name, says: String| {
+    let row = move |name, says: AnyReactive| {
         label_column_row(name).child(
             view()
                 .flex_1()
@@ -27,29 +30,41 @@ pub(super) fn page() -> View {
                 ),
         )
     };
+    let omp = store.select(|model| match &model.offers.asked {
+        Asked::Waiting => "Asking\u{2026}".into(),
+        Asked::Told => format!("OMP {}", model.offers.catalog.version).into(),
+        Asked::Failed(_) => SharedString::from("Not available"),
+    });
+    let trouble = store.select(|model| match &model.offers.asked {
+        Asked::Failed(why) => Some(why.clone()),
+        _ => None,
+    });
     view()
         .w_full()
         .child(section_title("Version"))
         .child(row(
             "Version",
-            format!("{TITLE} {}", env!("CARGO_PKG_VERSION")),
+            Box::new(|| format!("{TITLE} {}", env!("CARGO_PKG_VERSION")).into()),
         ))
-        .child(row("License", "GPL-3.0".to_owned()))
-        .child(section_title("Prototype"))
-        .child(
-            warning_strip(
-                "This is a prototype with simulated agents. The threads, everything the agents \
-                 say and do, the usage limits and the microphone are made up.",
-            )
-            .border_b_1()
-            .border_color(border),
-        )
+        .child(row("Agents", Box::new(move || omp.get())))
+        .child(row("License", Box::new(|| "GPL-3.0".into())))
+        .child(dynamic(move || {
+            trouble.get().map(|why| {
+                warning_strip(why)
+                    .border_b_1()
+                    .border_color(border)
+                    .into_element()
+            })
+        }))
         .child(
             strip(
-                "It runs no agents, does not read or change your projects and sends nothing over \
-                 the network. It saves only its own settings and window layout.",
+                "Agents run as OMP on this computer, with your OMP accounts and settings. They \
+                 can read and change the folders you add, as each thread's permission allows. OMP \
+                 keeps the conversations.",
             )
             .border_b_1()
             .border_color(border),
         )
 }
+
+type AnyReactive = Box<dyn Fn() -> SharedString>;

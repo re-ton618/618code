@@ -140,7 +140,7 @@ fn the_usage_popup_tells_every_limit_and_when_it_starts_over() {
     let mut app = wide();
     app.press("label:Usage limits").unwrap();
     app.wait_for("text:87%").unwrap();
-    assert_eq!(app.screen().count("text:/^Resets in /").unwrap(), 5);
+    assert_eq!(app.screen().count("text:/^Resets in /").unwrap(), 3);
     app.wait_for("text:Resets in 40m").unwrap();
     // The time goes on while it is up.
     seconds(&mut app, 61);
@@ -152,7 +152,7 @@ fn the_usage_popup_tells_every_limit_and_when_it_starts_over() {
 #[test]
 fn a_composer_grows_with_its_text_inside_its_tab() {
     let mut app = wide();
-    let cells = ["Active threads", "Model", "Usage limits", "Dictate"];
+    let cells = ["Active threads", "Model", "Usage limits", "Attach files"];
     let height = |app: &Headless, label: &str| {
         let bounds = bounds(app, &format!("label:{label}"));
         (bounds.size.height.0, bounds.origin.y.0)
@@ -201,7 +201,7 @@ fn the_bar_tells_of_the_thread_used_last() {
     gone(&mut app, "label:Message");
     app.wait_for(&format!("{cell}:Gapless playback of Opus"))
         .unwrap();
-    app.wait_for("text:gapless-opus").unwrap();
+    app.wait_for("text:618player").unwrap();
     app.wait_for("text:/% context$/").unwrap();
 
     app.press("role:tab >> text:Fix login").unwrap();
@@ -211,7 +211,41 @@ fn the_bar_tells_of_the_thread_used_last() {
             .unwrap();
         app.press("text:Move to new window").unwrap();
     }
-    app.wait_for("text:No thread open").unwrap();
+    app.wait_for(&format!("{cell}:No thread")).unwrap();
+}
+
+#[test]
+fn the_bar_shows_every_thread_at_work_and_goes_to_the_one_pressed() {
+    let mut app = wide();
+    let strip = "label:Agents at work";
+    // The current one is told of without its title, which is beside it.
+    app.wait_for(&format!("{strip} >> label:Show Fix login"))
+        .unwrap();
+    let title = "text:Fix login";
+    assert_eq!(
+        app.screen().count(&format!("{strip} >> {title}")).unwrap(),
+        0
+    );
+    app.press(&format!(
+        "{strip} >> label:Show Rate limit the token endpoint"
+    ))
+    .unwrap();
+    app.wait_for("role:tab >> text:Rate limit the token endpoint")
+        .unwrap();
+    app.wait_for(&format!("{strip} >> {title}")).unwrap();
+
+    // One at rest leaves the room to the others, and says nothing there.
+    app.press("label:New thread").unwrap();
+    app.wait_for("role:tab >> text:New thread").unwrap();
+    let nothing = format!("{strip} >> text:No messages yet");
+    assert_eq!(app.screen().count(&nothing).unwrap(), 0);
+
+    // Those that do not fit are counted.
+    tiled(&mut app, 700.0);
+    app.wait_for(&format!("{strip} >> text:+4")).unwrap();
+    app.press(&format!("{strip} >> label:Show all agents"))
+        .unwrap();
+    app.wait_for("text:CHANGES").unwrap();
 }
 
 #[test]
@@ -233,12 +267,12 @@ fn a_profiles_model_is_what_the_next_thread_begins_with() {
     app.press("label:Settings").unwrap();
     app.press("label:Profiles").unwrap();
     // The first profile's.
-    app.press("label:Sonnet >> nth=0").unwrap();
+    app.press("label:Opus >> nth=0").unwrap();
+    app.wait_for("text:Sonnet").unwrap();
+    app.press("text:Sonnet").unwrap();
     app.press("label:New thread").unwrap();
     app.wait_for("role:tab >> text:New thread").unwrap();
-    app.press("label:Model").unwrap();
-    app.wait_for("label:Sonnet").unwrap();
-    assert!(app.screen().selected("label:Sonnet").unwrap());
+    app.wait_for("text:/^Sonnet .* effort/").unwrap();
 }
 
 #[test]
@@ -283,7 +317,10 @@ fn at_half_a_screen_nothing_overlaps() {
     for width in [700.0, 560.0] {
         tiled(&mut app, width);
         assert!(across(&app, "label:Usage limits").1 <= width - 8.0);
-        assert!(across(&app, "label:Folder").1 <= across(&app, "label:Attach a file").0);
+        let (strip, strip_end) = across(&app, "label:Agents at work");
+        assert!(strip >= across(&app, "label:Switch thread").1);
+        assert!(strip_end <= across(&app, "label:Usage limits").0);
+        assert!(across(&app, "label:Model").1 <= across(&app, "label:Attach files").0);
         let (search, search_end) = across(&app, "label:Search threads");
         assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
         assert!(search_end <= across(&app, "label:Settings").0);

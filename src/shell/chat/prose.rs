@@ -262,9 +262,11 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
 fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     text_view()
         .markdown(text)
-        // The app opens no browser: a link is its text.
+        // The app opens no browser: a link is its text. A line that ends is
+        // meant to, as in any chat.
         .options(MarkdownOptions {
             links: false,
+            preserve_line_breaks: true,
             ..streamed()
         })
         .selectable(true)

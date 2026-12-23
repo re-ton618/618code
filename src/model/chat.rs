@@ -1,5 +1,4 @@
-//! How the chat is looked at: what is unfolded, how far it is scrolled, and
-//! whether the microphone listens.
+//! How the chat is looked at: what is unfolded, and how far it is scrolled.
 
 use std::collections::HashSet;
 
@@ -8,7 +7,7 @@ use nsh_core::prelude::SharedString;
 use super::conversation::{Entry, EntryId, EntryKind};
 use super::settings::ToolDensity;
 use super::thread::{Draft, Status};
-use super::{Millis, Model, Outcome, Reach, ThreadId};
+use super::{Model, Outcome, Reach, ThreadId};
 
 /// How a thread's tab is looked at. It is the thread's, so it outlives the
 /// tab and goes with it to another window.
@@ -31,23 +30,14 @@ pub(crate) enum Scroll {
     At { entry: EntryId, offset: f32 },
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct State {
-    /// The thread whose composer the microphone listens for, and since when.
-    pub(crate) listening: Option<(ThreadId, Millis)>,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     /// The entry was pressed: it unfolds, or folds.
     Flipped(ThreadId, EntryId),
     Scrolled(ThreadId, Scroll),
-    /// The microphone of the thread's composer was pressed: it listens, or
-    /// no longer does.
-    MicrophonePressed(ThreadId),
 }
 
-pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
     match message {
         Message::Flipped(id, entry) => {
             if let Some(thread) = model.threads.get_mut(&id)
@@ -70,13 +60,6 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             } else {
                 Reach::Model.into()
             }
-        }
-        Message::MicrophonePressed(id) => {
-            model.chat.listening = match model.chat.listening {
-                Some((of, _)) if of == id => None,
-                _ => Some((id, now)),
-            };
-            Reach::Model.into()
         }
     }
 }
@@ -128,7 +111,7 @@ pub(crate) fn changed_in_turn(model: &Model, thread: ThreadId, end: EntryId) -> 
         .rev()
         .map_while(|at| thread.conversation.get(EntryId(at)))
         .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }));
-    for diff in turn.filter_map(|entry| entry.kind.changed()) {
+    for diff in turn.flat_map(|entry| entry.kind.changed()) {
         // From the end of the turn on: an earlier edit of a file moves it
         // to where it was come to first.
         let (mut added, mut removed) = (diff.added, diff.removed);
@@ -160,19 +143,10 @@ pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Dra
         .iter()
         .rev()
         .find_map(|(_, entry)| match &entry.kind {
-            EntryKind::User { text, attachments } => Some(Draft {
+            EntryKind::User { text, files } => Some(Draft {
                 text: text.to_string(),
-                attachments: attachments.clone(),
+                files: files.clone(),
             }),
             _ => None,
         })
-}
-
-/// Since when the microphone listens for the thread's composer.
-pub(crate) fn listening(model: &Model, id: ThreadId) -> Option<Millis> {
-    model
-        .chat
-        .listening
-        .filter(|(of, _)| *of == id)
-        .map(|(_, since)| since)
 }

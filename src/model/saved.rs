@@ -1,0 +1,149 @@
+//! The folders and the threads as they are kept for the next run. What was
+//! said in a thread is its agent's to keep: here is what names it there.
+
+use nsh_core::prelude::SharedString;
+use serde::{Deserialize, Serialize};
+
+use super::projects::{Project, ProjectId};
+use super::settings::ProfileId;
+use super::thread::{Desk, Draft, Known, Setup, Thread};
+use super::{Millis, Model, ThreadId};
+use crate::agent::{Effort, Permission};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Work {
+    projects: Vec<SavedProject>,
+    threads: Vec<SavedThread>,
+    /// The number of the next thread. None is given twice.
+    next_thread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedProject {
+    id: u32,
+    folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedThread {
+    id: u32,
+    title: String,
+    project: u32,
+    profile: u32,
+    model: String,
+    effort: Effort,
+    permission: Permission,
+    session: Option<String>,
+    /// In milliseconds of the system's clock.
+    changed_at: i64,
+    #[serde(default)]
+    context_used: u32,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    draft: String,
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+impl Work {
+    pub(super) fn projects(&self) -> Vec<Project> {
+        let projects = self.projects.iter();
+        projects
+            .map(|of| Project::new(ProjectId(of.id), of.folder.clone()))
+            .collect()
+    }
+
+    pub(super) fn next_thread(&self) -> u32 {
+        let last = self.threads.iter().map(|thread| thread.id).max();
+        self.next_thread.max(last.unwrap_or_default() + 1)
+    }
+
+    /// The threads, at rest. `epoch` is when the app started, in
+    /// milliseconds of the system's clock.
+    pub(super) fn threads(&self, epoch: Millis) -> impl Iterator<Item = Thread> {
+        self.threads.iter().map(move |saved| {
+            let text = |text: &str| SharedString::from(text.to_owned());
+            let desk = Desk {
+                draft: Draft {
+                    text: saved.draft.clone(),
+                    files: saved.files.iter().map(|file| text(file)).collect(),
+                },
+                setup: Setup {
+                    profile: ProfileId(saved.profile),
+                    model: text(&saved.model),
+                    effort: saved.effort,
+                    permission: saved.permission,
+                },
+                project: ProjectId(saved.project),
+            };
+            let mut thread = Thread::new(ThreadId(saved.id), desk, saved.changed_at - epoch);
+            thread.title = text(&saved.title);
+            thread.context_used = saved.context_used;
+            thread.archived = saved.archived;
+            thread.session = saved.session.as_deref().map(text);
+            if thread.session.is_some() {
+                thread.known = Known::Unread;
+                thread.doing = "Idle".into();
+            }
+            thread
+        })
+    }
+}
+
+impl Model {
+    /// What is to be kept, at a time when the app started at `epoch`.
+    pub(crate) fn work(&self, epoch: Millis) -> Work {
+        let kept = |thread: &&Thread| thread.begun() || !thread.desk.draft.is_empty();
+        let threads = self.threads.values().filter(kept).map(|thread| {
+            let Desk {
+                draft,
+                setup,
+                project,
+            } = &thread.desk;
+            SavedThread {
+                id: thread.id.0,
+                title: thread.title.to_string(),
+                project: project.0,
+                profile: setup.profile.0,
+                model: setup.model.to_string(),
+                effort: setup.effort,
+                permission: setup.permission,
+                session: thread.session.as_ref().map(ToString::to_string),
+                changed_at: thread.changed_at + epoch,
+                context_used: thread.context_used,
+                archived: thread.archived,
+                draft: draft.text.clone(),
+                files: draft.files.iter().map(ToString::to_string).collect(),
+            }
+        });
+        Work {
+            threads: threads.collect(),
+            projects: self
+                .projects
+                .iter()
+                .map(|project| SavedProject {
+                    id: project.id.0,
+                    folder: project.folder.to_string(),
+                })
+                .collect(),
+            next_thread: self.next_thread,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Work {
+    /// Threads with these numbers, for the tests' own to take their places.
+    pub(crate) fn stand_in(&mut self, ids: std::ops::RangeInclusive<u32>) {
+        let threads = ids.map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": "", "project": 0, "profile": 0, "model": "",
+                "effort": "medium", "permission": "ask", "session": null, "changed_at": 0,
+            }))
+            .unwrap()
+        });
+        self.threads = threads.collect();
+    }
+}

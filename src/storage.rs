@@ -1,18 +1,22 @@
 //! What the app remembers between runs, through NSH's platform storage (a
-//! file in the app's data directory on the desktops): its settings and the
-//! layout of its windows. Nothing else is written to disk.
+//! file in the app's data directory on the desktops): its settings, the
+//! layout of its windows, and its folders and threads. The conversations
+//! are OMP's to keep.
 
 use nsh_core::storage::Storage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{Effort, Permission};
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
-use crate::model::settings::{Settings, ToolDensity, WhileWorking};
+use crate::model::saved::Work;
+use crate::model::settings::{Profile, ProfileId, Settings, ToolDensity, WhileWorking};
 use crate::model::windows::SavedLayout;
 use crate::theme;
 
 pub(crate) const SETTINGS_KEY: &str = "618code.settings.v1";
 pub(crate) const LAYOUT_KEY: &str = "618code.layout.v1";
+pub(crate) const WORK_KEY: &str = "618code.work.v1";
 
 /// The settings that are kept. One added later takes its default, so
 /// earlier saves keep loading.
@@ -26,6 +30,17 @@ struct SavedSettings {
     preset: Preset,
     modifier: Base,
     step: u8,
+    profiles: Vec<SavedProfile>,
+    default_profile: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedProfile {
+    id: u32,
+    name: String,
+    model: String,
+    effort: Effort,
+    permission: Permission,
 }
 
 pub(crate) fn load_settings() -> Settings {
@@ -33,6 +48,20 @@ pub(crate) fn load_settings() -> Settings {
     let Some(saved) = load::<SavedSettings>(SETTINGS_KEY) else {
         return defaults;
     };
+    let mut profiles: Vec<Profile> = saved
+        .profiles
+        .into_iter()
+        .map(|of| Profile {
+            id: ProfileId(of.id),
+            name: of.name.into(),
+            model: of.model.into(),
+            effort: of.effort,
+            permission: of.permission,
+        })
+        .collect();
+    if profiles.is_empty() {
+        profiles = defaults.profiles;
+    }
     Settings {
         theme: theme::Id::from_slug(&saved.theme).unwrap_or_default(),
         composer: saved.working_composer,
@@ -46,7 +75,8 @@ pub(crate) fn load_settings() -> Settings {
                 defaults.keybinds.step
             },
         },
-        ..defaults
+        profiles,
+        default_profile: ProfileId(saved.default_profile),
     }
 }
 
@@ -61,6 +91,18 @@ pub(crate) fn save_settings(settings: &Settings) {
             preset,
             modifier: base,
             step,
+            profiles: settings
+                .profiles
+                .iter()
+                .map(|of| SavedProfile {
+                    id: of.id.0,
+                    name: of.name.to_string(),
+                    model: of.model.to_string(),
+                    effort: of.effort,
+                    permission: of.permission,
+                })
+                .collect(),
+            default_profile: settings.default_profile.0,
         },
     );
 }
@@ -71,6 +113,14 @@ pub(crate) fn load_layout() -> Option<SavedLayout> {
 
 pub(crate) fn save_layout(layout: &SavedLayout) {
     save(LAYOUT_KEY, layout);
+}
+
+pub(crate) fn load_work() -> Work {
+    load(WORK_KEY).unwrap_or_default()
+}
+
+pub(crate) fn save_work(work: &Work) {
+    save(WORK_KEY, work);
 }
 
 /// What is kept under `key`; none where there is nothing or it cannot be

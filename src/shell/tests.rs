@@ -2,19 +2,19 @@
 //! time moved by hand. These check what the views show and do; how they
 //! look needs a real host (`scripts/headless.sh`).
 
+mod agents;
 mod chat;
 mod chrome;
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
-use nsh_core::{MountItem, NodeId};
-use nsh_engine::{Clock, EngineConfig, Root};
+use nsh_engine::{Clock, EngineConfig};
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
 
 use crate::storage::{LAYOUT_KEY, SETTINGS_KEY};
+use crate::testing::{self, Fake};
 
 const WINDOW: Size<Points> = Size {
     width: px(1280.0),
@@ -23,7 +23,13 @@ const WINDOW: Size<Points> = Size {
 const SOON: Duration = Duration::from_secs(2);
 
 fn start(storage: Arc<MemoryStorage>) -> Headless {
-    let mut config = EngineConfig::new(Root::of::<crate::App>());
+    start_on(storage, Arc::default(), false)
+}
+
+/// The app on the test world or, `empty`, on what `storage` has, with `fake`
+/// in OMP's place.
+fn start_on(storage: Arc<MemoryStorage>, fake: Arc<Fake>, empty: bool) -> Headless {
+    let mut config = EngineConfig::new(testing::root(fake, empty));
     config.viewport = WINDOW;
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
@@ -65,123 +71,6 @@ fn tear_off(app: &mut Headless, title: &str) {
     app.drag(&tab, out, DragOptions::default()).unwrap();
 }
 
-/// All that is said on screen.
-fn words(app: &Headless) -> usize {
-    app.screen().texts().iter().map(|text| text.len()).sum()
-}
-
-#[test]
-fn a_thread_streams_and_all_of_them_change_the_screen_once_a_frame() {
-    let mut app = fresh();
-    app.wait_for("role:tab >> text:Fix login").unwrap();
-    app.wait_for("text:3 running").unwrap();
-    app.wait_for("text:2 waiting").unwrap();
-    // The first tick of the agents, and what it brings on screen.
-    seconds(&mut app, 1);
-
-    let before = (words(&app), app.work_counts().unwrap().commits);
-    seconds(&mut app, 2);
-    let after = (words(&app), app.work_counts().unwrap().commits);
-    assert_ne!(before.0, after.0);
-    // Three threads report some ninety times a second between them.
-    let commits = after.1 - before.1;
-    assert!(commits <= 2 * 61, "{commits} commits in two seconds");
-}
-
-/// The view an item of a batch draws anew.
-fn drawn(item: &MountItem) -> Option<NodeId> {
-    match item {
-        MountItem::Create { id, .. }
-        | MountItem::Text { id, .. }
-        | MountItem::ViewStyle { id, .. }
-        | MountItem::ViewProps { id, .. }
-        | MountItem::AccessibilityLabel { id, .. } => Some(*id),
-        _ => None,
-    }
-}
-
-#[test]
-fn text_that_streams_in_draws_nothing_but_its_entry() {
-    let mut app = fresh();
-    // The others rest: what they do is to show in the sidebar.
-    app.press("role:tab >> text:Agents").unwrap();
-    for _ in 0..5 {
-        app.press("label:All threads >> label:Stop >> nth=0")
-            .unwrap();
-    }
-    app.wait_for("text:0 running").unwrap();
-    app.press("role:tab >> text:Fix login").unwrap();
-    app.type_text("label:Message", "How does this work?")
-        .unwrap();
-    app.press("label:Send").unwrap();
-    app.wait_for_within("text:/The session goes through/", SOON * 10)
-        .unwrap();
-
-    let batches: Arc<Mutex<Vec<HashSet<NodeId>>>> = Arc::default();
-    let seen = batches.clone();
-    app.observe(move |_, batch| {
-        let drawn: HashSet<_> = batch.items.iter().filter_map(drawn).collect();
-        if !drawn.is_empty() {
-            seen.lock().unwrap().push(drawn);
-        }
-    });
-    seconds(&mut app, 1);
-    let batches = std::mem::take(&mut *batches.lock().unwrap());
-    assert!(app.shows("0 waiting") && app.shows("1 running"));
-
-    // The chat is right of the sidebar, under the tabs and over the bar.
-    let (left, top) = {
-        let sidebar = bounds(&app, "label:Flaky checkout test");
-        let tab = bounds(&app, "role:tab >> text:Fix login");
-        (
-            sidebar.origin.x.0 + sidebar.size.width.0,
-            tab.origin.y.0 + tab.size.height.0,
-        )
-    };
-    // Past the window's end is what a conversation has out of view.
-    let bar = bounds(&app, "label:Active threads").origin.y.0..WINDOW.height.0;
-    let outside: HashSet<NodeId> = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .filter(|node| {
-            let at = node.bounds.origin;
-            at.x.0 < left || at.y.0 < top || bar.contains(&at.y.0)
-        })
-        .map(|node| node.id)
-        .collect();
-    let far = batches
-        .iter()
-        .filter(|drawn| !drawn.is_disjoint(&outside))
-        .count();
-    assert!(batches.len() >= 20, "{} batches", batches.len());
-    // The times on screen go on, once a second.
-    assert!(far <= 2, "{far} of {} batches reach far", batches.len());
-    // A chunk is a few views: its paragraph, and what holds it.
-    let mut sizes: Vec<_> = batches.iter().map(HashSet::len).collect();
-    sizes.sort_unstable();
-    let usual = sizes[sizes.len() / 2];
-    assert!(usual <= 4, "a chunk draws {usual} views");
-}
-
-#[test]
-fn a_tab_dragged_out_streams_on_in_its_own_window_and_comes_back() {
-    let mut app = fresh();
-    app.wait_for("role:tab >> text:Fix login").unwrap();
-    tear_off(&mut app, "Fix login");
-    assert_eq!(app.window_ids().unwrap(), ["main", "window-1"]);
-    seconds(&mut app, 1);
-
-    let before = words(&app);
-    seconds(&mut app, 3);
-    assert_ne!(before, words(&app));
-
-    app.press_window_close("window-1").unwrap();
-    assert_eq!(app.window_ids().unwrap(), ["main"]);
-    app.wait_for("role:tab >> text:Fix login").unwrap();
-    assert!(!app.quit());
-}
-
 #[test]
 fn the_windows_of_the_last_run_open_again() {
     let storage = MemoryStorage::new(None);
@@ -210,8 +99,6 @@ fn an_approval_waits_in_the_chat_and_is_given_there() {
 
     app.press("label:Allow once").unwrap();
     gone(&mut app, "label:Allow once");
-    app.wait_for("label:/^Ran cargo test audio::decoder/")
-        .unwrap();
 }
 
 #[test]
@@ -221,8 +108,10 @@ fn a_message_goes_out_waits_or_stops_the_turn() {
     app.type_text("label:Message", "Tidy up the logs").unwrap();
     app.press("label:Send").unwrap();
     app.wait_for("role:tab >> text:Tidy up the logs").unwrap();
-    // It runs: what is typed now waits.
+    // It runs folded; pointed at, the composer opens with its stop cell.
     app.wait_for("label:Stop").unwrap();
+    app.hover("label:Working").unwrap();
+    app.run_for(Duration::from_millis(300)).unwrap();
     app.press("label:Stop").unwrap();
     app.wait_for("text:Stopped").unwrap();
 }

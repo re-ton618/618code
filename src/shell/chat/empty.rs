@@ -5,9 +5,11 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::row::{Loudness, Mark, mark_cell};
+use crate::format;
+use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, ThreadId, select};
+use crate::model::{Message, ThreadId, catalog, select};
 use crate::shell::{Here, here};
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::{Icon, ROW_HEIGHT, cells, choice, label_column_row, pressable, section_title};
@@ -29,14 +31,15 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
     let profiles = store.select(select::profiles);
     let profile = store.select(move |model| Some(model.threads.get(&thread)?.desk.setup.profile));
     let project = store.select(move |model| Some(model.threads.get(&thread)?.desk.project));
-    // How the profile runs, and what of the project is worked on.
+    let projects = store.select(select::projects);
+    // How the profile runs, and where the project is.
     let runs = store.select(move |model| {
         let Some(setup) = model.threads.get(&thread).map(|of| &of.desk.setup) else {
             return SharedString::default();
         };
         format!(
             "{} \u{b7} {} effort \u{b7} {}",
-            setup.model,
+            catalog::name(model, &setup.model),
             setup.effort.label(),
             setup.permission.label()
         )
@@ -46,10 +49,15 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
         let Some(desk) = model.threads.get(&thread).map(|of| &of.desk) else {
             return SharedString::default();
         };
-        let folder = model
-            .project(desk.project)
-            .map_or("", |project| project.folder.as_str());
-        format!("{} \u{b7} {folder}", desk.branch).into()
+        let Some(project) = model.project(desk.project) else {
+            return SharedString::default();
+        };
+        let folder = format::path(&project.folder);
+        if project.branch.is_empty() {
+            folder
+        } else {
+            format!("{folder} \u{b7} {}", project.branch).into()
+        }
     });
 
     let start = |(icon, says): (Icon, &'static str)| {
@@ -92,18 +100,28 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
             })
         })))
         .child(label_column_row("Model").child(quiet(runs)))
-        .child(
-            label_column_row("Folder").children(store.peek(select::projects).into_iter().map(
-                |(id, name)| {
+        .child(label_column_row("Folder").child(dynamic(move || {
+            let projects = projects.get().into_iter();
+            untracked(|| {
+                let another = choice(
+                    "Another\u{2026}",
+                    || false,
+                    move || {
+                        let wanted = ProjectMessage::Wanted(Purpose::Thread(thread));
+                        store.dispatch(Message::Projects(wanted));
+                    },
+                );
+                let known = projects.map(|(id, name)| {
                     choice(
                         name,
                         move || project.get() == Some(id),
                         move || send(ThreadMessage::ProjectChosen(thread, id)),
                     )
-                },
-            )),
-        )
-        .child(label_column_row("Branch").child(quiet(place)))
+                });
+                cells(known.chain([another]))
+            })
+        })))
+        .child(label_column_row("Path").child(quiet(place)))
         .child(section_title("Start with"))
         .children(STARTS.map(start))
 }

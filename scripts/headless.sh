@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs the app in a compositor without a screen, for screenshots: nothing
-# opens on the desktop, and the app's settings go to a throwaway folder.
+# opens on the desktop, and the app's settings go to a throwaway folder. It
+# has no session bus, or its file dialogs would open on the desktop. The
+# agents it runs are real, and so are the folders they are given.
 #
 #   scripts/headless.sh start [WxH]    builds, then starts the compositor and
 #                                      the app in it (1280x800 without a size)
@@ -33,7 +35,7 @@ app() {
   WAYLAND_DISPLAY=$WAYLAND_DISPLAY SWAYSOCK=$SWAYSOCK GDK_BACKEND=wayland \
     XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" \
     XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state" DISPLAY= \
-    GSETTINGS_BACKEND=memory \
+    GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
     setsid "$binary" >"$dir/app.log" 2>&1 &
   echo $! >"$dir/app.pid"
 }

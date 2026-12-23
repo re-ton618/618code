@@ -39,10 +39,6 @@ fn an_approval_folds_to_a_row_once_it_is_given() {
         .unwrap();
     gone(&mut app, "text:Wants to run a command");
     assert_eq!(count(&app, "label:Always allow"), 0);
-    // What was allowed goes on, and tells what it does as it does it.
-    app.wait_for("label:Running cargo test audio::decoder")
-        .unwrap();
-    app.wait_for("label:Ran cargo test audio::decoder").unwrap();
 }
 
 #[test]
@@ -60,16 +56,6 @@ fn a_question_is_answered_by_a_choice_or_in_words() {
 }
 
 #[test]
-fn an_address_in_a_message_is_text_and_no_link() {
-    let mut app = open(&[4]);
-    app.type_text("label:Message", "[docs](https://nsh.dev)")
-        .unwrap();
-    app.press("label:Send").unwrap();
-    app.wait_for("text:/^docs/").unwrap();
-    assert!(app.press("text:docs").is_err());
-}
-
-#[test]
 fn copy_puts_the_code_on_the_clipboard_and_says_so() {
     let mut app = open(&[3]);
     app.press("label:Copy >> nth=0").unwrap();
@@ -78,30 +64,6 @@ fn copy_puts_the_code_on_the_clipboard_and_says_so() {
     assert!(copied.ends_with('}'), "{copied}");
     app.wait_for("text:Copied").unwrap();
     gone(&mut app, "text:Copied");
-}
-
-#[test]
-fn a_reset_shows_the_first_conversation_in_the_chat_that_is_open() {
-    let mut app = open(&[2, 7]);
-    let ran = "label:Ran cargo test audio::decoder";
-    app.wait_for("label:Allow once").unwrap();
-    let before = count(&app, ran);
-    app.press("label:Allow once").unwrap();
-    seconds(&mut app, 12);
-    assert_eq!(count(&app, ran), before + 1);
-    app.right_click("role:tab >> text:Move sessions to Redis")
-        .unwrap();
-    app.press("text:Split right").unwrap();
-    app.press("label:Settings").unwrap();
-    app.press("label:Simulation").unwrap();
-    assert!(app.shows("Allowed"));
-    app.press("label:Reset").unwrap();
-    app.wait_for("text:Wants to run a command").unwrap();
-    assert_eq!(count(&app, ran), before);
-    // It can be allowed again, and goes on as it did.
-    app.press("label:Allow once").unwrap();
-    seconds(&mut app, 12);
-    assert_eq!(count(&app, ran), before + 1);
 }
 
 #[test]
@@ -190,15 +152,24 @@ fn a_composer_makes_room_while_its_thread_works_and_opens_when_used() {
     app.run_for(Duration::from_millis(500)).unwrap();
     assert_eq!(height(&app), small);
 
-    // Typed in, it stays open until that is sent, and is then a line that
-    // tells what waits.
+    // Typed in, it stays open, and sending leaves it open while it keeps
+    // the keyboard. Left, it folds to the line that tells what waits.
     app.type_text("label:Message", "And the docs").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
     assert!(bounds(&app, "label:Send").size.height.0 > small);
     app.submit("label:Message").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
+    assert!(
+        height(&app) > small,
+        "it stays open when sent from the keyboard"
+    );
+    app.press_key("tab").unwrap();
+    app.run_for(Duration::from_millis(100)).unwrap();
     assert_eq!(height(&app), small);
-    app.wait_for("text:1 queued").unwrap();
+    // What waits is in the composer, which opens under the pointer.
+    app.hover("label:Working").unwrap();
+    app.run_for(Duration::from_millis(300)).unwrap();
+    app.wait_for("text:And the docs").unwrap();
 
     // At rest it is whole: the end of the turn brings it back.
     app.press(stop).unwrap();
@@ -240,19 +211,15 @@ fn a_menu_of_the_composer_keeps_it_open() {
     app.hover("label:Working").unwrap();
     seconds(&mut app, 1);
     let open = bounds(&app, "label:Stop").size.height;
-    for (cell, item) in [("Model", "label:Sonnet"), ("Folder", "text:lattice")] {
-        app.press(&format!("label:{cell}")).unwrap();
-        app.hover("role:tab >> text:Fix login").unwrap();
-        seconds(&mut app, 1);
-        assert_eq!(bounds(&app, "label:Stop").size.height, open, "{cell}");
-        app.wait_for(item).unwrap();
-        // Closed, it lets go of the composer too.
-        app.press_key("escape").unwrap();
-        seconds(&mut app, 1);
-        assert!(bounds(&app, "label:Stop").size.height < open, "{cell}");
-        app.hover("label:Working").unwrap();
-        seconds(&mut app, 1);
-    }
+    app.press("label:Model").unwrap();
+    app.hover("role:tab >> text:Fix login").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(bounds(&app, "label:Stop").size.height, open);
+    app.wait_for("text:Sonnet").unwrap();
+    // Closed, it lets go of the composer too.
+    app.press_key("escape").unwrap();
+    seconds(&mut app, 1);
+    assert!(bounds(&app, "label:Stop").size.height < open);
 }
 
 #[test]
@@ -268,7 +235,9 @@ fn every_tab_keeps_its_own_draft() {
     app.wait_for("text:Try it again, but").unwrap();
     app.press("role:tab >> text:Chart axis").unwrap();
     app.wait_for("text:And the time axis?").unwrap();
-    app.press("label:Attach a file").unwrap();
+    app.on_pick_paths(vec!["/home/me/screenshot.png".into()])
+        .unwrap();
+    app.press("label:Attach files").unwrap();
     app.wait_for("text:screenshot.png").unwrap();
     app.press("label:Send").unwrap();
     // Said with its file, and no longer in the field.
@@ -281,7 +250,7 @@ fn every_tab_keeps_its_own_draft() {
 #[test]
 fn what_is_unfolded_stays_so_while_another_tab_shows() {
     let mut app = open(&[4, 7]);
-    let row = "label:Read src/auth/callback.ts";
+    let row = "label:Read src/auth/callback.ts >> nth=0";
     let read = "text:/export async function callback/";
     app.wait_for(row).unwrap();
     assert_eq!(count(&app, read), 0);
@@ -351,18 +320,4 @@ fn a_thread_left_scrolled_up_offers_the_way_to_its_end() {
     app.press("label:Send").unwrap();
     gone(&mut app, "label:Jump to latest");
     app.wait_for("text:Once more, please").unwrap();
-}
-
-#[test]
-fn the_microphone_listens_for_one_composer() {
-    let mut app = open(&[3, 7]);
-    app.press("label:Dictate").unwrap();
-    app.wait_for("label:Listening").unwrap();
-    app.press("role:tab >> text:Move sessions to Redis")
-        .unwrap();
-    gone(&mut app, "label:Listening");
-    app.press("role:tab >> text:Chart axis").unwrap();
-    app.press("label:Stop listening").unwrap();
-    app.wait_for("label:Dictate").unwrap();
-    assert_eq!(count(&app, "label:Listening"), 0);
 }

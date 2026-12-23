@@ -20,11 +20,10 @@ use crate::model::conversation::{Entry, EntryKind};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{EntryId, Message, ThreadId};
-use crate::plain;
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here};
-use crate::theme as tokens;
-use crate::ui::{Icon, accent_button, caption, tag};
+use crate::ui::{Icon, accent_button, caption, hint, tag};
+use crate::{format, plain, theme as tokens};
 
 /// A message of the user's.
 const SAID_PADDING_Y: f32 = 10.0;
@@ -114,13 +113,14 @@ fn said(thread: ThreadId, id: EntryId) -> View {
         _ => SharedString::default(),
     });
     let files = store.entry(thread, id, |entry| match &entry.kind {
-        EntryKind::User { attachments, .. } => attachments.clone(),
+        EntryKind::User { files, .. } => files.clone(),
         _ => Vec::new(),
     });
     let at = store.entry(thread, id, |entry| entry.at);
     let ago = store.ago(move || at.get());
-    let file = |name: SharedString| {
+    let file = |path: SharedString| {
         view()
+            .tooltip(hint(format::path(&path)))
             .flex_row()
             .items_center()
             .gap(px(FILE_GAP / 2.0))
@@ -130,7 +130,7 @@ fn said(thread: ThreadId, id: EntryId) -> View {
                     .text_color(move || theme().muted_foreground),
             )
             .child(
-                text(name)
+                text(format::file_name(&path))
                     .text_size(px(ROW_TEXT_SIZE))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),

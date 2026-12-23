@@ -15,10 +15,10 @@
     "locales": {
       "en-US": {
         "name": "618code",
-        "subtitle": "A prototype for driving several coding agents",
-        "shortDescription": "A prototype for driving several coding agents at once.",
-        "description": "618code is a prototype of an app for driving several coding agents at once. Its agents are simulated: it runs no agent, reads no files and reaches no network.",
-        "keywords": "agents,coding,prototype"
+        "subtitle": "Drives several coding agents at once",
+        "shortDescription": "Drives several coding agents at once.",
+        "description": "618code drives several coding agents at once, each in a tab that tiles and tears off. The agents are OMP's, which has to be installed: they work in the folders you add, with your OMP accounts and settings.",
+        "keywords": "agents,coding,omp"
       }
     },
     "linux": {

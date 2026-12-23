@@ -58,7 +58,7 @@ fn decided(entry: &Entry) -> Line {
     Line {
         mark: Mark::Of(icon, loudness),
         verb: verb.into(),
-        target: asked.tool.target().clone(),
+        target: asked.tool.target(),
         code: true,
         outcome: Outcome::Said(how.into(), Loudness::Faint),
         ..Line::default()
@@ -71,30 +71,39 @@ fn wish(thread: ThreadId, id: EntryId, asked: &ApprovalRequest) -> View {
         Tool::Command { .. } => "Wants to run a command",
         Tool::Read { .. } => "Wants to read a file",
         Tool::Search { .. } => "Wants to search",
+        Tool::Edit(files) if files.len() > 1 => "Wants to edit files",
         Tool::Edit(_) => "Wants to edit a file",
+        Tool::Write(_) => "Wants to write a file",
+        Tool::Other { .. } => "Wants to use a tool",
     };
-    let target = asked.tool.target().clone();
-    let strip = waiting(thread, id, wants.into(), Some(asked.reason.clone())).child(
+    let target = match &asked.tool {
+        Tool::Other { name, about } if !about.is_empty() => format!("{name}\n{about}").into(),
+        tool => tool.target(),
+    };
+    let reason = Some(asked.reason.clone()).filter(|reason| !reason.is_empty());
+    let strip = waiting(thread, id, wants.into(), reason).child(
         prose::printed(move || target.clone())
             .pl(px(MARK_COLUMN))
             .pr(px(END_PADDING))
             .pb(px(PADDING_Y))
             .text_color(move || theme().foreground),
     );
-    let strip = match &asked.tool {
-        Tool::Edit(diff) => strip.child(
+    let files = asked.tool.files();
+    let strip = if files.iter().any(|file| !file.lines.is_empty()) {
+        strip.child(
             view()
                 .w_full()
                 .border_t_1()
                 .border_color(move || theme().border)
-                .child(tools::diff(diff)),
-        ),
-        _ => strip.border_b_1(),
+                .child(tools::diffs(files)),
+        )
+    } else {
+        strip.border_b_1()
     };
     view()
         .w_full()
         .child(strip)
-        .child(answers(thread, asked.request).bg(move || theme().card))
+        .child(answers(thread, asked.request, asked.always).bg(move || theme().card))
 }
 
 /// A strip for what waits for the user: what it is, more of it, and for
@@ -156,8 +165,8 @@ fn waiting(thread: ThreadId, id: EntryId, what: SharedString, more: Option<Share
         )
 }
 
-/// Allow once, Always allow, Deny.
-pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId) -> View {
+/// Allow once, Always allow where it can `always` be, Deny.
+pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId, always: bool) -> View {
     let Here { store, .. } = here();
     let border = move || theme().border;
     let decide = move |decision| {
@@ -178,11 +187,13 @@ pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId) -> View {
                 .border_r_1()
                 .border_color(border),
         )
-        .child(
-            button("Always allow", move || decide(Decision::AllowAlways))
-                .border_r_1()
-                .border_color(border),
-        )
+        .when(always, |cells| {
+            cells.child(
+                button("Always allow", move || decide(Decision::AllowAlways))
+                    .border_r_1()
+                    .border_color(border),
+            )
+        })
         .child(
             button("Deny", move || decide(Decision::Deny))
                 .border_r_1()
@@ -209,6 +220,7 @@ pub(super) fn question(thread: ThreadId, id: EntryId) -> impl IntoElement {
                 request,
                 text,
                 choices: offered,
+                many,
             }) => view()
                 .w_full()
                 .child(
@@ -216,11 +228,15 @@ pub(super) fn question(thread: ThreadId, id: EntryId) -> impl IntoElement {
                         thread,
                         id,
                         text,
-                        Some("Pick an answer, or write your own.".into()),
+                        Some(match (offered.is_empty(), many) {
+                            (true, _) => "Write your answer in the message box.".into(),
+                            (false, true) => "Pick any of them, or write your own.".into(),
+                            (false, false) => "Pick an answer, or write your own.".into(),
+                        }),
                     )
                     .border_b_1(),
                 )
-                .child(choices(thread, request, offered).bg(move || theme().card)),
+                .child(choices(thread, request, offered, many).bg(move || theme().card)),
             None => row::plain(line),
         })
     }))
@@ -236,7 +252,7 @@ fn answered(entry: &Entry) -> Line {
         Answer::Given(answer) => Line {
             mark: Mark::Of(Icon::Question, Loudness::Quiet),
             verb: "Answered".into(),
-            target: answer.clone(),
+            target: answer.lines().collect::<Vec<_>>().join(", ").into(),
             note: asked.text.clone(),
             ..Line::default()
         },
@@ -251,15 +267,27 @@ fn answered(entry: &Entry) -> Line {
 }
 
 /// The answers a question offers, as cells; those that do not fit beside
-/// one another go on a line of their own.
+/// one another go on a line of their own. Of `many`, those pressed are
+/// picked, and one more cell sends them.
 pub(in crate::shell) fn choices(
     thread: ThreadId,
     request: RequestId,
     choices: Vec<SharedString>,
+    many: bool,
 ) -> View {
     let Here { store, .. } = here();
-    let cell = |choice: SharedString| {
-        let answer = choice.clone();
+    if choices.is_empty() {
+        return view();
+    }
+    let reply = move |text: SharedString| {
+        store.dispatch(Message::Threads(ThreadMessage::Replied {
+            thread,
+            request,
+            text,
+        }));
+    };
+    let picked = signal(vec![false; choices.len()]);
+    let cell = |label: SharedString| {
         let cell = nsh_base::button()
             .h(px(CELLS_HEIGHT + CHROME_BORDER_WIDTH))
             .max_w(relative(1.0))
@@ -270,28 +298,60 @@ pub(in crate::shell) fn choices(
             .border_b_1()
             .border_color(move || theme().border);
         pressable!(cell, background)
-            .accessibility_label(choice.clone())
-            .tooltip(hint(choice.clone()))
-            .on_press(move || {
-                store.dispatch(Message::Threads(ThreadMessage::Replied {
-                    thread,
-                    request,
-                    text: answer.clone(),
-                }));
-            })
-            .child(
-                text(choice)
-                    .text_size(px(TEXT_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .number_of_lines(1)
-                    .text_color(move || theme().primary),
-            )
+            .accessibility_label(label.clone())
+            .tooltip(hint(label))
+    };
+    let says = |label: SharedString, color: fn() -> AdaptiveColor| {
+        text(label)
+            .text_size(px(TEXT_SIZE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .number_of_lines(1)
+            .text_color(color)
+    };
+    let primary = || theme().primary;
+    let all = stored(choices.clone());
+    let choice = |(at, choice): (usize, SharedString)| {
+        if !many {
+            let answer = choice.clone();
+            return cell(choice.clone())
+                .on_press(move || reply(answer.clone()))
+                .child(says(choice, primary));
+        }
+        let is = computed(move || picked.with(|picked| picked[at]));
+        cell(choice.clone())
+            .selected(is)
+            .style_when(is, |s| s.bg(tokens::chosen_tint))
+            .on_press(move || picked.update(|picked| picked[at] = !picked[at]))
+            .child(says(choice, || theme().foreground))
+    };
+    let send = move || {
+        let picked = picked.get_untracked();
+        let picked = all.with(|all| {
+            let labels = all.iter().zip(picked).filter(|(_, picked)| *picked);
+            labels
+                .map(|(label, _)| label.to_string())
+                .collect::<Vec<_>>()
+        });
+        reply(picked.join("\n").into());
     };
     view()
         .w_full()
         .flex_row()
         .flex_wrap()
-        .children(choices.into_iter().map(cell).collect::<Vec<_>>())
+        .children(
+            choices
+                .into_iter()
+                .enumerate()
+                .map(choice)
+                .collect::<Vec<_>>(),
+        )
+        .when(many, |cells| {
+            cells.child(
+                cell("Send answer".into())
+                    .on_press(send)
+                    .child(says("Send answer".into(), primary)),
+            )
+        })
         // The line under the last of them goes on to the edge.
         .child(
             view()

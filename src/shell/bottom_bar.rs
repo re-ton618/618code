@@ -1,10 +1,12 @@
-//! The bar under the workspace. It only tells: how many threads run, then of
-//! the one used last in this window what it is, what runs it, where it
-//! works, what it does and what that takes, and at the end the usage limits.
-//! A thread is written to in its own tab.
+//! The bar under the workspace, for a glance at all that goes on: how many
+//! threads run, then of the one used last in this window what it is and
+//! where it works, then what every thread at work does, what the one used
+//! last took so far, and at the end the usage limits. What a message is
+//! written with is in the thread's own tab.
 
-mod activity;
+mod at_work;
 mod current_thread;
+mod figures;
 mod overview;
 mod usage;
 
@@ -13,14 +15,14 @@ use nsh_core::prelude::*;
 
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, INFO_WIDTH, info};
 use super::{DEFAULT_SIZE, Here, WINDOW_PADDING, here};
-use crate::model::{Model, ThreadId, select};
+use crate::model::{ThreadId, select};
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::hint;
 
 /// From the window's edge to the inside of the bar.
 const INSET: f32 = WINDOW_PADDING + CHROME_BORDER_WIDTH;
-/// The least of the bar that what the thread does keeps, up to a width that
-/// is enough.
+/// The least of the bar that the threads at work and the figures keep, up to
+/// a width that is enough.
 const MIDDLE_SHARE: f32 = 0.42;
 const ENOUGH_MIDDLE: f32 = 330.0;
 /// The current thread's cell where nothing is to line up with it, and its
@@ -28,33 +30,34 @@ const ENOUGH_MIDDLE: f32 = 330.0;
 const THREAD_WIDTH: f32 = 168.0;
 const LEAST_THREAD: f32 = 88.0;
 const MOST_THREAD: f32 = 400.0;
-/// Its least width for the cells of the model and the folder to be there.
-const TOLD_FROM: f32 = 140.0;
+/// Its least width for the folder's cell to be there.
+const FOLDER_FROM: f32 = 140.0;
+/// From this width of the bar on there is room for what the thread changed.
+const CHANGES_FROM: f32 = 900.0;
 
 /// Which cells the bar has room for, and how wide the current thread's is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Cells {
-    /// The model and the folder.
-    told: bool,
+    folder: bool,
     thread: f32,
 }
 
 impl Cells {
     /// Of a bar `width` wide inside its line, whose leading cells are to
     /// end `sidebar` from its start, where the sidebar shows. As the bar
-    /// gets narrow, first the model and the folder go, which the thread's
-    /// own tab has, then the current thread's cell gets smaller.
+    /// gets narrow, first the folder goes, which the tooltip of the current
+    /// thread's cell has too, then that cell gets smaller.
     fn of(width: f32, sidebar: Option<f32>) -> Self {
         let wanted = sidebar.map_or(THREAD_WIDTH, |to| {
             (to - overview::WIDTH).clamp(LEAST_THREAD, MOST_THREAD)
         });
         let middle = (width * MIDDLE_SHARE).min(ENOUGH_MIDDLE);
         let room = width - overview::WIDTH - BAR_CELL_WIDTH - middle;
-        let beside = room - 2.0 * INFO_WIDTH;
-        let told = beside >= wanted.min(TOLD_FROM);
+        let beside = room - INFO_WIDTH;
+        let folder = beside >= wanted.min(FOLDER_FROM);
         Self {
-            told,
-            thread: wanted.min(if told { beside } else { room }),
+            folder,
+            thread: wanted.min(if folder { beside } else { room }),
         }
     }
 }
@@ -79,7 +82,8 @@ pub(super) fn bottom_bar() -> impl IntoElement {
             .map(|sidebar| sidebar.width(width + 2.0 * INSET) - INSET);
         Cells::of(width, sidebar)
     });
-    let told = computed(move || cells.get().told && current.get().is_some());
+    let folder_shown = computed(move || cells.get().folder && current.get().is_some());
+    let changes_fit = computed(move || width.get() >= CHANGES_FROM);
 
     view()
         .h(px(BAR_HEIGHT))
@@ -97,29 +101,22 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                 .child(current_thread::current_thread(current, move || {
                     cells.get().thread
                 }))
-                .child(when(told, move || {
-                    view()
-                        .h_full()
-                        .flex_row()
-                        .child(fact(current, "Model", select::runs_on))
-                        .child(fact(current, "Folder", select::works_in))
-                }))
-                .child(activity::activity(current))
+                .child(when(folder_shown, move || folder(current)))
+                .child(at_work::at_work(current))
+                .child(figures::figures(current, changes_fit))
                 .child(usage::usage_cell()),
         )
 }
 
-/// Two things of the current thread, one over the other, with their right
-/// edge. It is no button: they are chosen in the thread's composer.
-fn fact(
-    current: Memo<Option<ThreadId>>,
-    what: &'static str,
-    read: fn(&Model, ThreadId) -> (SharedString, SharedString),
-) -> View {
+/// The folder the current thread works in over the branch it is on, with
+/// their right edge.
+fn folder(current: Memo<Option<ThreadId>>) -> View {
     let Here { store, .. } = here();
     let says = store.select(move |model| {
         let thread = current.get();
-        thread.map(|thread| read(model, thread)).unwrap_or_default()
+        thread
+            .map(|thread| select::works_in(model, thread))
+            .unwrap_or_default()
     });
     let cell = view()
         .h_full()
@@ -128,8 +125,10 @@ fn fact(
         .justify_center()
         .border_r_1()
         .border_color(move || theme().border)
+        .role(AccessibilityRole::Text)
+        .label("Folder")
         .tooltip(hint(move || {
-            says.with(|(over, under)| SharedString::from(format!("{what}: {over} \u{b7} {under}")))
+            says.with(|(over, under)| SharedString::from(format!("{over} \u{b7} {under}")))
         }));
     info(cell, says)
 }
@@ -139,14 +138,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_the_thread_does_keeps_its_part_of_a_bar_of_any_width() {
+    fn the_threads_at_work_keep_their_part_of_a_bar_of_any_width() {
         // From the narrowest window to a wide one.
         for width in 542..2000 {
             let width = width as f32;
             for sidebar in [None, Some(191.0), Some(width * 0.33)] {
                 let cells = Cells::of(width, sidebar);
-                let told = if cells.told { 2.0 * INFO_WIDTH } else { 0.0 };
-                let left = width - overview::WIDTH - cells.thread - told - BAR_CELL_WIDTH;
+                let folder = if cells.folder { INFO_WIDTH } else { 0.0 };
+                let left = width - overview::WIDTH - cells.thread - folder - BAR_CELL_WIDTH;
                 // But for the error of adding it up.
                 let least = (width * MIDDLE_SHARE).min(ENOUGH_MIDDLE) - 0.01;
                 assert!(left >= least, "{width} {sidebar:?}");
@@ -164,11 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_bar_leaves_the_model_and_the_folder_to_the_tab() {
-        assert!(Cells::of(1422.0, None).told);
-        for width in [682.0, 542.0] {
-            let cells = Cells::of(width, None);
-            assert!(!cells.told && cells.thread >= LEAST_THREAD, "{width}");
+    fn half_a_screen_has_the_folder_and_the_narrowest_window_does_not() {
+        for width in [1422.0, 682.0] {
+            assert!(Cells::of(width, None).folder, "{width}");
         }
+        let cells = Cells::of(542.0, None);
+        assert!(!cells.folder && cells.thread >= LEAST_THREAD);
     }
 }

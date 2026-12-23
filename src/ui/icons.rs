@@ -22,7 +22,6 @@ pub(crate) enum Icon {
     Send,
     /// Filled: an outline of its size is a box to tick.
     Stop,
-    Microphone,
     /// A paper clip.
     Attach,
     Folder,
@@ -62,9 +61,6 @@ impl Icon {
             Self::Sidebar => r#"<path d="M3 4h18v16H3zM9 4v16"/>"#,
             Self::Send => r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#,
             Self::Stop => r#"<path d="M4 4h16v16H4z" fill="currentColor"/>"#,
-            Self::Microphone => {
-                r#"<path d="M9 3h6v11H9z"/><path d="M5 11v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3"/><path d="M12 18v3"/>"#
-            }
             Self::Attach => {
                 r#"<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.700"/>"#
             }

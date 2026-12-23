@@ -7,7 +7,6 @@ mod appearance;
 mod keybinds;
 mod layout;
 mod profiles;
-mod simulation;
 
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
@@ -51,7 +50,6 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Layout => layout::page(),
                 Category::Profiles => profiles::page(),
                 Category::Keybinds => keybinds::page(),
-                Category::Simulation => simulation::page(),
                 Category::About => about::page(),
             });
             scroll().flex_1().min_h(px(0.0)).child(page).into_element()

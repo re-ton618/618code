@@ -5,13 +5,13 @@
 
 use nsh_core::prelude::SharedString;
 
+use super::catalog;
 use super::conversation::EntryKind;
 use super::settings::ProfileId;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId};
-use crate::agent::StepState;
-use crate::plain;
+use crate::{format, plain};
 
 /// A thread as a row, a tab or a cell shows it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -35,8 +35,7 @@ pub(crate) fn line(model: &Model, id: ThreadId) -> ThreadLine {
         status: thread.status,
         agent: model
             .profile_of(thread)
-            .map(|profile| profile.name.clone())
-            .unwrap_or_default(),
+            .map_or_else(|| "OMP".into(), |profile| profile.name.clone()),
         project: model
             .project(thread.desk.project)
             .map(|project| project.name.clone())
@@ -140,56 +139,24 @@ pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedStrin
     };
     let (effort, permission) = (setup.effort.label(), setup.permission.label());
     let how = format!("{effort} \u{b7} {permission}");
-    (setup.model.clone(), how.into())
+    (catalog::name(model, &setup.model), how.into())
 }
 
-/// Where a thread works: the project, and its branch.
+/// Where a thread works: the project, and its branch or, without one, where
+/// that is.
 pub(crate) fn works_in(model: &Model, id: ThreadId) -> (SharedString, SharedString) {
     let Some(desk) = model.desk(id) else {
         return Default::default();
     };
-    let project = model.project(desk.project);
-    (
-        project
-            .map(|project| project.name.clone())
-            .unwrap_or_default(),
-        desk.branch.clone(),
-    )
-}
-
-/// How far the plan of a thread's last turn is: the steps done, of all.
-pub(crate) fn plan(model: &Model, id: ThreadId) -> Option<(usize, usize)> {
-    model
-        .threads
-        .get(&id)?
-        .conversation
-        .iter()
-        .rev()
-        .map(|(_, entry)| &entry.kind)
-        .take_while(|kind| !matches!(kind, EntryKind::User { .. }))
-        .find_map(|kind| match kind {
-            EntryKind::Plan(steps) => {
-                let done = steps.iter().filter(|step| step.state == StepState::Done);
-                Some((done.count(), steps.len()))
-            }
-            _ => None,
-        })
-}
-
-/// What the user said last.
-pub(crate) fn last_said(model: &Model, id: ThreadId) -> SharedString {
-    let Some(thread) = model.threads.get(&id) else {
-        return SharedString::default();
+    let Some(project) = model.project(desk.project) else {
+        return Default::default();
     };
-    thread
-        .conversation
-        .iter()
-        .rev()
-        .find_map(|(_, entry)| match &entry.kind {
-            EntryKind::User { text, .. } => Some(text.clone()),
-            _ => None,
-        })
-        .unwrap_or_default()
+    let under = if project.branch.is_empty() {
+        format::path(&project.folder)
+    } else {
+        project.branch.clone()
+    };
+    (project.name.clone(), under)
 }
 
 /// Every profile a thread can begin with, by its name.
@@ -212,7 +179,7 @@ pub(crate) fn shows_sidebar(model: &Model, window: WindowId) -> bool {
 /// How much of the model's context the thread takes, from 0 to 1.
 pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
     let thread = model.threads.get(&id)?;
-    let context = model.profile_of(thread)?.context;
+    let context = catalog::offered(model, &thread.desk.setup.model)?.context;
     Some((thread.context_used as f32 / context as f32).min(1.0))
 }
 

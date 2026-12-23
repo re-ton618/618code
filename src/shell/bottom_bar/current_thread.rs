@@ -46,6 +46,10 @@ pub(super) fn current_thread(
             None => "Recent threads".into(),
         })
     };
+    let place = store.select(move |model| {
+        let (folder, branch) = select::works_in(model, current.get()?);
+        Some(format!("\n{folder} \u{b7} {branch}"))
+    });
     let popup = Popup::new();
     let trigger = chrome_cell("Switch thread")
         .w(move || px(width()))
@@ -59,7 +63,8 @@ pub(super) fn current_thread(
             |s| s.bg(move || theme().background),
         )
         .tooltip(hint(move || {
-            SharedString::from(format!("{}\n{}", title.get(), about(true)))
+            let place = place.get().unwrap_or_default();
+            SharedString::from(format!("{}\n{}{place}", title.get(), about(true)))
         }))
         .child(
             text(move || title.get())

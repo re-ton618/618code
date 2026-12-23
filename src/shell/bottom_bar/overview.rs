@@ -139,6 +139,7 @@ fn row(popup: Popup, id: ThreadId) -> impl IntoElement {
     let title = move || line.with(|line| line.title.clone());
     let asks = store.select(move |model| chrome::asks(model, id));
     let doing = computed(move || match asks.get() {
+        Some(Asks::Approval { reason, what, .. }) if reason.is_empty() => what,
         Some(Asks::Approval { reason, what, .. }) => {
             SharedString::from(format!("{what} \u{b7} {reason}"))
         }

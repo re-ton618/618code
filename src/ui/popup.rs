@@ -26,12 +26,7 @@ impl Popup {
     }
 
     pub(crate) fn close(self) {
-        self.set(false);
-    }
-
-    /// Follows a menu that opens and closes by itself.
-    pub(crate) fn set(self, open: bool) {
-        self.0.set(open);
+        self.0.set(false);
     }
 }
 

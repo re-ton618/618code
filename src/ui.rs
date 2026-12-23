@@ -17,8 +17,7 @@ use nsh_core::prelude::*;
 
 pub(crate) use icons::Icon;
 pub(crate) use menus::{
-    MenuRows, bar_menu, bar_menu_above, menu_choice, menu_divider, menu_row, menu_title,
-    subject_menu,
+    MenuRows, bar_menu, menu_choice, menu_divider, menu_row, menu_title, subject_menu,
 };
 pub(crate) use panel::window_panel;
 pub(crate) use popup::{Popup, bar_popup};
@@ -127,20 +126,6 @@ pub(crate) fn chrome_text_button(
     on_press: impl Fn() + 'static,
 ) -> ButtonElement {
     label_cell(label, cell_label(label), on_press)
-}
-
-/// A [`chrome_text_button`] in the accent, semibold: the action a prompt
-/// is for.
-pub(crate) fn chrome_accent_button(
-    label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> ButtonElement {
-    let says = text(label)
-        .text_size(px(LABEL_CELL_TEXT_SIZE))
-        .number_of_lines(1)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(move || theme().primary);
-    label_cell(label, says, on_press)
 }
 
 fn label_cell(label: &'static str, says: Text, on_press: impl Fn() + 'static) -> ButtonElement {

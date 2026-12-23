@@ -269,7 +269,9 @@ fn row(id: ThreadId, columns: Memo<Columns>) -> View {
     let now = move || {
         let last = store.last_line(id);
         let asks = store.select(move |model| match chrome::asks(model, id) {
-            Some(Asks::Approval { reason, .. }) => Some(reason),
+            Some(Asks::Approval { what, reason, .. }) => {
+                Some(if reason.is_empty() { what } else { reason })
+            }
             _ => None,
         });
         let under = move || asks.get().unwrap_or_else(|| last.get());
@@ -372,10 +374,15 @@ pub(super) fn answers(id: ThreadId) -> impl IntoElement {
     dynamic(move || {
         asks.get().map(|asks| {
             untracked(|| match asks {
-                Asks::Approval { request, .. } => approval::answers(id, request).into_element(),
+                Asks::Approval {
+                    request, always, ..
+                } => approval::answers(id, request, always).into_element(),
                 Asks::Question {
-                    request, choices, ..
-                } => approval::choices(id, request, choices).into_element(),
+                    request,
+                    choices,
+                    many,
+                    ..
+                } => approval::choices(id, request, choices, many).into_element(),
             })
         })
     })

@@ -22,7 +22,8 @@ pub(crate) struct Entry {
 pub(crate) enum EntryKind {
     User {
         text: SharedString,
-        attachments: Vec<SharedString>,
+        /// Where the files are that went with it.
+        files: Vec<SharedString>,
     },
     /// What the agent thought, and how long; none while it does.
     Thinking {
@@ -67,18 +68,27 @@ impl EntryKind {
         )
     }
 
-    /// What it changed in a file. An edit that failed or was cut short
+    /// Nobody answered it, and nobody is to any more.
+    pub(super) fn withdraw(&mut self) {
+        match self {
+            Self::Approval { answer, .. } => *answer = Answer::Withdrawn,
+            Self::Question { answer, .. } => *answer = Answer::Withdrawn,
+            _ => {}
+        }
+    }
+
+    /// What it changed in files. An edit that failed or was cut short
     /// changed nothing.
-    pub(crate) fn changed(&self) -> Option<&FileDiff> {
+    pub(crate) fn changed(&self) -> &[FileDiff] {
         match self {
             Self::Tool(ToolCall {
-                tool: Tool::Edit(diff),
+                tool,
                 state: CallState::Ended {
                     succeeded: true, ..
                 },
                 ..
-            }) => Some(diff),
-            _ => None,
+            }) => tool.files(),
+            _ => &[],
         }
     }
 }

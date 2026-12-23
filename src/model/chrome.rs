@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nsh_core::prelude::SharedString;
 
-use super::conversation::{Conversation, EntryKind};
+use super::conversation::EntryKind;
 use super::select;
 use super::{Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
-use crate::agent::{Provider, RequestId};
+use crate::agent::RequestId;
 
 /// From here on a limit is nearly used up.
 pub(crate) const NEARLY_USED: f32 = 0.8;
@@ -32,18 +32,16 @@ pub(crate) enum Category {
     Layout,
     Profiles,
     Keybinds,
-    Simulation,
     About,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
         Self::Keybinds,
-        Self::Simulation,
         Self::About,
     ];
 
@@ -53,7 +51,6 @@ impl Category {
             Self::Layout => "Layout",
             Self::Profiles => "Profiles",
             Self::Keybinds => "Keybinds",
-            Self::Simulation => "Simulation",
             Self::About => "About",
         }
     }
@@ -225,19 +222,32 @@ pub(crate) fn group(model: &Model, group: Group) -> Vec<ThreadId> {
     threads.into_iter().map(|thread| thread.id).collect()
 }
 
+/// The threads in a turn: `current` first, then those that wait for the
+/// user, then the rest, each where it was as the others come and go.
+pub(crate) fn at_work(model: &Model, current: Option<ThreadId>) -> Vec<ThreadId> {
+    let mut threads = group(model, Group::Waiting);
+    threads.extend(group(model, Group::Running));
+    threads.sort_by_key(|&id| Some(id) != current);
+    threads
+}
+
 /// What a thread waits for the user to say.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Asks {
     Approval {
         request: RequestId,
-        /// Why, in a sentence, and what for: a command line or a path.
-        reason: SharedString,
+        /// It can be allowed for good.
+        always: bool,
+        /// What for: a command line or a path.
         what: SharedString,
+        /// Why, where there is more to say.
+        reason: SharedString,
     },
     Question {
         request: RequestId,
         text: SharedString,
         choices: Vec<SharedString>,
+        many: bool,
     },
 }
 
@@ -249,13 +259,15 @@ pub(crate) fn asks(model: &Model, id: ThreadId) -> Option<Asks> {
     match &thread.conversation.get(thread.awaited()?)?.kind {
         EntryKind::Approval { asked, .. } => Some(Asks::Approval {
             request: asked.request,
+            always: asked.always,
+            what: asked.tool.target(),
             reason: asked.reason.clone(),
-            what: asked.tool.target().clone(),
         }),
         EntryKind::Question { asked, .. } => Some(Asks::Question {
             request: asked.request,
             text: asked.text.clone(),
             choices: asked.choices.clone(),
+            many: asked.many,
         }),
         _ => None,
     }
@@ -269,52 +281,36 @@ pub(crate) fn changes(model: &Model, id: ThreadId) -> (u32, u32) {
     thread
         .conversation
         .iter()
-        .filter_map(|(_, entry)| entry.kind.changed())
+        .flat_map(|(_, entry)| entry.kind.changed())
         .fold((0, 0), |(added, removed), diff| {
             (added + diff.added, removed + diff.removed)
         })
 }
 
-/// How many tools the last turn of the thread called.
-pub(crate) fn steps(model: &Model, id: ThreadId) -> usize {
-    let steps = |conversation: &Conversation| {
-        conversation
-            .iter()
-            .rev()
-            .take_while(|(_, entry)| !matches!(entry.kind, EntryKind::User { .. }))
-            .filter(|(_, entry)| matches!(entry.kind, EntryKind::Tool(_)))
-            .count()
-    };
-    model
-        .threads
-        .get(&id)
-        .map_or(0, |thread| steps(&thread.conversation))
-}
-
 /// The limit that is used up the most, once one nearly is.
-pub(crate) fn tightest_limit(model: &Model) -> Option<(Provider, SharedString, f32)> {
+pub(crate) fn tightest_limit(model: &Model) -> Option<(SharedString, SharedString, f32)> {
     model
+        .offers
         .usage
         .iter()
         .flat_map(|usage| {
             usage
                 .windows
                 .iter()
-                .map(move |window| (usage.provider, window))
+                .map(move |window| (&usage.provider, window))
         })
         .filter(|(_, window)| window.used >= NEARLY_USED)
         .max_by(|(_, one), (_, other)| one.used.total_cmp(&other.used))
-        .map(|(provider, window)| (provider, window.label.clone(), window.used))
+        .map(|(provider, window)| (provider.clone(), window.label.clone(), window.used))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::settings::Settings;
     use crate::model::{Message as ModelMessage, threads, update};
 
     fn model() -> Model {
-        Model::new(0, Settings::default(), None)
+        crate::testing::world()
     }
 
     fn send(model: &mut Model, message: Message) {
@@ -381,11 +377,26 @@ mod tests {
     }
 
     #[test]
+    fn the_threads_at_work_begin_with_the_current_one_and_those_that_wait() {
+        let model = model();
+        let ids = |current| {
+            at_work(&model, current)
+                .iter()
+                .map(|id| id.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None), [4, 2, 1, 6, 9]);
+        assert_eq!(ids(Some(ThreadId(6))), [6, 4, 2, 1, 9]);
+        // One at rest is not among them.
+        assert_eq!(ids(Some(ThreadId(8))), [4, 2, 1, 6, 9]);
+    }
+
+    #[test]
     fn a_limit_is_told_of_once_it_is_nearly_used_up() {
         let mut model = model();
         let (provider, _, used) = tightest_limit(&model).unwrap();
-        assert_eq!((provider, used), (Provider::OpenAi, 0.87));
-        for window in model.usage.iter_mut().flat_map(|of| &mut of.windows) {
+        assert_eq!((provider, used), ("OpenAI".into(), 0.87));
+        for window in model.offers.usage.iter_mut().flat_map(|of| &mut of.windows) {
             window.used = window.used.min(0.5);
         }
         assert_eq!(tightest_limit(&model), None);

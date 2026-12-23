@@ -1,6 +1,6 @@
 //! The app's store: the only writer of the [`Model`], who tells what reads
 //! it of a change, and what carries out the effects an update asks for. The
-//! simulated agents are behind it ([`crate::agent`]).
+//! agents are behind it ([`crate::omp`]).
 //!
 //! # Reading
 //!
@@ -12,30 +12,37 @@
 //!
 //! # The agents' reports
 //!
-//! One loop asks the simulator for what is due, at most once a frame and
-//! for all threads together, and dispatches it as one message. It sleeps
-//! until the next report, and ends while no agent works: an app at rest
-//! only tells the time, once a second. Whatever gives an agent something to
-//! do starts it again ([`Store::wake`]).
+//! The agents' processes are heard on threads of their own. One loop takes
+//! in what they said, at most once a frame and for all threads together,
+//! and dispatches it as one message. It sleeps while none says anything: an
+//! app at rest only tells the time, once a second.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nsh_base::DockArea;
 use nsh_base::dock::DockAreaApi;
 use nsh_core::element::desktop::WindowRef;
+use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::agent::Millis;
+use crate::agent::{Millis, Order, Report};
+use crate::model::catalog::Message as OfferMessage;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::keybinds::Action;
+use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::tabs::{Kind, Message as TabMessage};
+use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, Reach, ThreadId, WindowId, input};
-use crate::simulator::Simulator;
-use crate::{format, model, storage, theme};
+use crate::omp::process::Programs;
+use crate::omp::{Heard, Omp, offers};
+use crate::{format, git, model, storage, theme};
 
 /// The least time between two changes by the agents: a frame at 60 a
 /// second. A timer and not the display's frames, which stop while the
@@ -48,6 +55,9 @@ const PANE_LIT: Duration = Duration::from_secs(2);
 /// How long after a key a pane that comes under the pointer was brought
 /// there by the key.
 const PANES_SETTLE: Duration = Duration::from_millis(250);
+/// How long the providers' limits are not asked for again: that goes over
+/// the network.
+const USAGE_KEEPS: Duration = Duration::from_secs(60);
 /// How long a change waits to be saved: a drag makes many of them.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -58,10 +68,13 @@ pub(crate) struct Store {
     changes: Signal<u64>,
     /// Counts the changes of each entry someone reads.
     entries: Stored<HashMap<(ThreadId, EntryId), Signal<u32>>>,
-    agents: Stored<Simulator>,
-    /// The loop that asks the agents, by its number: an earlier one ends.
-    pump: Stored<u64>,
+    agents: Stored<Omp>,
+    programs: Stored<Arc<dyn Programs>>,
+    /// When the providers' limits were last asked for.
+    usage_asked: Stored<Option<Instant>>,
     began: Instant,
+    /// When that was, in milliseconds of the system's clock.
+    epoch: Millis,
     /// The time, once a second.
     clock: Signal<Millis>,
     windows: Stored<HashMap<WindowId, Handles>>,
@@ -98,8 +111,8 @@ struct Handles {
 #[derive(Clone, Copy)]
 pub(crate) struct Composer {
     pub(crate) field: ElementRef,
-    /// The user writes in it: it has the keyboard, and nothing was sent
-    /// since it was given that or typed in.
+    /// The user is in it: it has the keyboard, until it is left or the
+    /// cell that sends is pressed.
     pub(crate) written: Signal<bool>,
 }
 
@@ -107,6 +120,7 @@ pub(crate) struct Composer {
 struct Unsaved {
     settings: bool,
     layout: bool,
+    work: bool,
     /// Counts the changes: only the last one's wait ends in a save.
     changes: u64,
 }
@@ -117,23 +131,21 @@ pub(crate) fn store() -> Store {
 }
 
 impl Store {
-    /// Made once, by the root: restores the settings and the windows, draws
-    /// the app in its theme and sets the agents to work.
-    pub(crate) fn new() -> Self {
-        let settings = storage::load_settings();
-        theme::apply(settings.theme);
-        let layout = storage::load_layout();
+    /// Made once, by the root: draws the app of `model` in its theme, and
+    /// asks the agents, which `programs` reach, what they offer.
+    pub(crate) fn new(model: Model, programs: Arc<dyn Programs>) -> Self {
+        theme::apply(model.settings.theme);
+        let (heard, hears) = unbounded_channel();
+        let epoch = Self::epoch();
         let store = Self {
-            model: stored(Rc::new(RefCell::new(Model::new(
-                0,
-                settings,
-                layout.as_ref(),
-            )))),
+            model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
             entries: stored(HashMap::new()),
-            agents: stored(Simulator::new(0)),
-            pump: stored(0),
+            agents: stored(Omp::new(programs.clone(), heard, epoch)),
+            programs: stored(programs),
+            usage_asked: stored(None),
             began: nsh_core::time::now(),
+            epoch,
             clock: signal(0),
             windows: stored(HashMap::new()),
             panes: stored(HashMap::new()),
@@ -142,9 +154,21 @@ impl Store {
             closing: stored(false),
             owner: Owner::current(),
         };
-        set_interval(CLOCK_TICK, move || store.clock.set(store.now()));
-        store.wake();
+        set_interval(CLOCK_TICK, move || {
+            store.clock.set(store.now());
+            store.report(|agents, now, reports| agents.tidy(now, reports));
+        });
+        spawn(store.hear(hears));
+        store.ask_offers();
+        store.ask_usage();
+        store.read_branches();
         store
+    }
+
+    /// Now, in milliseconds of the system's clock: when the app starts, as
+    /// it is called then.
+    pub(crate) fn epoch() -> Millis {
+        nsh_core::time::unix_ms() as Millis
     }
 
     // Reading.
@@ -164,8 +188,7 @@ impl Store {
 
     /// Something of an entry, which follows its text as it streams in: its
     /// readers run again only when this changes, and nothing else in the
-    /// app does. It is of the entry at this place now: a reset of the demo
-    /// data puts another there ([`Model::resets`]).
+    /// app does.
     pub(crate) fn entry<T: PartialEq + Default + 'static>(
         &self,
         thread: ThreadId,
@@ -190,14 +213,13 @@ impl Store {
         let store = *self;
         let written = self.select(move |model| {
             let conversation = &model.threads.get(&thread)?.conversation;
-            let (id, _) = conversation
-                .iter()
-                .rev()
-                .find(|(_, entry)| matches!(entry.kind, EntryKind::Assistant { .. }))?;
-            Some((id, model.resets))
+            let mut entries = conversation.iter().rev();
+            let (id, _) =
+                entries.find(|(_, entry)| matches!(entry.kind, EntryKind::Assistant { .. }))?;
+            Some(id)
         });
         computed(move || {
-            if let Some((entry, _)) = written.get() {
+            if let Some(entry) = written.get() {
                 store.revision(thread, entry).get();
             }
             store.peek(|model| model::select::last_line(model, thread))
@@ -295,19 +317,12 @@ impl Store {
     }
 
     fn carry_out(&self, effects: Vec<Effect>) {
-        let mut ordered = false;
         for effect in effects {
             match effect {
-                Effect::Order(order) => {
-                    let now = self.now();
-                    self.agents.with(|agents| agents.order(now, order));
-                    ordered = true;
-                }
-                Effect::Simulate(control) => {
-                    let now = self.now();
-                    self.agents.with(|agents| agents.control(now, control));
-                    ordered = true;
-                }
+                Effect::Order(order) => self.order(order),
+                Effect::ChooseFolder(purpose) => self.choose_folder(purpose),
+                Effect::ReadBranches => self.read_branches(),
+                Effect::AskUsage => self.ask_usage(),
                 Effect::FocusWindow(window) => {
                     // One that is made only now takes the keyboard itself.
                     if let Some(window) = self.handles(window).window.get() {
@@ -325,45 +340,142 @@ impl Store {
                 Effect::FocusComposer(thread) => self.focus_composer(thread),
                 Effect::SaveSettings => self.save_soon(|unsaved| unsaved.settings = true),
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),
+                Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
                 Effect::ApplyTheme(id) => theme::apply(id),
             }
-        }
-        if ordered {
-            self.wake();
         }
     }
 
     // The agents.
 
-    /// Starts the loop that takes in what the agents report, or starts it
-    /// over with what is due now.
-    pub(crate) fn wake(&self) {
+    fn order(&self, order: Order) {
+        self.report(|agents, now, reports| agents.order(now, order, reports));
+    }
+
+    /// Dispatches what the agents have to say as `of` is done with them.
+    fn report(&self, of: impl FnOnce(&mut Omp, Millis, &mut Vec<Report>)) {
+        let now = self.now();
+        let mut reports = Vec::new();
+        self.agents.with(|agents| of(agents, now, &mut reports));
+        if !reports.is_empty() {
+            self.dispatch(Message::Agents(reports));
+        }
+    }
+
+    /// Takes in what the agents say for as long as the app is there.
+    async fn hear(self, mut hears: UnboundedReceiver<Heard>) {
+        while let Some(first) = hears.recv().await {
+            self.report(|agents, now, reports| {
+                agents.take(now, first, reports);
+                while let Ok(more) = hears.try_recv() {
+                    agents.take(now, more, reports);
+                }
+            });
+            timer(FRAME).await;
+        }
+    }
+
+    /// Asks which models there are.
+    pub(crate) fn ask_offers(&self) {
         let store = *self;
-        let mine = self.pump.with(|pump| {
-            *pump += 1;
-            *pump
-        });
+        let programs = self.programs.get();
         self.owner.run(|| {
             spawn(async move {
-                while let Some(due) = store.agents.with(|agents| agents.due()) {
-                    let wait = Duration::from_millis((due - store.now()).max(0) as u64);
-                    timer(wait.max(FRAME)).await;
-                    if store.pump.get() != mine {
-                        return;
+                let answers = blocking(move || offers::catalog(&*programs)).await;
+                let told = match answers {
+                    Ok(Ok(answers)) => answers.read(),
+                    Ok(Err(why)) => Err(why.into()),
+                    Err(error) => Err(error.to_string().into()),
+                };
+                store.dispatch(Message::Offers(OfferMessage::Told(told)));
+            });
+        });
+    }
+
+    /// Asks what is left of the providers' limits, unless it was just asked.
+    fn ask_usage(&self) {
+        let now = nsh_core::time::now();
+        let asked = self.usage_asked.get();
+        if asked.is_some_and(|at| now.saturating_duration_since(at) < USAGE_KEEPS) {
+            return;
+        }
+        self.usage_asked.replace(Some(now));
+        let store = *self;
+        let programs = self.programs.get();
+        self.owner.run(|| {
+            spawn(async move {
+                let printed = blocking(move || programs.ask(&["usage", "--json"])).await;
+                match printed {
+                    Ok(Ok(printed)) => {
+                        let usage = offers::usage(&printed, store.epoch);
+                        store.dispatch(Message::Offers(OfferMessage::UsageTold(usage)));
                     }
-                    store.collect();
+                    Ok(Err(why)) => log::warn!("618code: the usage is not known: {why}"),
+                    Err(error) => log::warn!("618code: the usage is not known: {error}"),
                 }
             });
         });
     }
 
-    fn collect(&self) {
-        let now = self.now();
-        let mut reports = Vec::new();
-        self.agents.with(|agents| agents.collect(now, &mut reports));
-        if !reports.is_empty() {
-            self.dispatch(Message::Agents(reports));
+    // The folders.
+
+    fn read_branches(&self) {
+        let branches = self.peek(|model| {
+            let projects = model.projects.iter();
+            projects
+                .map(|project| {
+                    let branch = git::branch(Path::new(project.folder.as_str()));
+                    (project.id, branch.into())
+                })
+                .collect()
+        });
+        self.dispatch(Message::Projects(ProjectMessage::BranchesRead(branches)));
+    }
+
+    /// Lets the user choose a folder in the system's dialog.
+    fn choose_folder(&self, purpose: Purpose) {
+        let dialog = OpenDialog::folders().title("Choose a folder");
+        self.choose(dialog, move |store, chosen| {
+            if let Some(folder) = chosen.into_iter().next() {
+                let chosen = ProjectMessage::Chosen(folder, purpose);
+                store.dispatch(Message::Projects(chosen));
+            }
+        });
+    }
+
+    /// Lets the user choose files to go with the thread's next message.
+    pub(crate) fn attach(&self, thread: ThreadId) {
+        let folder = self.peek(|model| {
+            let project = model.project(model.desk(thread)?.project)?;
+            Some(project.folder.to_string())
+        });
+        let mut dialog = OpenDialog::files().multiple(true).title("Attach files");
+        if let Some(folder) = folder {
+            dialog = dialog.directory(folder);
         }
+        self.choose(dialog, move |store, chosen| {
+            if !chosen.is_empty() {
+                let files = chosen.into_iter().map(SharedString::from).collect();
+                store.dispatch(Message::Threads(ThreadMessage::Attached(thread, files)));
+            }
+        });
+    }
+
+    /// Shows the dialog, and gives `then` what was chosen in it.
+    fn choose(&self, dialog: OpenDialog, then: impl FnOnce(Self, Vec<String>) + 'static) {
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                match pick_paths(dialog).await {
+                    Ok(chosen) => {
+                        let chosen = chosen.into_iter().flatten();
+                        let paths = chosen.map(|path| path.to_string_lossy().into_owned());
+                        then(store, paths.collect());
+                    }
+                    Err(error) => log::error!("618code: nothing can be chosen: {error}"),
+                }
+            });
+        });
     }
 
     // The windows, and what is in them.
@@ -550,7 +662,10 @@ impl Store {
 
     fn save(&self) {
         let Unsaved {
-            settings, layout, ..
+            settings,
+            layout,
+            work,
+            ..
         } = self.unsaved.replace(Unsaved::default());
         self.peek(|model| {
             if settings {
@@ -558,6 +673,9 @@ impl Store {
             }
             if layout {
                 storage::save_layout(&model.windows.saved());
+            }
+            if work {
+                storage::save_work(&model.work(self.epoch));
             }
         });
     }

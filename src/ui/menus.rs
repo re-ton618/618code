@@ -88,11 +88,6 @@ pub(crate) fn bar_menu(trigger: impl IntoElement) -> MenuElement {
         .trigger(trigger)
 }
 
-/// A [`bar_menu`] that opens upward: of a cell at the bottom.
-pub(crate) fn bar_menu_above(trigger: impl IntoElement) -> MenuElement {
-    bar_menu(trigger).placement(Placement::Top)
-}
-
 /// The rows of a [`subject_menu`] as they are given.
 pub(crate) struct MenuRows(Vec<AnyElement>);
 

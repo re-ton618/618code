@@ -1,0 +1,124 @@
+//! The folders the agents work in, which the user adds.
+
+use nsh_core::prelude::SharedString;
+
+use super::settings::ProfileId;
+use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ProjectId(pub(crate) u32);
+
+/// A folder the agents work in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Project {
+    pub(crate) id: ProjectId,
+    /// The folder's own name.
+    pub(crate) name: SharedString,
+    /// Where it is, from the root on.
+    pub(crate) folder: SharedString,
+    /// The branch that is checked out in it; empty where there is none.
+    pub(crate) branch: SharedString,
+}
+
+impl Project {
+    pub(crate) fn new(id: ProjectId, folder: String) -> Self {
+        let name = folder.rsplit(['/', '\\']).find(|part| !part.is_empty());
+        Self {
+            id,
+            name: name.unwrap_or(&folder).to_owned().into(),
+            folder: folder.into(),
+            branch: SharedString::default(),
+        }
+    }
+}
+
+/// What a folder is chosen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// To have it in the list.
+    List,
+    /// A thread is to begin in it, in this window.
+    NewThread(WindowId, Option<ProfileId>),
+    /// The thread is to work in it.
+    Thread(ThreadId),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Message {
+    /// The user is to choose a folder.
+    Wanted(Purpose),
+    /// The user chose this one.
+    Chosen(String, Purpose),
+    /// The folder leaves the list. Its threads have to be archived first.
+    Removed(ProjectId),
+    /// What is checked out in each folder.
+    BranchesRead(Vec<(ProjectId, SharedString)>),
+}
+
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    match message {
+        Message::Wanted(purpose) => Outcome {
+            reach: Reach::Nothing,
+            effects: vec![Effect::ChooseFolder(purpose)],
+        },
+        Message::Chosen(folder, purpose) => {
+            let known = model.projects.iter().find(|of| of.folder == *folder);
+            let id = match known {
+                Some(project) => project.id,
+                None => {
+                    let last = model.projects.iter().map(|project| project.id.0).max();
+                    let id = ProjectId(last.map_or(0, |last| last + 1));
+                    model.projects.push(Project::new(id, folder));
+                    id
+                }
+            };
+            let mut effects = vec![Effect::ReadBranches, Effect::SaveWork];
+            match purpose {
+                Purpose::List => {}
+                Purpose::NewThread(window, profile) => {
+                    effects.extend(model.start(now, window, profile, Some(id)));
+                }
+                Purpose::Thread(thread) => model.work_in(thread, id),
+            }
+            effects.into()
+        }
+        Message::Removed(id) => {
+            if !can_remove(model, id) {
+                return Reach::Nothing.into();
+            }
+            model.projects.retain(|project| project.id != id);
+            // Archived, all of them.
+            model.threads.retain(|_, thread| thread.desk.project != id);
+            vec![Effect::SaveWork].into()
+        }
+        Message::BranchesRead(branches) => {
+            let mut reach = Reach::Nothing;
+            for (id, branch) in branches {
+                let project = model.projects.iter_mut().find(|project| project.id == id);
+                if let Some(project) = project.filter(|project| project.branch != branch) {
+                    project.branch = branch;
+                    reach = Reach::Model;
+                }
+            }
+            reach.into()
+        }
+    }
+}
+
+/// Whether no thread is listed under the project.
+pub(crate) fn can_remove(model: &Model, id: ProjectId) -> bool {
+    let mut listed = model.threads.values().filter(|thread| !thread.archived);
+    !listed.any(|thread| thread.desk.project == id)
+}
+
+impl Model {
+    /// The thread is to work in the project, unless it began in another: its
+    /// agent stays where it is.
+    pub(super) fn work_in(&mut self, thread: ThreadId, project: ProjectId) {
+        if let Some(thread) = self.threads.get_mut(&thread)
+            && !thread.begun()
+        {
+            thread.desk.project = project;
+        }
+    }
+}

@@ -1,22 +1,15 @@
 //! The boundary to the agents: everything the app asks of one
 //! ([`Command`]) and everything one reports ([`Event`]). The model knows
 //! nothing else of them, so what is behind it can change without a view
-//! noticing.
+//! noticing. What is behind it now is [`crate::omp`].
 //!
-//! An adapter (ACP, a CLI's JSON) offers [`crate::store`] three functions:
-//!
-//! - `order(now, order)`: takes a command for a thread. After a
-//!   [`Command::Stop`] it reports nothing more of the turn it ended;
-//! - `due()`: when it next has something to report, if it knows. One that
-//!   reads a pipe wakes the store ([`Store::wake`]) instead;
-//! - `collect(now, reports)`: gives up everything reported until `now`.
-//!   The store calls it at most once a frame, for all threads together.
-//!
-//! [`Store::wake`]: crate::store::Store::wake
+//! After a [`Command::Stop`] an agent reports nothing more of the turn it
+//! ended.
 
 use std::rc::Rc;
 
 use nsh_core::prelude::SharedString;
+use serde::{Deserialize, Serialize};
 
 /// Milliseconds since the app started; negative for what came before.
 pub(crate) type Millis = i64;
@@ -32,47 +25,85 @@ pub(crate) struct RequestId(pub(crate) u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CallId(pub(crate) u32);
 
-/// Whose models a profile runs, and whose limits it uses up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Provider {
-    Anthropic,
-    Google,
-    OpenAi,
-}
-
-impl Provider {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Anthropic => "Anthropic",
-            Self::Google => "Google",
-            Self::OpenAi => "OpenAI",
-        }
-    }
-}
-
 /// How long the model thinks before it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Effort {
+    Off,
+    Minimal,
     Low,
     #[default]
     Medium,
     High,
+    XHigh,
+    Max,
 }
 
 impl Effort {
-    pub(crate) const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+    const ALL: [Self; 7] = [
+        Self::Off,
+        Self::Minimal,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::XHigh,
+        Self::Max,
+    ];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
+            Self::Off => "Off",
+            Self::Minimal => "Min",
             Self::Low => "Low",
             Self::Medium => "Medium",
             Self::High => "High",
+            Self::XHigh => "XHigh",
+            Self::Max => "Max",
         }
+    }
+
+    /// What the agents call it.
+    pub(crate) const fn slug(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+
+    pub(crate) fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|effort| effort.slug() == slug)
+    }
+
+    /// The one of `offered` that is nearest to it, the higher of two; itself
+    /// where nothing is known of what there is.
+    pub(crate) fn nearest(self, offered: &[Self]) -> Self {
+        let far = |of: &Self| (*of as i32 - self as i32).abs() * 2 - i32::from(*of > self);
+        offered.iter().copied().min_by_key(far).unwrap_or(self)
     }
 }
 
+/// A model that can be chosen.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Offered {
+    /// What names it for good: `anthropic/claude-opus-5-6`.
+    pub(crate) selector: SharedString,
+    pub(crate) name: SharedString,
+    /// Whose it is, as it is written: "Anthropic".
+    pub(crate) provider: SharedString,
+    /// The tokens a conversation with it may take.
+    pub(crate) context: u32,
+    /// How long it can think; one that cannot has only [`Effort::Off`].
+    pub(crate) efforts: Vec<Effort>,
+}
+
 /// What the agent may do without asking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Permission {
     /// Reads; edits and commands are asked for.
     #[default]
@@ -98,9 +129,14 @@ impl Permission {
 /// What the app asks of the agent of a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Command {
+    /// What was said and done in the thread before this run of the app is
+    /// to be told ([`Event::Remembered`]).
+    Remember(TurnSetup),
     /// A message of the user's: a turn begins.
     Prompt {
         text: SharedString,
+        /// Where the files are that go with it.
+        files: Vec<SharedString>,
         setup: TurnSetup,
     },
     /// The turn is to end now, whatever it waits for.
@@ -115,6 +151,8 @@ pub(crate) enum Command {
         request: RequestId,
         text: SharedString,
     },
+    /// The user is done with the thread.
+    Leave,
 }
 
 /// What a turn runs with.
@@ -122,7 +160,9 @@ pub(crate) enum Command {
 pub(crate) struct TurnSetup {
     /// The folder the agent works in.
     pub(crate) folder: SharedString,
-    pub(crate) provider: Provider,
+    /// What the agent knows the conversation by; none before it has one.
+    pub(crate) session: Option<SharedString>,
+    /// The model's selector; empty for the agent's own default.
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
@@ -135,21 +175,36 @@ pub(crate) struct Order {
     pub(crate) command: Command,
 }
 
-/// What an agent tells while it works.
+/// What an agent tells.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
+    /// What it knows the conversation by from now on.
+    SessionNamed(SharedString),
+    /// The model it runs, by its selector, where it was given none.
+    ModelNamed(SharedString),
+    /// The answer to [`Command::Remember`], or why there is none.
+    Remembered(Result<Vec<Past>, SharedString>),
+    /// It began a turn by itself: something it left running ended.
+    Woke,
     /// More of what it thinks; the first one begins a thought.
     ThinkingChunk(String),
     /// More of what it says; the first one begins a message.
     TextChunk(String),
+    /// The thought or the message is whole.
+    TextEnded,
     ToolStarted {
         call: CallId,
         tool: Tool,
     },
-    /// More of what the tool printed or read.
+    /// More is known of what the tool does, or of what came of it.
+    ToolChanged {
+        call: CallId,
+        tool: Tool,
+    },
+    /// What the tool printed or read so far, all of it.
     ToolOutput {
         call: CallId,
-        chunk: String,
+        output: String,
     },
     ToolEnded {
         call: CallId,
@@ -157,17 +212,38 @@ pub(crate) enum Event {
     },
     /// The turn's plan, whole, each time it changes.
     PlanChanged(Vec<PlanStep>),
-    /// It waits until this is decided.
+    /// It waits until this is decided. It may ask for several at once.
     ApprovalAsked(ApprovalRequest),
     /// It waits until this is answered.
     QuestionAsked(Question),
+    /// It no longer waits for the answer to this.
+    Withdrawn(RequestId),
+    /// What it does that shows nowhere else: it tries again, or makes room.
+    Doing(SharedString),
     /// How much of the model's context the thread takes, in tokens.
     ContextChanged {
         used: u32,
     },
-    /// What is left of a provider's limits.
-    UsageChanged(Usage),
     TurnEnded(TurnOutcome),
+}
+
+/// Something of a conversation's past.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Past {
+    Prompt {
+        at: Millis,
+        text: SharedString,
+    },
+    /// The user was asked, and answered.
+    Answered {
+        at: Millis,
+        question: SharedString,
+        answer: SharedString,
+    },
+    Event {
+        at: Millis,
+        event: Event,
+    },
 }
 
 /// An event, whose it is and when it came.
@@ -178,7 +254,7 @@ pub(crate) struct Report {
     pub(crate) event: Event,
 }
 
-/// What a tool is called with.
+/// What a tool is called with, and what is known of what came of it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Tool {
     Command {
@@ -186,14 +262,24 @@ pub(crate) enum Tool {
     },
     Read {
         path: SharedString,
-        /// The first and the last line it read.
-        lines: (u32, u32),
+        /// The first and the last line it read, of a file.
+        lines: Option<(u32, u32)>,
     },
     Search {
         query: SharedString,
+        /// Where; empty for everywhere.
         path: SharedString,
+        found: Option<u32>,
     },
-    Edit(FileDiff),
+    /// Changes files, each with what is known of its change.
+    Edit(Rc<[FileDiff]>),
+    /// Writes whole files.
+    Write(Rc<[FileDiff]>),
+    /// Any other, by its name.
+    Other {
+        name: SharedString,
+        about: SharedString,
+    },
 }
 
 impl Tool {
@@ -204,6 +290,8 @@ impl Tool {
             Self::Read { .. } => "Read",
             Self::Search { .. } => "Searched",
             Self::Edit(_) => "Edited",
+            Self::Write(_) => "Wrote",
+            Self::Other { .. } => "Used",
         }
     }
 
@@ -214,16 +302,31 @@ impl Tool {
             Self::Read { .. } => "Reading",
             Self::Search { .. } => "Searching",
             Self::Edit(_) => "Editing",
+            Self::Write(_) => "Writing",
+            Self::Other { .. } => "Using",
         }
     }
 
     /// What it does it to: a command line, a path, what is looked for.
-    pub(crate) fn target(&self) -> &SharedString {
+    pub(crate) fn target(&self) -> SharedString {
         match self {
-            Self::Command { line } => line,
-            Self::Read { path, .. } => path,
-            Self::Search { query, .. } => query,
-            Self::Edit(diff) => &diff.path,
+            Self::Command { line } => line.clone(),
+            Self::Read { path, .. } => path.clone(),
+            Self::Search { query, .. } => query.clone(),
+            Self::Edit(files) | Self::Write(files) => match &files[..] {
+                [] => "files".into(),
+                [file] => file.path.clone(),
+                [file, more @ ..] => format!("{} and {} more", file.path, more.len()).into(),
+            },
+            Self::Other { name, .. } => name.clone(),
+        }
+    }
+
+    /// The files it changes.
+    pub(crate) fn files(&self) -> &[FileDiff] {
+        match self {
+            Self::Edit(files) | Self::Write(files) => files,
+            _ => &[],
         }
     }
 }
@@ -234,14 +337,15 @@ pub(crate) struct FileDiff {
     pub(crate) path: SharedString,
     pub(crate) added: u32,
     pub(crate) removed: u32,
-    /// Shared: the approval of an edit and its call show the same lines.
-    pub(crate) lines: Rc<[DiffLine]>,
+    /// No more than [`FileDiff::MOST_LINES`] of them.
+    pub(crate) lines: Vec<DiffLine>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DiffLine {
     pub(crate) change: Change,
-    /// Its number in the file: the old one of a removed line, else the new.
+    /// Its number in the file: the old one of a removed line, else the new;
+    /// 0 for what is no line of it.
     pub(crate) number: u32,
     pub(crate) text: SharedString,
 }
@@ -254,37 +358,42 @@ pub(crate) enum Change {
 }
 
 impl FileDiff {
-    /// The diff of the lines of `patch`, the first of which is line `from`
-    /// of `path`: a line that begins with `+` was added, with `-` removed,
-    /// with a space neither.
-    pub(crate) fn parse(path: &str, from: u32, patch: &str) -> Self {
-        let (mut old, mut new) = (from, from);
-        let lines: Rc<[DiffLine]> = patch
-            .lines()
-            .map(|line| {
-                let (change, text) = match line.as_bytes().first() {
-                    Some(b'+') => (Change::Added, &line[1..]),
-                    Some(b'-') => (Change::Removed, &line[1..]),
-                    Some(b' ') => (Change::Same, &line[1..]),
-                    _ => (Change::Same, line),
-                };
-                let number = if change == Change::Removed { old } else { new };
-                old += u32::from(change != Change::Added);
-                new += u32::from(change != Change::Removed);
-                DiffLine {
-                    change,
-                    number,
-                    text: SharedString::from(text.to_owned()),
-                }
-            })
-            .collect();
+    /// The most lines it keeps to be shown: each is drawn, seen or not.
+    const MOST_LINES: usize = 400;
+
+    pub(crate) fn new(path: SharedString, mut lines: Vec<DiffLine>) -> Self {
         let count = |change| lines.iter().filter(|line| line.change == change).count() as u32;
+        let (added, removed) = (count(Change::Added), count(Change::Removed));
+        let left = lines.len().saturating_sub(Self::MOST_LINES);
+        if left > 0 {
+            lines.truncate(Self::MOST_LINES);
+            lines.push(DiffLine {
+                change: Change::Same,
+                number: 0,
+                text: format!("\u{2026} {left} more lines").into(),
+            });
+        }
         Self {
-            path: SharedString::from(path.to_owned()),
-            added: count(Change::Added),
-            removed: count(Change::Removed),
+            path,
+            added,
+            removed,
             lines,
         }
+    }
+
+    /// A file of which only the name is known yet.
+    pub(crate) fn named(path: impl Into<SharedString>) -> Self {
+        Self::new(path.into(), Vec::new())
+    }
+
+    /// A file that is written whole.
+    pub(crate) fn written(path: impl Into<SharedString>, contents: &str) -> Self {
+        let lines = contents.lines().zip(1..).map(|(text, number)| DiffLine {
+            change: Change::Added,
+            number,
+            text: text.to_owned().into(),
+        });
+        Self::new(path.into(), lines.collect())
     }
 }
 
@@ -305,9 +414,14 @@ pub(crate) enum StepState {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ApprovalRequest {
     pub(crate) request: RequestId,
+    /// The call that waits for it: what is learned of that call
+    /// ([`Event::ToolChanged`]) is so of what is asked for.
+    pub(crate) call: Option<CallId>,
     pub(crate) tool: Tool,
-    /// Why it wants to, in a sentence.
+    /// Why it is asked for, in a sentence, where there is more to say.
     pub(crate) reason: SharedString,
+    /// It can be allowed for good.
+    pub(crate) always: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +439,8 @@ pub(crate) struct Question {
     pub(crate) text: SharedString,
     /// Answers to pick from; any other may be typed.
     pub(crate) choices: Vec<SharedString>,
+    /// Several may be picked: the answer has a line for each.
+    pub(crate) many: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -339,7 +455,8 @@ pub(crate) enum TurnOutcome {
 /// How much of a provider's limits is used up.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Usage {
-    pub(crate) provider: Provider,
+    /// As it is written: "Anthropic".
+    pub(crate) provider: SharedString,
     pub(crate) windows: Vec<UsageWindow>,
 }
 
@@ -350,7 +467,8 @@ pub(crate) struct UsageWindow {
     pub(crate) label: SharedString,
     /// From 0 to 1.
     pub(crate) used: f32,
-    pub(crate) resets_at: Millis,
+    /// When it starts over, where that is known.
+    pub(crate) resets_at: Option<Millis>,
 }
 
 #[cfg(test)]
@@ -358,23 +476,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_patch_numbers_its_lines_by_the_file_they_are_in() {
-        let diff = FileDiff::parse("a.rs", 10, " one\n-two\n+2\n+3\n four");
-        assert_eq!((diff.added, diff.removed), (2, 1));
-        let numbers: Vec<_> = diff
-            .lines
-            .iter()
-            .map(|line| (line.change, line.number, line.text.as_str()))
-            .collect();
-        assert_eq!(
-            numbers,
-            [
-                (Change::Same, 10, "one"),
-                (Change::Removed, 11, "two"),
-                (Change::Added, 11, "2"),
-                (Change::Added, 12, "3"),
-                (Change::Same, 13, "four"),
-            ]
-        );
+    fn a_long_file_keeps_its_count_and_not_all_of_its_lines() {
+        let diff = FileDiff::written("a.txt", &"line\n".repeat(1_000));
+        assert_eq!(diff.added, 1_000);
+        assert_eq!(diff.lines.len(), FileDiff::MOST_LINES + 1);
+        let last = diff.lines.last().unwrap();
+        assert_eq!(last.text.as_str(), "\u{2026} 600 more lines");
+        assert_eq!(last.number, 0);
+    }
+
+    #[test]
+    fn an_effort_a_model_lacks_becomes_the_nearest_it_has() {
+        use Effort::{High, Low, Max, Medium, Off};
+        assert_eq!(Medium.nearest(&[Off, Low, High, Max]), High);
+        assert_eq!(Max.nearest(&[Off, Low, High]), High);
+        assert_eq!(High.nearest(&[Off]), Off);
+        assert_eq!(High.nearest(&[]), High);
     }
 }
