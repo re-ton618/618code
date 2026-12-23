@@ -3,13 +3,13 @@
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 
-use crate::model::hints::Message as HintMessage;
+use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::select;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
 use crate::model::{Message, Status, ThreadId};
 use crate::shell::{Here, here};
-use crate::store::Composer;
+use crate::store::{Composer, Store};
 use crate::theme as tokens;
 use crate::ui::selection;
 
@@ -21,6 +21,8 @@ pub(super) const PADDING_Y: f32 = 10.0;
 /// The most lines it grows to.
 const MOST_LINES: f32 = 8.0;
 const TEXT_SIZE: f32 = 12.0;
+/// A field narrower than this does not say who it is for.
+const NARROW: f32 = 260.0;
 
 /// The field, between the cells of the composer's bar. It grows taller with
 /// its text; `left` is told where it begins.
@@ -28,6 +30,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
     let Here { store, .. } = here();
     let Composer { field, written, .. } = store.composer(thread);
     let draft = store.select(move |model| select::draft(model, thread));
+    let narrow = signal(false);
     let placeholder = store.select(move |model| {
         let of = model.threads.get(&thread);
         if let Some(handed) = of.filter(|of| of.parent.is_some()) {
@@ -37,6 +40,14 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             .desk(thread)
             .and_then(|desk| model.settings.profile(desk.setup.profile));
         let name = profile.map_or("the agent", |profile| profile.name.as_str());
+        if narrow.get() {
+            let short = match select::status(model, thread) {
+                Status::AwaitsAnswer => "Answer\u{2026}",
+                Status::Running | Status::AwaitsApproval => "Queue a message\u{2026}",
+                Status::Idle | Status::Done | Status::Failed { .. } => "Message\u{2026}",
+            };
+            return short.to_owned();
+        }
         match select::status(model, thread) {
             Status::AwaitsAnswer => format!("Answer {name}\u{2026}"),
             Status::Running | Status::AwaitsApproval => {
@@ -47,19 +58,22 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             }
         }
     });
-    // What is offered for what is typed goes by the caret. While an input
-    // method composes, the keys are its own.
+    // What is offered for what is typed goes by the caret, and so does what
+    // is spoken.
     let focused = signal(false);
     let selected = signal(None::<Selection>);
     let composing = signal(false);
-    let caret = computed(move || {
-        let Selection { start, end, .. } = selected.get()?;
-        (focused.get() && !composing.get() && start == end).then_some(start)
+    let state = computed(move || Field {
+        selected: selected.get().map(|of| (of.start, of.end)),
+        focused: focused.get(),
+        composing: composing.get(),
     });
     effect(move || {
-        let caret = HintMessage::Caret(thread, caret.get());
-        untracked(|| store.dispatch(Message::Hints(caret)));
+        let changed = FieldMessage::Changed(thread, state.get());
+        untracked(|| store.dispatch(Message::Field(changed)));
     });
+    // One that goes away with its tab tells of no blur.
+    cleanup(move || store.dispatch(Message::Field(FieldMessage::Gone(thread))));
     let field = input()
         .element_ref(&field)
         .label("Message")
@@ -67,7 +81,10 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         .submit_behavior(SubmitBehavior::Submit)
         .value(draft)
         .on_change(move |text: &str| {
-            written.set(true);
+            // Words that were spoken come in it in nobody's hands too.
+            if focused.get_untracked() {
+                written.set(true);
+            }
             store.dispatch(Message::Threads(ThreadMessage::DraftChanged(
                 thread,
                 text.to_owned(),
@@ -77,15 +94,10 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
             // It keeps the keyboard, and stays open for what is typed next.
         })
-        .on_selection_change(move |to: &Selection| {
-            selected.set(Some(*to));
-            let moved = VoiceMessage::CaretMoved(thread, to.end);
-            store.dispatch(Message::Voice(moved));
-        })
+        .on_selection_change(move |to: &Selection| selected.set(Some(*to)))
         .on_key_press(move |key: &str| {
-            let speaks = || store.peek(|model| voice::strip(model, thread).is_some());
-            if key == "Escape" && speaks() {
-                store.dispatch(Message::Voice(VoiceMessage::Discarded(thread)));
+            if key == "Escape" {
+                give_up(store, thread);
             }
         })
         .on_composition_change(move |of: &Composition| composing.set(of.composing))
@@ -117,8 +129,19 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         .flex_1()
         .min_w(px(0.0))
         .flex_row()
-        .on_layout(move |frame: &Bounds<Points>| left.set(frame.origin.x.0))
+        .on_layout(move |frame: &Bounds<Points>| {
+            left.set(frame.origin.x.0);
+            narrow.set(frame.size.width.0 < NARROW);
+        })
         .transition_colors()
         .focus_within(|s| s.bg(move || theme().background))
         .child(field)
+}
+
+/// Escape, where there is no menu to close: what is spoken for the thread
+/// is not wanted, nor what is told of it.
+pub(super) fn give_up(store: Store, thread: ThreadId) {
+    if store.peek(|model| voice::strip(model, thread).is_some()) {
+        store.dispatch(Message::Voice(VoiceMessage::Discarded(thread)));
+    }
 }

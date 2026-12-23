@@ -334,3 +334,24 @@ fn a_command_opens_the_models_and_a_choice_gives_the_keyboard_back() {
     app.press_key("enter").unwrap();
     app.wait_for("text:x").unwrap();
 }
+
+#[test]
+fn a_choice_of_any_kind_closes_what_a_command_opened() {
+    for (command, choice) in [
+        ("/effort", "label:High"),
+        ("/permission", "label:Accept edits"),
+    ] {
+        let mut app = open(&[8]);
+        app.type_text("label:Message", command).unwrap();
+        app.press("label:Send").unwrap();
+        app.wait_for("label:Models").unwrap();
+        app.press(choice).unwrap();
+        gone(&mut app, "label:Models");
+    }
+    // Opened by a press it stays, for more than one to be made.
+    let mut app = open(&[8]);
+    app.press("label:Model").unwrap();
+    app.press("label:High").unwrap();
+    seconds(&mut app, 1);
+    assert!(count(&app, "label:Models") > 0);
+}

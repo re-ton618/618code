@@ -28,6 +28,8 @@ serde_json = "1.0"
 tokio = { version = "1.54", features = ["sync"] }
 # The pseudo-terminals the user's shells run in, on every system.
 portable-pty = "0.9"
+# How many cells a character takes, as NSH's emulator counts them.
+unicode-width = "0.2"
 
 # Ends a `git` that hangs, and a terminal, together with what was started in
 # them. NSH has it too.

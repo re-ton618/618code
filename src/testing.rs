@@ -27,7 +27,7 @@ use crate::model::settings::{Profile, ProfileId, Settings};
 use crate::model::thread::{Desk, Draft, Setup, Thread};
 use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
-use crate::omp::process::{Frame, Heard, Line, Pipe, Programs, Ran};
+use crate::omp::process::{Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::storage;
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
@@ -83,6 +83,7 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     model.offers.catalog = catalog();
     model.offers.usage = usage();
     engines::stand_in(&mut model, Ready::Yes);
+    model.commands.refuse(crate::omp::commands::REFUSED);
     model.take_touched();
     model.look_at_focused();
     model
@@ -318,11 +319,15 @@ pub(crate) struct Fake {
     pub(crate) prints: Mutex<BTreeMap<String, String>>,
     /// What it was given to read as it was run.
     pub(crate) given: Mutex<Vec<String>>,
+    /// The arguments and the variables of each run.
+    pub(crate) ran: Mutex<Vec<Run>>,
     /// Each path an editor was started with, after the editor's name.
     pub(crate) opened: Mutex<Vec<String>>,
     /// The shells that were started, in their order.
     pub(crate) shells: Mutex<Vec<Arc<FakeShell>>>,
 }
+
+type Run = (String, Vec<(String, String)>);
 
 struct Process {
     args: Vec<String>,
@@ -335,6 +340,7 @@ struct Told {
     lines: Vec<Line>,
     /// Its pipe was dropped.
     ended: bool,
+    killed: bool,
 }
 
 struct Kept(Arc<Mutex<Told>>);
@@ -342,6 +348,10 @@ struct Kept(Arc<Mutex<Told>>);
 impl Pipe for Kept {
     fn send(&self, line: Line) {
         self.0.lock().unwrap().lines.push(line);
+    }
+
+    fn kill(&self) {
+        self.0.lock().unwrap().killed = true;
     }
 }
 
@@ -357,6 +367,7 @@ impl Programs for Fake {
         folder: &str,
         args: &[String],
         _: &[(String, String)],
+        _: Ends,
         heard: Heard,
     ) -> Result<Box<dyn Pipe>, String> {
         if folder.ends_with("gone") {
@@ -371,8 +382,9 @@ impl Programs for Fake {
         Ok(Box::new(Kept(told)))
     }
 
-    fn run(&self, args: &[&str], _: &[(String, String)], input: &str) -> Result<Ran, String> {
+    fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String> {
         let args = args.join(" ");
+        self.ran.lock().unwrap().push((args.clone(), env.to_vec()));
         if !input.is_empty() {
             self.given.lock().unwrap().push(input.to_owned());
         }
@@ -427,6 +439,7 @@ impl Shells for Fake {
             foreground: Mutex::default(),
             typed: Mutex::default(),
             size: Mutex::new(size),
+            slow: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
         self.shells.lock().unwrap().push(shell.clone());
@@ -442,6 +455,8 @@ pub(crate) struct FakeShell {
     pub(crate) foreground: Mutex<Foreground>,
     typed: Mutex<Vec<u8>>,
     pub(crate) size: Mutex<TerminalSize>,
+    /// It takes its time to end.
+    pub(crate) slow: AtomicBool,
     ended: AtomicBool,
 }
 
@@ -458,11 +473,16 @@ impl Shell for FakeShell {
         *self.size.lock().unwrap() = size;
     }
 
-    fn foreground(&self) -> Foreground {
-        self.foreground.lock().unwrap().clone()
+    fn foreground(&self, behind: bool) -> Option<Foreground> {
+        let is = self.foreground.lock().unwrap().clone();
+        let tells = behind || matches!(is, Foreground::Program(_));
+        tells.then_some(is)
     }
 
     fn end(&self) {
+        if self.slow.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
         self.ended.store(true, Ordering::Relaxed);
     }
 }
@@ -502,6 +522,13 @@ impl Fake {
             .lock()
             .unwrap()
             .ended
+    }
+
+    /// Whether the last process was killed at once.
+    pub(crate) fn killed(&self) -> bool {
+        let processes = self.processes.lock().unwrap();
+        let last = processes.last().expect("one was started");
+        last.told.lock().unwrap().killed
     }
 
     /// What the last process was told since this was last asked.

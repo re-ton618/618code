@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::{Event, News, Report, Slash, Slashes};
+use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::subagents;
 use crate::model::threads::Message as ThreadMessage;
 
@@ -19,7 +20,6 @@ fn world() -> Model {
             slash("compact", "[focus]", false),
             slash("skill:omarchy", "", true),
         ],
-        refused: Vec::new(),
     };
     let project = model.desk(THREAD).unwrap().project;
     model.commands.know(project, slashes);
@@ -30,15 +30,26 @@ fn send(model: &mut Model, message: Message) -> Outcome {
     update_model(model, 0, super::super::Message::Hints(message))
 }
 
+/// The caret of the thread's field is there; none without the keyboard.
+fn caret_at(model: &mut Model, thread: ThreadId, at: Option<u32>) -> Outcome {
+    let field = Field {
+        selected: at.map(|at| (at, at)),
+        focused: at.is_some(),
+        composing: false,
+    };
+    let changed = FieldMessage::Changed(thread, field);
+    update_model(model, 0, super::super::Message::Field(changed))
+}
+
 /// Types the text in the field, as the system tells of it, up to its `|`.
 fn write(model: &mut Model, text: &str) -> Vec<Effect> {
     let at = text.find('|').expect("a caret");
     let text = text.replacen('|', "", 1);
-    let caret = token::unit_at(&text, at);
+    let caret = units(&text[..at]);
     let changed = ThreadMessage::DraftChanged(THREAD, text);
     let mut effects = update_model(model, 0, super::super::Message::Threads(changed)).effects;
-    effects.extend(send(model, Message::Caret(THREAD, Some(caret))).effects);
-    effects.retain(|effect| *effect != Effect::SaveWork);
+    effects.extend(caret_at(model, THREAD, Some(caret)).effects);
+    effects.retain(|effect| !matches!(effect, Effect::SaveWork | Effect::CheckPath(..)));
     effects
 }
 
@@ -75,7 +86,11 @@ fn taken(model: &mut Model) -> (Range<u32>, String, u32) {
     let [Effect::Write(THREAD, written)] = &effects[..] else {
         panic!("{effects:?}");
     };
-    (written.over.clone(), written.text.clone(), written.caret)
+    (
+        written.over.clone().unwrap(),
+        written.text.clone(),
+        written.caret.unwrap(),
+    )
 }
 
 #[test]
@@ -85,15 +100,15 @@ fn the_menu_opens_as_one_types_and_not_as_the_caret_comes_by() {
     assert!(!keys(&model).is_empty());
     // Another tab of the same window has its own field.
     assert!(rows(&model, ThreadId(2)).is_empty());
-    send(&mut model, Message::Caret(THREAD, Some(0)));
+    caret_at(&mut model, THREAD, Some(0));
     assert!(keys(&model).is_empty());
-    send(&mut model, Message::Caret(THREAD, Some(1)));
+    caret_at(&mut model, THREAD, Some(1));
     assert!(keys(&model).is_empty());
 
     // It goes as the field is left, or sends.
     write(&mut model, "/c|");
     assert!(!keys(&model).is_empty());
-    send(&mut model, Message::Caret(THREAD, None));
+    caret_at(&mut model, THREAD, None);
     assert!(keys(&model).is_empty());
     write(&mut model, "/c|");
     let sent = super::super::Message::Threads(ThreadMessage::Sent(THREAD));
@@ -127,11 +142,11 @@ fn the_folder_is_listed_as_it_opens_and_again_as_it_changes() {
 
     model.look_at(project);
     let again = Effect::ListNames(project, Again::InAWhile);
-    let caret = || Message::Caret(THREAD, Some(2));
-    assert_eq!(send(&mut model, caret()).effects, [again]);
+    let caret = |model: &mut Model| caret_at(model, THREAD, Some(2)).effects;
+    assert_eq!(caret(&mut model), [again]);
     // Once at a time.
     model.look_at(project);
-    assert_eq!(send(&mut model, caret()).effects, []);
+    assert_eq!(caret(&mut model), []);
 
     write(&mut model, "@m |");
     model.hints.listing = None;
@@ -241,7 +256,27 @@ fn enter_sends_what_is_whole_and_takes_what_is_not() {
         ("/nothing-like-it|", false),
     ] {
         write(&mut model, text);
-        assert_eq!(enter_takes(&model, THREAD), takes, "{text}");
+        assert_eq!(enter_takes(&model, THREAD), Some(takes), "{text}");
+    }
+}
+
+#[test]
+fn enter_waits_until_it_is_known_what_there_is() {
+    for (there, sends) in [(There::File, true), (There::Nothing, false)] {
+        let mut model = world();
+        write(&mut model, "@.env|");
+        list(&mut model, &listed(&[".env.example"]));
+        find(&mut model);
+        let entered = send(&mut model, Message::Entered(THREAD));
+        assert_eq!(entered.effects, []);
+        // What there is at another path is no answer.
+        send(&mut model, Message::Checked(".en".to_owned(), There::File));
+        assert!(!model.desk(THREAD).unwrap().draft.text.is_empty());
+        let answer = Message::Checked(".env".to_owned(), there);
+        let effects = send(&mut model, answer).effects;
+        let took = effects.iter().any(|of| matches!(of, Effect::Write(..)));
+        assert_eq!(took, !sends);
+        assert_eq!(model.desk(THREAD).unwrap().draft.text.is_empty(), sends);
     }
 }
 
@@ -262,11 +297,83 @@ fn one_that_works_for_another_is_told_of_files_and_given_no_commands() {
     let mut write = |text: &str| {
         let changed = ThreadMessage::DraftChanged(handed, text.to_owned());
         update_model(&mut model, 0, super::super::Message::Threads(changed));
-        send(&mut model, Message::Caret(handed, Some(1)));
+        caret_at(&mut model, handed, Some(1));
         model.hints.listing.is_some()
     };
     assert!(!write("/"));
     assert!(write("@"));
     write("/");
     assert!(rows(&model, handed).is_empty());
+}
+
+#[test]
+fn all_of_the_word_goes_and_not_only_what_is_before_the_caret() {
+    let mut model = world();
+    write(&mut model, "Fix @src/mai|n.rs please");
+    list(&mut model, &listed(&["src/main.rs", "a b.md"]));
+    find(&mut model);
+    let written = "@src/main.rs ".to_owned();
+    assert_eq!(taken(&mut model), (4..17, written, 17));
+    write(&mut model, "Fix @\"a| b.md\", please");
+    find(&mut model);
+    assert_eq!(taken(&mut model), (4..13, "@\"a b.md\" ".to_owned(), 14));
+
+    write(&mut model, "/ne|w");
+    send(&mut model, Message::Taken(None));
+    assert_eq!(model.desk(THREAD).unwrap().draft.text, "");
+}
+
+#[test]
+fn what_is_typed_after_the_caret_opens_nothing_as_an_arrow_comes_by() {
+    let changed = |model: &mut Model, text: &str| {
+        let changed = ThreadMessage::DraftChanged(THREAD, text.to_owned());
+        update_model(model, 0, super::super::Message::Threads(changed));
+    };
+    let is_open = |model: &Model| model.hints.open.is_some();
+
+    // Deleted forward, the text changes and the caret does not.
+    let mut model = world();
+    write(&mut model, "x @ma |ab");
+    changed(&mut model, "x @ma b");
+    caret_at(&mut model, THREAD, Some(5));
+    assert!(!is_open(&model));
+
+    // A Mac tells of the caret first.
+    let mut model = world();
+    for (at, text) in [(1, "@"), (2, "@m"), (3, "@ma"), (4, "@ma ")] {
+        caret_at(&mut model, THREAD, Some(at));
+        changed(&mut model, text);
+        assert_eq!(is_open(&model), at < 4, "{text}");
+    }
+    caret_at(&mut model, THREAD, Some(3));
+    assert!(!is_open(&model));
+}
+
+#[test]
+fn what_is_there_goes_along_to_the_new_thread_that_is_picked() {
+    let mut model = world();
+    let file = SharedString::from("/tmp/a.log");
+    let attached = ThreadMessage::Attached(THREAD, vec![file.clone()]);
+    update_model(&mut model, 0, super::super::Message::Threads(attached));
+    write(&mut model, "/ne| look at the tests");
+    send(&mut model, Message::Taken(None));
+    let new = super::super::select::current(&model, super::super::WindowId::MAIN).unwrap();
+    assert_ne!(new, THREAD);
+    let draft = &model.desk(new).unwrap().draft;
+    assert_eq!(
+        (draft.text.as_str(), &draft.files[..]),
+        ("look at the tests", &[file][..])
+    );
+    assert!(!model.threads[&new].begun());
+    assert!(model.desk(THREAD).unwrap().draft.is_empty());
+}
+
+#[test]
+fn a_field_that_goes_away_takes_its_menu_along() {
+    let mut model = world();
+    write(&mut model, "/|");
+    assert!(!keys(&model).is_empty());
+    let gone = FieldMessage::Gone(THREAD);
+    update_model(&mut model, 0, super::super::Message::Field(gone));
+    assert!(model.hints.open.is_none() && model.field.caret().is_none());
 }

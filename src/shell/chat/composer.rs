@@ -28,6 +28,7 @@ use self::hints::hints;
 use self::strips::{files, queue};
 use super::compact::{self, compact};
 use super::menus;
+use crate::model::hints as offered;
 use crate::model::select;
 use crate::model::settings::WhileWorking;
 use crate::model::threads::Message as ThreadMessage;
@@ -80,7 +81,8 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     });
     let status = store.select(move |model| select::status(model, thread));
     let setting = store.select(|model| model.settings.composer);
-    let compacts = computed(move || makes_room(status.get(), setting.get()));
+    let hinted = store.select(move |model| offered::takes_room(model, thread));
+    let compacts = computed(move || makes_room(status.get(), setting.get()) && !hinted.get());
     let pointed = signal(false);
     let speaks = store.select(move |model| speech::strip(model, thread).is_some());
     let small = computed(move || {
@@ -132,6 +134,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .transition()
         .duration(OPENS_MS)
         .ease_out()
+        .children(hints(thread, begins))
         .child(when(waits, move || {
             strip("Sent once the subagents are done, as the permission changed.")
                 .border_b_1()
@@ -171,8 +174,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         // Under the cell that sends.
                         .child(view().w(px(BAR_CELL_WIDTH)).flex_shrink_0()),
                 ),
-        )
-        .children(hints(thread, begins));
+        );
     let dock = view()
         .w_full()
         .flex_shrink_0()

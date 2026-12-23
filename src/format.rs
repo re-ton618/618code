@@ -109,6 +109,17 @@ pub(crate) fn file_name(path: &str) -> SharedString {
     name.unwrap_or(path).to_owned().into()
 }
 
+/// The first line of what is said, cut to `most` characters.
+pub(crate) fn one_line(said: &str, most: usize) -> String {
+    let line = said.trim().lines().next().unwrap_or_default().trim_end();
+    let cut = line.char_indices().nth(most).map(|(at, _)| at);
+    match cut {
+        Some(at) => format!("{}\u{2026}", line[..at].trim_end()),
+        None if line.len() < said.trim().len() => format!("{line}\u{2026}"),
+        None => line.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

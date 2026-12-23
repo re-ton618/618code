@@ -230,6 +230,26 @@ fn a_window_is_about_the_thread_used_last_in_it() {
     assert_eq!(select::current(&model, MAIN), None);
 }
 
+/// No field is on screen here: what is to be written goes in the draft, and
+/// what is to be sent after it does.
+fn unseen(model: &mut Model, mut outcome: Outcome) -> Outcome {
+    for effect in std::mem::take(&mut outcome.effects) {
+        match effect {
+            Effect::Write(thread, written) => {
+                let written = field::Message::Unseen(thread, written);
+                let written = update(model, 2_000, Message::Field(written));
+                outcome.effects.extend(unseen(model, written).effects);
+            }
+            Effect::SendSoon(thread) => {
+                let sent = threads(model, ThreadMessage::Sent(thread));
+                outcome.effects.extend(sent.effects);
+            }
+            effect => outcome.effects.push(effect),
+        }
+    }
+    outcome
+}
+
 /// Types it in the thread's composer and sends it.
 fn say_to(model: &mut Model, thread: ThreadId, text: &str) -> Outcome {
     threads(model, ThreadMessage::DraftChanged(thread, text.into()));

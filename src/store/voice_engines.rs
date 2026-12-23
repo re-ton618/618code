@@ -70,7 +70,7 @@ impl Store {
     }
 
     fn keep_key(&self, keeping: Keeping, key: Secret) {
-        let provider = keeping.of().to_owned();
+        let provider = keeping.of();
         self.ask_omp(
             move |omp| voice_engines::keep_key(omp, &provider, &key),
             |kept| EngineMessage::Kept(keeping, kept.map_err(Into::into)),

@@ -15,35 +15,54 @@ use nsh_base::{
     TerminalModes, TerminalSize, VtEmulator,
 };
 
+use super::rewrap::rewrapped;
+
 /// How many lines that left the screen are kept: some 20 MB where all of
 /// them are, and wide.
 const SCROLLBACK: usize = 5_000;
 const ESCAPE: u8 = 0x1b;
+const BELL: u8 = 0x07;
 /// The most digits a number in a sequence has that is read here.
 const DIGITS: usize = 5;
+/// The modes a program sets to have the whole screen, and the longest list of
+/// modes that is read.
+const WHOLE_SCREEN: [&[u8]; 3] = [b"47", b"1047", b"1049"];
+const LONGEST_MODES: usize = 32;
+/// The longest sequence that is waited for, but for those of words.
+const LONGEST_SEQUENCE: usize = 256;
 /// The longest character, in bytes.
 const LONGEST: usize = 4;
 
-/// What came of the program's output besides what is on the screen.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Told {
-    /// Bytes for the program: the answer to something it asked the terminal.
-    Reply(Vec<u8>),
-    Title(String),
+/// What came of the program's output besides what is on the screen: of what
+/// is said over and over, only the last.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Told {
+    /// Bytes for the program: the answers to what it asked the terminal.
+    pub(crate) reply: Vec<u8>,
+    pub(crate) title: Option<String>,
     /// A command ended with this code, where the shell tells: as the marks
     /// of FinalTerm, "133;C" as one begins and "133;D" as it ended. Bash has
     /// the second again with every prompt.
-    Ended(i32),
+    pub(crate) ended: Option<i32>,
 }
 
 /// The screen of one terminal, and what left it at the top.
 pub(crate) struct Screen {
     emulator: VtEmulator,
     size: TerminalSize,
-    /// The beginning of a sequence whose end is yet to come.
+    /// The screen of the shell, and the size it had, while a program such as
+    /// an editor shows one of its own in its place.
+    under: Option<(VtEmulator, TerminalSize)>,
+    /// The beginning of a sequence, or of a character, whose end is yet to
+    /// come.
     begun: Vec<u8>,
-    /// The last bytes that were fed: the last character is in them.
+    /// The size it is to have once a sequence of words is over: another
+    /// emulator would not know that it is in one.
+    waits: Option<TerminalSize>,
+    /// The last bytes of the text: the last character is in them.
     tail: Vec<u8>,
+    /// What comes is of a sequence of any length, such as a title, not text.
+    in_words: bool,
     /// A command began, and did not end yet.
     runs: bool,
 }
@@ -60,6 +79,9 @@ enum Sequence {
     Repeat(usize, usize),
     Began,
     Ended(i32),
+    /// A program takes the whole screen for itself, or gives it back.
+    Takes,
+    Leaves,
 }
 
 impl Screen {
@@ -67,14 +89,17 @@ impl Screen {
         Rc::new(RefCell::new(Self {
             emulator: VtEmulator::new(size, SCROLLBACK),
             size,
+            under: None,
             begun: Vec::new(),
+            waits: None,
             tail: Vec::new(),
+            in_words: false,
             runs: false,
         }))
     }
 
     /// Takes what the program wrote.
-    pub(crate) fn feed(&mut self, written: &[u8]) -> Vec<Told> {
+    pub(crate) fn feed(&mut self, written: &[u8]) -> Told {
         let bytes: Cow<[u8]> = if self.begun.is_empty() {
             written.into()
         } else {
@@ -82,18 +107,27 @@ impl Screen {
             whole.extend_from_slice(written);
             whole.into()
         };
-        let mut told = Vec::new();
+        let mut told = Told::default();
         // Up to where it is fed, and up to where it was read.
         let (mut fed, mut at) = (0, 0);
         while let Some(next) = bytes[at..].iter().position(|&byte| byte == ESCAPE) {
             let begins = at + next;
-            at = begins + 1;
-            match sequence(&bytes[begins..]) {
+            self.note(&bytes[at..begins]);
+            let rest = &bytes[begins..];
+            let length = self.length(rest);
+            let is = match sequence(rest) {
+                Sequence::Other if length.is_none() && rest.len() < LONGEST_SEQUENCE => {
+                    Sequence::Begun
+                }
+                is => is,
+            };
+            at = begins + length.unwrap_or(rest.len());
+            match is {
                 Sequence::Other => {}
                 Sequence::Begun => {
                     self.begun = bytes[begins..].to_vec();
                     self.show(&bytes[fed..begins]);
-                    fed = bytes.len();
+                    (fed, at) = (bytes.len(), bytes.len());
                     break;
                 }
                 Sequence::Repeat(times, length) => {
@@ -102,30 +136,140 @@ impl Screen {
                     at = begins + length;
                     fed = at;
                 }
+                // Both are told the sequence: it keeps a cursor, too.
+                Sequence::Takes => {
+                    self.show(&bytes[fed..begins]);
+                    fed = begins;
+                    if self.under.is_none() {
+                        let own = VtEmulator::new(self.size, 0);
+                        let under = std::mem::replace(&mut self.emulator, own);
+                        self.take_modes(&under);
+                        self.under = Some((under, self.size));
+                    }
+                }
+                Sequence::Leaves => {
+                    self.show(&bytes[fed..begins]);
+                    fed = begins;
+                    self.give_back();
+                }
                 Sequence::Began => self.runs = true,
                 Sequence::Ended(code) => {
                     if std::mem::take(&mut self.runs) {
-                        told.push(Told::Ended(code));
+                        told.ended = Some(code);
                     }
                 }
             }
         }
-        self.show(&bytes[fed..]);
-        let events = self.emulator.take_events().into_iter();
-        told.extend(events.filter_map(|event| match event {
-            TerminalEmulatorEvent::Reply(bytes) => Some(Told::Reply(bytes)),
-            TerminalEmulatorEvent::Title(title) => Some(Told::Title(title)),
-            _ => None,
-        }));
+        let end = bytes.len() - cut_short(&bytes[at..]);
+        self.begun.extend_from_slice(&bytes[end..]);
+        self.note(&bytes[at..end]);
+        self.show(&bytes[fed..end]);
+        for event in self.emulator.take_events() {
+            match event {
+                TerminalEmulatorEvent::Reply(bytes) => told.reply.extend(bytes),
+                TerminalEmulatorEvent::Title(title) => told.title = Some(title),
+                _ => {}
+            }
+        }
+        if !self.in_words
+            && let Some(size) = self.waits.take()
+        {
+            self.resize(size);
+        }
         told
     }
 
     fn show(&mut self, bytes: &[u8]) {
         self.emulator.feed(bytes);
-        self.tail
-            .extend_from_slice(&bytes[bytes.len().saturating_sub(LONGEST)..]);
+    }
+
+    /// Notes the end of what is text, or the end of a sequence of words.
+    fn note(&mut self, mut text: &[u8]) {
+        if self.in_words {
+            let Some(end) = text.iter().position(|&byte| byte == BELL) else {
+                return;
+            };
+            self.in_words = false;
+            text = &text[end + 1..];
+        }
+        let printed = text.iter().rev().filter(|byte| !byte.is_ascii_control());
+        let end: Vec<u8> = printed.take(LONGEST).copied().collect();
+        self.tail.extend(end.into_iter().rev());
         let before = self.tail.len().saturating_sub(LONGEST);
         self.tail.drain(..before);
+    }
+
+    /// How long the sequence is that the bytes begin with; none where they do
+    /// not have its end. The words of one are passed over as they come.
+    fn length(&mut self, bytes: &[u8]) -> Option<usize> {
+        let kind = bytes.get(1)?;
+        self.in_words = matches!(kind, b']' | b'P' | b'_' | b'^' | b'X');
+        match kind {
+            _ if self.in_words => Some(2),
+            b'[' => {
+                let mut rest = bytes[2..].iter();
+                let end = rest.position(|byte| (0x40..0x7f).contains(byte));
+                end.map(|at| at + 3)
+            }
+            _ => {
+                let mut rest = bytes[1..].iter();
+                let end = rest.position(|byte| !(0x20..0x30).contains(byte));
+                end.map(|at| at + 2)
+            }
+        }
+    }
+
+    /// The program that had the whole screen is done with it. The one under
+    /// it may have another size by now.
+    fn give_back(&mut self) {
+        if let Some((under, size)) = self.under.take() {
+            let own = std::mem::replace(&mut self.emulator, under);
+            self.take_modes(&own);
+            self.fit(size);
+        }
+    }
+
+    /// What a program set for its keys and pastes is so on either screen.
+    fn take_modes(&mut self, of: &VtEmulator) {
+        let modes = of.modes();
+        let set = |on| if on { 'h' } else { 'l' };
+        let written = format!(
+            "\x1b[?1{}\x1b[?2004{}\x1b[?25{}",
+            set(modes.application_cursor),
+            set(modes.bracketed_paste),
+            set(of.cursor().is_some()),
+        );
+        self.emulator.feed(written.as_bytes());
+    }
+
+    fn resize(&mut self, size: TerminalSize) {
+        let before = std::mem::replace(&mut self.size, size);
+        if self.in_words {
+            self.size = before;
+            self.waits = Some(size);
+        } else if self.under.is_some() {
+            // Its program draws it anew.
+            self.emulator.resize(size);
+        } else {
+            self.fit(before);
+        }
+    }
+
+    /// Fits the shell's screen, which was as large as `before`, to the size.
+    fn fit(&mut self, before: TerminalSize) {
+        if before.cols == self.size.cols {
+            self.emulator.resize(self.size);
+        } else {
+            self.emulator = rewrapped(&mut self.emulator, before, self.size, SCROLLBACK);
+        }
+    }
+
+    /// The last line that says something.
+    pub(crate) fn last_line(&self) -> String {
+        let lines = (0..self.emulator.line_count()).rev();
+        let mut said = lines.map(|at| self.emulator.line(at).text());
+        let last = said.find(|line| !line.trim().is_empty());
+        last.unwrap_or_default()
     }
 
     /// The last character again, `times` and no more than fill the screen.
@@ -156,6 +300,20 @@ impl Screen {
     }
 }
 
+/// How many bytes at the end are of a character whose others are to come.
+fn cut_short(bytes: &[u8]) -> usize {
+    let mut ends =
+        (1..LONGEST.min(bytes.len() + 1)).map(|count| (count, bytes[bytes.len() - count]));
+    let first = ends.find(|(_, byte)| !(0x80..0xc0).contains(byte));
+    let short = first.filter(|&(count, byte)| match byte {
+        0xc0..0xe0 => count < 2,
+        0xe0..0xf0 => count < 3,
+        0xf0.. => count < 4,
+        _ => false,
+    });
+    short.map_or(0, |(count, _)| count)
+}
+
 /// What the bytes begin with, the first of which is an [`ESCAPE`].
 fn sequence(bytes: &[u8]) -> Sequence {
     let number = |from: usize| {
@@ -166,6 +324,21 @@ fn sequence(bytes: &[u8]) -> Sequence {
     };
     match bytes {
         [_] | [_, b'['] => Sequence::Begun,
+        // What a reset gives back, too.
+        [_, b'c', ..] => Sequence::Leaves,
+        [_, b'[', b'?', rest @ ..] => {
+            let end = rest
+                .iter()
+                .position(|byte| !matches!(byte, b'0'..=b'9' | b';'));
+            let modes = rest[..end.unwrap_or(rest.len())].split(|&byte| byte == b';');
+            let whole = modes.into_iter().any(|mode| WHOLE_SCREEN.contains(&mode));
+            match end.map(|end| rest[end]) {
+                None if rest.len() < LONGEST_MODES => Sequence::Begun,
+                Some(b'h') if whole => Sequence::Takes,
+                Some(b'l') if whole => Sequence::Leaves,
+                _ => Sequence::Other,
+            }
+        }
         [_, b'[', ..] => match number(2) {
             (_, end) if end > 2 + DIGITS => Sequence::Other,
             (_, end) if end == bytes.len() => Sequence::Begun,
@@ -211,9 +384,7 @@ impl TerminalEmulator for Shared {
     fn feed(&mut self, _: &[u8]) {}
 
     fn resize(&mut self, size: TerminalSize) {
-        let mut screen = self.0.borrow_mut();
-        screen.size = size;
-        screen.emulator.resize(size);
+        self.0.borrow_mut().resize(size);
     }
 
     fn line_count(&self) -> usize {
@@ -222,6 +393,11 @@ impl TerminalEmulator for Shared {
 
     fn line(&self, index: usize) -> TerminalLine {
         self.0.borrow().emulator.line(index)
+    }
+
+    /// Not the one it was last given while that waits.
+    fn screen_size(&self) -> Option<TerminalSize> {
+        Some(self.0.borrow().size)
     }
 
     fn cursor(&self) -> Option<TerminalCursor> {
@@ -255,12 +431,17 @@ mod tests {
     }
 
     /// What is written, in one piece and in every two there are of it.
-    fn in_pieces(written: &str, check: impl Fn(&Rc<RefCell<Screen>>, Vec<Told>)) {
+    fn in_pieces(written: &str, check: impl Fn(&Rc<RefCell<Screen>>, Told)) {
         for cut in 0..written.len() {
             let screen = screen();
             let (first, second) = written.as_bytes().split_at(cut);
-            let mut told = screen.borrow_mut().feed(first);
-            told.extend(screen.borrow_mut().feed(second));
+            let before = screen.borrow_mut().feed(first);
+            let after = screen.borrow_mut().feed(second);
+            let told = Told {
+                reply: [before.reply, after.reply].concat(),
+                title: after.title.or(before.title),
+                ended: after.ended.or(before.ended),
+            };
             check(&screen, told);
         }
     }
@@ -270,6 +451,10 @@ mod tests {
         in_pieces("a─\x1b[4b|\x1b[1mx\x1b[bz\x1b[0m", |screen, _| {
             assert_eq!(line(screen, 0), "a─────|xxz");
         });
+        // Whatever is between them.
+        in_pieces("é\x1b]0;log\x07\x1b[1m\r\x1b[3b", |screen, _| {
+            assert_eq!(line(screen, 0), "ééé");
+        });
         // A number of any size fills no memory.
         let screen = screen();
         screen.borrow_mut().feed(b"x\x1b[99999b");
@@ -277,11 +462,47 @@ mod tests {
     }
 
     #[test]
+    fn the_shells_screen_is_whole_after_an_editor_in_a_smaller_window() {
+        let written = "one two three four\r\n$ \x1b[?2004h\x1b[?1049h\x1b[?2004l\x1b[Heditor";
+        in_pieces(written, |screen, _| {
+            assert_eq!(line(screen, 0), "editor");
+            screen.borrow_mut().resize(TerminalSize::new(10, 3));
+            screen.borrow_mut().feed(b"\x1b[?1049l");
+            screen.borrow_mut().resize(TerminalSize::new(20, 3));
+            assert_eq!(line(screen, 0), "one two three four");
+            let screen = screen.borrow();
+            assert_eq!(screen.emulator.cursor_position().col, 2);
+            assert_eq!(screen.pasted("a"), "a");
+        });
+        // One that was killed did not give it back; a reset does.
+        in_pieces("shell\x1b[?47;25h\x1bc", |screen, _| {
+            assert!(screen.borrow().under.is_none());
+        });
+    }
+
+    #[test]
+    fn a_resize_waits_for_the_end_of_what_is_begun() {
+        let written = "a\x1b[38;5;196mred\x1b[0m\u{4f60}\x1b]0;log\x07 b\x1b]2;x\x1b\\ c";
+        for cut in 0..written.len() {
+            let screen = screen();
+            let (first, second) = written.as_bytes().split_at(cut);
+            screen.borrow_mut().feed(first);
+            screen.borrow_mut().resize(TerminalSize::new(30, 3));
+            screen.borrow_mut().feed(second);
+            assert_eq!(line(&screen, 0), "ared\u{4f60} b c", "{cut}");
+            assert_eq!(screen.borrow().size.cols, 30);
+            let red = screen.borrow().emulator.line(0).runs[1].clone();
+            assert_eq!(red.text, "red");
+            assert_eq!(red.style.fg, Some(nsh_base::TerminalColor::Indexed(196)));
+        }
+    }
+
+    #[test]
     fn a_command_is_told_to_have_ended_once() {
         let written =
-            "\x1b]133;D;1\x07$ \x1b]133;C\x07no\r\n\x1b]133;D;101\x07$ \x1b]133;D;101\x07$ ";
+            "\x1b]133;D;1\x07$ \x1b]133;C\x07no\r\n\x1b]133;D;101\x07$ \x1b]133;D;5\x07$ ";
         in_pieces(written, |screen, told| {
-            assert_eq!(told, [Told::Ended(101)]);
+            assert_eq!(told.ended, Some(101));
             assert_eq!(
                 (line(screen, 0), line(screen, 1)),
                 ("$ no".into(), "$ $".into())
@@ -289,16 +510,18 @@ mod tests {
         });
         // As fish ends it, and with no code.
         in_pieces("\x1b]133;C\x1b\\\x1b]133;D\x1b\\", |_, told| {
-            assert_eq!(told, [Told::Ended(0)]);
+            assert_eq!(told.ended, Some(0));
         });
     }
 
     #[test]
     fn a_program_is_answered_and_a_paste_cannot_end_itself() {
         let screen = screen();
-        let told = screen.borrow_mut().feed(b"ab\x1b[6n\x1b]0;log\x07");
-        let answer = Told::Reply(b"\x1b[1;3R".to_vec());
-        assert_eq!(told, [answer, Told::Title("log".to_owned())]);
+        let told = screen
+            .borrow_mut()
+            .feed(b"ab\x1b[6n\x1b]0;a\x07\x1b]0;log\x07");
+        assert_eq!(told.reply, b"\x1b[1;3R");
+        assert_eq!(told.title.as_deref(), Some("log"));
 
         assert_eq!(screen.borrow().pasted("a\r\nb\n"), "a\rb\r");
         screen.borrow_mut().feed(b"\x1b[?2004h");

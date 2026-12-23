@@ -68,7 +68,12 @@ fn panel(thread: ThreadId) -> impl IntoElement {
     let chosen = store.select(move |model| model.desk(thread).map(|desk| desk.setup.clone()));
     let is =
         move |read: &dyn Fn(&Setup) -> bool| chosen.with(|setup| setup.as_ref().is_some_and(read));
-    let send = move |message| store.dispatch(Message::Threads(message));
+    let choose = move |message| {
+        store.dispatch(Message::Threads(message));
+        if commanded.get() {
+            setup.close();
+        }
+    };
     let profiles = store.select(select::profiles);
     let selector = move || {
         chosen.with(|setup| {
@@ -85,30 +90,27 @@ fn panel(thread: ThreadId) -> impl IntoElement {
         choice(
             name,
             move || is(&|setup| setup.profile == id),
-            move || send(ThreadMessage::ProfileChosen(thread, id)),
+            move || choose(ThreadMessage::ProfileChosen(thread, id)),
         )
     };
     let effort = move |of: Effort| {
         choice(
             of.label(),
             move || is(&|setup| setup.effort == of),
-            move || send(ThreadMessage::EffortChosen(thread, of)),
+            move || choose(ThreadMessage::EffortChosen(thread, of)),
         )
     };
     let permission = move |of: Permission| {
         choice(
             of.label(),
             move || is(&|setup| setup.permission == of),
-            move || send(ThreadMessage::PermissionChosen(thread, of)),
+            move || choose(ThreadMessage::PermissionChosen(thread, of)),
         )
     };
     view()
         .w_full()
         .child(model_list(selector, move |selector| {
-            send(ThreadMessage::ModelChosen(thread, selector));
-            if commanded.get() {
-                setup.close();
-            }
+            choose(ThreadMessage::ModelChosen(thread, selector));
         }))
         .child(label_column_row("Profile").child(dynamic(move || {
             let profiles = profiles.get();

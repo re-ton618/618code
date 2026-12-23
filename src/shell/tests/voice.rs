@@ -6,12 +6,13 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nsh_testing::Headless;
+use nsh_testing::{Headless, MemoryStorage};
 use serde_json::{Value, json};
 
 use super::agents::{FRAME, app, drawn};
-use super::{bounds, count, gone, seconds};
+use super::{bounds, count, gone, seconds, start_on};
 use crate::omp::process::Line;
+use crate::storage::LAYOUT_KEY;
 use crate::testing::Fake;
 
 /// Until the last process is told `kind`: all of that.
@@ -126,4 +127,145 @@ fn how_loud_it_is_draws_nothing_but_its_bars() {
     assert!(batches.len() >= 15, "{} batches", batches.len());
     // The times on screen go on, once a second.
     assert!(far <= 3, "{far} of {} batches reach far", batches.len());
+}
+
+/// What is in the field.
+fn typed(app: &Headless) -> String {
+    let text = app.screen().input_text("label:Message").unwrap();
+    text.unwrap().to_owned()
+}
+
+#[test]
+fn words_that_come_while_one_types_or_composes_cost_nothing_of_either() {
+    let (mut app, fake) = app(false);
+    let id = listen(&mut app, &fake);
+    let field = "label:Message";
+    app.type_text(field, "typed").unwrap();
+    app.compose(field, "ni").unwrap();
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": "Spoken." }));
+    seconds(&mut app, 3);
+    // What is composed is the input method's until it is done.
+    assert_eq!(typed(&app), "typed");
+    app.compose(field, "").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(typed(&app), "typed Spoken.");
+
+    // A key comes before the field has heard of the words.
+    let id = listen(&mut app, &fake);
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": "Again." }));
+    app.type_text(field, "xy").unwrap();
+    seconds(&mut app, 1);
+    let whole = typed(&app);
+    assert!(whole.contains("xy") && whole.contains("Again."), "{whole}");
+}
+
+#[test]
+fn words_go_to_a_thread_whose_tab_is_behind_another() {
+    let (mut app, fake) = app(false);
+    let id = listen(&mut app, &fake);
+    app.type_text("label:Message", "He said:").unwrap();
+    app.press("role:tab >> text:Agents").unwrap();
+    app.wait_for("label:Listening elsewhere").unwrap();
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": "On." }));
+    gone(&mut app, "label:Listening elsewhere");
+    app.press("role:tab >> text:Fix login").unwrap();
+    app.wait_for("label:Speak a message").unwrap();
+    assert_eq!(typed(&app), "He said: On.");
+}
+
+#[test]
+fn a_message_sent_as_one_speaks_goes_out_whole_and_leaves_the_field_empty() {
+    let (mut app, fake) = app(false);
+    let id = listen(&mut app, &fake);
+    app.type_text("label:Message", "Then:").unwrap();
+    app.submit("label:Message").unwrap();
+    until_told(&mut app, &fake, "dictation_stop");
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": "Go on." }));
+    // The turn runs: it waits for the end of that.
+    app.wait_for("text:Then: Go on.").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(typed(&app), "");
+}
+
+/// Two threads at rest, as `layout` has them, and none running.
+fn at_rest(layout: &str) -> (Headless, Arc<Fake>) {
+    let fake = Arc::new(Fake::default());
+    let layout = json!({ "windows": [{ "id": 0, "layout": layout, "focus": "thread-8",
+        "sidebar": { "shown": false, "share": 0.18 } }] });
+    let storage = MemoryStorage::new([(LAYOUT_KEY.to_owned(), layout.to_string())]);
+    (start_on(storage, fake.clone(), false), fake)
+}
+
+/// Speaks `words` for the first of the threads in sight, and `meanwhile`
+/// before they are there.
+fn speak(app: &mut Headless, fake: &Fake, words: &str, meanwhile: impl FnOnce(&mut Headless)) {
+    app.press("label:Speak a message >> nth=0").unwrap();
+    let start = until_told(app, fake, "dictation_start");
+    let id = &start["captureId"];
+    fake.says(json!({ "type": "dictation_state", "captureId": id, "state": "recording" }));
+    app.wait_for("label:Stop listening").unwrap();
+    meanwhile(app);
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": words }));
+    seconds(app, 1);
+}
+
+fn field_of(app: &Headless, field: usize) -> String {
+    let field = format!("label:Message >> nth={field}");
+    app.screen()
+        .input_text(&field)
+        .unwrap()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn enter_sends_what_is_in_the_field_it_is_pressed_in() {
+    let (mut app, fake) = at_rest("h(t(thread-8*):600,t(thread-11*):600)");
+    speak(&mut app, &fake, "For the first.", |app| {
+        app.type_text("label:Message >> nth=1", "for the second")
+            .unwrap();
+    });
+    app.press_key("enter").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(
+        [field_of(&app, 0), field_of(&app, 1)],
+        ["For the first.", ""]
+    );
+
+    // A tab that was hidden and is back is in nobody's hands.
+    let (mut app, _) = at_rest("h(t(thread-8*,thread-11))");
+    app.type_text("label:Message", "Half a dra").unwrap();
+    for _ in 0..2 {
+        app.press_key("ctrl+tab").unwrap();
+        seconds(&mut app, 1);
+    }
+    app.type_text("label:Search threads", "zz").unwrap();
+    app.press_key("enter").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(field_of(&app, 0), "Half a dra");
+}
+
+#[test]
+fn a_message_that_is_only_spoken_leaves_the_field_as_it_goes_out() {
+    let (mut app, fake) = at_rest("h(t(thread-8*))");
+    speak(&mut app, &fake, "Go on.", |app| {
+        app.press_key("enter").unwrap();
+    });
+    app.wait_for("label:Working").unwrap();
+    app.wait_for("text:Go on.").unwrap();
+    assert_eq!(field_of(&app, 0), "");
+}
+
+#[test]
+fn escape_right_after_a_pick_gives_up_what_is_spoken() {
+    let (mut app, fake) = at_rest("h(t(thread-8*))");
+    speak(&mut app, &fake, "Too late.", |app| {
+        app.type_text("label:Message", "/effort hi").unwrap();
+        app.wait_for("label:Suggestions").unwrap();
+        app.press_key("enter").unwrap();
+        gone(app, "label:Suggestions");
+        app.press_key("escape").unwrap();
+        gone(app, "label:Stop listening");
+    });
+    assert_eq!(field_of(&app, 0), "");
 }

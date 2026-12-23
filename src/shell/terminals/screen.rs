@@ -8,8 +8,9 @@ use nsh_core::element::measure_text;
 use nsh_core::keymap::{OverFocused, When};
 use nsh_core::prelude::*;
 
+use super::keys::keys;
 use crate::model::keybinds::APPLE;
-use crate::model::terminals::TerminalId;
+use crate::model::terminals::{self, TerminalId};
 use crate::shell::{Here, here};
 use crate::terminals::screen::shared;
 use crate::theme::terminal_palette;
@@ -18,6 +19,8 @@ use crate::theme::terminal_palette;
 const TEXT_SIZE: f32 = 12.0;
 const LINE_HEIGHT: f32 = 17.0;
 const PADDING: f32 = 8.0;
+/// Another name for [`COPY`], which the hidden field would take.
+const COPY_TOO: &str = "ctrl+insert";
 /// As terminals have them, for Ctrl alone with either is the program's.
 const COPY: &str = if APPLE { "cmd+c" } else { "ctrl+shift+c" };
 const PASTE: &str = if APPLE { "cmd+v" } else { "ctrl+shift+v" };
@@ -60,17 +63,40 @@ pub(super) fn screen(id: TerminalId) -> Option<View> {
         store.type_into(id, typed);
     };
 
-    let keys = KeyOptions {
+    let options = KeyOptions {
         when: When::Always,
         over_focused: OverFocused::Always,
         ..KeyOptions::default()
     };
-    on_key_with(COPY, keys, move |_| {
-        if is_selected() {
-            drop(set_clipboard_text(selected.get()));
+    // The app's own come first, then these, then the program's.
+    let keybinds = store.select(|model| model.settings.keybinds);
+    effect(move || {
+        let keybinds = keybinds.get();
+        for (keystroke, sends) in keys() {
+            let name = keystroke.to_string();
+            let is_ours = [COPY, COPY_TOO, PASTE].contains(&name.as_str());
+            if is_ours || terminals::is_taken(&keybinds, keystroke) {
+                continue;
+            }
+            let options = KeyOptions {
+                repeat: true,
+                ..options
+            };
+            on_key_with(&name, options, move |_| {
+                if !sends.is_empty() {
+                    typed(&sends);
+                }
+            });
         }
     });
-    on_key_with(PASTE, keys, move |_| {
+    for keys in [COPY, COPY_TOO] {
+        on_key_with(keys, options, move |_| {
+            if is_selected() {
+                drop(set_clipboard_text(selected.get()));
+            }
+        });
+    }
+    on_key_with(PASTE, options, move |_| {
         let held = held.clone();
         spawn(async move {
             let text = clipboard_text().await;

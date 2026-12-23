@@ -509,7 +509,7 @@ fn work_that_was_left_running_wakes_the_agent() {
 }
 
 #[test]
-fn the_past_is_told_page_by_page_as_it_happened() {
+fn a_past_too_long_to_be_told_at_once_is_told_page_by_page() {
     let mut bench = Bench::new();
     bench.order(Command::Remember(TurnSetup {
         session: Some("s-1".into()),
@@ -519,10 +519,13 @@ fn the_past_is_told_page_by_page_as_it_happened() {
     bench.told();
     bench.fake.is_ready("acme/one");
     bench.events();
+    assert_eq!(bench.told(), ["get_entries"]);
+    let why = json!({ "type": "response", "id": "past", "success": false, "error": "Too long" });
+    assert!(bench.says(why).is_empty());
     assert_eq!(bench.told(), ["get_messages_page"]);
     let page = |messages: Value, next: Option<&str>| {
         json!({
-            "type": "response", "id": "past", "success": true,
+            "type": "response", "id": "pages", "success": true,
             "data": { "messages": messages, "nextCursor": next },
         })
     };

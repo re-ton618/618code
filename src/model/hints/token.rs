@@ -1,5 +1,6 @@
 //! What the caret is in: a command, what may follow one, or the name of a
-//! file; and how a file is written so that the agent reads it.
+//! file; and how a file is written so that the agent reads it. It goes on
+//! after the caret, to the end of its word.
 //!
 //! OMP takes a file for one after an `@` at the start or after a space, up to
 //! the next space or in quotes. Brackets, quotes and stops around it are not
@@ -7,6 +8,7 @@
 
 use std::ops::Range;
 
+use crate::model::field::byte_at;
 use nsh_core::prelude::SharedString;
 
 const QUOTES: [char; 2] = ['"', '\''];
@@ -27,72 +29,97 @@ pub(crate) enum Of {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Token {
     pub(crate) of: Of,
-    /// Where it is in the text, in bytes: up to the caret, and past the
-    /// quote that ends it there.
+    /// Where it is in the text, in bytes: its mark and its quotes too.
     pub(crate) range: Range<usize>,
-    /// What was typed of it, without its mark.
+    /// What is of it up to the caret, without its mark.
     pub(crate) query: String,
-}
-
-impl Token {
-    fn new(of: Of, range: Range<usize>, query: &str) -> Self {
-        Self {
-            of,
-            range,
-            query: query.to_owned(),
-        }
-    }
+    /// All that is of it.
+    pub(crate) word: String,
 }
 
 /// What the caret is in, `caret` UTF-16 units into the text.
 pub(super) fn at(text: &str, caret: u32) -> Option<Token> {
     let caret = byte_at(text, caret);
     let before = &text[..caret];
+    let word_end = caret + word_len(&text[caret..]);
     let command = before.strip_prefix('/');
     if let Some(name) = command
         && !name.contains(char::is_whitespace)
     {
+        let word = &text[1..word_end];
         // Another slash makes it a path.
-        return (!name.contains('/')).then(|| Token::new(Of::Command, 0..caret, name));
+        return (!word.contains('/')).then(|| Token {
+            of: Of::Command,
+            range: 0..word_end,
+            query: name.to_owned(),
+            word: word.to_owned(),
+        });
     }
-    if let Some(file) = file(text, caret) {
+    if let Some(file) = file(text, caret, word_end) {
         return Some(file);
     }
     let line = command.filter(|line| !line.contains('\n'))?;
     let (name, after) = line.split_once(char::is_whitespace)?;
-    let word = after.trim_start();
-    if name.is_empty() || word.contains(char::is_whitespace) {
+    let query = after.trim_start();
+    if name.is_empty() || query.contains(char::is_whitespace) {
         return None;
     }
-    let of = Of::Choice(name.to_owned().into());
-    Some(Token::new(of, caret - word.len()..caret, word))
+    let start = caret - query.len();
+    Some(Token {
+        of: Of::Choice(name.to_owned().into()),
+        range: start..word_end,
+        query: query.to_owned(),
+        word: text[start..word_end].to_owned(),
+    })
 }
 
-fn file(text: &str, caret: usize) -> Option<Token> {
-    let before = &text[..caret];
-    let token = |start: usize, end: usize, query: &str| {
-        let query = query.strip_prefix("./").unwrap_or(query);
-        Token::new(Of::File, start..end, query)
+fn file(text: &str, caret: usize, word_end: usize) -> Option<Token> {
+    // From the first letter of the path on to the last, in this range.
+    let token = |first: usize, last: usize, range: Range<usize>| {
+        let first = first + 2 * usize::from(text[first..caret].starts_with("./"));
+        Token {
+            of: Of::File,
+            range,
+            query: text[first..caret].to_owned(),
+            word: text[first..last].to_owned(),
+        }
     };
-    let word = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
-    if let Some(path) = before[word..].strip_prefix('@')
+    let before = &text[..caret];
+    let start = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    if let Some(path) = before[start..].strip_prefix('@')
         && !path.starts_with(QUOTES)
     {
-        return Some(token(word, caret, path));
+        // What ends a sentence, or a bracket, is not of the path.
+        let end = caret
+            + text[caret..word_end]
+                .trim_end_matches(|c| CLOSING.contains(c))
+                .len();
+        return Some(token(start + 1, end, start..end));
     }
     QUOTES.into_iter().find_map(|quote| {
         let start = before.rfind(&format!("@{quote}"))?;
-        let path = &before[start + 2..];
+        let first = start + 2;
         let begins = before[..start]
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        if !begins || path.contains([quote, '\n']) {
+        if !begins || before[first..].contains([quote, '\n']) {
             return None;
         }
-        let end = caret + usize::from(text[caret..].starts_with(quote));
-        Some(token(start, end, path))
+        let rest = &text[caret..];
+        let closes = rest
+            .find([quote, '\n'])
+            .filter(|&at| rest[at..].starts_with(quote));
+        Some(match closes {
+            Some(at) => token(first, caret + at, start..caret + at + 1),
+            None => token(first, word_end, start..word_end),
+        })
     })
+}
+
+/// How long the word is that the text begins with, in bytes.
+fn word_len(text: &str) -> usize {
+    text.find(char::is_whitespace).unwrap_or(text.len())
 }
 
 /// The file or folder at `path` as it is written in a message, and how many
@@ -114,34 +141,17 @@ pub(crate) fn can_be_named(path: &str) -> bool {
     !path.contains(char::is_control) && !QUOTES.iter().all(|&quote| path.contains(quote))
 }
 
-/// Where the UTF-16 unit `at` is, in bytes: the letter's start where it is
-/// in the middle of one.
-fn byte_at(text: &str, at: u32) -> usize {
-    let mut units = 0;
-    for (byte, letter) in text.char_indices() {
-        units += letter.len_utf16() as u32;
-        if units > at {
-            return byte;
-        }
-    }
-    text.len()
-}
-
-/// Where the byte `at` is, in UTF-16 units.
-pub(super) fn unit_at(text: &str, at: usize) -> u32 {
-    text[..at].encode_utf16().count() as u32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::field::units;
 
     /// The token in a text at its `|`, as what it is of, itself and what is
     /// typed of it.
     fn token(text: &str) -> Option<(Of, String, String)> {
         let at = text.find('|').expect("a caret");
         let text = text.replacen('|', "", 1);
-        let token = super::at(&text, unit_at(&text, at))?;
+        let token = super::at(&text, units(&text[..at]))?;
         Some((token.of, text[token.range].to_owned(), token.query))
     }
 
@@ -153,11 +163,15 @@ mod tests {
     fn a_file_begins_a_word_and_goes_to_the_caret() {
         for (text, itself, query) in [
             ("@|", "@", ""),
-            ("see @src/ma|in.rs", "@src/ma", "src/ma"),
+            ("see @src/ma|in.rs too", "@src/main.rs", "src/ma"),
+            ("(it) @ma|, or @b", "@ma", "ma"),
+            ("@|x).", "@x", ""),
             ("a\n@b|", "@b", "b"),
             ("@./a|", "@./a", "a"),
             ("@node/@types|", "@node/@types", "node/@types"),
             ("see @\"my notes/a b|", "@\"my notes/a b", "my notes/a b"),
+            ("@\"my no|tes/a\" b", "@\"my notes/a\"", "my no"),
+            ("@\"my no|tes/a b", "@\"my notes/a", "my no"),
             ("@\"my notes/|\" too", "@\"my notes/\"", "my notes/"),
             ("@\"a b\" and @c|", "@c", "c"),
             // Letters of two, three and four bytes; the last is two units.
@@ -183,18 +197,21 @@ mod tests {
         // In the middle of a letter of two units.
         assert_eq!(super::at("@\u{1f980}", 2).unwrap().query, "");
         assert_eq!(super::at("@a", 99).unwrap().query, "a");
+        let token = super::at("@./a b", 3).unwrap();
+        assert_eq!((token.query, token.word), (String::new(), "a".to_owned()));
     }
 
     #[test]
     fn a_command_begins_the_message_and_a_choice_follows_it() {
         let choice = |name: &'static str| Of::Choice(name.into());
         assert_eq!(token("/|"), of(Of::Command, "/", ""));
-        assert_eq!(token("/ef|fort"), of(Of::Command, "/ef", "ef"));
+        assert_eq!(token("/ef|fort"), of(Of::Command, "/effort", "ef"));
         assert_eq!(token("/effort |"), of(choice("effort"), "", ""));
         assert_eq!(token("/effort  hi|"), of(choice("effort"), "hi", "hi"));
+        assert_eq!(token("/effort h|i"), of(choice("effort"), "hi", "h"));
         assert_eq!(token("/review @a|"), of(Of::File, "@a", "a"));
         for text in [
-            " /a|", "so /a|", "/usr/b|", "/ a|", "|/a", "/a b c|", "/a\n|",
+            " /a|", "so /a|", "/usr/b|", "/us|r/b", "/ a|", "|/a", "/a b c|", "/a\n|",
         ] {
             assert_eq!(token(text), None, "{text}");
         }

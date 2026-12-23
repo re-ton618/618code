@@ -12,25 +12,33 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nsh_base::TerminalSize;
-use nsh_core::element::desktop::on_app_quit;
+use nsh_core::element::desktop::{cancel_quit_request, on_app_quit, on_quit_request, quit};
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{FRAME, Store};
+use crate::format;
+use crate::model::keybinds::APPLE;
 use crate::model::tabs::Kind;
-use crate::model::terminals::{Message as TerminalMessage, TerminalId};
+use crate::model::terminals::{self, Message as TerminalMessage, TerminalId};
 use crate::model::{Message, ThreadId, WindowId, select};
-use crate::terminals::screen::{Screen, Told};
-use crate::terminals::{Output, Shell, Shells};
+use crate::terminals::screen::Screen;
+use crate::terminals::{Foreground, Output, Shell, Shells};
 
 /// What a frame has for what the shells wrote, and how much of it is taken
 /// at once, in bytes.
 const BUDGET: Duration = Duration::from_millis(4);
 const SLICE: usize = 16 * 1024;
+/// The most of a title, or of a shell's last line, that is told.
+const LONGEST_LINE: usize = 120;
+/// What Ctrl+Q is to a program.
+const CTRL_Q: &str = "\x11";
 
 pub(super) struct Terminals {
     shells: Arc<dyn Shells>,
     held: HashMap<TerminalId, Held>,
+    /// What was told to end and may not have yet.
+    ending: Vec<Arc<dyn Shell>>,
     /// Told of a terminal that wrote something.
     heard: UnboundedSender<TerminalId>,
     /// How large the last one was laid out: the next will be too.
@@ -48,6 +56,27 @@ struct Held {
     /// It wrote since the last second, and since files were last looked at.
     writes: bool,
     unsettled: bool,
+    /// Something ran in it as it was last looked at.
+    runs: bool,
+    /// The user typed into it.
+    typed: bool,
+}
+
+impl Held {
+    /// What is told as the shell is gone with this code. One that nobody
+    /// asked to end did not work: its last line says why.
+    fn farewell(&self, id: TerminalId, code: i32) -> (TerminalId, TerminalMessage) {
+        if self.typed || code == 0 {
+            return (id, TerminalMessage::Gone(id));
+        }
+        let name = self.shell.name();
+        let last = self.screen.borrow().last_line();
+        let why = match format::one_line(&last, LONGEST_LINE).as_str() {
+            "" => format!("{name} ended with code {code}."),
+            last => format!("{name} ended: {last}"),
+        };
+        (id, TerminalMessage::Failed(id, why.into()))
+    }
 }
 
 /// How often each terminal was written to: what draws one follows it.
@@ -59,6 +88,7 @@ impl Terminals {
         let terminals = Self {
             shells,
             held: HashMap::new(),
+            ending: Vec::new(),
             heard,
             size: TerminalSize::default(),
             wrote: HashMap::new(),
@@ -80,6 +110,18 @@ impl Store {
         on_app_quit(move || {
             store.end_all_terminals();
             std::future::ready(())
+        });
+        // The system's key to quit is one that programs know too: in front
+        // of a terminal it is for them. A Mac has another.
+        on_quit_request(move || {
+            let shown = store.peek(|model| terminals::shown(model, model.windows.focused()?));
+            match shown.filter(|_| !APPLE) {
+                Some(id) => {
+                    store.type_into(id, CTRL_Q);
+                    cancel_quit_request();
+                }
+                None => quit(),
+            }
         });
     }
 
@@ -105,7 +147,9 @@ impl Store {
     fn take_in(&self, from: &BTreeSet<TerminalId>) -> BTreeSet<TerminalId> {
         let began = Instant::now();
         let mut waiting = from.clone();
-        let mut told = Vec::new();
+        // The last of each terminal's.
+        let (mut ended, mut titles) = (BTreeMap::new(), BTreeMap::new());
+        let mut gone = Vec::new();
         while !waiting.is_empty() && began.elapsed() < BUDGET {
             waiting.retain(|&id| {
                 self.terminals.with(|terminals| {
@@ -114,18 +158,14 @@ impl Store {
                     };
                     let taken = held.output.take(SLICE);
                     held.writes = true;
-                    let news = held.screen.borrow_mut().feed(&taken.bytes);
-                    for news in news {
-                        match news {
-                            Told::Reply(bytes) => held.shell.write(bytes),
-                            Told::Title(title) => {
-                                told.push(TerminalMessage::Titled(id, title.into()));
-                            }
-                            Told::Ended(code) => told.push(TerminalMessage::CommandEnded(id, code)),
-                        }
+                    let told = held.screen.borrow_mut().feed(&taken.bytes);
+                    if !told.reply.is_empty() {
+                        held.shell.write(told.reply);
                     }
-                    if taken.gone && !taken.more {
-                        told.push(TerminalMessage::Gone(id));
+                    titles.extend(told.title.map(|title| (id, title)));
+                    ended.extend(told.ended.map(|code| (id, code)));
+                    if let Some(code) = taken.gone.filter(|_| !taken.more) {
+                        gone.push(held.farewell(id, code));
                     }
                     taken.more
                 })
@@ -141,10 +181,15 @@ impl Store {
                 }
             }
         });
-        for message in told {
-            if let TerminalMessage::Gone(id) = message {
-                self.forget_terminal(id);
-            }
+        for (id, code) in ended {
+            tell(*self, TerminalMessage::CommandEnded(id, code));
+        }
+        for (id, title) in titles {
+            let title = format::one_line(&title, LONGEST_LINE);
+            tell(*self, TerminalMessage::Titled(id, title.into()));
+        }
+        for (id, message) in gone {
+            self.forget_terminal(id);
             tell(*self, message);
         }
         waiting
@@ -166,6 +211,8 @@ impl Store {
                 screen: Screen::new(size),
                 writes: false,
                 unsettled: false,
+                runs: false,
+                typed: false,
             };
             terminals.held.insert(id, held);
             Ok::<_, String>(name)
@@ -181,9 +228,19 @@ impl Store {
 
     /// Ends all that runs in the terminal, which is not there any more.
     pub(super) fn end_terminal(&self, id: TerminalId) {
-        if let Some(held) = self.forget_terminal(id) {
-            drop(blocking(move || held.end()));
-        }
+        let Some(shell) = self.forget_terminal(id) else {
+            return;
+        };
+        self.terminals
+            .with(|terminals| terminals.ending.push(shell.clone()));
+        let store = *self;
+        spawn(async move {
+            let ends = shell.clone();
+            let _ = blocking(move || ends.end()).await;
+            store.terminals.with(|terminals| {
+                terminals.ending.retain(|of| !Arc::ptr_eq(of, &shell));
+            });
+        });
     }
 
     fn forget_terminal(&self, id: TerminalId) -> Option<Arc<dyn Shell>> {
@@ -199,24 +256,30 @@ impl Store {
 
     /// The app ends, and waits for them: nobody could end them later.
     fn end_all_terminals(&self) {
-        let held = self
-            .terminals
-            .with(|terminals| std::mem::take(&mut terminals.held));
-        let ends = held.into_values().map(|held| {
-            held.output.close();
-            std::thread::spawn(move || held.shell.end())
+        let (held, ending) = self.terminals.with(|terminals| {
+            let held = std::mem::take(&mut terminals.held);
+            (held, std::mem::take(&mut terminals.ending))
         });
+        let shells = held.into_values().map(|held| {
+            held.output.close();
+            held.shell
+        });
+        let ends = shells
+            .chain(ending)
+            .map(|shell| std::thread::spawn(move || shell.end()));
         for end in ends.collect::<Vec<_>>() {
             drop(end.join());
         }
     }
 
-    /// Once a second: what each has in front, and which came to rest.
+    /// Once a second: what runs in each, and which came to rest. Behind a
+    /// shell that says nothing, nothing begins.
     pub(super) fn look_at_terminals(&self) {
         let (mut shells, mut settled) = (Vec::new(), Vec::new());
         self.terminals.with(|terminals| {
             for (&id, held) in &mut terminals.held {
-                shells.push((id, held.shell.clone()));
+                let behind = held.writes || held.runs;
+                shells.push((id, held.shell.clone(), behind));
                 if std::mem::take(&mut held.writes) {
                     held.unsettled = true;
                 } else if std::mem::take(&mut held.unsettled) {
@@ -229,16 +292,45 @@ impl Store {
         }
         let store = *self;
         spawn(async move {
-            let look = move || {
+            let look = move || -> Vec<_> {
                 let all = shells.iter();
-                all.map(|(id, shell)| (*id, shell.foreground())).collect()
+                all.filter_map(|(id, shell, behind)| Some((*id, shell.foreground(*behind)?)))
+                    .collect()
             };
             if let Ok(looked) = blocking(look).await {
+                for (id, foreground) in &looked {
+                    store.runs_now(*id, foreground);
+                }
                 tell(store, TerminalMessage::Looked(looked));
             }
             for id in settled {
                 tell(store, TerminalMessage::Settled(id));
             }
+        });
+    }
+
+    fn runs_now(&self, id: TerminalId, foreground: &Foreground) {
+        self.terminals.with(|terminals| {
+            if let Some(held) = terminals.held.get_mut(&id) {
+                held.runs = *foreground != Foreground::Shell;
+            }
+        });
+    }
+
+    /// Looks what runs in the terminal, which is to end.
+    pub(super) fn look_before_end(&self, id: TerminalId) {
+        let shell = self
+            .terminals
+            .with(|terminals| terminals.held.get(&id).map(|held| held.shell.clone()));
+        let Some(shell) = shell else {
+            return;
+        };
+        let store = *self;
+        spawn(async move {
+            let looked = blocking(move || shell.foreground(true)).await;
+            let foreground = looked.ok().flatten().unwrap_or_default();
+            store.runs_now(id, &foreground);
+            tell(store, TerminalMessage::LookedToEnd(id, foreground));
         });
     }
 
@@ -259,7 +351,8 @@ impl Store {
     /// Gives the terminal what the user typed.
     pub(crate) fn type_into(&self, id: TerminalId, typed: &str) {
         self.terminals.with(|terminals| {
-            if let Some(held) = terminals.held.get(&id) {
+            if let Some(held) = terminals.held.get_mut(&id) {
+                held.typed = true;
                 held.shell.write(typed.as_bytes().to_vec());
             }
         });

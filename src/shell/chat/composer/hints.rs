@@ -4,12 +4,15 @@
 //! offers and does is in [`crate::model::hints`].
 
 use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use nsh_base::{button, theme};
 use nsh_core::EllipsizeMode;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
+use super::field::give_up;
 use crate::model::commands::Kind;
 use crate::model::hints::{self, Message as HintMessage, Row, What};
 use crate::model::{Message, ThreadId};
@@ -26,20 +29,31 @@ const ABOUT_SIZE: f32 = 10.0;
 const ICON_SIZE: f32 = 12.0;
 /// The most rows in sight.
 const MOST_ROWS: usize = 8;
+/// The most where it takes room from what waits for the user.
+const MOST_ROWS_WAITING: usize = 4;
 /// As wide as its room, up to this.
 const MOST_WIDTH: f32 = 560.0;
 /// The least of a row that what is said at its right leaves its name.
 const NAME_SHARE: f32 = 0.35;
+/// How long an Enter that took something may be held before its repeats are
+/// told apart by their pace: longer than a keyboard waits with the first.
+const HELD_FOR: Duration = Duration::from_secs(1);
+const REPEATS_WITHIN: Duration = Duration::from_millis(80);
 
 /// Where the menu goes, and the menu while there is one: over the top of
-/// what it is put in, from `left` on.
+/// what it is put in, from `left` on. What waits to be allowed is not to be
+/// covered: then it is the first of what it is put in.
 pub(super) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
     let Here { store, .. } = here();
     let rows = store.select(move |model| hints::rows(model, thread));
     let open = computed(move || rows.with(|rows| !rows.is_empty()));
+    let takes_room = store.select(move |model| hints::takes_room(model, thread));
     bind(thread, open);
     let place = element_ref();
     let width = signal(MOST_WIDTH);
+    // How many rows there is room for.
+    let most = signal(MOST_ROWS);
+    let border = move || theme().border;
     let anchor = view()
         .element_ref(&place)
         .absolute()
@@ -50,55 +64,131 @@ pub(super) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
         .h(px(0.0))
         .pointer_events(PointerEvents::None)
         .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0));
-    let menu = when(open, move || {
-        overlay()
+    let menu = dynamic(move || {
+        if !open.get() {
+            return None;
+        }
+        if takes_room.get() {
+            let menu = untracked(|| menu(thread, rows, || MOST_ROWS_WAITING));
+            let menu = menu.w_full().border_b_1().border_color(border);
+            return Some(menu.into_element());
+        }
+        let menu = untracked(|| menu(thread, rows, move || most.get()))
+            .w(move || px(width.get().min(MOST_WIDTH)))
+            .border_1()
+            .border_color(border);
+        let over = overlay()
             .anchor(&place)
             .placement(Placement::Top)
             .align(Align::Start)
             .offset(px(0.0))
-            .child(menu(thread, rows, width))
+            .on_position(move |at: &OverlayPosition| {
+                let room = at.available.height.0 - 2.0 * tokens::CHROME_BORDER_WIDTH;
+                let fit = match at.placement {
+                    Placement::Top => (room / ROW_HEIGHT) as usize,
+                    // Too tall, it went over the field: a shorter one is
+                    // told what room there is above.
+                    _ => most.get_untracked() / 2,
+                };
+                most.set(fit.clamp(1, MOST_ROWS));
+            })
+            // Another window that takes the keyboard is told of so, too.
+            .on_press_outside(move |_: &Point<Points>| {
+                store.dispatch(Message::Hints(HintMessage::Left));
+            })
+            .child(menu);
+        Some(over.into_element())
     });
-    [anchor.into_element(), menu.into_element()]
+    [anchor.into_element(), menu]
 }
 
 /// Has the keys work the menu while it is `open`: before the field hears
 /// them, and not while an input method composes in it.
+///
+/// Enter is bound for as long as the field has the keyboard, and sends where it
+/// takes nothing. NSH passes over the repeats of a held key only until some
+/// binding comes or goes. So what Enter closed keeps its keys until that is
+/// surely let go; and what comes just as they go is still a repeat.
 fn bind(thread: ThreadId, open: Memo<bool>) {
     let Here { store, .. } = here();
-    let takes = store.select(move |model| hints::enter_takes(model, thread));
-    let on = move |key: &str, message: HintMessage| {
+    let on = move |key: &str, repeat: bool, press: Rc<dyn Fn()>| {
         let options = KeyOptions {
             when: When::Always,
-            repeat: matches!(message, HintMessage::Moved(_)),
+            repeat,
             for_focus: true,
             ..KeyOptions::default()
         };
-        on_key_with(key, options, move |_| {
-            store.dispatch(Message::Hints(message.clone()));
-        });
+        on_key_with(key, options, move |_| press());
     };
+    // Enter was pressed in the menu, how many times, and when its keys went.
+    let entered = signal(false);
+    let enters = stored(0u32);
+    let let_go = stored(None::<Instant>);
+    let bound = computed(move || open.get() || entered.get());
     effect(move || {
-        if open.get() {
-            on("up", HintMessage::Moved(-1));
-            on("down", HintMessage::Moved(1));
-            on("tab", HintMessage::Taken(None));
-            on("escape", HintMessage::Closed);
+        if !bound.get() {
+            return;
+        }
+        for (key, message) in [
+            ("up", HintMessage::Moved(-1)),
+            ("down", HintMessage::Moved(1)),
+            ("tab", HintMessage::Taken(None)),
+            ("escape", HintMessage::Closed),
+        ] {
+            let repeats = matches!(message, HintMessage::Moved(_));
+            let press = move || {
+                // Another key: Enter is no longer held.
+                entered.set(false);
+                if open.get_untracked() {
+                    store.dispatch(Message::Hints(message.clone()));
+                } else if matches!(message, HintMessage::Closed) {
+                    give_up(store, thread);
+                }
+            };
+            on(key, repeats, Rc::new(press));
         }
     });
+
+    let owner = Owner::current();
+    let enter = move || {
+        let now = nsh_core::time::now();
+        let went = let_go.get();
+        if went.is_some_and(|at| now.saturating_duration_since(at) < REPEATS_WITHIN) {
+            return;
+        }
+        if open.get_untracked() {
+            let press = enters.with(|enters| {
+                *enters += 1;
+                *enters
+            });
+            entered.set(true);
+            owner.run(|| {
+                set_timeout(HELD_FOR, move || {
+                    if enters.get() == press && entered.get_untracked() {
+                        entered.set(false);
+                        let_go.replace(Some(nsh_core::time::now()));
+                    }
+                });
+            });
+        }
+        store.dispatch(Message::Hints(HintMessage::Entered(thread)));
+    };
+    let focused = store.select(move |model| model.field.of(thread).focused);
     effect(move || {
-        if open.get() && takes.get() {
-            on("enter", HintMessage::Taken(None));
+        if focused.get() {
+            on("enter", false, Rc::new(enter));
         }
     });
 }
 
-type Rows = Memo<std::rc::Rc<[Row]>>;
+type Rows = Memo<Rc<[Row]>>;
 
-fn menu(thread: ThreadId, rows: Rows, width: Signal<f32>) -> View {
+/// The rows, of which no more than `most` are in sight.
+fn menu(thread: ThreadId, rows: Rows, most: impl Fn() -> usize + 'static) -> View {
     let Here { store, .. } = here();
     let chosen = store.select(move |model| hints::chosen(model, thread));
     let count = computed(move || rows.with(|rows| rows.len()));
-    let in_sight = computed(move || count.get().min(MOST_ROWS));
+    let in_sight = computed(move || count.get().min(most()));
     let reach = element_ref();
     let offset = stored(0.0_f32);
     // The chosen row comes into view by the shortest way.
@@ -124,10 +214,7 @@ fn menu(thread: ThreadId, rows: Rows, width: Signal<f32>) -> View {
     .w_full()
     .h(move || px(in_sight.get() as f32 * ROW_HEIGHT));
     view()
-        .w(move || px(width.get().min(MOST_WIDTH)))
         .bg(move || theme().popover)
-        .border_1()
-        .border_color(move || theme().border)
         .role(AccessibilityRole::List)
         .label("Suggestions")
         .child(list)

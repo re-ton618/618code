@@ -20,6 +20,7 @@
 
 mod commands;
 mod editors;
+mod field;
 mod folders;
 mod hints;
 mod offers;
@@ -164,12 +165,13 @@ impl Store {
     /// the agents, which `programs` reach, what they offer, and looks which
     /// `editors` there are. Its terminals run `shells`.
     pub(crate) fn new(
-        model: Model,
+        mut model: Model,
         programs: Arc<dyn Programs>,
         editors: Arc<dyn Editors>,
         shells: Arc<dyn Shells>,
     ) -> Self {
         theme::apply(model.settings.theme);
+        model.commands.refuse(crate::omp::commands::REFUSED);
         let (heard, hears) = unbounded_channel();
         let (voice, hears_voice) = voice::Voice::new(programs.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
@@ -205,7 +207,7 @@ impl Store {
             store.look_at_terminals();
         });
         spawn(store.hear(hears));
-        spawn(store.hear_voice(hears_voice));
+        store.run_voice(hears_voice);
         store.run_terminals(wrote);
         store.ask_offers();
         store.ask_usage();
@@ -383,6 +385,7 @@ impl Store {
                 Effect::ReadFile(file) => self.read_file(file),
                 Effect::ListNames(project, again) => self.list_names(project, again),
                 Effect::FindNames => self.find_names(),
+                Effect::CheckPath(thread, path) => self.check_path(thread, path),
                 Effect::Write(thread, written) => self.write(thread, written),
                 Effect::AskUsage => self.ask_usage(),
                 Effect::VoiceEngines(task) => self.voice_engines(task),
@@ -403,7 +406,7 @@ impl Store {
                 }
                 Effect::FocusSearch(window) => self.search(window).focus(),
                 Effect::FocusComposer(thread) => self.focus_composer(thread),
-                Effect::PlaceCaret(thread, at) => self.place_caret(thread, at),
+                Effect::SendSoon(thread) => self.send_soon(thread),
                 Effect::Voice(order) => self.order_voice(order),
                 Effect::OpenSetup(thread) => {
                     let composer = self.composer(thread);
@@ -413,6 +416,7 @@ impl Store {
                 Effect::ChooseFiles(thread) => self.attach(thread),
                 Effect::AskCommands(project) => self.ask_commands(project),
                 Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
+                Effect::LookBeforeEnd(id) => self.look_before_end(id),
                 Effect::EndTerminal(id) => self.end_terminal(id),
                 Effect::EnterTerminal(window) => self.enter_terminal(window),
                 Effect::LeaveTerminal(window) => self.leave_terminal(window),
@@ -435,6 +439,14 @@ impl Store {
         spawn(async move {
             timer(Duration::from_millis(wait.unsigned_abs())).await;
             store.dispatch(Message::Threads(ThreadMessage::GoOn(thread)));
+        });
+    }
+
+    fn send_soon(&self, thread: ThreadId) {
+        let store = *self;
+        spawn(async move {
+            timer(Duration::ZERO).await;
+            store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
         });
     }
 

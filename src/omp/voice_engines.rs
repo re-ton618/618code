@@ -12,6 +12,7 @@ mod known;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, io};
 
 use nsh_core::prelude::SharedString;
@@ -22,7 +23,7 @@ use super::offers::written;
 use super::process::{Installed, Programs, last_words};
 use crate::model::settings::{ANY_LANGUAGE, Server, Voice};
 use crate::model::voice::engines::{
-    Engine, Hears, LOCAL, Microphone, Place, Ready, SERVER, Secret, YOUR_SERVER,
+    Engine, Hears, LOCAL, Microphone, Place, Ready, Secret, YOUR_SERVER,
 };
 
 /// What a process is started with to listen.
@@ -41,6 +42,15 @@ const NOT_NEEDED: [&str; 4] = [
 ];
 /// What PulseAudio and PipeWire take the microphone's name from.
 const SOURCE: &str = "PULSE_SOURCE";
+
+/// OMP has a setting and a variable for how precise a model is, which comes
+/// before the one it has for each engine. Another precision is other files
+/// than those the app looks for, so neither is to hold.
+const PRECISION: &str = "PI_TINY_DTYPE";
+
+fn own_precision() -> Value {
+    json!({ "tinyModelDtype": "default" })
+}
 
 /// Where the files for OMP are.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
@@ -95,8 +105,11 @@ fn launch_in(folder: &Path, voice: &Voice) -> Result<Launch, String> {
     };
     let overlay = json!({
         "stt": { "enabled": true, "language": language, "submitTrigger": "never" },
+        "providers": own_precision(),
         "modelRoles": { "dictation": voice.engine.as_str() },
-        // What was said goes to no other engine where this one fails.
+        // What was said goes to no other engine where this one fails. One that
+        // OMP does not have it replaces all the same: only one it told of, by
+        // its whole name, is to be asked for.
         "retry": { "fallbackChains": { "dictation": [] } },
     });
     let overlay = write(folder, "listen.yml", &overlay.to_string())?;
@@ -114,9 +127,10 @@ fn launch_in(folder: &Path, voice: &Voice) -> Result<Launch, String> {
     }
     let microphone =
         (!voice.microphone.is_empty()).then(|| (SOURCE.to_owned(), voice.microphone.to_string()));
+    let precision = (PRECISION.to_owned(), String::new());
     Ok(Launch {
         args,
-        env: microphone.into_iter().collect(),
+        env: microphone.into_iter().chain([precision]).collect(),
     })
 }
 
@@ -145,7 +159,7 @@ fn extension(server: &Server) -> String {
          return key.access; }},\n}};\nexport default (pi) => pi.registerProvider({id}, {{ \
          ...{provider}, oauth }});\n",
         name = json!(YOUR_SERVER),
-        id = json!(SERVER),
+        id = json!(server.provider()),
     )
 }
 
@@ -157,7 +171,10 @@ fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
     if fs::read_to_string(&at).is_ok_and(|now| now == contents) {
         return Ok(at.to_string_lossy().into_owned());
     }
-    let next = folder.join(format!("{name}.{}", std::process::id()));
+    // Two may be at it at once.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let next = folder.join(format!("{name}.{}.{count}", std::process::id()));
     private_folder(folder)
         .and_then(|()| private_file(&next, contents))
         .and_then(|()| fs::rename(&next, &at))

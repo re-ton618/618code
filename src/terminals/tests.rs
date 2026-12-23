@@ -53,28 +53,96 @@ fn all_that_was_started_in_it_ends_with_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_shell_that_exits_leaves_nothing_behind() {
+fn a_shell_that_exits_leaves_what_outlives_it() {
     let (shell, output) = start();
-    types(&shell, "(trap '' HUP; sleep 311) &");
+    types(&shell, "nohup sleep 311 >/dev/null 2>&1 &");
     until("it sleeps", || sleeping(&shell, "311"));
-    types(&shell, "exit");
-    until("it is gone", || output.take(READ).gone);
-    assert!(sessions::all(shell.process.unwrap()).is_empty());
+    // Told once that something still runs, some shells want it twice.
+    types(&shell, "exit 3");
+    until("it is gone", || output.take(READ).gone == Some(3));
+    thread::sleep(Duration::from_millis(1_200));
+    assert!(sleeping(&shell, "311"));
+    shell.end();
+    assert!(!sleeping(&shell, "311"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_last_words_of_a_shell_are_there_as_it_is_gone() {
+    let (shell, output) = start();
+    types(&shell, "sleep 312 & printf 'no such\\n'; exit 1");
+    let mut all = Vec::new();
+    until("it is gone", || {
+        let taken = output.take(READ);
+        all.extend(taken.bytes);
+        taken.gone.is_some()
+    });
+    assert!(String::from_utf8_lossy(&all).contains("\nno such\r\n"));
+    shell.end();
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn what_runs_in_front_is_told_until_it_ends() {
     let (shell, _output) = start();
-    assert_eq!(shell.foreground(), Foreground::Shell);
+    assert_eq!(shell.foreground(true), Some(Foreground::Shell));
+    assert_eq!(shell.foreground(false), None);
     types(&shell, "sleep 321");
     let runs = Foreground::Program(Some("sleep 321".to_owned()));
-    until("it runs", || shell.foreground() == runs);
+    until("it runs", || shell.foreground(true).as_ref() == Some(&runs));
     shell.write(vec![3]);
     until("it was interrupted", || {
-        shell.foreground() == Foreground::Shell
+        shell.foreground(true).as_ref() == Some(&Foreground::Shell)
+    });
+    // Behind the shell it is told too, on one line that is no longer than
+    // can be read.
+    types(&shell, "sleep 322 &");
+    let behind = Foreground::Behind(Some("sleep 322".to_owned()));
+    until("it runs behind", || {
+        shell.foreground(true).as_ref() == Some(&behind)
+    });
+    types(&shell, "sh -c 'sleep 323\nsleep 324'");
+    let runs = Foreground::Program(Some("sh -c sleep 323\u{2026}".to_owned()));
+    until("it runs over two lines", || {
+        shell.foreground(true).as_ref() == Some(&runs)
     });
     shell.end();
+}
+
+/// Bash with a command of the user's own at each prompt.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_users_own_command_at_the_prompt_is_told_how_the_last_one_ended() {
+    let output = Output::new(|| {});
+    let mut command = CommandBuilder::new("bash");
+    command.args(["--norc", "--noprofile", "-i"]);
+    for (of, says) in BASH_TELLS {
+        command.env(of, says);
+    }
+    let shell = (command, "bash".to_owned());
+    let started = Started::new(shell, TerminalSize::new(80, 24), output.clone()).unwrap();
+    types(
+        &started,
+        "PS1='> '; trap 'echo trapped' ERR; PROMPT_COMMAND=\"$PROMPT_COMMAND; echo own=\\$?\"",
+    );
+    types(&started, "(exit 7)");
+    types(&started, "set -x; (exit 8)");
+    types(&started, "exit 0");
+    let mut all = Vec::new();
+    until("it is gone", || {
+        let taken = output.take(READ);
+        all.extend(taken.bytes);
+        taken.gone.is_some()
+    });
+    let said = String::from_utf8_lossy(&all);
+    for code in [7, 8] {
+        assert!(said.contains(&format!("133;D;{code}\u{7}")), "{said:?}");
+    }
+    assert!(said.contains("\u{7}own=7\r\n"), "{said:?}");
+    assert!(said.contains("\r\nown=8\r\n"), "{said:?}");
+    // Once for each, and once more as `set -x` prints it.
+    assert_eq!(said.matches("trapped\r\n").count(), 3, "{said:?}");
+    assert!(!said.contains("_ended"), "{said:?}");
 }
 
 #[test]
@@ -100,5 +168,5 @@ fn a_program_nobody_listens_to_waits_and_goes_on_from_there() {
     // Closed, it holds nobody up.
     types(&shell, "seq 1 1000000; exit");
     output.close();
-    until("it is gone", || output.take(READ).gone);
+    until("it is gone", || output.take(READ).gone.is_some());
 }

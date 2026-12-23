@@ -11,11 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsh_core::prelude::SharedString;
 
 use super::catalog;
+use super::field::{self, Written};
 use super::tabs::{Kind as Tab, Message as TabMessage};
 use super::thread::{Desk, Draft, Thread};
 use super::threads::{self, Message as ThreadMessage};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId};
-use crate::agent::{Effort, Offered, Permission, Slash, Slashes};
+use crate::agent::{Effort, Offered, Permission, Refused, SKILLS, Slash, Slashes, command_in};
 
 /// Whose a command is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,8 +56,9 @@ const PERMISSION: &str = "permission";
 const SKILL: [&str; 2] = ["skill", "skills"];
 const ATTACH: &str = "attach";
 const STOP: &str = "stop";
-/// What the names of skills begin with.
-const SKILLS: &str = "skill:";
+/// The most words after one that names nothing which are still taken for a
+/// slip, and not for a message that begins like a command.
+const FEW: usize = 3;
 
 /// What the agents know, by the folder they work in.
 #[derive(Debug, Default)]
@@ -64,9 +66,15 @@ pub(crate) struct State {
     known: BTreeMap<ProjectId, Slashes>,
     /// Those that are being asked for.
     asked: BTreeSet<ProjectId>,
+    refused: Refused,
 }
 
 impl State {
+    /// These of the agents' are never to be sent, in any folder.
+    pub(crate) fn refuse(&mut self, refused: Refused) {
+        self.refused = refused;
+    }
+
     /// Takes what an agent told of a folder; whether that is any news.
     pub(in crate::model) fn know(&mut self, project: ProjectId, slashes: Slashes) -> bool {
         if self.known.get(&project) == Some(&slashes) {
@@ -113,18 +121,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 
 impl Model {
     /// Carries out the app's own command `name`, with what was typed after
-    /// it. It is no longer in the message box then.
+    /// it. Words that name nothing go back to the message box.
     pub(super) fn run(&mut self, now: Millis, id: ThreadId, name: &str, rest: &str) -> Vec<Effect> {
-        let Some(desk) = self.desk_mut(id) else {
-            return Vec::new();
-        };
-        if desk.draft.text.trim_start().starts_with('/') {
-            desk.draft.text.clear();
-        }
-        let selector = desk.setup.model.clone();
         let rest = rest.trim();
-        let word = rest.to_lowercase();
-        let choice = match name {
+        match name {
             NEW | CLEAR => return self.begin_another(now, id, rest),
             STOP => {
                 let mut effects = self.stop(now, id);
@@ -133,51 +133,52 @@ impl Model {
             }
             ATTACH => return vec![Effect::ChooseFiles(id), Effect::SaveWork],
             _ if SKILL.contains(&name) => return self.use_skill(now, id, rest),
-            _ if MODEL.contains(&name) => {
-                named(self, &selector, &word).map(|of| ThreadMessage::ModelChosen(id, of))
-            }
-            EFFORT => Effort::from_slug(&word)
-                .filter(|effort| catalog::efforts(self, &selector).contains(effort))
-                .map(|effort| ThreadMessage::EffortChosen(id, effort)),
-            PERMISSION => Permission::from_slug(&word)
-                .map(|permission| ThreadMessage::PermissionChosen(id, permission)),
-            _ => return Vec::new(),
-        };
-        match choice {
-            Some(choice) => threads::update(self, now, choice).effects,
-            // What was meant is not clear: all of it is in that panel.
-            None => vec![Effect::OpenSetup(id), Effect::SaveWork],
+            _ => {}
         }
+        if let Some(choice) = chosen(self, id, name, rest) {
+            return threads::update(self, now, choice).effects;
+        }
+        // What was meant is not clear: all of it is in that panel.
+        if let Some(desk) = self.desk_mut(id)
+            && !rest.is_empty()
+        {
+            desk.draft.text = rest.to_owned();
+        }
+        vec![Effect::OpenSetup(id), Effect::SaveWork]
     }
 
     /// Puts an empty thread like `id` in the place of its tab. That one
     /// stays in the sidebar and goes on with what it does. The new one is
-    /// told `text`, if there is any, with the files that were to go along.
+    /// told `text`, if there is any, with the files that were to go along;
+    /// else what is in the message box is its draft.
     fn begin_another(&mut self, now: Millis, id: ThreadId, text: &str) -> Vec<Effect> {
         let old = Tab::Thread(id);
         let (Some(window), Some(desk)) = (self.windows.window_of(old), self.desk_mut(id)) else {
             return Vec::new();
         };
-        let draft = Draft {
-            text: text.to_owned(),
-            files: std::mem::take(&mut desk.draft.files),
-        };
+        // What was there already comes along, and is not sent.
+        let mut draft = std::mem::take(&mut desk.draft);
+        if !text.is_empty() {
+            draft.text = text.to_owned();
+        }
         let desk = Desk {
             draft: Draft::default(),
             setup: desk.setup.clone(),
             project: desk.project,
         };
         let another = self.add_thread(desk, now);
+        self.speak_on(id, another);
         let new = Tab::Thread(another);
         let mut effects = self.arrange(window, TabMessage::Replace { old, new });
         effects.push(Effect::FocusComposer(another));
-        if text.is_empty() {
-            if let Some(desk) = self.desk_mut(another) {
-                desk.draft = draft;
-            }
-            effects.push(Effect::SaveWork);
-        } else {
-            effects.extend(self.send(now, another, draft));
+        if let Some(desk) = self.desk_mut(another) {
+            desk.draft = draft;
+        }
+        effects.push(Effect::SaveWork);
+        // As if it were typed there: it may be a command too.
+        if !text.is_empty() {
+            let sent = threads::update(self, now, ThreadMessage::Sent(another));
+            effects.extend(sent.effects);
         }
         effects
     }
@@ -186,7 +187,7 @@ impl Model {
     /// one, the message box is left at where theirs begin: the menu has them.
     fn use_skill(&mut self, now: Millis, id: ThreadId, rest: &str) -> Vec<Effect> {
         let text = format!("/{SKILLS}{rest}");
-        let is_one = find(self, id, word(&text).0).is_some();
+        let is_one = find(self, id, command_in(&text).0).is_some();
         let Some(desk) = self.desk_mut(id) else {
             return Vec::new();
         };
@@ -194,15 +195,14 @@ impl Model {
             let files = std::mem::take(&mut desk.draft.files);
             return self.send(now, id, Draft { text, files });
         }
-        let caret = text.encode_utf16().count() as u32;
-        desk.draft.text = text;
         // As if it were typed there: that opens the menu.
-        self.hints.typed();
-        vec![
-            Effect::FocusComposer(id),
-            Effect::PlaceCaret(id, caret),
-            Effect::SaveWork,
-        ]
+        let written = Written {
+            over: Some(0..field::units(&desk.draft.text)),
+            text,
+            caret: None,
+            takes_keyboard: true,
+        };
+        vec![Effect::FocusComposer(id), Effect::Write(id, written)]
     }
 }
 
@@ -235,13 +235,26 @@ fn named(model: &Model, in_use: &str, words: &str) -> Option<SharedString> {
     is(&whole).or_else(|| is(&has_all))
 }
 
-/// The command `text` begins with, without its slash, and what follows it;
-/// empty where it begins with none.
-fn word(text: &str) -> (&str, &str) {
-    let Some(text) = text.trim_start().strip_prefix('/') else {
-        return ("", "");
-    };
-    text.split_once(char::is_whitespace).unwrap_or((text, ""))
+/// What `words` after the command `name` choose for the thread, where they
+/// are understood as a whole.
+fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<ThreadMessage> {
+    let in_use = &model.desk(id)?.setup.model;
+    let words = words.to_lowercase();
+    if words.contains('\n') {
+        return None;
+    }
+    match name {
+        EFFORT => {
+            let effort = Effort::from_slug(&words)?;
+            let offered = catalog::efforts(model, in_use).contains(&effort);
+            offered.then_some(ThreadMessage::EffortChosen(id, effort))
+        }
+        PERMISSION => {
+            let permission = Permission::from_slug(&words)?;
+            Some(ThreadMessage::PermissionChosen(id, permission))
+        }
+        _ => named(model, in_use, &words).map(|of| ThreadMessage::ModelChosen(id, of)),
+    }
 }
 
 /// The thread, where what is typed in it may be a command: not for one that
@@ -252,10 +265,23 @@ fn commanded(model: &Model, thread: ThreadId) -> Option<&Thread> {
 }
 
 /// The command of the app's own that is typed in the thread, and what
-/// follows it.
+/// follows it; none where that makes it a message, which only begins like
+/// one.
 pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
-    let (name, rest) = word(&commanded(model, thread)?.desk.draft.text);
-    is_own(name).then(|| (name.to_owned(), rest.to_owned()))
+    let text = commanded(model, thread)?.desk.draft.text.trim_start();
+    let (name, rest) = command_in(text);
+    let rest = rest.trim();
+    let few = !rest.contains('\n') && rest.split_whitespace().count() <= FEW;
+    let is = match name {
+        NEW | CLEAR => true,
+        STOP | ATTACH => rest.is_empty(),
+        _ if SKILL.contains(&name) => {
+            let skill = rest.split_whitespace().next().unwrap_or_default();
+            few || find(model, thread, &format!("{SKILLS}{skill}")).is_some()
+        }
+        _ => is_own(name) && (few || chosen(model, thread, name, rest).is_some()),
+    };
+    is.then(|| (name.to_owned(), rest.to_owned()))
 }
 
 fn is_own(name: &str) -> bool {
@@ -274,20 +300,26 @@ pub(super) enum Refusal {
 /// Whether what is typed in the thread is a command that cannot be sent. What
 /// names none is a message.
 pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
-    let text = commanded(model, thread)?.desk.draft.text.trim_start();
-    let (name, _) = word(text);
+    let mut text = commanded(model, thread)?.desk.draft.text.trim();
+    let (mut name, mut rest) = command_in(text);
+    // What follows that is typed in another.
+    while [NEW, CLEAR].contains(&name) {
+        text = rest.trim_start();
+        (name, rest) = command_in(text);
+    }
     if name.is_empty() || is_own(name) {
         return None;
     }
     if name == SKILLS {
         return Some(Refusal::Unfinished);
     }
-    let project = model.desk(thread)?.project;
-    let known = model.commands.known.get(&project)?;
-    if let Some((_, instead)) = known.refused.iter().find(|(of, _)| *of == *name) {
+    let mut refused = model.commands.refused.iter();
+    if let Some((_, instead)) = refused.find(|(names, _)| names.contains(&name)) {
         let why = format!("/{name} is not used here. {instead}");
         return Some(Refusal::For(why.into()));
     }
+    let project = model.desk(thread)?.project;
+    let known = model.commands.known.get(&project)?;
     let skill = name.strip_prefix(SKILLS)?;
     let mut names = known.offered.iter().map(|of| of.name.as_str());
     if names.clone().any(|of| of == name) {
@@ -318,7 +350,7 @@ pub(crate) fn of(model: &Model, thread: ThreadId) -> Vec<Command> {
     let about = "Begin another like this one in its place";
     let mut all = vec![Command::own(NEW, about, "")];
     // The same by its other name, for who looks for that.
-    let (typed, _) = word(&of.desk.draft.text);
+    let (typed, _) = command_in(of.desk.draft.text.trim_start());
     if !typed.is_empty() && CLEAR.starts_with(typed) {
         all.push(Command::own(CLEAR, about, ""));
     }

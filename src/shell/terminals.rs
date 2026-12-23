@@ -5,6 +5,7 @@
 //!
 //! Escape is not among what hides it: that belongs to the program.
 
+mod keys;
 mod screen;
 
 use nsh_base::{button, theme};
@@ -17,7 +18,7 @@ use crate::model::Message;
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::terminals::{self, Line, Mark, Message as TerminalMessage, TerminalId};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
-use crate::ui::{Icon, Tone, chrome_button, glyph, hint, pressable};
+use crate::ui::{Icon, Tone, chrome_button, glyph, hint, pressable, strip as said};
 
 /// What the panel takes of the window, and what it takes at the least where
 /// the window has it.
@@ -83,6 +84,7 @@ fn over() -> View {
                 .role(AccessibilityRole::Dialog)
                 .label("Terminal")
                 .child(strip())
+                .child(trouble())
                 .child(body()),
         )
 }
@@ -91,6 +93,21 @@ fn over() -> View {
 fn fit(room: f32, share: f32, least: f32) -> f32 {
     let most = (room - 2.0 * WINDOW_PADDING).max(0.0);
     (room * share).max(least).min(most)
+}
+
+/// Why the last one did not start, where another is shown.
+fn trouble() -> impl IntoElement {
+    let Here { store, .. } = here();
+    let why = store.select(terminals::trouble);
+    when(
+        move || why.with(Option::is_some),
+        move || {
+            said(move || why.get().unwrap_or_default())
+                .bg(tokens::failed_tint)
+                .border_b_1()
+                .border_color(move || theme().border)
+        },
+    )
 }
 
 /// The screen of the terminal that is shown, made anew as another is.
@@ -113,7 +130,9 @@ fn strip() -> View {
     let cell = move |icon, label, says: &'static str, action, press: TerminalMessage| {
         let keys = store.select(move |model| {
             let keystroke = model.settings.keybinds.keystroke(action);
-            keystroke.map(|keystroke| keystroke.label(OS, APPLE))
+            // Not one the shell gets.
+            let works = keystroke.filter(|&of| terminals::takes(action, of));
+            works.map(|keystroke| keystroke.label(OS, APPLE))
         });
         chrome_button(icon, BAR_ICON_SIZE, label, Tone::Quiet, move || {
             send(press.clone());

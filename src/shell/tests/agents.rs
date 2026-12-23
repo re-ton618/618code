@@ -289,7 +289,12 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
     };
     fake.says(json!({
         "type": "response", "id": "past", "success": true,
-        "data": { "messages": [message("user", "Hello there"), message("assistant", "Hi.")] },
+        "data": { "leafId": "b", "entries": [
+            { "type": "message", "id": "a", "parentId": null,
+              "message": message("user", "Hello there") },
+            { "type": "message", "id": "b", "parentId": "a",
+              "message": message("assistant", "Hi.") },
+        ] },
     }));
     app.wait_for("text:Hi.").unwrap();
     app.wait_for("label:/^Turn: .*, 40 in, 12 out$/").unwrap();

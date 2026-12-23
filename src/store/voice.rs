@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
+use nsh_core::element::desktop::on_app_quit;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::{Composer, FRAME, Store};
+use super::{FRAME, Store};
 use crate::agent::Millis;
 use crate::model::voice::{Capture, Message as VoiceMessage, News, Order};
 use crate::model::{Message, ThreadId};
@@ -23,7 +24,7 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    /// And what it hears, for [`Store::hear_voice`].
+    /// And what it hears, for [`Store::run_voice`].
     pub(super) fn new(programs: Arc<dyn Programs>) -> (Self, UnboundedReceiver<Heard>) {
         let (heard, hears) = unbounded_channel();
         let voice = Self {
@@ -54,11 +55,11 @@ impl Store {
     pub(super) fn order_voice(&self, order: Order) {
         let starts = match &order {
             Order::Start(capture, voice) => Some((*capture, voice.clone())),
-            Order::Stop(_) => None,
+            Order::Stop(_) | Order::Drop(_) => None,
         };
         self.voice
             .dictation
-            .with(|dictation| dictation.order(order));
+            .with(|dictation| dictation.order(self.now(), order));
         let Some((capture, voice)) = starts else {
             return;
         };
@@ -72,8 +73,17 @@ impl Store {
         });
     }
 
-    /// Takes in what is heard for as long as the app is there.
-    pub(super) async fn hear_voice(self, mut hears: UnboundedReceiver<Heard>) {
+    /// Hears for as long as the app is there, and not longer.
+    pub(super) fn run_voice(&self, hears: UnboundedReceiver<Heard>) {
+        let store = *self;
+        spawn(store.hear_voice(hears));
+        on_app_quit(move || {
+            store.voice.dictation.with(Dictation::end);
+            std::future::ready(())
+        });
+    }
+
+    async fn hear_voice(self, mut hears: UnboundedReceiver<Heard>) {
         while let Some(first) = hears.recv().await {
             self.report_voice(|dictation, now, news| {
                 dictation.take(now, first, news);
@@ -92,10 +102,7 @@ impl Store {
             self.dispatch(Message::Voice(VoiceMessage::Ticked));
         }
         let voice = self.peek(|model| model.settings.voice.clone());
-        let now = self.now();
-        self.voice
-            .dictation
-            .with(|dictation| dictation.tidy(now, &voice));
+        self.report_voice(|dictation, now, news| dictation.tidy(now, &voice, news));
     }
 
     fn report_voice(&self, of: impl FnOnce(&mut Dictation, Millis, &mut Vec<(u32, News)>)) {
@@ -108,15 +115,5 @@ impl Store {
             self.dispatch(Message::Voice(VoiceMessage::Heard(news)));
             self.voice.heard.update(|count| *count += 1);
         }
-    }
-
-    /// Puts the caret in the thread's composer, once what is to be before it
-    /// is there.
-    pub(super) fn place_caret(&self, thread: ThreadId, at: u32) {
-        let store = *self;
-        request_animation_frame(move |_| {
-            let Composer { field, .. } = store.composer(thread);
-            field.set_selection(at, at);
-        });
     }
 }

@@ -296,9 +296,25 @@ pub(crate) struct MadeRoom {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Slashes {
     pub(crate) offered: Vec<Slash>,
-    /// What the agent knows too and is not to be told, as the app does not
-    /// hear of what it changes: its name, and what to do instead.
-    pub(crate) refused: Vec<(SharedString, SharedString)>,
+}
+
+/// What the agent knows too and is not to be told, as the app does not hear
+/// of what it changes: the names of it, and what to do instead.
+pub(crate) type Refused = &'static [(&'static [&'static str], &'static str)];
+
+/// What the names of skills begin with.
+pub(crate) const SKILLS: &str = "skill:";
+
+/// The name of the command `text` begins with, without its slash, and what
+/// follows it; empty where it begins with none. A name ends at a colon as it
+/// does at white space, but for a skill's.
+pub(crate) fn command_in(text: &str) -> (&str, &str) {
+    let Some(text) = text.strip_prefix('/') else {
+        return ("", "");
+    };
+    let is_skill = text.starts_with(SKILLS);
+    let ends = |letter: char| letter.is_whitespace() || (letter == ':' && !is_skill);
+    text.split_once(ends).unwrap_or((text, ""))
 }
 
 #[derive(Debug, Clone, PartialEq)]

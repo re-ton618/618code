@@ -122,6 +122,11 @@ pub(super) fn strip(thread: ThreadId) -> AnyElement {
                         "Stopped after 5 minutes. The words are in the message.",
                     ))
                     .child(leave(thread, "Dismiss")),
+                Strip::Early => row()
+                    .child(says(
+                        "The microphone was not open yet. Hold the key until it listens.",
+                    ))
+                    .child(leave(thread, "Dismiss")),
                 Strip::Silence => row()
                     .child(says("Nothing was heard."))
                     .child(leave(thread, "Dismiss")),

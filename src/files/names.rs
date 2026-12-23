@@ -44,6 +44,9 @@ pub(crate) struct Name {
 pub(crate) struct Hit {
     pub(crate) name: Name,
     pub(crate) marks: Vec<Range<usize>>,
+    /// It is most likely what is meant: its name or its path begins with
+    /// what is typed, or a word of its name does.
+    pub(crate) likely: bool,
 }
 
 impl Hit {
@@ -132,6 +135,16 @@ struct Fit {
     at: usize,
 }
 
+impl Fit {
+    fn is_likely(&self) -> bool {
+        match self.how {
+            How::Exact | How::Prefix => true,
+            How::Word => self.group == 0,
+            How::Within | How::Letters(_) => false,
+        }
+    }
+}
+
 impl Names {
     /// What is in the folder: what git tracks and what is new and not
     /// ignored or, without git, all there is near the top.
@@ -213,6 +226,7 @@ impl Names {
         let hit = |&at: &usize| Hit {
             name: self.all[at].clone(),
             marks: Vec::new(),
+            likely: true,
         };
         self.first.iter().map(hit).collect()
     }
@@ -231,6 +245,7 @@ pub(crate) fn find<'a>(names: impl Iterator<Item = &'a Name>, query: &str) -> Ve
     });
     let hit = |(fit, name): (Fit, &Name)| Hit {
         marks: marks(&query, &name.folded, (fit.how, fit.at)),
+        likely: fit.is_likely(),
         name: name.clone(),
     };
     fitting.into_iter().map(hit).collect()

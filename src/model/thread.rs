@@ -1,11 +1,13 @@
 //! A thread: a conversation with one agent, what it does now, and what the
 //! user is about to tell it.
 
+mod entries;
+
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
 
-use super::conversation::{Answer, CallState, Conversation, EntryId, EntryKind, ToolCall};
+use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
 use super::settings::{Profile, ProfileId, Settings};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
@@ -147,6 +149,8 @@ pub(crate) struct Thread {
     /// Of one that another thread's agent handed work to: whose it is.
     pub(crate) parent: Option<Parent>,
     pub(crate) title: SharedString,
+    /// The turn under way gave it that.
+    titled: bool,
     /// What the agent knows the conversation by, once it has one.
     pub(crate) session: Option<SharedString>,
     pub(crate) known: Known,
@@ -183,6 +187,7 @@ impl Thread {
             id,
             parent: None,
             title: UNTITLED.into(),
+            titled: false,
             session: None,
             known: Known::Whole,
             status: Status::Idle,
@@ -282,6 +287,7 @@ impl Thread {
     pub(crate) fn prompted(&mut self, at: Millis, text: SharedString, files: Vec<SharedString>) {
         if self.title == UNTITLED {
             self.title = title_of(&text);
+            self.titled = true;
         }
         self.conversation.push(at, EntryKind::User { text, files });
         self.status = Status::Running;
@@ -325,6 +331,17 @@ impl Thread {
             .rev()
             .find(|(_, entry)| entry.kind.awaits_user())
             .map(|(id, _)| id)
+    }
+
+    /// The question that a message to it answers now, if one does.
+    pub(super) fn asks(&self) -> Option<RequestId> {
+        if self.status != Status::AwaitsAnswer {
+            return None;
+        }
+        match &self.conversation.get(self.awaited()?)?.kind {
+            EntryKind::Question { asked, .. } => Some(asked.request),
+            _ => None,
+        }
     }
 
     /// The user decided what was asked for; whether it was still open.
@@ -387,7 +404,10 @@ impl Thread {
             Some(EntryKind::Approval { asked, .. }) => {
                 (Status::AwaitsApproval, wish(&asked.tool).into())
             }
-            Some(EntryKind::Question { asked, .. }) => (Status::AwaitsAnswer, asked.text.clone()),
+            Some(EntryKind::Question { asked, .. }) => {
+                let asks = asked.text.lines().next().unwrap_or_default();
+                (Status::AwaitsAnswer, asks.to_owned().into())
+            }
             _ => (Status::Running, doing.into()),
         };
     }
@@ -483,13 +503,7 @@ impl Thread {
                 self.typed.extend(typed.map(|text| (at, text)).take(1));
                 return Reach::Nothing;
             }
-            Event::Printed(text) => {
-                // A thread is not about the command it happens to begin with.
-                if self.conversation.len() == 1 {
-                    self.title = UNTITLED.into();
-                }
-                self.told(at, EntryKind::Printed(text.into()));
-            }
+            Event::Printed(text) => self.told(at, EntryKind::Printed(text.into())),
             Event::MadeRoom(room) => self.told(at, EntryKind::MadeRoom(room)),
             Event::ContextChanged { used } => self.context_used = used,
             Event::Spent(more) => {
@@ -527,104 +541,6 @@ impl Thread {
         match &mut self.conversation.edit(of_call)?.kind {
             EntryKind::Tool(tool) => Some(tool),
             _ => None,
-        }
-    }
-
-    fn more_thought(&mut self, at: Millis, chunk: String) -> Reach {
-        let open = |kind: &EntryKind| matches!(kind, EntryKind::Thinking { took: None, .. });
-        if let Some(entry) = self.conversation.edit_last(open)
-            && let EntryKind::Thinking { text, .. } = &mut entry.kind
-        {
-            text.push_str(&chunk);
-            return Reach::Entries;
-        }
-        self.close_text(at);
-        self.go_on("Thinking");
-        self.changed_at = at;
-        self.conversation.push(
-            at,
-            EntryKind::Thinking {
-                text: chunk,
-                took: None,
-            },
-        );
-        Reach::Model
-    }
-
-    fn more_text(&mut self, at: Millis, chunk: String) -> Reach {
-        let open = |kind: &EntryKind| {
-            matches!(
-                kind,
-                EntryKind::Assistant {
-                    streaming: true,
-                    ..
-                }
-            )
-        };
-        if let Some(entry) = self.conversation.edit_last(open)
-            && let EntryKind::Assistant { text, .. } = &mut entry.kind
-        {
-            text.push_str(&chunk);
-            return Reach::Entries;
-        }
-        self.close_text(at);
-        self.go_on("Writing");
-        self.changed_at = at;
-        self.conversation.push(
-            at,
-            EntryKind::Assistant {
-                text: chunk,
-                streaming: true,
-            },
-        );
-        Reach::Model
-    }
-
-    /// Adds what is whole at once.
-    fn told(&mut self, at: Millis, kind: EntryKind) {
-        self.close_text(at);
-        self.go_on("Working");
-        self.conversation.push(at, kind);
-    }
-
-    /// Something else begins: the thought or the message before it is whole.
-    fn close_text(&mut self, at: Millis) {
-        let open = |kind: &EntryKind| {
-            matches!(
-                kind,
-                EntryKind::Thinking { took: None, .. }
-                    | EntryKind::Assistant {
-                        streaming: true,
-                        ..
-                    }
-            )
-        };
-        if let Some(entry) = self.conversation.edit_last(open) {
-            match &mut entry.kind {
-                EntryKind::Thinking { took, .. } => *took = Some(at - entry.at),
-                EntryKind::Assistant { streaming, .. } => *streaming = false,
-                _ => {}
-            }
-        }
-    }
-
-    /// The plan of this turn changes in place; the first one of a turn is
-    /// an entry of its own.
-    fn plan(&mut self, at: Millis, steps: Vec<PlanStep>) {
-        let this_turn = self
-            .conversation
-            .iter()
-            .rev()
-            .take_while(|(_, entry)| !matches!(entry.kind, EntryKind::TurnEnd { .. }))
-            .any(|(_, entry)| matches!(entry.kind, EntryKind::Plan(_)));
-        if this_turn {
-            let is_plan = |kind: &EntryKind| matches!(kind, EntryKind::Plan(_));
-            if let Some(entry) = self.conversation.edit(is_plan) {
-                entry.kind = EntryKind::Plan(steps);
-            }
-        } else {
-            self.close_text(at);
-            self.conversation.push(at, EntryKind::Plan(steps));
         }
     }
 
@@ -667,6 +583,21 @@ impl Thread {
         };
         self.conversation.push(at, end);
         self.view.turn_ended(&self.conversation);
+        if std::mem::take(&mut self.titled) && self.only_printed() {
+            self.title = UNTITLED.into();
+        }
+    }
+}
+
+impl Thread {
+    /// Whether a command that no agent was needed for is all there was to the
+    /// last turn: what it says is not what the thread is about.
+    fn only_printed(&self) -> bool {
+        let printed = |entry: &Entry| matches!(entry.kind, EntryKind::Printed(_));
+        self.conversation.turns().last().is_some_and(|turn| {
+            let done = self.conversation.between(turn.first, turn.end);
+            !done.is_empty() && done.iter().all(printed)
+        })
     }
 }
 

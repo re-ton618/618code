@@ -66,6 +66,10 @@ pub(super) fn past<'a>(
                     Some(typed) => typed.to_owned(),
                     None => said(&message["content"]),
                 };
+                // It kept OMP from taking it for a command.
+                if text.starts_with(" /") {
+                    text.remove(0);
+                }
                 if text.is_empty() {
                     text = "(an image)".to_owned();
                 }

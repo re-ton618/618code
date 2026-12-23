@@ -7,6 +7,9 @@
 //! ([`token`]) or Escape closes it, which holds for that token. With
 //! nothing to offer there is no menu, and its keys are the field's.
 //!
+//! Enter takes what is most likely meant, and sends what is whole or hardly
+//! fits ([`enter_takes`]): a message that is written never waits for a menu.
+//!
 //! The folder is listed as the menu opens and again as it changes. What
 //! fits is looked for away from the UI's thread: until the answer is there,
 //! what was found before is narrowed by what was typed since.
@@ -25,21 +28,21 @@ pub(crate) use token::can_be_named;
 use token::{Of, Token};
 
 use super::commands::{self, Command, Kind, Message as CommandMessage};
+use super::field::{Written, byte_at, units};
 use super::projects::ProjectId;
-use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, update as update_model};
+use super::threads::Message as ThreadMessage;
+use super::{Effect, Millis, Model, Outcome, Reach, Status, ThreadId, update as update_model};
 use crate::files::names::{self, Hit, Names};
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// The thread whose field has the keyboard, and where the caret is in
-    /// it, in UTF-16 units; none while something is selected or composed.
-    caret: Option<(ThreadId, u32)>,
-    /// The draft was changed since the caret last moved.
-    typed: bool,
+    /// The thread whose draft was changed, and what it was before, until it
+    /// is known where that left the caret.
+    typed: Option<(ThreadId, String)>,
     /// What the menu is of. There may be nothing to offer for it.
     open: Option<(ThreadId, Token)>,
     /// Where the token begins that Escape closed the menu of.
-    closed: Option<usize>,
+    closed: Option<(ThreadId, usize)>,
     /// The key of the row the arrows went to; none for the first.
     chosen: Option<SharedString>,
     /// The names in the folder looked in last.
@@ -50,6 +53,18 @@ pub(crate) struct State {
     stale: bool,
     /// What was found last, and what for.
     found: Option<(String, Vec<Hit>)>,
+    /// What there is on the disk at the path looked for last.
+    there: Option<(String, There)>,
+    /// Enter was pressed before that was known.
+    entered: bool,
+}
+
+/// What there is at a path that is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum There {
+    Nothing,
+    File,
+    Folder,
 }
 
 /// Whether the names of a folder were listed already.
@@ -61,15 +76,6 @@ pub(crate) enum Again {
     Now,
     /// So they do, and the folder may go on changing.
     InAWhile,
-}
-
-/// Text that goes in a field in place of what is there, and where the caret
-/// goes; in UTF-16 units.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Written {
-    pub(crate) over: Range<u32>,
-    pub(crate) text: String,
-    pub(crate) caret: u32,
 }
 
 /// What a row of the menu is of.
@@ -92,20 +98,24 @@ pub(crate) struct Row {
     pub(crate) takes: SharedString,
     /// What it is or the folder it is in, and what of that was typed.
     pub(crate) about: (SharedString, Vec<Range<usize>>),
+    /// It is most likely what is meant.
+    likely: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    /// The caret of the thread's field is here; none without the keyboard,
-    /// and while something is selected or composed.
-    Caret(ThreadId, Option<u32>),
     /// The arrows went by so many rows.
     Moved(isize),
     /// Escape was pressed.
     Closed,
+    /// Something else was pressed, or another window has the keyboard: the
+    /// menu goes, and comes back as one types on.
+    Left,
     /// The row of this key was pressed or, without one, the chosen one is
     /// taken by a key.
     Taken(Option<SharedString>),
+    /// Enter was pressed in the thread's field: it takes, or sends.
+    Entered(ThreadId),
     /// The names in the project, whose folder this is.
     Listed(ProjectId, SharedString, Arc<Names>),
     /// There is no more to come of the names in the project.
@@ -116,22 +126,12 @@ pub(crate) enum Message {
         query: String,
         hits: Vec<Hit>,
     },
+    /// What there is at the path.
+    Checked(String, There),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
-        Message::Caret(thread, caret) => {
-            let hints = &mut model.hints;
-            match caret {
-                Some(caret) => hints.caret = Some((thread, caret)),
-                // Another field may have the keyboard by now.
-                None if hints.caret.is_some_and(|(of, _)| of == thread) => hints.caret = None,
-                None => return Reach::Nothing.into(),
-            }
-            let followed = model.follow_typing(now);
-            model.hints.typed = false;
-            followed.map_or(Reach::Nothing.into(), Outcome::from)
-        }
         Message::Moved(by) => {
             let Some((thread, _)) = model.hints.open else {
                 return Reach::Nothing.into();
@@ -147,10 +147,26 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::Closed => {
             let open = model.hints.open.take();
-            model.hints.closed = open.map(|(_, token)| token.range.start);
+            model.hints.closed = open.map(|(thread, token)| (thread, token.range.start));
             Reach::Model.into()
         }
+        Message::Left => {
+            model.hints.typed = None;
+            let open = model.hints.open.take();
+            open.map_or(Reach::Nothing, |_| Reach::Model).into()
+        }
         Message::Taken(key) => model.take_hint(now, key),
+        Message::Entered(thread) => match enter_takes(model, thread) {
+            Some(true) => model.take_hint(now, None),
+            Some(false) => {
+                let sent = super::Message::Threads(ThreadMessage::Sent(thread));
+                update_model(model, now, sent)
+            }
+            None => {
+                model.hints.entered = true;
+                Reach::Nothing.into()
+            }
+        },
         Message::Listed(project, folder, names) => {
             let is = model.project(project).is_some_and(|of| of.folder == folder);
             if !is || model.hints.listing != Some(project) {
@@ -179,14 +195,36 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             model.hints.found = Some((query, hits));
             Reach::Model.into()
         }
+        Message::Checked(path, there) => {
+            let open = model.hints.open.as_ref();
+            let Some(&(thread, _)) = open.filter(|(_, token)| token.word == path) else {
+                return Reach::Nothing.into();
+            };
+            model.hints.there = Some((path, there));
+            if std::mem::take(&mut model.hints.entered) {
+                return update(model, now, Message::Entered(thread));
+            }
+            Reach::Nothing.into()
+        }
     }
 }
 
 impl State {
-    /// The user changed a draft. Whether the caret is told of before or
-    /// after the text, differs by system.
-    pub(super) fn typed(&mut self) {
-        self.typed = true;
+    /// The user changed the draft of the thread, which `was` this.
+    pub(super) fn typed(&mut self, thread: ThreadId, was: String) {
+        self.typed = Some((thread, was));
+    }
+
+    /// Whether the caret is where the change of the draft to `text` left it.
+    /// Linux tells of that after the text, a Mac before it, and none where
+    /// the caret did not move.
+    fn caret_is_told(&self, thread: ThreadId, caret: u32, text: &str) -> bool {
+        let Some((of, was)) = &self.typed else {
+            return false;
+        };
+        let (before, after) = text.split_at(byte_at(text, caret));
+        let was = was.strip_suffix(after);
+        *of == thread && was.is_some_and(|was| was.starts_with(before) || before.starts_with(was))
     }
 
     /// Something may have changed in the project's folder.
@@ -196,19 +234,33 @@ impl State {
 }
 
 impl Model {
+    /// The caret moved, or what the field has of it.
+    pub(super) fn follow_caret(&mut self, now: Millis) -> Outcome {
+        let followed = self.follow_typing(now);
+        self.hints.typed = None;
+        followed.map_or(Reach::Nothing.into(), Outcome::from)
+    }
+
     /// Has the menu be of what is typed at the caret, and what it shows be
     /// there; none if nothing came of it.
     pub(super) fn follow_typing(&mut self, now: Millis) -> Option<Vec<Effect>> {
-        let token = self.hints.caret.and_then(|(thread, caret)| {
+        let caret = self.field.caret();
+        let token = caret.and_then(|(thread, caret)| {
             let of = self.threads.get(&thread)?;
             let token = token::at(&of.desk.draft.text, caret)?;
             // How one that works for another works is not the user's to say.
             let offered = of.parent.is_none() || token.of == Of::File;
             offered.then_some((thread, token))
         });
+        let here = caret.map(|(thread, _)| thread);
+        let is_told = caret.is_some_and(|(thread, caret)| {
+            let desk = self.desk(thread);
+            desk.is_some_and(|desk| self.hints.caret_is_told(thread, caret, &desk.draft.text))
+        });
         let hints = &mut self.hints;
         let begins = token.as_ref().map(|(_, token)| token.range.start);
-        if hints.closed != begins {
+        // While an input method composes, there is no telling.
+        if here.is_some() && hints.closed != here.zip(begins) {
             hints.closed = None;
         }
         let same = |(thread, token): &(ThreadId, Token)| {
@@ -217,16 +269,22 @@ impl Model {
                 open.0 == *thread && open.1.of == token.of && Some(open.1.range.start) == begins
             })
         };
-        let open = token.filter(|token| hints.closed.is_none() && (hints.typed || same(token)));
+        let typed = hints.typed.as_ref().map(|(thread, _)| *thread) == here;
+        let open = token.filter(|token| hints.closed.is_none() && (typed || same(token)));
+        if is_told {
+            hints.typed = None;
+        }
         if open == hints.open {
             return self.list_changed().map(|effect| vec![effect]);
         }
         hints.chosen = None;
+        hints.entered = false;
         let before = std::mem::replace(&mut hints.open, open);
         let was_of = |file: bool| {
             let mut before = before.iter();
             before.any(|(_, token)| (token.of == Of::File) == file)
         };
+        let was = before.as_ref().map(|(_, token)| token);
         let Some((thread, token)) = &self.hints.open else {
             return Some(Vec::new());
         };
@@ -238,12 +296,18 @@ impl Model {
             let wanted = super::Message::Commands(CommandMessage::Wanted(thread));
             return Some(update_model(self, now, wanted).effects);
         }
+        let (query, word) = (token.query.clone(), token.word.clone());
         let mut effects = Vec::new();
         if !was_of(true) {
             self.hints.found = None;
             effects.extend(self.list_names(thread));
         }
-        effects.extend(wanted(self).map(|_| Effect::FindNames));
+        if !was_of(true) || was.is_some_and(|was| was.query != query) {
+            effects.extend(wanted(self).map(|_| Effect::FindNames));
+        }
+        if !word.is_empty() && was.is_none_or(|was| was.word != word) {
+            effects.push(Effect::CheckPath(thread, word));
+        }
         Some(effects)
     }
 
@@ -308,12 +372,12 @@ impl Model {
             written.push(' ');
             over.end += usize::from(text[over.end..].starts_with(' '));
         }
-        let units = |text: &str| token::unit_at(text, text.len());
-        let start = token::unit_at(text, over.start);
+        let start = units(&text[..over.start]);
         let written = Written {
-            over: start..token::unit_at(text, over.end),
-            caret: start + units(&written[..written.len() - back]),
+            over: Some(start..units(&text[..over.end])),
+            caret: Some(start + units(&written[..written.len() - back])),
             text: written,
+            takes_keyboard: true,
         };
         Outcome {
             reach: Reach::Nothing,
@@ -321,7 +385,7 @@ impl Model {
         }
     }
 
-    /// Runs a command of the app's; what is typed after it stays.
+    /// Runs a command of the app's; what is there after it stays.
     fn run_picked(
         &mut self,
         now: Millis,
@@ -375,6 +439,14 @@ pub(crate) fn rows(model: &Model, thread: ThreadId) -> Rc<[Row]> {
     }
 }
 
+/// Whether the menu takes room of its own over the thread's field: what
+/// waits to be allowed ends the conversation, and stays in sight.
+pub(crate) fn takes_room(model: &Model, thread: ThreadId) -> bool {
+    let of = model.threads.get(&thread);
+    of.is_some_and(|of| of.status == Status::AwaitsApproval && of.parent.is_none())
+        && !rows(model, thread).is_empty()
+}
+
 /// Which of the rows is chosen.
 pub(crate) fn chosen(model: &Model, thread: ThreadId) -> usize {
     let Some(key) = &model.hints.chosen else {
@@ -384,15 +456,37 @@ pub(crate) fn chosen(model: &Model, thread: ThreadId) -> usize {
     rows.iter().position(|row| row.key == *key).unwrap_or(0)
 }
 
-/// Whether Enter takes the chosen row. Not a command for the agent that is
-/// typed whole: there is nothing to add to it, so it is sent.
-pub(crate) fn enter_takes(model: &Model, thread: ThreadId) -> bool {
+/// Whether Enter takes the chosen row: where an arrow chose it or it is most
+/// likely meant, but not where what is typed is whole. That is a command for
+/// the agent, and a path at which there is something; a folder that is
+/// offered is whole with its slash.
+/// None while it is not known yet what there is.
+fn enter_takes(model: &Model, thread: ThreadId) -> Option<bool> {
     let rows = rows(model, thread);
     let (Some(row), Some((_, token))) = (rows.get(chosen(model, thread)), &model.hints.open) else {
-        return false;
+        return Some(false);
     };
-    let of_agent = matches!(row.what, What::Command(Kind::Agent | Kind::Skill));
-    !(of_agent && row.key == *token.query)
+    if model.hints.chosen.is_some() {
+        return Some(true);
+    }
+    if !row.likely {
+        return Some(false);
+    }
+    let is_whole = match row.what {
+        What::Command(Kind::App) => false,
+        What::Command(Kind::Agent | Kind::Skill) => row.key == *token.word,
+        What::File | What::Folder if token.word.is_empty() => false,
+        What::File | What::Folder => {
+            let there = model.hints.there.as_ref();
+            let (path, there) = there.filter(|(path, _)| *path == token.word)?;
+            match there {
+                There::Nothing => false,
+                There::File => true,
+                There::Folder => path.ends_with('/') || !rows.iter().any(|row| *row.key == **path),
+            }
+        }
+    };
+    Some(!is_whole)
 }
 
 /// Those that fit what is typed, the best first and else as they come.
@@ -412,6 +506,7 @@ fn of_commands(commands: Vec<Command>, query: &str) -> Rc<[Row]> {
         name: (command.name, marks),
         takes: command.takes,
         about: (command.about, Vec::new()),
+        likely: true,
     };
     fitting.into_values().map(row).collect()
 }
@@ -428,6 +523,7 @@ fn of_name(hit: &Hit) -> Row {
         name,
         takes: SharedString::default(),
         about,
+        likely: hit.likely,
     }
 }
 

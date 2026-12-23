@@ -19,10 +19,11 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::SharedString;
 
 use self::engines::Ready;
+use super::field::{Field, Written, byte_at, units};
 use super::settings::Voice;
 use super::tabs::Kind;
-use super::threads::{self, Message as ThreadMessage};
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId, select};
+use crate::agent::RequestId;
 
 /// The longest one speaks at once.
 pub(crate) const MOST: Millis = 5 * 60_000;
@@ -30,6 +31,9 @@ pub(crate) const MOST: Millis = 5 * 60_000;
 const HOLD: Millis = 350;
 /// How long it is told that nothing was heard.
 const BRIEF: Millis = 4_000;
+/// How long a field has to take the words, which it does at once: past that
+/// it went from the screen before it could.
+const TAKES: Millis = 1_000;
 /// How many of the last levels are kept: each is a bar, a tenth of a second.
 pub(crate) const LEVELS: usize = 12;
 
@@ -40,9 +44,6 @@ pub(crate) struct State {
     captures: Vec<Capture>,
     /// What is told of the last one of a thread, or keeps one from it.
     notices: BTreeMap<ThreadId, Notice>,
-    /// Where the caret is in the drafts, in UTF-16 units. It may be past the
-    /// end of one that was changed since by the app.
-    carets: BTreeMap<ThreadId, u32>,
     /// The key that began to listen, until it is let go.
     key: Option<Key>,
     /// The number of the last capture. What is still told of one that is
@@ -63,9 +64,28 @@ pub(crate) struct Capture {
     /// What was made out so far.
     pub(crate) words: SharedString,
     /// The message goes out once the words are in.
-    sends: bool,
+    sends: Option<Sends>,
     /// It was ended as it took too long.
     long: bool,
+    /// What came of it, until that is in the draft.
+    came: Option<Came>,
+}
+
+/// What a message that waits for its words is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sends {
+    /// The question that was open as it was sent. The words are no answer to
+    /// another, which the user may not have seen.
+    answers: Option<RequestId>,
+}
+
+#[derive(Debug)]
+struct Came {
+    words: String,
+    error: Option<String>,
+    /// What is on its way to the field: since when, and how often the draft
+    /// had that text before.
+    written: Option<(Written, Millis, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +106,8 @@ enum Notice {
     Long,
     /// Nothing was heard, at this time.
     Silence(Millis),
+    /// The key was let go before the microphone was open, at this time.
+    Early(Millis),
 }
 
 /// A key held down in a window.
@@ -106,6 +128,7 @@ pub(crate) enum Strip {
     Failed(SharedString),
     Long,
     Silence,
+    Early,
 }
 
 #[derive(Debug, Clone)]
@@ -120,7 +143,6 @@ pub(crate) enum Message {
     Tapped,
     /// What is spoken for the thread is not wanted, nor what is told of it.
     Discarded(ThreadId),
-    CaretMoved(ThreadId, u32),
     /// Everything that was heard since the last frame, by the numbers of the
     /// captures.
     Heard(Vec<(u32, News)>),
@@ -148,8 +170,10 @@ pub(crate) enum News {
 pub(crate) enum Order {
     /// The capture of this number is to begin, once none is under way.
     Start(u32, Voice),
-    /// The microphone is to be closed.
+    /// The microphone is to be closed, and what was said written down.
     Stop(u32),
+    /// Nobody waits for what was said any more.
+    Drop(u32),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -172,10 +196,6 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let mut effects = model.hush(thread);
             effects.push(Effect::FocusComposer(thread));
             effects.into()
-        }
-        Message::CaretMoved(thread, at) => {
-            model.voice.carets.insert(thread, at);
-            Reach::Nothing.into()
         }
         Message::Heard(news) => {
             let mut outcome = Outcome::from(Reach::Nothing);
@@ -223,10 +243,23 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
         changed = true;
     }
 
+    // The field went from the screen before it had the words.
+    let late = model.voice.captures.iter_mut().find_map(|of| {
+        let since = |(_, since, _): &mut (Written, Millis, usize)| now - *since >= TAKES;
+        let (written, ..) = of.came.as_mut()?.written.take_if(since)?;
+        Some((of.thread, written))
+    });
+    if let Some((thread, written)) = late {
+        model.write_unseen(thread, written);
+        effects.push(Effect::SaveWork);
+        effects.extend(model.settle(now, thread));
+        changed = true;
+    }
+
     let mut notices = std::mem::take(&mut model.voice.notices);
     let told = notices.len();
     notices.retain(|&thread, notice| {
-        let past = matches!(notice, Notice::Silence(at) if now - *at >= BRIEF);
+        let past = matches!(notice, Notice::Silence(at) | Notice::Early(at) if now - *at >= BRIEF);
         on && has_tab(model, thread) && !past
     });
     changed |= notices.len() != told;
@@ -302,6 +335,9 @@ impl Model {
         };
         let mut effects = vec![Effect::FocusComposer(thread)];
         if now - at >= HOLD {
+            if stage(self, thread) == Some(Stage::Starting) {
+                self.voice.notices.insert(thread, Notice::Early(now));
+            }
             effects.extend(self.finish(thread));
         }
         effects
@@ -334,8 +370,9 @@ impl Model {
             since: 0,
             levels: [0.0; LEVELS],
             words: SharedString::default(),
-            sends: false,
+            sends: None,
             long: false,
+            came: None,
         });
         let start = Order::Start(number, self.settings.voice.clone());
         effects.push(Effect::Voice(start));
@@ -363,12 +400,8 @@ impl Model {
         }
         let of_thread = |of: &mut Capture| of.thread == thread;
         let mut gone = self.voice.captures.extract_if(.., of_thread);
-        match gone.next() {
-            Some(of) if of.stage != Stage::Finishing => {
-                vec![Effect::Voice(Order::Stop(of.number))]
-            }
-            _ => Vec::new(),
-        }
+        let dropped = gone.next().map(|of| Order::Drop(of.number));
+        dropped.map(Effect::Voice).into_iter().collect()
     }
 
     fn heard(&mut self, now: Millis, number: u32, news: News) -> Outcome {
@@ -397,98 +430,158 @@ impl Model {
                 Reach::Nothing.into()
             }
             News::Ended { words, error } => {
-                let at = self
-                    .voice
-                    .captures
-                    .iter()
-                    .position(|of| of.number == number);
-                let capture = self.voice.captures.remove(at.expect("it was just found"));
-                self.written_down(now, capture, words, error).into()
+                // What was made out before it broke down is better than
+                // nothing.
+                let words = if error.is_some() && words.trim().is_empty() {
+                    capture.words.as_str()
+                } else {
+                    &words
+                };
+                let words = words.trim().to_owned();
+                capture.stage = Stage::Finishing;
+                capture.came = Some(Came {
+                    words,
+                    error,
+                    written: None,
+                });
+                let thread = capture.thread;
+                self.voice.key.take_if(|key| key.thread == thread);
+                self.write_down(now, thread).into()
             }
         }
     }
 
-    /// Puts the words in the draft, and sends that if it was to be sent.
-    fn written_down(
-        &mut self,
-        now: Millis,
-        capture: Capture,
-        words: String,
-        error: Option<String>,
-    ) -> Vec<Effect> {
-        let thread = capture.thread;
-        if self.voice.key.is_some_and(|key| key.thread == thread) {
-            self.voice.key = None;
-        }
-        // What was made out before it broke down is better than nothing.
-        let words = match &error {
-            Some(_) if words.trim().is_empty() => capture.words.as_str(),
-            _ => &words,
-        }
-        .trim();
-        let mut effects = Vec::new();
-        if !words.is_empty()
-            && let Some(of) = self.threads.get_mut(&thread)
-        {
-            let caret = self.voice.carets.get(&thread).copied();
-            let (text, caret) = put(&of.desk.draft.text, caret, words);
-            of.desk.draft.text = text;
-            self.voice.carets.insert(thread, caret);
-            effects.extend([Effect::SaveWork, Effect::PlaceCaret(thread, caret)]);
-        }
-        let notice = match error {
-            Some(why) => Some(Notice::Failed(why.into())),
-            None if capture.long => Some(Notice::Long),
-            None if capture.sends && self.can_send(thread) => {
-                let sent = threads::update(self, now, ThreadMessage::Sent(thread));
-                effects.extend(sent.effects);
-                None
-            }
-            None if words.is_empty() => Some(Notice::Silence(now)),
-            None => None,
+    /// Has the words written in the draft, unless an input method is at work
+    /// there: they wait for it.
+    fn write_down(&mut self, now: Millis, thread: ThreadId) -> Vec<Effect> {
+        let field = self.field.of(thread);
+        let Some(of) = self.threads.get(&thread) else {
+            return Vec::new();
         };
-        if let Some(notice) = notice {
-            self.voice.notices.insert(thread, notice);
+        let mut captures = self.voice.captures.iter_mut();
+        let capture = captures.find(|of| of.thread == thread);
+        let Some(came) = capture.and_then(|of| of.came.as_mut()) else {
+            return Vec::new();
+        };
+        if came.words.is_empty() {
+            return self.settle(now, thread);
         }
-        effects
+        if field.composing || came.written.is_some() {
+            return Vec::new();
+        }
+        let draft = &of.desk.draft.text;
+        let written = put(draft, field, &came.words);
+        let had = draft.matches(&written.text).count();
+        came.written = Some((written.clone(), now, had));
+        vec![Effect::Write(thread, written)]
+    }
+
+    /// An input method is done in the thread's field; none if nothing
+    /// waited for that.
+    pub(super) fn composed(&mut self, now: Millis, thread: ThreadId) -> Option<Vec<Effect>> {
+        let came = self.voice.capture(thread)?.came.as_ref()?;
+        came.written.is_none().then(|| self.write_down(now, thread))
+    }
+
+    /// The thread's draft is another: the words may be in it.
+    pub(super) fn draft_changed(&mut self, now: Millis, thread: ThreadId) -> Vec<Effect> {
+        let written = |capture: &Capture| {
+            let (written, _, had) = capture.came.as_ref()?.written.as_ref()?;
+            let draft = &self.desk(thread)?.draft.text;
+            Some(draft.matches(&written.text).count() > *had)
+        };
+        if self.voice.capture(thread).and_then(written) == Some(true) {
+            self.settle(now, thread)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The capture is over and its words are in the draft: that is sent if
+    /// it was to be, and else it is told what there is to tell.
+    fn settle(&mut self, now: Millis, thread: ThreadId) -> Vec<Effect> {
+        let done = |of: &mut Capture| of.thread == thread && of.came.is_some();
+        let Some(capture) = self.voice.captures.extract_if(.., done).next() else {
+            return Vec::new();
+        };
+        let Some(Came { words, error, .. }) = capture.came else {
+            return Vec::new();
+        };
+        let asks = self.threads.get(&thread).and_then(super::Thread::asks);
+        let sends = capture.sends.map(|sends| sends.answers == asks);
+        let notice = match error {
+            Some(why) => Notice::Failed(why.into()),
+            None if words.is_empty() => Notice::Silence(now),
+            None if sends == Some(true) => {
+                return vec![Effect::SendSoon(thread)];
+            }
+            None if capture.long => Notice::Long,
+            None => return Vec::new(),
+        };
+        self.voice.notices.insert(thread, notice);
+        Vec::new()
     }
 
     /// The thread's message is to be sent: whether it waits for words that
     /// are still to come, and what is to be done for them. One that does not
     /// listen yet is given up.
     pub(super) fn send_waits(&mut self, thread: ThreadId) -> (bool, Vec<Effect>) {
+        let answers = self.threads.get(&thread).and_then(super::Thread::asks);
         let mut captures = self.voice.captures.iter_mut();
         match captures.find(|of| of.thread == thread) {
             Some(capture) if capture.stage != Stage::Starting => {
-                capture.sends = true;
+                capture.sends = Some(Sends { answers });
                 (true, self.finish(thread))
             }
             Some(_) => (false, self.hush(thread)),
             None => (false, Vec::new()),
         }
     }
+
+    /// What is spoken in a thread goes on in the one that takes its place,
+    /// but for a message that is sent already.
+    pub(super) fn speak_on(&mut self, from: ThreadId, to: ThreadId) {
+        let voice = &mut self.voice;
+        let mut captures = voice.captures.iter_mut();
+        let moves = |of: &&mut Capture| of.thread == from && of.sends.is_none();
+        if let Some(capture) = captures.find(moves) {
+            capture.thread = to;
+            if let Some(key) = voice.key.as_mut().filter(|key| key.thread == from) {
+                key.thread = to;
+            }
+        }
+    }
+
+    /// The turn was stopped: a message that waits for its words stays in the
+    /// draft with them.
+    pub(super) fn keep_words(&mut self, thread: ThreadId) {
+        let mut captures = self.voice.captures.iter_mut();
+        if let Some(capture) = captures.find(|of| of.thread == thread) {
+            capture.sends = None;
+        }
+    }
 }
 
-/// `draft` with `words` at the caret, or at its end where that is not known,
-/// a space around them where one fits, and the caret after them.
-fn put(draft: &str, caret: Option<u32>, words: &str) -> (String, u32) {
-    let mut units = 0;
-    let at = draft.char_indices().find_map(|(at, letter)| {
-        if Some(units) == caret {
-            return Some(at);
-        }
-        units += letter.len_utf16() as u32;
-        None
-    });
-    let (before, after) = draft.split_at(at.unwrap_or(draft.len()));
+/// How `words` go in the draft: at the caret, or at its end where the field
+/// was never used, with a space around them where one fits. What is selected
+/// stays: they go after it.
+fn put(draft: &str, field: Field, words: &str) -> Written {
+    let at = field.selected.map_or(u32::MAX, |(_, end)| end);
+    let byte = byte_at(draft, at);
+    let (before, after) = draft.split_at(byte);
     let opens = |last: char| last.is_whitespace() || "([{\"'\u{201c}\u{2018}".contains(last);
     let closes = |next: char| next.is_whitespace() || ".,;:!?)]}\"'\u{201d}\u{2019}".contains(next);
     let gap = |none: bool| if none { "" } else { " " };
     let left = gap(before.chars().next_back().is_none_or(opens));
     let right = gap(after.chars().next().is_none_or(closes));
-    let spoken = format!("{before}{left}{words}");
-    let caret = spoken.encode_utf16().count() as u32;
-    (format!("{spoken}{right}{after}"), caret)
+    // Where one types the caret may be a key further by now.
+    let at = field.caret().is_none().then(|| units(before));
+    Written {
+        over: at.map(|at| at..at),
+        text: format!("{left}{words}{right}"),
+        caret: None,
+        takes_keyboard: false,
+    }
 }
 
 // Selects.
@@ -500,7 +593,7 @@ pub(crate) fn stage(model: &Model, thread: ThreadId) -> Option<Stage> {
 /// Whether sending the thread's message has it wait for what is spoken.
 pub(crate) fn can_send(model: &Model, thread: ThreadId) -> bool {
     let capture = model.voice.capture(thread);
-    capture.is_some_and(|of| of.stage != Stage::Starting && !of.sends)
+    capture.is_some_and(|of| of.stage != Stage::Starting && of.sends.is_none())
 }
 
 /// What is told over the thread's field, if anything.
@@ -519,6 +612,7 @@ pub(crate) fn strip(model: &Model, thread: ThreadId) -> Option<Strip> {
         Notice::Failed(why) => Strip::Failed(why.clone()),
         Notice::Long => Strip::Long,
         Notice::Silence(_) => Strip::Silence,
+        Notice::Early(_) => Strip::Early,
     })
 }
 

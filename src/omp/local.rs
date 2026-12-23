@@ -11,10 +11,10 @@
 use serde_json::{Value, json};
 
 use super::{Link, ROOM};
-use crate::agent::{Event, MadeRoom, Millis, TurnOutcome};
+use crate::agent::{Event, MadeRoom, Millis, TurnOutcome, command_in};
 
 /// The commands that go on after they are answered.
-const LONG: [&str; 2] = ["/compact", "/handoff"];
+const LONG: [&str; 2] = ["compact", "handoff"];
 
 /// A command that was sent as the turn's message.
 pub(super) struct Local {
@@ -40,8 +40,8 @@ enum Made {
 
 impl Local {
     pub(super) fn of(text: &str) -> Option<Self> {
-        let name = text.split_whitespace().next()?;
-        name.starts_with('/').then(|| Self {
+        let (name, _) = command_in(text);
+        (!name.is_empty()).then(|| Self {
             text: text.to_owned(),
             long: LONG.contains(&name),
             answered: false,
@@ -138,6 +138,22 @@ impl Link {
         }
         if let Some(outcome) = room.ending {
             self.end(now, outcome, tell);
+        }
+    }
+
+    /// The agent begins something. Where all that is left of the turn is that
+    /// answer, or OMP's to a command that is done, this is not of it: it ends
+    /// without.
+    pub(super) fn begins(&mut self, now: Millis, tell: &mut impl FnMut(Event)) {
+        let done = |local: &Local| local.long && (local.told || local.made == Some(Made::Room));
+        let done = self.local.as_ref().is_some_and(done);
+        match &mut self.room {
+            Some(room) if done || room.ending.is_some() => {
+                room.ending.get_or_insert(TurnOutcome::Finished);
+                self.room_told(now, &Value::Null, tell);
+            }
+            None if done => self.end(now, TurnOutcome::Finished, tell),
+            _ => {}
         }
     }
 

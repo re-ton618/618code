@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::model::select;
 use crate::model::tabs::Kind;
-use crate::model::voice;
+use crate::model::{ThreadId, voice};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
@@ -16,16 +16,21 @@ use crate::ui::{Icon, Tone, chrome_button, hint};
 /// A workspace narrower than this shows one pane at a time: NSH's own.
 const ONE_PANE: f32 = 600.0;
 
-pub(super) fn listens() -> impl IntoElement {
-    let here = here();
-    let Here { store, window } = here;
+/// The thread it is open for, where this window does not show that.
+pub(super) fn unseen() -> Memo<Option<ThreadId>> {
+    let Here { store, window } = here();
     let clock = store.clock();
-    let thread = store.select(move |model| {
+    store.select(move |model| {
         // How wide the workspace is tells no one of its changes.
         clock.get();
         let narrow = store.area(window).width.0 < ONE_PANE;
         voice::listens_unseen(model, window, narrow)
-    });
+    })
+}
+
+pub(super) fn listens(thread: Memo<Option<ThreadId>>) -> impl IntoElement {
+    let here = here();
+    let Here { store, .. } = here;
     dynamic(move || {
         let thread = thread.get()?;
         let title = store.select(move |model| select::tab_title(model, Kind::Thread(thread)));

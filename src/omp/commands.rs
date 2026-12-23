@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::SharedString;
 use serde_json::Value;
 
-use super::process::{Frame, Programs};
-use crate::agent::{Slash, Slashes};
+use super::process::{Ends, Frame, Programs};
+use crate::agent::{Refused, Slash, Slashes, command_in};
 
 /// What a process says of them, as it starts and when they change.
 pub(super) const TOLD: &str = "available_commands_update";
@@ -22,7 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What changes something the app keeps itself and would not hear of: it is
 /// not sent, and the user is told what to do instead.
-const REFUSED: [(&[&str], &str); 4] = [
+pub(crate) const REFUSED: Refused = &[
     (
         &["move", "cd", "wt", "worktree", "add-dir", "remove-dir"],
         "A thread keeps its folder: choose another on a new thread's page.",
@@ -75,13 +75,20 @@ const HIDDEN: [&str; 26] = [
     "ssh",
 ];
 
+/// What OMP would take for a command, but the app does under these names: what
+/// it lets through is a message that begins like one.
+const TAKEN: [&str; 4] = ["model", "models", "switch", "effort"];
+
+/// `text` as OMP is to get it: past a space it is no command to it.
+pub(super) fn worded(text: &str) -> String {
+    let (name, _) = command_in(text);
+    let space = if TAKEN.contains(&name) { " " } else { "" };
+    format!("{space}{text}")
+}
+
 /// What the list `commands` of OMP offers here.
 pub(super) fn read(commands: &Value) -> Slashes {
     let mut slashes = Slashes::default();
-    for (names, instead) in REFUSED {
-        let of = names.iter().map(|name| ((*name).into(), instead.into()));
-        slashes.refused.extend(of);
-    }
     let refused = |name: &str| REFUSED.iter().any(|(names, _)| names.contains(&name));
     for command in commands.as_array().into_iter().flatten() {
         let Some(name) = command["name"].as_str() else {
@@ -123,6 +130,7 @@ pub(crate) fn ask(omp: &dyn Programs, folder: &str) -> Result<Slashes, String> {
         folder,
         &args,
         &[],
+        Ends::ByItself,
         Box::new(move |frame| {
             // It says more as it ends, to nobody.
             let _ = says.send(frame);

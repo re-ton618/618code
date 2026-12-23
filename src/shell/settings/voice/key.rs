@@ -11,6 +11,9 @@ use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{accent_button, button, edged, label_column_row, selection, warning_strip};
 
+pub(super) const NO_KEY: &str =
+    "This is not a key: there is a space in it. Paste only the key itself.";
+
 /// The key of the provider OMP calls `id` and people `name`.
 pub(super) fn row(id: &'static str, name: &'static str) -> View {
     let Here { store, .. } = here();
@@ -25,8 +28,17 @@ pub(super) fn row(id: &'static str, name: &'static str) -> View {
     // One that is there is typed over only when that is asked for.
     let replaces = signal(false);
     let typed = signal(String::new());
+    let odd = signal(false);
+    let busy = store.select(|model| model.voice.engines.keeping.is_some());
     let save = move || {
-        if let Some(key) = Secret::new(&typed.get_untracked()) {
+        let text = typed.get_untracked();
+        // Another key may be on its way still.
+        if busy.get_untracked() || text.trim().is_empty() {
+            return;
+        }
+        let key = Secret::new(&text);
+        odd.set(key.is_none());
+        if let Some(key) = key {
             typed.set(String::new());
             replaces.set(false);
             tell(store, EngineMessage::KeyGiven(id.into(), key));
@@ -50,6 +62,7 @@ pub(super) fn row(id: &'static str, name: &'static str) -> View {
                     let back = move || {
                         typed.set(String::new());
                         replaces.set(false);
+                        odd.set(false);
                     };
                     row.children(known.then(|| edged(button("Cancel", back))))
                 }
@@ -57,8 +70,8 @@ pub(super) fn row(id: &'static str, name: &'static str) -> View {
             .into_element()
         }))
         .child(dynamic(move || {
-            refused
-                .get()
+            let odd = odd.get().then(|| SharedString::from(NO_KEY));
+            odd.or_else(|| refused.get())
                 .map(|why| lined(warning_strip(why)).into_element())
         }))
 }

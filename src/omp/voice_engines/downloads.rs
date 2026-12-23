@@ -4,9 +4,12 @@
 //! a terminal, asks nothing and saves nothing. The work is not done by that
 //! process: OMP has a worker for speech, one for all of its processes, which
 //! goes on after the one that asked is gone and is found again by the next.
-//! So a download is ended by ending the worker. That dictations are not cut
-//! off by it, the app's downloads have a worker of their own: OMP has one
-//! for each device it is told to work on, and is told the one it takes by
+//! So a download is ended by ending the worker.
+//!
+//! That no dictation is cut off by it, neither the app's nor one of an OMP
+//! of the user's, the downloads have a worker of their own. OMP has one for
+//! each device it is told to work on, so it is told one that nobody has it
+//! work on: finding it is not there, it takes the processor, as it does by
 //! itself.
 
 use std::env;
@@ -16,12 +19,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::known::{self, Known};
-use super::{LOCAL, folder, write};
+use super::{LOCAL, PRECISION, folder, own_precision, write};
 use crate::omp::process::Programs;
 
 /// The device, and what OMP calls the worker for it.
-const DEVICE: (&str, &str) = ("PI_TINY_DEVICE", "cpu");
-const WORKER: &str = "stt:cpu:auto";
+const DEVICE: (&str, &str) = ("PI_TINY_DEVICE", "webnn-npu");
+const WORKER: &str = "stt:webnn-npu:auto";
 /// What OMP reads settings from besides the user's.
 const OVERLAYS: &str = "PI_CONFIG_FILES";
 /// After the engine that listens it would download one that speaks. It is
@@ -38,12 +41,14 @@ const BETWEEN: Duration = Duration::from_millis(250);
 /// ended leaves nothing that is not whole.
 pub(crate) fn download(omp: &dyn Programs, selector: &str) -> Result<(), String> {
     let settings = json!({
+        "providers": own_precision(),
         "modelRoles": { "dictation": selector, "speech": NO_VOICE },
         "retry": { "fallbackChains": { "dictation": [], "speech": [] } },
     });
     let env = with(&write(&folder(), "download.yml", &settings.to_string())?);
     let ran = omp.run(&["setup", "speech"], &env, "")?;
-    // It has the engine in memory now, for nobody.
+    // It has the engine in memory now, up to 800 MB for a quarter of an hour
+    // and for nobody: what listens has another worker.
     let _ = end_worker(omp);
     if ran.succeeded || ran.complaint.contains(STOPS_AT) {
         return Ok(());
@@ -102,6 +107,7 @@ fn with(overlay: &str) -> Vec<(String, String)> {
     vec![
         (OVERLAYS.to_owned(), all),
         (DEVICE.0.to_owned(), DEVICE.1.to_owned()),
+        (PRECISION.to_owned(), String::new()),
     ]
 }
 

@@ -16,10 +16,9 @@ use crate::model::{Effect, Model, Outcome, Reach};
 /// The one for who chose none: the most accurate of those that hear several
 /// languages, and nothing leaves the computer.
 const SUGGESTED: &str = "local/fluid-speech-pro";
-/// What OMP calls the engines on this computer, and those of the server of
-/// one's own. A provider's are called by its own name.
+/// What OMP calls the engines on this computer. A provider's are called by
+/// its own name, and those of a server by [`Server::provider`].
 pub(crate) const LOCAL: &str = "local";
-pub(crate) const SERVER: &str = "618code-speech";
 /// The providers whose key brings engines, as OMP calls them and as they
 /// are written.
 pub(crate) const KEYED: [(&str, &str); 2] = [("openai", "OpenAI"), ("openrouter", "OpenRouter")];
@@ -112,17 +111,19 @@ impl fmt::Debug for Secret {
 pub(crate) enum Keeping {
     /// The provider of this name.
     Provider(SharedString),
-    /// The server of one's own, which is to be this one, or none, as soon as
-    /// the key is kept: no server gets the key of another.
-    Server(Option<Server>),
+    /// The server of one's own, which is to be this one as soon as its key
+    /// is kept.
+    Server(Server),
+    /// The server that was used before, whose key is not to stay with OMP.
+    Former(Server),
 }
 
 impl Keeping {
     /// Whose key it is, as OMP calls it.
-    pub(crate) fn of(&self) -> &str {
+    pub(crate) fn of(&self) -> String {
         match self {
-            Self::Provider(provider) => provider,
-            Self::Server(_) => SERVER,
+            Self::Provider(provider) => provider.to_string(),
+            Self::Server(server) | Self::Former(server) => server.provider(),
         }
     }
 }
@@ -140,7 +141,8 @@ pub(crate) struct State {
     pub(crate) microphones: Vec<Microphone>,
     /// The one that downloads; others wait for it.
     download: Option<Download>,
-    /// What a key is being kept for.
+    /// What a key is being kept for: one at a time, and nothing else is given
+    /// to OMP until that is done.
     pub(crate) keeping: Option<Keeping>,
     /// The last key that was not kept, and why.
     pub(crate) refused: Option<(Keeping, SharedString)>,
@@ -233,16 +235,19 @@ pub(crate) fn update(model: &mut Model, message: Message) -> Outcome {
             Vec::new()
         }
         Message::Ended(selector, how) => model.download_ended(&selector, how),
+        // What came first is not to end over what came after it.
+        Message::KeyGiven(..) | Message::ServerGiven { .. } | Message::ServerRemoved
+            if model.voice.engines.keeping.is_some() =>
+        {
+            return Reach::Nothing.into();
+        }
         Message::KeyGiven(provider, key) => model.keep(Keeping::Provider(provider), key),
         Message::ServerGiven {
             address,
             model: name,
             key,
         } => model.server_given(&address, &name, key),
-        Message::ServerRemoved => match &model.settings.voice.server {
-            Some(server) if server.keyed => model.keep(Keeping::Server(None), Secret::none()),
-            _ => model.serve(None),
-        },
+        Message::ServerRemoved => model.serve(None),
         Message::Kept(keeping, outcome) => model.kept(keeping, outcome),
     };
     effects.into()
@@ -359,7 +364,10 @@ impl Model {
                 Err(why) => Ready::Failed(why),
             };
         }
-        state.next_download()
+        // What the disk was said to have may be from before the end.
+        let mut effects = vec![Task::List.into()];
+        effects.extend(state.next_download());
+        effects
     }
 
     fn keep(&mut self, keeping: Keeping, key: Secret) -> Vec<Effect> {
@@ -372,13 +380,19 @@ impl Model {
     fn kept(&mut self, keeping: Keeping, outcome: Result<(), SharedString>) -> Vec<Effect> {
         self.voice.engines.keeping = None;
         match (outcome, keeping) {
+            (Err(_), Keeping::Former(server)) => {
+                let why = format!("OMP still has the key of {}.", server.address);
+                self.voice.engines.refused = Some((Keeping::Former(server), why.into()));
+                Vec::new()
+            }
             (Err(why), keeping) => {
                 self.voice.engines.refused = Some((keeping, why));
                 Vec::new()
             }
             // Its engines are there now.
             (Ok(()), Keeping::Provider(_)) => vec![Task::List.into()],
-            (Ok(()), Keeping::Server(server)) => self.serve(server),
+            (Ok(()), Keeping::Server(server)) => self.serve(Some(server)),
+            (Ok(()), Keeping::Former(_)) => Vec::new(),
         }
     }
 
@@ -386,40 +400,82 @@ impl Model {
         let last = self.settings.voice.server.as_ref();
         let had_key = last.is_some_and(|of| of.keyed);
         let same = last.is_some_and(|of| of.address == *address);
-        let mut server = Server {
+        let server = Server {
             address: address.to_owned().into(),
             model: name.to_owned().into(),
             keyed: key.is_some() || (had_key && same),
         };
         match key {
-            Some(key) => self.keep(Keeping::Server(Some(server)), key),
-            None if had_key && !same => {
-                server.keyed = false;
-                self.keep(Keeping::Server(Some(server)), Secret::none())
-            }
+            Some(key) => self.keep(Keeping::Server(server), key),
             None => self.serve(Some(server)),
         }
     }
 
-    /// The server of one's own is this one, which is then the one used.
+    /// The server of one's own is this one, which is then the one used. What
+    /// OMP has of the key of another is overwritten.
     fn serve(&mut self, server: Option<Server>) -> Vec<Effect> {
-        let last = self.settings.voice.server.take().map(|of| of.selector());
+        let last = self.settings.voice.server.take();
+        let was_used =
+            last.as_ref().map(Server::selector) == Some(self.settings.voice.engine.clone());
+        let next = server.as_ref().map(Server::provider);
+        let former = last.filter(|last| last.keyed && Some(last.provider()) != next);
         let chosen = match &server {
             Some(server) => server.selector(),
-            None if last.as_ref() == Some(&self.settings.voice.engine) => SharedString::default(),
+            None if was_used => SharedString::default(),
             None => self.settings.voice.engine.clone(),
         };
         self.settings.voice.server = server;
         self.voice.engines.refused = None;
-        self.choose_engine(chosen)
+        let mut effects = self.choose_engine(chosen);
+        if let Some(former) = former {
+            effects.extend(self.keep(Keeping::Former(former), Secret::none()));
+        }
+        effects
     }
 }
 
 impl Server {
+    /// What OMP calls it, and keeps its key under. Every address has a name
+    /// of its own, so no server gets the key of another, whatever the app
+    /// or OMP forgot. The name is to be the same in every version of the app.
+    pub(crate) fn provider(&self) -> String {
+        // FNV-1a.
+        let hash = |hash: u64, byte: u8| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        let hash = self.address.bytes().fold(0xcbf2_9ce4_8422_2325, hash);
+        format!("618code-speech-{hash:016x}")
+    }
+
     pub(crate) fn selector(&self) -> SharedString {
-        format!("{SERVER}/{}", self.model).into()
+        format!("{}/{}", self.provider(), self.model).into()
     }
 }
+
+/// The name of a model, as OMP can be told it. OMP takes what is chosen for
+/// a list, a pattern or a name with a wish behind it, and would go on to
+/// another model than the one meant, at a provider perhaps: what has a
+/// meaning there is not taken.
+pub(crate) fn model_name(typed: &str) -> Option<SharedString> {
+    let name = typed.trim();
+    let plain = |letter: char| letter.is_ascii_alphanumeric() || "-_.+/:".contains(letter);
+    let effort = name.rsplit_once(':').map(|(_, last)| last.to_lowercase());
+    let wish = effort.is_some_and(|last| WISHES.contains(&last.as_str()));
+    (!name.is_empty() && name.chars().all(plain) && !wish).then(|| name.to_owned().into())
+}
+
+/// How long a model is to think, as OMP takes it after a colon.
+const WISHES: [&str; 11] = [
+    "off",
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "persistent",
+    "auto",
+    "inherit",
+];
 
 /// The address of a server as OMP is told it: the part before the
 /// protocol's own paths. None where it cannot be one, or has a password in

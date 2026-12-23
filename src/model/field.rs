@@ -1,0 +1,153 @@
+//! The field a message is written in, as the user has it: where the caret
+//! is, and what the app writes there itself.
+//!
+//! What the user edits is told by the field as it goes. What the app adds
+//! goes there as an edit too ([`Written`], [`Effect::Write`]): a new value
+//! from here would undo a key pressed at the same moment. Only a draft whose
+//! field is not on screen is changed here.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use super::{Effect, Millis, Model, Outcome, Reach, ThreadId};
+
+/// A field, in UTF-16 units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Field {
+    /// What is selected, a caret where that is nothing; none until it was
+    /// used.
+    pub(crate) selected: Option<(u32, u32)>,
+    /// It has the keyboard.
+    pub(crate) focused: bool,
+    /// An input method composes in it: the keys and the text at the caret
+    /// are its own.
+    pub(crate) composing: bool,
+}
+
+impl Field {
+    /// Where the user types; none without the keyboard, and while something
+    /// is selected or composed.
+    pub(super) fn caret(self) -> Option<u32> {
+        let (start, end) = self.selected?;
+        (self.focused && !self.composing && start == end).then_some(end)
+    }
+}
+
+/// Text that goes in a field, and what happens around it; in UTF-16 units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Written {
+    /// What it takes the place of; none for right at the caret, wherever
+    /// that is by then.
+    pub(crate) over: Option<Range<u32>>,
+    pub(crate) text: String,
+    /// Where the caret goes; none for after the text.
+    pub(crate) caret: Option<u32>,
+    /// The field gets the keyboard.
+    pub(crate) takes_keyboard: bool,
+}
+
+/// The fields as they were last told of. One that is gone keeps its caret.
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    fields: BTreeMap<ThreadId, Field>,
+    /// The thread whose field has the keyboard.
+    focused: Option<ThreadId>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Message {
+    Changed(ThreadId, Field),
+    /// It is no longer on screen: it has no keyboard, and nothing is
+    /// composed in it.
+    Gone(ThreadId),
+    /// This is to be written for a thread whose field is not on screen.
+    Unseen(ThreadId, Written),
+}
+
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    match message {
+        Message::Changed(thread, field) => {
+            let state = &mut model.field;
+            state.fields.insert(thread, field);
+            if field.focused {
+                state.focused = Some(thread);
+            } else if state.focused == Some(thread) {
+                // Another may have the keyboard by now.
+                state.focused = None;
+            }
+            let mut outcome = model.follow_caret(now);
+            if !field.composing
+                && let Some(effects) = model.composed(now, thread)
+            {
+                outcome.reach = Reach::Model;
+                outcome.effects.extend(effects);
+            }
+            outcome
+        }
+        Message::Gone(thread) => {
+            let field = Field {
+                selected: model.field.of(thread).selected,
+                ..Field::default()
+            };
+            update(model, now, Message::Changed(thread, field))
+        }
+        Message::Unseen(thread, written) => {
+            model.write_unseen(thread, written);
+            let mut effects = vec![Effect::SaveWork];
+            effects.extend(model.draft_changed(now, thread));
+            effects.into()
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn of(&self, thread: ThreadId) -> Field {
+        self.fields.get(&thread).copied().unwrap_or_default()
+    }
+
+    /// Where the user types, and to which thread.
+    pub(super) fn caret(&self) -> Option<(ThreadId, u32)> {
+        let thread = self.focused?;
+        Some((thread, self.of(thread).caret()?))
+    }
+}
+
+impl Model {
+    /// Changes the draft of a thread whose field is not on screen.
+    pub(super) fn write_unseen(&mut self, thread: ThreadId, written: Written) {
+        let mut field = self.field.of(thread);
+        let Some(desk) = self.desk_mut(thread) else {
+            return;
+        };
+        let draft = &mut desk.draft.text;
+        let Written {
+            over, text, caret, ..
+        } = written;
+        let start = match &over {
+            Some(over) => over.start,
+            None => field.selected.map_or(u32::MAX, |(_, end)| end),
+        };
+        let end = over.map_or(start, |over| over.end);
+        let (from, to) = (byte_at(draft, start), byte_at(draft, end));
+        draft.replace_range(from..to, &text);
+        let after = units(&draft[..from + text.len()]);
+        let caret = caret.unwrap_or(after);
+        field.selected = Some((caret, caret));
+        self.field.fields.insert(thread, field);
+    }
+}
+
+pub(super) fn units(text: &str) -> u32 {
+    text.encode_utf16().count() as u32
+}
+
+/// The byte of `text` this many UTF-16 units in: the letter's start in the
+/// middle of one, and the end past it.
+pub(super) fn byte_at(text: &str, at: u32) -> usize {
+    let mut units = 0;
+    let found = text.char_indices().find(|(_, letter)| {
+        units += letter.len_utf16() as u32;
+        units > at
+    });
+    found.map_or(text.len(), |(byte, _)| byte)
+}

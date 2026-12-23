@@ -65,6 +65,8 @@ struct There {
     editor: bool,
     terminal: bool,
     subagents: bool,
+    /// The microphone is open out of sight.
+    microphone: bool,
 }
 
 impl Cells {
@@ -74,7 +76,9 @@ impl Cells {
     /// loses its words, then the subagents do, then the folder and the
     /// current thread's cell get smaller, and at its least the folder goes,
     /// which that cell's tooltip has too, and last the editor. The way to
-    /// the terminals stays: nothing else tells of one.
+    /// the terminals stays: nothing else tells of one. So does the
+    /// microphone's, for which the narrowest bar takes from the threads at
+    /// work: it is there for a moment.
     fn of(width: f32, sidebar: Option<f32>, there: There) -> Self {
         let wanted = sidebar.map_or(THREAD_WIDTH, |to| {
             (to - overview::WIDTH).clamp(LEAST_THREAD, MOST_THREAD)
@@ -92,6 +96,9 @@ impl Cells {
         if there.terminal {
             left -= terminals::WIDTH;
         }
+        if there.microphone {
+            left -= BAR_CELL_WIDTH;
+        }
         let editor = there.editor && left - editor::WIDTH - handed(false) >= LEAST_THREAD;
         if editor {
             left -= editor::WIDTH;
@@ -106,7 +113,7 @@ impl Cells {
             Some(NARROW_FOLDER).filter(|narrow| left - narrow >= least)
         };
         left -= folder.unwrap_or_default();
-        let thread = wanted.min(left);
+        let thread = wanted.min(left).max(LEAST_THREAD);
         left -= thread;
         Self {
             folder,
@@ -138,6 +145,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
     let hands_on = computed(move || handed.get().0 > 0);
     let running = store.select(move |model| open::overview(model, window));
     let offered = computed(move || running.with(Option::is_some));
+    let listens = voice::unseen();
     let cells = computed(move || {
         let width = width.get();
         // Where the sidebar ends, from the bar's own start: it begins where
@@ -149,6 +157,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
             editor: can_edit.get(),
             terminal: offered.get(),
             subagents: hands_on.get(),
+            microphone: listens.get().is_some(),
         };
         Cells::of(width, sidebar, there)
     });
@@ -183,7 +192,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                     subagents::subagents(current, handed, spoken)
                 }))
                 .child(at_work::at_work(current))
-                .child(voice::listens())
+                .child(voice::listens(listens))
                 .child(figures::figures(current, changes_fit))
                 .child(usage::usage_cell(current, usage_fits)),
         )
@@ -224,12 +233,14 @@ fn folder(current: Memo<Option<ThreadId>>, width: impl Fn() -> f32 + 'static) ->
 mod tests {
     use super::*;
 
-    /// With an editor or not, terminals or not, and subagents or not.
+    /// With an editor or not, terminals or not, subagents or not, and the
+    /// microphone or not.
     fn all() -> impl Iterator<Item = There> {
-        (0..8).map(|of| There {
+        (0..16).map(|of| There {
             editor: of & 1 != 0,
             terminal: of & 2 != 0,
             subagents: of & 4 != 0,
+            microphone: of & 8 != 0,
         })
     }
 
@@ -247,7 +258,8 @@ mod tests {
                         + cells.folder.unwrap_or_default()
                         + part(cells.editor, editor::WIDTH)
                         + part(there.terminal, terminals::WIDTH)
-                        + part(there.subagents, subagents::width(cells.spoken));
+                        + part(there.subagents, subagents::width(cells.spoken))
+                        + part(there.microphone, BAR_CELL_WIDTH);
                     let usage = if cells.usage {
                         usage::WIDTH
                     } else {
@@ -256,6 +268,9 @@ mod tests {
                     // But for the error of adding it up.
                     let least = (width * MIDDLE_SHARE).clamp(LEAST_MIDDLE, ENOUGH_MIDDLE) - 0.01;
                     let left = width - leading - usage;
+                    // They give to it only once all else has.
+                    let gives = there.microphone && cells.folder.is_none() && !cells.editor;
+                    let least = least - part(gives, BAR_CELL_WIDTH);
                     assert!(left >= least, "{width} {sidebar:?} {there:?}");
                     // Words are given up before the folder is.
                     assert!(cells.folder.is_some() || !(cells.usage || cells.spoken));
@@ -270,7 +285,8 @@ mod tests {
     fn the_leading_cells_end_where_the_sidebar_does() {
         // A whole window, and half a one with the sidebar at its least.
         for (width, sidebar) in [(1422.0, 250.0), (682.0, 191.0), (702.0, 191.0)] {
-            for there in all() {
+            // An open microphone may take a few points of half a one.
+            for there in all().filter(|there| !there.microphone) {
                 let thread = Cells::of(width, Some(sidebar), there).thread;
                 assert_eq!(thread, sidebar - overview::WIDTH, "{width} {there:?}");
             }
@@ -284,6 +300,7 @@ mod tests {
                 editor: true,
                 terminal: true,
                 subagents,
+                microphone: false,
             };
             let cells = Cells::of(width, None, there);
             (cells.usage, cells.spoken, cells.folder, cells.editor)

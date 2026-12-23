@@ -11,6 +11,7 @@
 //! which waits until the old one has let go of the session: two processes
 //! that write to one make two of it.
 
+mod asking;
 mod calls;
 pub(crate) mod commands;
 mod form;
@@ -18,6 +19,7 @@ mod history;
 mod local;
 pub(crate) mod offers;
 pub(crate) mod process;
+mod reading;
 mod subagents;
 #[cfg(test)]
 mod tests;
@@ -32,14 +34,14 @@ use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use self::asking::{Asked, Awaited};
 use self::calls::{Called, called};
-use self::form::Form;
 use self::local::{Local, Room};
-use self::process::{Frame, Line, Pipe, Programs};
+use self::process::{Ends, Frame, Line, Pipe, Programs};
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
-    ApprovalRequest, Command, Decision, Event, Millis, Order, Permission, Question, Report,
-    RequestId, Spent, ThreadId, Tool, TurnOutcome, TurnSetup,
+    Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId, TurnOutcome,
+    TurnSetup,
 };
 
 /// How long a call that may have to be asked for is held back, for the
@@ -47,9 +49,6 @@ use crate::agent::{
 const HELD: Millis = 300;
 /// How long a process stays with nothing to do.
 const RESTS: Millis = 10 * 60_000;
-/// How many messages of a conversation's past are asked for at once: the
-/// most OMP gives.
-const PAGE: u32 = 256;
 /// The events a process is to tell of. It tells of requests and answers
 /// whether or not they are asked for.
 const HEARD: [&str; 16] = [
@@ -76,8 +75,8 @@ const STATE: &str = "state";
 const MODEL: &str = "model";
 const EFFORT: &str = "effort";
 const PAST: &str = "past";
-/// The same, also of what was summed up since.
-const WHOLE: &str = "whole";
+/// The same page by page, where it is too much for one answer.
+const PAGES: &str = "pages";
 /// How much room there is after that.
 const ROOM: &str = "room";
 const STOP: &str = "stop";
@@ -165,30 +164,6 @@ enum Turn {
     Own,
 }
 
-/// What it waits for the user to say, by the id it gave that.
-struct Asked {
-    id: String,
-    answer: Awaited,
-}
-
-enum Awaited {
-    /// The words for each decision, and the id of the call it is of.
-    Approval {
-        call: String,
-        once: String,
-        always: Option<String>,
-        deny: String,
-    },
-    /// Yes or no.
-    Confirmation,
-    /// Any words.
-    Words,
-    /// One of these goes on with the plan, the last with planning: any
-    /// other words are what is to be different in it.
-    Plan(Vec<String>),
-    Form(Form),
-}
-
 impl Omp {
     pub(crate) fn new(
         programs: Arc<dyn Programs>,
@@ -231,10 +206,11 @@ impl Omp {
                         link.calls.clear();
                         link.complaint = None;
                         link.turn = Some(Turn::Prompted(id.clone()));
+                        let text = commands::worded(&text);
                         link.local = Local::of(&text);
                         link.waiting = Some(Message {
                             id,
-                            text: text.to_string(),
+                            text,
                             files: files.iter().map(ToString::to_string).collect(),
                             setup,
                         });
@@ -401,6 +377,7 @@ impl Omp {
             &setup.folder,
             &launch(&setup),
             &[],
+            Ends::ByItself,
             Box::new(move |frame| {
                 // Nobody listens any more as the app closes.
                 let _ = heard.send(Heard { thread, run, frame });
@@ -533,7 +510,7 @@ impl Link {
         }
         if std::mem::take(&mut self.wants_past) {
             self.past = Some(Vec::new());
-            self.send(json!({ "id": PAST, "type": "get_messages_page", "limit": PAGE }));
+            self.send(json!({ "id": PAST, "type": "get_entries" }));
         }
         let Some(Message { setup, .. }) = &self.waiting else {
             return;
@@ -578,83 +555,6 @@ impl Link {
         }
     }
 
-    fn decide(&mut self, request: RequestId, decision: Decision, tell: &mut impl FnMut(Event)) {
-        let Some(Asked { id, answer }) = self.asked.remove(&request) else {
-            return;
-        };
-        let Awaited::Approval {
-            call,
-            once,
-            always,
-            deny,
-        } = answer
-        else {
-            return;
-        };
-        if decision == Decision::Deny {
-            // It is not made: that it was denied says it all.
-            self.calls.remove(&call);
-        } else if let Some(called) = self.calls.get_mut(&call) {
-            called.begin(tell);
-        }
-        let value = match decision {
-            Decision::AllowOnce => once,
-            Decision::AllowAlways => always.unwrap_or(once),
-            Decision::Deny => deny,
-        };
-        self.send(json!({ "type": "extension_ui_response", "id": id, "value": value }));
-    }
-
-    /// Takes an answer. The question after it, where a form has one more or
-    /// could not take this.
-    fn reply(&mut self, request: RequestId, text: &str, numbers: &mut Numbers) -> Option<Question> {
-        let Asked { id, answer } = self.asked.remove(&request)?;
-        let mut response = json!({ "type": "extension_ui_response", "id": id });
-        match answer {
-            Awaited::Approval { .. } => return None,
-            Awaited::Confirmation => {
-                response["confirmed"] = text.trim().eq_ignore_ascii_case("yes").into();
-            }
-            Awaited::Words => response["value"] = text.into(),
-            Awaited::Plan(offered) => {
-                let is_one = offered.iter().any(|of| of == text);
-                response["value"] = if is_one {
-                    text.into()
-                } else {
-                    offered.last()?.as_str().into()
-                };
-                self.send(response);
-                if !is_one {
-                    self.send(json!({ "type": "steer", "message": text }));
-                }
-                return None;
-            }
-            Awaited::Form(mut form) => {
-                form.answer(text);
-                return self.ask(id, form, numbers);
-            }
-        }
-        self.send(response);
-        None
-    }
-
-    /// Asks what the form of request `id` asks next, or sends the form.
-    fn ask(&mut self, id: String, form: Form, numbers: &mut Numbers) -> Option<Question> {
-        let Some(asked) = form.asks() else {
-            self.send(json!({ "type": "extension_ui_response", "id": id, "data": form.data() }));
-            return None;
-        };
-        let request = RequestId(numbers.next());
-        let answer = Awaited::Form(form);
-        self.asked.insert(request, Asked { id, answer });
-        Some(Question {
-            request,
-            text: asked.text,
-            choices: asked.choices,
-            many: asked.many,
-        })
-    }
-
     /// Takes in what it said.
     fn said(
         &mut self,
@@ -686,6 +586,7 @@ impl Link {
             }
             _ if self.muted => return,
             "agent_start" => {
+                self.begins(now, tell);
                 self.busy = true;
                 if self.turn.is_none() {
                     self.calls.clear();
@@ -821,42 +722,15 @@ impl Link {
             }
             STOP => self.muted = false,
             ROOM => self.room_told(now, data, tell),
-            WHOLE => {
-                // What was asked for first will do where there is too much.
-                let past = self.past.take().unwrap_or_default();
-                let whole = history::branch(data);
-                let whole = if whole.is_empty() {
-                    past.iter().collect()
-                } else {
-                    whole
-                };
-                self.remembered(now, whole, epoch, numbers, tell);
-            }
             PAST => {
-                let Some(past) = &mut self.past else { return };
-                if let Some(why) = failed {
-                    self.past = None;
-                    tell(Event::Remembered(Err(why)));
+                if !self.past_told(now, failed.is_none(), data, epoch, numbers, tell) {
                     return;
                 }
-                past.extend(data["messages"].as_array().cloned().unwrap_or_default());
-                if let Some(next) = data["nextCursor"].as_str() {
-                    self.send(json!({
-                        "id": PAST, "type": "get_messages_page", "limit": PAGE, "cursor": next,
-                    }));
+            }
+            PAGES => {
+                if !self.page_told(now, failed, data, epoch, numbers, tell) {
                     return;
                 }
-                // These are what the agent goes on with: before a summary
-                // there was more.
-                if past
-                    .iter()
-                    .any(|message| message["role"] == history::SUMMARY)
-                {
-                    self.send(json!({ "id": WHOLE, "type": "get_entries" }));
-                    return;
-                }
-                let messages = self.past.take().unwrap_or_default();
-                self.remembered(now, messages.iter().collect(), epoch, numbers, tell);
             }
             _ => {
                 let ours = matches!(&self.turn, Some(Turn::Prompted(prompt)) if prompt == id);
@@ -873,151 +747,6 @@ impl Link {
             }
         }
         self.go_on();
-    }
-
-    fn remembered(
-        &mut self,
-        now: Millis,
-        messages: Vec<&Value>,
-        epoch: Millis,
-        numbers: &mut Numbers,
-        tell: &mut impl FnMut(Event),
-    ) {
-        let told = history::past(messages, &self.setup.folder, epoch, || numbers.next());
-        self.rests_since = now;
-        tell(Event::Remembered(Ok(told.past)));
-    }
-
-    /// Takes in what it wants of the user.
-    fn requested(&mut self, said: &Value, numbers: &mut Numbers, tell: &mut impl FnMut(Event)) {
-        let Some(id) = said["id"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let method = said["method"].as_str().unwrap_or_default();
-        let options: Vec<&str> = said["options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let title = said["title"].as_str().unwrap_or_default();
-        let mut choices: Vec<SharedString> = Vec::new();
-        let mut text = title.to_owned();
-        let answer = match method {
-            "cancel" => {
-                let of = |asked: &Asked| said["targetId"] == *asked.id;
-                let gone = self.asked.iter().find(|(_, asked)| of(asked));
-                if let Some(request) = gone.map(|(request, _)| *request) {
-                    self.asked.remove(&request);
-                    tell(Event::Withdrawn(request));
-                }
-                return;
-            }
-            "form" => {
-                let form = Form::parse(said["html"].as_str().unwrap_or_default());
-                match form.map(|form| self.ask(id.clone(), form, numbers)) {
-                    Some(Some(question)) => tell(Event::QuestionAsked(question)),
-                    // One that cannot be asked must still be answered.
-                    _ => self.send(json!({
-                        "type": "extension_ui_response", "id": id, "cancelled": true,
-                    })),
-                }
-                return;
-            }
-            // A plan, which is no call.
-            "select" if said["planFilePath"].is_string() => {
-                choices.extend(options.iter().map(|says| (*says).to_owned().into()));
-                Awaited::Plan(options.iter().map(|says| (*says).to_owned()).collect())
-            }
-            "select" if said["approval"] == true && options.len() > 1 => {
-                let request = RequestId(numbers.next());
-                let words = |at: usize| options[at].to_owned();
-                let always = options[1..options.len() - 1].iter();
-                let always = always.copied().find(|says| says.ends_with("this session"));
-                let mut asked = self.approval(request, said, title);
-                asked.always = always.is_some();
-                let answer = Awaited::Approval {
-                    call: said["toolCallId"].as_str().unwrap_or_default().to_owned(),
-                    once: words(0),
-                    always: always.map(str::to_owned),
-                    deny: words(options.len() - 1),
-                };
-                self.asked.insert(request, Asked { id, answer });
-                tell(Event::ApprovalAsked(asked));
-                return;
-            }
-            "select" => {
-                choices.extend(options.iter().map(|says| (*says).to_owned().into()));
-                Awaited::Words
-            }
-            "confirm" => {
-                if let Some(message) = said["message"].as_str() {
-                    text = format!("{title}\n{message}");
-                }
-                choices.extend(["Yes".into(), "No".into()]);
-                Awaited::Confirmation
-            }
-            "input" | "editor" => Awaited::Words,
-            // How a command of an extension answers.
-            "notify" if self.local.is_some() => {
-                let says = said["message"].as_str().unwrap_or_default();
-                tell(Event::Printed(says.to_owned()));
-                return;
-            }
-            // The rest is to be shown, by an app that has a place for it.
-            _ => return,
-        };
-        let request = RequestId(numbers.next());
-        self.asked.insert(request, Asked { id, answer });
-        tell(Event::QuestionAsked(Question {
-            request,
-            text: text.into(),
-            choices,
-            many: false,
-        }));
-    }
-
-    /// What is asked to be allowed, under `title`: "Allow tool: bash", then
-    /// a line for each thing it is about.
-    fn approval(&self, request: RequestId, said: &Value, title: &str) -> ApprovalRequest {
-        let of = |id: &str| said[id].as_str().and_then(|id| self.calls.get(id));
-        let called = of("toolCallId");
-        let mut lines = title.lines();
-        let name = lines.next().unwrap_or_default();
-        let name = name.strip_prefix("Allow tool: ").unwrap_or(name);
-        let mut reason = "";
-        let mut about = Vec::new();
-        for line in lines {
-            match line.strip_prefix("Reason: ") {
-                Some(says) => reason = says,
-                None => about.push(line),
-            }
-        }
-        if name == "task" && reason.is_empty() {
-            // OMP gives them full access, whatever the thread has.
-            reason = "Subagents then work without asking you.";
-        }
-        let command = about
-            .first()
-            .and_then(|line| line.strip_prefix("Command: "));
-        let tool = match (called, command) {
-            (Some(called), _) => called.tool.clone(),
-            // A call from inside of another has no row of its own.
-            (None, Some(first)) => Tool::Command {
-                line: [&[first], &about[1..]].concat().join("\n").into(),
-            },
-            (None, None) => Tool::Other {
-                name: name.to_owned().into(),
-                about: about.join("\n").into(),
-            },
-        };
-        ApprovalRequest {
-            request,
-            call: called.map(|called| called.call),
-            tool,
-            reason: reason.to_owned().into(),
-            always: false,
-        }
     }
 }
 

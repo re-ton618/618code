@@ -2,6 +2,7 @@
 //! the user, the microphone and what writes it down.
 
 use super::*;
+use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::voice::engines::{self, Ready};
 use crate::model::voice::{
     self, MOST, Message as VoiceMessage, News, Order, Stage, Strip, listens_unseen, stage, strip,
@@ -29,7 +30,8 @@ fn start(model: &Model, capture: u32) -> Order {
 }
 
 fn hear(model: &mut Model, now: Millis, capture: u32, news: News) -> Outcome {
-    voice(model, now, VoiceMessage::Heard(vec![(capture, news)]))
+    let heard = voice(model, now, VoiceMessage::Heard(vec![(capture, news)]));
+    unseen(model, heard)
 }
 
 fn ended(words: &str, error: Option<&str>) -> News {
@@ -50,7 +52,15 @@ fn listen(model: &mut Model, thread: ThreadId, capture: u32) {
 fn write(model: &mut Model, thread: ThreadId, text: &str, caret: Option<u32>) {
     threads(model, ThreadMessage::DraftChanged(thread, text.to_owned()));
     if let Some(at) = caret {
-        voice(model, 0, VoiceMessage::CaretMoved(thread, at));
+        let field = Field {
+            selected: Some((at, at)),
+            ..Field::default()
+        };
+        update(
+            model,
+            0,
+            Message::Field(FieldMessage::Changed(thread, field)),
+        );
     }
 }
 
@@ -74,11 +84,9 @@ fn what_is_said_is_in_the_draft_once_it_is_whole_and_only_then() {
     // A press too many changes nothing.
     assert_eq!(press(&mut model, LOGIN), []);
     let words = " And so, my fellow Americans.\n";
-    let outcome = hear(&mut model, 0, 1, ended(words, None));
+    hear(&mut model, 0, 1, ended(words, None));
     let whole = "He said: And so, my fellow Americans.";
     assert_eq!(draft(&model, LOGIN), whole);
-    let caret = Effect::PlaceCaret(LOGIN, whole.len() as u32);
-    assert!(outcome.effects.contains(&caret));
     assert_eq!(strip(&model, LOGIN), None);
     // OMP tells the end twice, as a frame and as an answer.
     hear(&mut model, 0, 1, ended(words, None));
@@ -118,9 +126,9 @@ fn what_is_given_up_leaves_nothing_even_where_it_is_told_of_late() {
     // While the microphone opens, by the cell of the strip or the key.
     press(&mut model, LOGIN);
     let outcome = voice(&mut model, 0, VoiceMessage::Discarded(LOGIN));
-    assert_eq!(told(&outcome.effects), [Order::Stop(1)]);
+    assert_eq!(told(&outcome.effects), [Order::Drop(1)]);
     press(&mut model, LOGIN);
-    assert_eq!(press(&mut model, LOGIN), [Order::Stop(2)]);
+    assert_eq!(press(&mut model, LOGIN), [Order::Drop(2)]);
     assert_eq!(strip(&model, LOGIN), None);
 
     listen(&mut model, LOGIN, 3);
@@ -201,12 +209,12 @@ fn a_microphone_closes_with_its_tab_and_not_behind_another() {
 
     let window = model.windows.window_of(tab(OPUS)).unwrap();
     let close = WindowMessage::Tabs(window, TabMessage::Close(tab(OPUS)));
-    assert_eq!(told(&windows(&mut model, close).effects), [Order::Stop(1)]);
+    assert_eq!(told(&windows(&mut model, close).effects), [Order::Drop(1)]);
     assert_eq!(stage(&model, OPUS), None);
 
     listen(&mut model, LOGIN, 2);
     let archived = threads(&mut model, ThreadMessage::Archived(LOGIN));
-    assert_eq!(told(&archived.effects), [Order::Stop(2)]);
+    assert_eq!(told(&archived.effects), [Order::Drop(2)]);
     hear(&mut model, 0, 2, ended("gone", None));
     assert_eq!(draft(&model, LOGIN), "");
 }
@@ -265,7 +273,7 @@ fn a_message_sent_while_it_listens_goes_out_with_the_words() {
     // Before the microphone is open there are none to wait for.
     press(&mut model, OPUS);
     let nothing = threads(&mut model, ThreadMessage::Sent(OPUS));
-    assert_eq!(told(&nothing.effects), [Order::Stop(2)]);
+    assert_eq!(told(&nothing.effects), [Order::Drop(2)]);
     assert!(model.threads[&OPUS].queue.is_empty());
     write(&mut model, OPUS, "Go on", None);
     press(&mut model, OPUS);
@@ -343,6 +351,138 @@ fn nothing_is_heard_before_there_is_an_engine_nor_once_there_is_unless_asked() {
     // Turned off, it does not go on.
     model.settings.voice.on = false;
     let outcome = voice(&mut model, 0, VoiceMessage::Ticked);
-    assert_eq!(told(&outcome.effects), [Order::Stop(1)]);
+    assert_eq!(told(&outcome.effects), [Order::Drop(1)]);
     assert_eq!(press(&mut model, LOGIN), []);
+}
+
+#[test]
+fn a_stop_takes_back_a_message_that_waits_for_its_words() {
+    let mut model = model();
+    listen(&mut model, LOGIN, 1);
+    threads(&mut model, ThreadMessage::Sent(LOGIN));
+    threads(&mut model, ThreadMessage::Stopped(LOGIN));
+    let outcome = hear(&mut model, 0, 1, ended("and then this", None));
+    assert!(orders(&outcome).is_empty(), "{:?}", outcome.effects);
+    assert_eq!(draft(&model, LOGIN), "and then this");
+}
+
+#[test]
+fn words_answer_only_the_question_that_was_open_as_they_were_sent() {
+    let asks = |model: &mut Model, request| {
+        let question = Question {
+            request: RequestId(request),
+            text: "Delete the database?".into(),
+            choices: Vec::new(),
+            many: false,
+        };
+        report(model, LOGIN, [Event::QuestionAsked(question)]);
+    };
+    // It comes after they were sent: they were for the queue.
+    let mut model = model();
+    listen(&mut model, LOGIN, 1);
+    threads(&mut model, ThreadMessage::Sent(LOGIN));
+    asks(&mut model, 7);
+    let outcome = hear(&mut model, 0, 1, ended("yes, and update the readme", None));
+    assert!(orders(&outcome).is_empty(), "{:?}", outcome.effects);
+    assert_eq!(draft(&model, LOGIN), "yes, and update the readme");
+
+    // It was there: they are its answer.
+    write(&mut model, LOGIN, "", None);
+    listen(&mut model, LOGIN, 2);
+    threads(&mut model, ThreadMessage::Sent(LOGIN));
+    let outcome = hear(&mut model, 0, 2, ended("No.", None));
+    assert!(matches!(orders(&outcome)[..], [Command::Reply { .. }]));
+
+    // Another took its place.
+    asks(&mut model, 8);
+    listen(&mut model, LOGIN, 3);
+    threads(&mut model, ThreadMessage::Sent(LOGIN));
+    let given = ThreadMessage::Replied {
+        thread: LOGIN,
+        request: RequestId(8),
+        text: "Go".into(),
+    };
+    threads(&mut model, given);
+    asks(&mut model, 9);
+    let outcome = hear(&mut model, 0, 3, ended("Yes.", None));
+    assert!(orders(&outcome).is_empty(), "{:?}", outcome.effects);
+}
+
+#[test]
+fn words_that_took_the_whole_time_are_sent_where_that_was_asked() {
+    let mut model = model();
+    windows(&mut model, WindowMessage::Show(MAIN, tab(RESTING)));
+    listen(&mut model, RESTING, 1);
+    voice(&mut model, MOST, VoiceMessage::Ticked);
+    threads(&mut model, ThreadMessage::Sent(RESTING));
+    let outcome = hear(&mut model, MOST, 1, ended("a long story", None));
+    assert!(matches!(orders(&outcome)[..], [Command::Prompt { .. }]));
+    assert_eq!(strip(&model, RESTING), None);
+}
+
+#[test]
+fn where_nothing_was_heard_nothing_is_sent() {
+    let mut model = model();
+    windows(&mut model, WindowMessage::Show(MAIN, tab(RESTING)));
+    write(&mut model, RESTING, "Review this:", None);
+    listen(&mut model, RESTING, 1);
+    threads(&mut model, ThreadMessage::Sent(RESTING));
+    let outcome = hear(&mut model, 0, 1, ended("", None));
+    assert!(orders(&outcome).is_empty(), "{:?}", outcome.effects);
+    assert_eq!(draft(&model, RESTING), "Review this:");
+    assert_eq!(strip(&model, RESTING), Some(Strip::Silence));
+}
+
+#[test]
+fn a_key_let_go_before_the_microphone_is_open_says_why_nothing_came() {
+    let mut model = model();
+    update(
+        &mut model,
+        0,
+        Message::Windows(WindowMessage::Focused(MAIN)),
+    );
+    let dictate = Message::Key {
+        window: MAIN,
+        action: Action::Dictate,
+        area: area(),
+    };
+    update(&mut model, 0, dictate);
+    voice(&mut model, 5_000, VoiceMessage::Released);
+    assert_eq!(stage(&model, LOGIN), None);
+    assert!(strip(&model, LOGIN).is_some());
+    voice(&mut model, 10_000, VoiceMessage::Ticked);
+    assert_eq!(strip(&model, LOGIN), None);
+}
+
+#[test]
+fn the_apps_own_commands_do_not_wait_for_words_nor_lose_them() {
+    let mut model = model();
+    listen(&mut model, LOGIN, 1);
+    let sent = say_to(&mut model, LOGIN, "/effort high");
+    assert!(told(&sent.effects).is_empty());
+    assert_eq!(
+        model.desk(LOGIN).unwrap().setup.effort,
+        crate::agent::Effort::High
+    );
+    assert_eq!(stage(&model, LOGIN), Some(Stage::Recording));
+
+    // It goes on in the thread that takes the place of this one.
+    windows(&mut model, WindowMessage::Show(MAIN, tab(LOGIN)));
+    assert!(told(&say_to(&mut model, LOGIN, "/new").effects).is_empty());
+    let new = select::current(&model, MAIN).unwrap();
+    assert_ne!(new, LOGIN);
+    assert_eq!(stage(&model, new), Some(Stage::Recording));
+    hear(&mut model, 0, 1, ended("all I said", None));
+    assert_eq!(draft(&model, new), "all I said");
+    assert_eq!(draft(&model, LOGIN), "");
+
+    // With a message for that one, the words are the end of it.
+    listen(&mut model, new, 2);
+    let sent = say_to(&mut model, new, "/new Look at this:");
+    assert_eq!(told(&sent.effects), [Order::Stop(2)]);
+    let outcome = hear(&mut model, 0, 2, ended("the tests", None));
+    let [Command::Prompt { text, .. }] = orders(&outcome)[..] else {
+        panic!("{:?}", outcome.effects);
+    };
+    assert_eq!(text.as_str(), "Look at this: the tests");
 }

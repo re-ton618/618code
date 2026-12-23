@@ -4,7 +4,6 @@
 use nsh_core::prelude::SharedString;
 
 use super::catalog;
-use super::conversation::EntryKind;
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
 use super::subagents::{self, Busy};
@@ -84,14 +83,16 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
-            model.hints.typed();
             if let Some(thread) = model.threads.get_mut(&target) {
-                thread.desk.draft.text = text;
+                let was = std::mem::replace(&mut thread.desk.draft.text, text);
+                model.hints.typed(target, was);
                 if let Some(parent) = &mut thread.parent {
                     parent.refused = None;
                 }
             }
-            vec![Effect::SaveWork]
+            let mut effects = vec![Effect::SaveWork];
+            effects.extend(model.draft_changed(now, target));
+            effects
         }
         Message::Attached(target, files) => {
             if let Some(desk) = model.desk_mut(target) {
@@ -108,6 +109,15 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             vec![Effect::SaveWork]
         }
         Message::Sent(id) => {
+            // The app's own are not for the agent, and need not wait.
+            if model.can_send(id)
+                && let Some((name, rest)) = commands::own(model, id)
+            {
+                if let Some(desk) = model.desk_mut(id) {
+                    desk.draft.text.clear();
+                }
+                return model.run(now, id, &name, &rest).into();
+            }
             let (waits, mut effects) = model.send_waits(id);
             if waits {
                 return effects.into();
@@ -119,11 +129,6 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                     effects.into()
                 };
             }
-            // The app's own are not for the agent, and need not wait.
-            if let Some((name, rest)) = commands::own(model, id) {
-                effects.extend(model.run(now, id, &name, &rest));
-                return effects.into();
-            }
             if let Some(effect) = model.tell(id) {
                 effects.push(effect);
                 return effects.into();
@@ -131,7 +136,11 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let Some(desk) = model.desk_mut(id) else {
                 return Reach::Nothing.into();
             };
-            let draft = std::mem::take(&mut desk.draft);
+            let mut draft = std::mem::take(&mut desk.draft);
+            // An agent takes one for a command only without anything before it.
+            if draft.text.trim_start().starts_with('/') {
+                draft.text = draft.text.trim_start().to_owned();
+            }
             effects.extend(model.send(now, id, draft));
             effects
         }
@@ -388,14 +397,7 @@ impl Model {
         if thread.known != Known::Reading && thread.status == Status::AwaitsAnswer {
             // The files stay for the next message.
             thread.desk.draft.files.extend(draft.files);
-            let asked = thread
-                .awaited()
-                .and_then(|entry| thread.conversation.get(entry))
-                .and_then(|entry| match &entry.kind {
-                    EntryKind::Question { asked, .. } => Some(asked.request),
-                    _ => None,
-                });
-            if let Some(request) = asked {
+            if let Some(request) = thread.asks() {
                 let text = SharedString::from(draft.text);
                 thread.replied(request, text.clone());
                 effects.push(order(id, Command::Reply { request, text }));
@@ -467,6 +469,7 @@ impl Model {
     /// passed over. What waited to be sent goes back to the composer:
     /// nothing runs after a stop, and nothing typed is lost.
     pub(super) fn stop(&mut self, now: Millis, id: ThreadId) -> Vec<Effect> {
+        self.keep_words(id);
         let Some(thread) = self.threads.get_mut(&id) else {
             return Vec::new();
         };

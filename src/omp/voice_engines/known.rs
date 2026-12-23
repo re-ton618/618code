@@ -200,16 +200,97 @@ fn parts(file: &Path) -> impl Iterator<Item = PathBuf> + use<> {
     })
 }
 
-/// Where OMP keeps its models: under what the system has for caches where
-/// OMP was given a folder there, else with the rest of what is its own.
+/// Where OMP keeps its models.
 pub(super) fn cache() -> PathBuf {
-    let set = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
-    let home = env::home_dir().unwrap_or_default();
-    let agent = set("PI_CODING_AGENT_DIR").map(PathBuf::from);
-    let caches = set("XDG_CACHE_HOME").map(|caches| Path::new(&caches).join("omp"));
-    let caches = caches.filter(|folder| agent.is_none() && folder.is_dir());
+    cache_in(&env::home_dir().unwrap_or_default(), |name| {
+        env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
+}
+
+/// The same, by OMP's own rule: in its folder in the user's, with a folder
+/// in that for each profile but the default one. The default one's may be
+/// anywhere. Where it is not, it is under what the system has for caches, if
+/// OMP was given a folder there.
+fn cache_in(home: &Path, set: impl Fn(&str) -> Option<String>) -> PathBuf {
+    let set_to = |name: &str| set(name).filter(|value| !value.is_empty());
+    let profile = |named: Option<String>| {
+        let name = named?.trim().to_owned();
+        (!name.is_empty() && name != "default").then_some(name)
+    };
+    let root = home.join(set_to("PI_CONFIG_DIR").unwrap_or_else(|| ".omp".to_owned()));
+    let of = |profile: &Option<String>| match profile {
+        Some(name) => root.join("profiles").join(name),
+        None => root.clone(),
+    };
+    // The first one that is set holds, be it to nothing.
+    let used = profile(set("OMP_PROFILE").or_else(|| set("PI_PROFILE")));
+    if used.is_none()
+        && let Some(agent) = set_to("PI_CODING_AGENT_DIR")
+    {
+        // An OMP in a profile tells this to what it starts, with the profile.
+        let agent = std::path::absolute(&agent).unwrap_or_else(|_| agent.into());
+        let told = profile(set("PI_PROFILE")).map(|name| of(&Some(name)).join("agent"));
+        if Some(&agent) != told.as_ref() && agent != root.join("agent") {
+            return agent.join(MODELS);
+        }
+    }
+    let caches = set_to("XDG_CACHE_HOME").map(|caches| Path::new(&caches).join("omp"));
+    let caches = caches.map(|caches| match &used {
+        Some(name) => caches.join("profiles").join(name),
+        None => caches,
+    });
+    let caches = caches.filter(|folder| folder.exists());
     caches
-        .or(agent)
-        .unwrap_or_else(|| home.join(".omp/agent"))
-        .join("cache/tiny-models")
+        .unwrap_or_else(|| of(&used).join("agent"))
+        .join(MODELS)
+}
+
+const MODELS: &str = "cache/tiny-models";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    #[test]
+    fn the_models_are_where_omp_has_them_for_the_profile() {
+        let home = Folder::new("speech-home", &[("caches/omp/profiles/work/a", "")]);
+        let at = |set: &[(&str, &str)]| {
+            let value = |name: &str| {
+                let found = set.iter().find(|(of, _)| *of == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let cache = cache_in(&home, value);
+            let cache = cache.strip_prefix(&*home).unwrap_or(&cache);
+            cache.parent().unwrap().parent().unwrap().to_path_buf()
+        };
+        let caches = home.join("caches");
+        let caches = ("XDG_CACHE_HOME", caches.to_str().unwrap());
+        let work = ("OMP_PROFILE", "work");
+        let agent = ("PI_CODING_AGENT_DIR", "/elsewhere");
+        for (set, expected) in [
+            (&[][..], ".omp/agent"),
+            (&[work], ".omp/profiles/work/agent"),
+            (&[("PI_PROFILE", "work")], ".omp/profiles/work/agent"),
+            // Set to nothing, it is the default one all the same.
+            (&[("OMP_PROFILE", ""), ("PI_PROFILE", "work")], ".omp/agent"),
+            (&[("OMP_PROFILE", "default")], ".omp/agent"),
+            (
+                &[("PI_CONFIG_DIR", ".mine"), work],
+                ".mine/profiles/work/agent",
+            ),
+            (&[agent], "/elsewhere"),
+            // A profile is where it is, whatever else is told.
+            (&[agent, work], ".omp/profiles/work/agent"),
+            (&[caches], "caches/omp"),
+            (&[caches, agent], "/elsewhere"),
+            (&[caches, work], "caches/omp/profiles/work"),
+            (
+                &[caches, ("OMP_PROFILE", "home")],
+                ".omp/profiles/home/agent",
+            ),
+        ] {
+            assert_eq!(at(set), Path::new(expected), "{set:?}");
+        }
+    }
 }

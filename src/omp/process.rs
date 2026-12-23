@@ -6,14 +6,16 @@
 //! Every process has two threads of its own, one that writes and one that
 //! reads: nothing here holds up the UI. It ends as its [`Pipe`] is dropped:
 //! OMP leaves once nothing can write to it any more, whatever it was doing.
+//! One that hangs does not, and is killed where it may not stay ([`Ends`]).
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::OnceLock;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -31,6 +33,10 @@ const HOMES: [&str; 4] = [
 ];
 /// The least of what a process complained of that is kept, in bytes.
 const COMPLAINT: usize = 4_096;
+/// How long one that is to be gone has to leave by itself.
+const LEAVES: Duration = Duration::from_secs(1);
+/// How often it is looked whether it did.
+const LOOKS: Duration = Duration::from_millis(20);
 /// The images that go with a message as such; other files are named in it.
 const IMAGES: [(&str, &str); 5] = [
     ("png", "image/png"),
@@ -50,6 +56,7 @@ pub(crate) trait Programs: Send + Sync {
         folder: &str,
         args: &[String],
         env: &[(String, String)],
+        ends: Ends,
         heard: Heard,
     ) -> Result<Box<dyn Pipe>, String>;
 
@@ -82,9 +89,22 @@ pub(crate) struct Ran {
 
 pub(crate) type Heard = Box<dyn Fn(Frame) + Send>;
 
+/// How a process ends once its pipe is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ends {
+    /// In its own time: it has a session to save.
+    ByItself,
+    /// In a moment, or it is killed: it has nothing to save, and may have the
+    /// microphone.
+    Soon,
+}
+
 /// The way to a process, which ends as this is dropped.
 pub(crate) trait Pipe {
     fn send(&self, line: Line);
+
+    /// Ends it at once, where it is one that ends [`Ends::Soon`].
+    fn kill(&self);
 }
 
 /// What a process says.
@@ -116,25 +136,18 @@ impl Programs for Installed {
         folder: &str,
         args: &[String],
         env: &[(String, String)],
+        ends: Ends,
         heard: Heard,
     ) -> Result<Box<dyn Pipe>, String> {
         if !Path::new(folder).is_dir() {
             return Err(format!("{folder} is not there."));
         }
-        let mut child = Command::new(program()?)
+        let mut command = Command::new(program()?);
+        command
             .args(args)
             .envs(env.iter().map(|(name, value)| (name, value)))
-            .current_dir(folder)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("OMP did not start: {error}"))?;
-        let stdin = child.stdin.take().ok_or("OMP has no input")?;
-        let (lines, to_write) = channel();
-        thread::spawn(move || write(stdin, &to_write));
-        thread::spawn(move || read(child, &heard));
-        Ok(Box::new(Lines(lines)))
+            .current_dir(folder);
+        Ok(Box::new(open(command, ends, heard)?))
     }
 
     fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String> {
@@ -171,12 +184,101 @@ impl Programs for Installed {
     }
 }
 
-struct Lines(Sender<Line>);
+fn open(mut command: Command, ends: Ends, heard: Heard) -> Result<Lines, String> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // To be killed with all it started.
+    #[cfg(unix)]
+    if ends == Ends::Soon {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("OMP did not start: {error}"))?;
+    let stdin = child.stdin.take().ok_or("OMP has no input")?;
+    let (lines, to_write) = channel();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let running = Running(Arc::new(Mutex::new(child)));
+    let leash = (ends == Ends::Soon).then(|| running.clone());
+    thread::spawn(move || write(stdin, &to_write));
+    thread::spawn(move || read(stdout, stderr, &running, &heard));
+    Ok(Lines { lines, leash })
+}
+
+/// A process that may still run.
+#[derive(Clone)]
+struct Running(Arc<Mutex<Child>>);
+
+impl Running {
+    fn is_gone(&self) -> bool {
+        let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // One that cannot be asked is not there.
+        !matches!(child.try_wait(), Ok(None))
+    }
+
+    /// Whether it left by itself within `patience`.
+    fn leaves(&self, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
+        while !self.is_gone() {
+            if Instant::now() >= until {
+                return false;
+            }
+            thread::sleep(LOOKS);
+        }
+        true
+    }
+
+    fn kill(&self) {
+        let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Its number may be another's once it is gone.
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        #[cfg(unix)]
+        let killed = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&child),
+            rustix::process::Signal::KILL,
+        );
+        #[cfg(not(unix))]
+        let killed = child.kill();
+        if let Err(error) = killed {
+            log::warn!("618code: an OMP that hangs is not ended: {error}");
+        }
+        // It is gone at once then.
+        let _ = child.wait();
+    }
+}
+
+struct Lines {
+    lines: Sender<Line>,
+    /// It is not to stay on.
+    leash: Option<Running>,
+}
 
 impl Pipe for Lines {
     fn send(&self, line: Line) {
         // One that is gone says so itself.
-        let _ = self.0.send(line);
+        let _ = self.lines.send(line);
+    }
+
+    fn kill(&self) {
+        if let Some(running) = &self.leash {
+            running.kill();
+        }
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        if let Some(running) = self.leash.take() {
+            thread::spawn(move || {
+                if !running.leaves(LEAVES) {
+                    running.kill();
+                }
+            });
+        }
     }
 }
 
@@ -246,8 +348,13 @@ fn image(file: &str) -> Option<Value> {
     Some(json!({ "type": "image", "mimeType": kind, "data": BASE64_STANDARD.encode(bytes) }))
 }
 
-fn read(mut child: Child, heard: &Heard) {
-    let complaints = child.stderr.take().map(|stderr| {
+fn read(
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    running: &Running,
+    heard: &Heard,
+) {
+    let complaints = stderr.map(|stderr| {
         thread::spawn(move || {
             let mut kept = VecDeque::new();
             let mut chunk = [0; COMPLAINT];
@@ -259,7 +366,7 @@ fn read(mut child: Child, heard: &Heard) {
             String::from_utf8_lossy(kept.make_contiguous()).into_owned()
         })
     });
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = stdout {
         let mut chunks = Chunks::default();
         let mut line = Vec::new();
         let mut stdout = BufReader::new(stdout);
@@ -275,7 +382,9 @@ fn read(mut child: Child, heard: &Heard) {
             line.clear();
         }
     }
-    let _ = child.wait();
+    while !running.is_gone() {
+        thread::sleep(LOOKS);
+    }
     let complaint = complaints.and_then(|complaints| complaints.join().ok());
     heard(Frame::Gone(last_words(&complaint.unwrap_or_default())));
 }
@@ -359,5 +468,25 @@ mod tests {
         let said = "\nModel \"nope\" not found\n\nRun `omp models` to list all.\n";
         assert_eq!(last_words(said), "Model \"nope\" not found");
         assert_eq!(last_words(""), "OMP stopped.");
+    }
+
+    /// One that does not care that its input ended, and has started another.
+    #[cfg(unix)]
+    #[test]
+    fn one_that_hangs_is_killed_as_its_pipe_goes_or_at_once() {
+        for at_once in [false, true] {
+            let (says, heard) = channel();
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo '{\"type\":\"ready\"}'; sleep 60; sleep 60"]);
+            let says = Box::new(move |frame| drop(says.send(frame)));
+            let pipe = open(command, Ends::Soon, says).unwrap();
+            let soon = LEAVES + Duration::from_secs(2);
+            assert!(matches!(heard.recv_timeout(soon), Ok(Frame::Said(_))));
+            if at_once {
+                pipe.kill();
+            }
+            drop(pipe);
+            assert!(matches!(heard.recv_timeout(soon), Ok(Frame::Gone(_))));
+        }
     }
 }

@@ -10,12 +10,17 @@ use std::time::{Duration, Instant};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 
+#[cfg(target_os = "linux")]
+use crate::format;
+
 /// How long what is told to end has for it: a server may have something to
 /// put away.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// How long what was killed takes to go at the most.
 const KILLED_IN: Duration = Duration::from_millis(500);
 const LOOKS_APART: Duration = Duration::from_millis(10);
+/// The most of a command line that is told.
+const LONGEST_LINE: usize = 60;
 
 /// Ends the session of the shell that is process `leader`, all of its
 /// process groups: they are told that their terminal is gone, as the system
@@ -65,7 +70,6 @@ fn gone_in(session: Pid, time: Duration) -> bool {
 
 /// A process that did not end yet.
 struct Process {
-    #[cfg(test)]
     id: Pid,
     group: Pid,
     session: Pid,
@@ -74,6 +78,17 @@ struct Process {
 fn within(session: Pid) -> impl Iterator<Item = Process> {
     let all = processes().into_iter();
     all.filter(move |of| of.session == session)
+}
+
+/// What runs behind the shell `leader`, if anything does: the first of the
+/// jobs, by its command line. A job is a process group of its own, what the
+/// shell runs for itself is of its own one.
+pub(super) fn behind(leader: u32) -> Option<Option<String>> {
+    let session = pid(leader)?;
+    let jobs = within(session).filter(|of| of.group != session);
+    let first = jobs.min_by_key(|of| of.id.as_raw_nonzero())?;
+    let first = u32::try_from(first.id.as_raw_nonzero().get()).ok()?;
+    Some(command_line(first))
 }
 
 /// The processes of the session of the shell `leader`.
@@ -106,7 +121,6 @@ fn process(id: u32) -> Option<Process> {
     }
     let mut number = |at| pid(fields.nth(at)?.parse().ok()?);
     Some(Process {
-        #[cfg(test)]
         id: pid(id)?,
         group: number(1)?,
         session: number(0)?,
@@ -131,7 +145,6 @@ fn processes() -> Vec<Process> {
         }
         let id = pid(id.parse().ok()?)?;
         Some(Process {
-            #[cfg(test)]
             id,
             group: getpgid(Some(id)).ok()?,
             session: getsid(Some(id)).ok()?,
@@ -140,8 +153,8 @@ fn processes() -> Vec<Process> {
     processes.collect()
 }
 
-/// What the process was started as, without the folder its program is in:
-/// "cargo run".
+/// What the process was started as, without the folder its program is in, on
+/// one line: "cargo run".
 #[cfg(target_os = "linux")]
 pub(super) fn command_line(process: u32) -> Option<String> {
     let line = std::fs::read(format!("/proc/{process}/cmdline")).ok()?;
@@ -154,7 +167,7 @@ pub(super) fn command_line(process: u32) -> Option<String> {
         said.push(' ');
         said.push_str(word);
     }
-    Some(said)
+    Some(format::one_line(&said, LONGEST_LINE))
 }
 
 /// Other systems do not tell without a program of theirs.

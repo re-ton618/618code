@@ -32,6 +32,7 @@ pub(crate) mod chrome;
 pub(crate) mod commands;
 pub(crate) mod conversation;
 pub(crate) mod editors;
+pub(crate) mod field;
 pub(crate) mod folders;
 pub(crate) mod hints;
 pub(crate) mod input;
@@ -87,6 +88,7 @@ pub(crate) struct Model {
     pub(crate) folders: folders::State,
     pub(crate) voice: voice::State,
     pub(crate) commands: commands::State,
+    pub(crate) field: field::State,
     pub(crate) hints: hints::State,
     pub(crate) terminals: terminals::State,
     /// The list of tabs a key opened, and where the one picked goes.
@@ -109,6 +111,7 @@ pub(crate) enum Message {
     Folders(folders::Message),
     Voice(voice::Message),
     Commands(commands::Message),
+    Field(field::Message),
     Hints(hints::Message),
     Terminals(terminals::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
@@ -148,8 +151,10 @@ pub(crate) enum Effect {
     ListNames(ProjectId, hints::Again),
     /// Looks for the file that is typed after an `@`.
     FindNames,
+    /// Looks what there is at this path, from the thread's folder on.
+    CheckPath(ThreadId, String),
     /// Writes in the composer of the thread, as the user would.
-    Write(ThreadId, hints::Written),
+    Write(ThreadId, field::Written),
     /// Asks what is left of the providers' limits.
     AskUsage,
     /// Asks for, downloads or gives a key to what turns speech into text.
@@ -170,8 +175,9 @@ pub(crate) enum Effect {
     FocusSearch(WindowId),
     /// Gives the keyboard to the composer of the thread.
     FocusComposer(ThreadId),
-    /// Puts the caret there in it, in UTF-16 units.
-    PlaceCaret(ThreadId, u32),
+    /// Says [`threads::Message::Sent`] of the thread once its field shows
+    /// what is in the draft: it would not hear that it is empty again.
+    SendSoon(ThreadId),
     /// Tells what hears the microphone.
     Voice(voice::Order),
     /// Opens the panel of the model in that composer.
@@ -182,6 +188,8 @@ pub(crate) enum Effect {
     AskCommands(ProjectId),
     /// Starts the user's shell in this folder.
     StartTerminal(TerminalId, SharedString),
+    /// Looks whether something runs in it, which is to end.
+    LookBeforeEnd(TerminalId),
     /// Ends it, and all that runs in it.
     EndTerminal(TerminalId),
     /// The window shows a terminal, which has the keyboard, or none any more.
@@ -246,6 +254,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Folders(message) => folders::update(model, message),
         Message::Voice(message) => voice::update(model, now, message),
         Message::Commands(message) => commands::update(model, now, message),
+        Message::Field(message) => field::update(model, now, message),
         Message::Hints(message) => hints::update(model, now, message),
         Message::Terminals(message) => terminals::update(model, message),
         Message::Key {
@@ -303,6 +312,7 @@ impl Model {
             folders: folders::State::default(),
             voice: voice::State::default(),
             commands: commands::State::default(),
+            field: field::State::default(),
             hints: hints::State::default(),
             terminals: terminals::State::default(),
             opening: None,

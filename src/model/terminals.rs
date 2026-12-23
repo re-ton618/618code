@@ -9,7 +9,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers};
 use nsh_core::prelude::SharedString;
 
 use super::folders;
-use super::keybinds::Action;
+use super::keybinds::{Action, Keybinds};
 use super::{Effect, Model, Outcome, ProjectId, Reach, WindowId};
 use crate::terminals::Foreground;
 
@@ -44,7 +44,8 @@ pub(crate) struct State {
     shown: BTreeMap<WindowId, TerminalId>,
     /// It was to end, though something runs in it: asked for again, it does.
     asked: Option<TerminalId>,
-    /// Why the last one did not start.
+    /// Why the last one did not start, until the user does something else
+    /// here.
     trouble: Option<SharedString>,
 }
 
@@ -66,6 +67,8 @@ pub(crate) enum Message {
     /// It is not, and why.
     Failed(TerminalId, SharedString),
     Titled(TerminalId, SharedString),
+    /// This runs in the one that is to end.
+    LookedToEnd(TerminalId, Foreground),
     /// What each has in front now.
     Looked(Vec<(TerminalId, Foreground)>),
     /// A command ended in it, with this code.
@@ -78,6 +81,7 @@ pub(crate) enum Message {
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
     let asked = model.terminals.asked.take();
+    let trouble = model.terminals.trouble.take();
     match message {
         Message::Toggled(window) => model.toggle_terminal(window).into(),
         Message::Wanted(window) => model.start_terminal(window).into(),
@@ -85,9 +89,10 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::Hidden(window) => model.hide_terminal(window).into(),
         Message::Ends(id) => model.end_terminal(id, asked).into(),
         Message::Kept => Reach::Model.into(),
-        // The rest is not the user's: what was asked is asked yet.
+        // The rest is not the user's: what was asked or told is yet.
         message => {
             model.terminals.asked = asked;
+            model.terminals.trouble = trouble;
             told(model, message)
         }
     }
@@ -98,7 +103,11 @@ fn told(model: &mut Model, message: Message) -> Outcome {
     let state = &mut model.terminals;
     let news = match message {
         Message::Started(id, shell) => state.change(id, |of| replace(&mut of.shell, shell)),
-        Message::Titled(id, title) => state.change(id, |of| replace(&mut of.title, title)),
+        Message::Titled(id, title) => state.change(id, |of| {
+            let before = of.name();
+            of.title = title;
+            of.name() != before
+        }),
         Message::Looked(all) => {
             let mut news = false;
             for (id, foreground) in all {
@@ -111,10 +120,24 @@ fn told(model: &mut Model, message: Message) -> Outcome {
             let failed = !seen && !matches!(code, 0 | INTERRUPTED);
             failed
                 && state.change(id, |of| {
-                    let what = of.runs().map_or_else(|| "A command".into(), |_| of.name());
-                    of.failed = Some(what);
-                    true
+                    let what = match of.foreground {
+                        Foreground::Program(_) => of.name(),
+                        _ => "A command".into(),
+                    };
+                    replace(&mut of.failed, Some(what))
                 })
+        }
+        Message::LookedToEnd(id, foreground) => {
+            if state.get(id).is_none() {
+                return Reach::Nothing.into();
+            }
+            let runs = foreground != Foreground::Shell;
+            state.change(id, |of| replace(&mut of.foreground, foreground));
+            if runs {
+                state.asked = Some(id);
+                return Reach::Model.into();
+            }
+            return model.end_now(id).into();
         }
         Message::Settled(id) => {
             let project = state.get(id).map(|of| of.project);
@@ -158,6 +181,8 @@ impl Terminal {
             Foreground::Program(Some(line)) => line.clone().into(),
             Foreground::Program(None) if !self.title.is_empty() => self.title.clone(),
             Foreground::Program(None) => "A program".into(),
+            Foreground::Behind(Some(line)) => format!("{line} &").into(),
+            Foreground::Behind(None) => "A program &".into(),
             // Windows does not tell what runs, but consoles are titled by it.
             Foreground::Shell if cfg!(windows) && !self.title.is_empty() => self.title.clone(),
             Foreground::Shell => shell,
@@ -175,13 +200,18 @@ impl State {
         self.all.iter_mut().find(|of| of.id == id).is_some_and(by)
     }
 
-    /// The one that was looked at last, of the folder `project` or of any.
-    fn last(&self, project: Option<ProjectId>) -> Option<TerminalId> {
-        let mut last = self.looked_at.iter().rev().copied();
-        last.find(|&id| {
+    /// The one to show: that no window shows, then of the folder `project`,
+    /// then that was looked at last.
+    fn best(&self, project: Option<ProjectId>) -> Option<TerminalId> {
+        // Of those that are as good, the last.
+        self.looked_at.iter().copied().max_by_key(|&id| {
             let of = self.get(id).map(|of| of.project);
-            of.is_some() && project.is_none_or(|project| of == Some(project))
+            (self.is_free(id), project.is_some() && of == project)
         })
+    }
+
+    fn is_free(&self, id: TerminalId) -> bool {
+        !self.shown.values().any(|&shown| shown == id)
     }
 
     /// The window is gone.
@@ -193,14 +223,13 @@ impl State {
 impl Model {
     /// Shows a terminal in the window or hides the one it shows. The one
     /// that was looked at last is shown, one of the current thread's folder
-    /// before the others.
+    /// before the others, and one that another window shows after them all.
     pub(super) fn toggle_terminal(&mut self, window: WindowId) -> Vec<Effect> {
         if self.terminals.shown.contains_key(&window) {
             return self.hide_terminal(window);
         }
         let here = folders::project(self, window);
-        let last = here.and_then(|project| self.terminals.last(Some(project)));
-        match last.or_else(|| self.terminals.last(None)) {
+        match self.terminals.best(here) {
             Some(id) => self.show_terminal(window, id),
             None => self.start_terminal(window),
         }
@@ -218,7 +247,6 @@ impl Model {
         let (project, folder) = (project.id, project.folder.clone());
         let id = TerminalId(self.terminals.next);
         self.terminals.next += 1;
-        self.terminals.trouble = None;
         self.terminals.all.push(Terminal {
             id,
             project,
@@ -227,8 +255,9 @@ impl Model {
             foreground: Foreground::Shell,
             failed: None,
         });
-        let mut effects = vec![Effect::StartTerminal(id, folder)];
-        effects.extend(self.show_terminal(window, id));
+        // It may fail at once, and be left again.
+        let mut effects = self.show_terminal(window, id);
+        effects.push(Effect::StartTerminal(id, folder));
         effects
     }
 
@@ -241,15 +270,18 @@ impl Model {
             return Vec::new();
         }
         let began = !state.shown.contains_key(&window);
-        state.shown.retain(|_, shown| *shown != id);
+        let elsewhere = state.shown.iter().find(|(_, shown)| **shown == id);
+        let elsewhere = elsewhere.map(|(&other, _)| other);
+        let left = elsewhere.filter(|&other| other != window);
+        if let Some(other) = left {
+            state.shown.remove(&other);
+        }
         state.shown.insert(window, id);
         state.looked_at.retain(|&other| other != id);
         state.looked_at.push(id);
-        if began {
-            vec![Effect::EnterTerminal(window)]
-        } else {
-            Vec::new()
-        }
+        let left = left.map(Effect::LeaveTerminal);
+        let entered = began.then_some(Effect::EnterTerminal(window));
+        left.into_iter().chain(entered).collect()
     }
 
     fn hide_terminal(&mut self, window: WindowId) -> Vec<Effect> {
@@ -259,14 +291,21 @@ impl Model {
         }
     }
 
-    /// Ends one. Where something runs in it, only if that was `asked`
-    /// already.
+    /// Ends one if that was `asked` already. Else it asks where something
+    /// runs in it, and looks for that where nothing is known to.
     fn end_terminal(&mut self, id: TerminalId, asked: Option<TerminalId>) -> Vec<Effect> {
         let runs = self.terminals.get(id).is_some_and(|of| of.runs().is_some());
-        if runs && asked != Some(id) {
+        if asked == Some(id) {
+            return self.end_now(id);
+        }
+        if runs {
             self.terminals.asked = Some(id);
             return Vec::new();
         }
+        vec![Effect::LookBeforeEnd(id)]
+    }
+
+    fn end_now(&mut self, id: TerminalId) -> Vec<Effect> {
         let mut effects = vec![Effect::EndTerminal(id)];
         effects.extend(self.lose_terminal(id));
         effects
@@ -286,7 +325,7 @@ impl Model {
         let Some(window) = window.map(|(&window, _)| window) else {
             return Vec::new();
         };
-        let free = |of: &&Terminal| !state.shown.values().any(|&shown| shown == of.id);
+        let free = |of: &&Terminal| state.is_free(of.id);
         let before = state.all[..at].iter().rev();
         let mut beside = state.all[at..].iter().chain(before).filter(free);
         let same = beside.clone().find(|of| of.project == of_folder);
@@ -311,7 +350,12 @@ impl Model {
     pub(super) fn terminal_key(&mut self, window: WindowId, action: Action) -> Option<Vec<Effect>> {
         let shown = *self.terminals.shown.get(&window)?;
         let asked = self.terminals.asked.take();
-        let all: Vec<_> = self.terminals.all.iter().map(|of| of.id).collect();
+        self.terminals.trouble = None;
+        // The next one and the one before are of those no other window shows.
+        let all = self.terminals.all.iter().map(|of| of.id);
+        let all: Vec<_> = all
+            .filter(|&id| id == shown || self.terminals.is_free(id))
+            .collect();
         let at = all.iter().position(|&id| id == shown)?;
         Some(match action {
             Action::ToggleTerminal => self.hide_terminal(window),
@@ -341,6 +385,13 @@ pub(crate) fn takes(action: Action, keystroke: Keystroke) -> bool {
     }
 }
 
+/// Whether the keystroke is one of the app's own while a terminal is shown.
+pub(crate) fn is_taken(keybinds: &Keybinds, keystroke: Keystroke) -> bool {
+    Action::ALL
+        .iter()
+        .any(|&action| keybinds.keystroke(action) == Some(keystroke) && takes(action, keystroke))
+}
+
 // Selects.
 
 /// The terminal the window shows.
@@ -362,10 +413,10 @@ pub(crate) enum Mark {
 pub(crate) fn overview(model: &Model, window: WindowId) -> Option<(Mark, SharedString)> {
     let State { all, trouble, .. } = &model.terminals;
     let here = folders::project(model, window).and_then(|project| model.project(project));
-    if let Some(why) = trouble {
-        return here.map(|_| (Mark::Failed, why.clone()));
-    }
     if all.is_empty() {
+        if let Some(why) = trouble {
+            return Some((Mark::Failed, why.clone()));
+        }
         let says = format!("Open a terminal in {}", here?.name);
         return Some((Mark::Rest, says.into()));
     }
@@ -377,7 +428,8 @@ pub(crate) fn overview(model: &Model, window: WindowId) -> Option<(Mark, SharedS
         let what = of.failed.as_ref()?;
         Some(named(of, &format!("{what} failed")))
     });
-    let failed: Vec<_> = failed.collect();
+    let trouble = trouble.iter().map(|why| why.to_string());
+    let failed: Vec<_> = trouble.chain(failed).collect();
     let runs = all.iter().filter(|of| of.runs().is_some());
     let runs: Vec<_> = runs.map(|of| named(of, &of.name())).collect();
     let mark = match (failed.is_empty(), runs.is_empty()) {
@@ -404,6 +456,11 @@ pub(crate) struct Line {
     pub(crate) mark: Mark,
     /// It was to end, and waits for the second press.
     pub(crate) asked: bool,
+}
+
+/// Why the last one did not start, while that is told.
+pub(crate) fn trouble(model: &Model) -> Option<SharedString> {
+    model.terminals.trouble.clone()
 }
 
 pub(crate) fn all(model: &Model) -> Vec<TerminalId> {

@@ -70,6 +70,12 @@ pub(super) fn row(selector: SharedString) -> View {
         action(&ready?, used.get()).filter(|_| offered.get())
     });
 
+    // One that is gone, or wants a key, is chosen but of no use.
+    let in_use = computed(move || {
+        let there = engine.with(|of| of.as_ref().is_some_and(|of| of.ready == Ready::Yes));
+        used.get() && there
+    });
+
     let words = view()
         .flex_1()
         .min_w(px(0.0))
@@ -117,11 +123,11 @@ pub(super) fn row(selector: SharedString) -> View {
             move || cell(STATE_WIDTH).child(line(move || state.get(), || theme().muted_foreground)),
         ))
         .child(dynamic(move || {
-            let (action, used, first) = (action.get(), used.get(), first.get());
+            let (action, in_use, first) = (action.get(), in_use.get(), first.get());
             let selector = selector.clone();
             untracked(|| match action {
                 Some(action) => pressed(action, first, selector).into_element(),
-                None if used => cell(ACTION_WIDTH)
+                None if in_use => cell(ACTION_WIDTH)
                     .child(line(|| "In use".into(), || theme().primary))
                     .into_element(),
                 None => cell(ACTION_WIDTH).into_element(),

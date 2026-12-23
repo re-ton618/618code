@@ -1,6 +1,7 @@
 //! The user's shell in pseudo-terminals. The shell of each leads a session
 //! of its own, and everything that is started in it is of that session: it
-//! all ends together ([`sessions`]).
+//! all ends with the terminal or with the app ([`sessions`]). Of a shell that
+//! exits by itself what outlives it stays, as with any terminal.
 //!
 //! A shell has threads of its own that read it, write to it and wait for its
 //! end: nothing here holds up the UI. What it writes waits in its [`Output`]
@@ -8,15 +9,17 @@
 //! one does that writes to a slow terminal. What a screen makes of it is in
 //! [`screen`].
 
+mod rewrap;
 pub(crate) mod screen;
 mod sessions;
 
 use std::error::Error;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use nsh_base::TerminalSize;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -27,6 +30,9 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 const MOST_WAITING: usize = 256 * 1024;
 /// What is read at once. A pseudo-terminal of Linux gives no more than 4 KB.
 const READ: usize = 16 * 1024;
+/// How long the last words of a shell that ended may take to be read: what it
+/// left running may keep its terminal open for ever.
+const LAST_WORDS: Duration = Duration::from_millis(100);
 
 /// What the programs in it are told of the terminal.
 const TELLS: [(&str, &str); 5] = [
@@ -40,12 +46,14 @@ const TELLS: [(&str, &str); 5] = [
 ];
 /// Bash says with these as a command begins and how it ended, as fish does
 /// by itself ([`screen::Told`]). What the user's own files add to the second
-/// stays, and is told the same status.
+/// stays, and is told the same status; where they set it anew, failures are
+/// not told. The status is given back as part of a list, which springs no
+/// trap for errors, and nothing of it is printed under `set -x`.
 const BASH_TELLS: [(&str, &str); 2] = [
     ("PS0", "\x1b]133;C\x07"),
     (
         "PROMPT_COMMAND",
-        r#"{ _ended=$?; printf '\e]133;D;%s\a' "$_ended"; (exit "$_ended"); }"#,
+        r#"{ _ended=$?; printf '\e]133;D;%s\a' "$_ended"; (exit "$_ended") && :; } 2>/dev/null"#,
     ),
 ];
 /// What another terminal the app was started from said of itself.
@@ -81,22 +89,25 @@ pub(crate) trait Shell: Send + Sync {
 
     fn resize(&self, size: TerminalSize);
 
-    /// What has the terminal now. It asks the system.
-    fn foreground(&self) -> Foreground;
+    /// What has the terminal now. It asks the system, which takes long to say
+    /// what runs behind the shell: none where the shell has it and that was
+    /// not to be looked for.
+    fn foreground(&self, behind: bool) -> Option<Foreground>;
 
     /// Ends the shell and all that was started in it, and waits for that.
     fn end(&self);
 }
 
-/// What has a terminal.
+/// What has a terminal. A program is told of by its command line, where the
+/// system has it; Windows does not even tell that there is one.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Foreground {
     /// The shell, which waits for a command, as far as is known.
     #[default]
     Shell,
-    /// A program: its command line, where the system tells it. Windows does
-    /// not even tell that there is one.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// The shell too, while this runs behind it.
+    Behind(Option<String>),
     Program(Option<String>),
 }
 
@@ -113,7 +124,8 @@ struct Waiting {
     bytes: Vec<u8>,
     /// Nobody takes it any more.
     closed: bool,
-    gone: bool,
+    /// The shell is gone, with this code.
+    gone: Option<i32>,
 }
 
 /// What is taken of an [`Output`] at once.
@@ -121,8 +133,8 @@ pub(crate) struct Taken {
     pub(crate) bytes: Vec<u8>,
     /// There is more.
     pub(crate) more: bool,
-    /// The shell is gone.
-    pub(crate) gone: bool,
+    /// The shell is gone, with this code.
+    pub(crate) gone: Option<i32>,
 }
 
 impl Output {
@@ -153,9 +165,9 @@ impl Output {
         }
     }
 
-    /// The shell is gone.
-    pub(crate) fn end(&self) {
-        locked(&self.waiting).gone = true;
+    /// The shell is gone, with this code.
+    pub(crate) fn end(&self, code: i32) {
+        locked(&self.waiting).gone = Some(code);
         (self.heard)();
     }
 
@@ -241,8 +253,17 @@ impl Started {
         let for_writer = master.clone();
         thread::spawn(move || write(writer, &for_writer, &told));
         let for_reader = output.clone();
-        thread::spawn(move || read(reader, &for_reader));
-        thread::spawn(move || wait(child, &output));
+        let (reads, all_read) = sync_channel::<()>(0);
+        thread::spawn(move || {
+            read(reader, &for_reader);
+            drop(reads);
+        });
+        thread::spawn(move || {
+            let code = wait(child);
+            // It says nothing, and is dropped as all was read.
+            let _ = all_read.recv_timeout(LAST_WORDS);
+            output.end(code);
+        });
         Ok(Self {
             name,
             #[cfg(unix)]
@@ -275,21 +296,25 @@ impl Shell for Started {
     }
 
     #[cfg(unix)]
-    fn foreground(&self) -> Foreground {
+    fn foreground(&self, behind: bool) -> Option<Foreground> {
         let leader = locked(&self.master).process_group_leader();
         let leader = leader.and_then(|leader| u32::try_from(leader).ok());
         match leader {
             Some(leader) if Some(leader) != self.process => {
-                Foreground::Program(sessions::command_line(leader))
+                Some(Foreground::Program(sessions::command_line(leader)))
             }
-            _ => Foreground::Shell,
+            _ if !behind => None,
+            _ => Some(match self.process.and_then(sessions::behind) {
+                Some(line) => Foreground::Behind(line),
+                None => Foreground::Shell,
+            }),
         }
     }
 
     /// Windows does not tell.
     #[cfg(not(unix))]
-    fn foreground(&self) -> Foreground {
-        Foreground::Shell
+    fn foreground(&self, _: bool) -> Option<Foreground> {
+        Some(Foreground::Shell)
     }
 
     #[cfg(unix)]
@@ -396,19 +421,15 @@ fn write(
     }
 }
 
-/// Waits for the shell to end. What it left running has no terminal any
-/// more, and ends too.
-fn wait(mut child: Box<dyn Child + Send + Sync>, output: &Output) {
-    #[cfg(unix)]
-    let process = child.process_id();
-    if let Err(error) = child.wait() {
-        log::warn!("618code: a shell is not waited for: {error}");
+/// Waits for the shell to end, and tells with what code.
+fn wait(mut child: Box<dyn Child + Send + Sync>) -> i32 {
+    match child.wait() {
+        Ok(status) => i32::try_from(status.exit_code()).unwrap_or(1),
+        Err(error) => {
+            log::warn!("618code: a shell is not waited for: {error}");
+            0
+        }
     }
-    #[cfg(unix)]
-    if let Some(process) = process {
-        sessions::end(process);
-    }
-    output.end();
 }
 
 #[cfg(all(test, unix))]

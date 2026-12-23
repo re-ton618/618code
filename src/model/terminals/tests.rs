@@ -43,8 +43,8 @@ fn a_press_starts_one_hides_it_and_shows_the_same_again() {
     assert_eq!(
         send(&mut model, Message::Toggled(HERE)),
         [
-            Effect::StartTerminal(TerminalId(0), "/nowhere/harbor".into()),
             Effect::EnterTerminal(HERE),
+            Effect::StartTerminal(TerminalId(0), "/nowhere/harbor".into()),
         ]
     );
     let hidden = send(&mut model, Message::Toggled(HERE));
@@ -80,7 +80,10 @@ fn one_that_runs_something_ends_only_when_asked_twice() {
     let end = |id| Message::Ends(TerminalId(id));
     let ends = |id| Effect::EndTerminal(TerminalId(id));
     // One at rest does at once, and the other shows.
-    assert_eq!(send(&mut model, end(1)), [ends(1)]);
+    let looks = Effect::LookBeforeEnd(TerminalId(1));
+    assert_eq!(send(&mut model, end(1)), [looks]);
+    let looked = |id, is| Message::LookedToEnd(TerminalId(id), is);
+    assert_eq!(send(&mut model, looked(1, Foreground::Shell)), [ends(1)]);
     assert_eq!(shows(&model), Some(0));
 
     runs(&mut model, 0, "cargo run");
@@ -91,6 +94,14 @@ fn one_that_runs_something_ends_only_when_asked_twice() {
     assert!(line(&model, TerminalId(0)).asked);
     send(&mut model, Message::Kept);
     assert_eq!(send(&mut model, end(0)), []);
+    // What was not known yet asks too.
+    send(&mut model, Message::Kept);
+    let rest = vec![(TerminalId(0), Foreground::Shell)];
+    send(&mut model, Message::Looked(rest));
+    send(&mut model, end(0));
+    let behind = Foreground::Behind(None);
+    assert_eq!(send(&mut model, looked(0, behind)), []);
+    assert!(line(&model, TerminalId(0)).asked);
     let both = [ends(0), Effect::LeaveTerminal(HERE)];
     assert_eq!(send(&mut model, end(0)), both);
     assert_eq!(all(&model), []);
@@ -186,4 +197,83 @@ fn a_shell_keeps_the_keys_it_needs() {
     }
     let keystroke = Keystroke::parse_with("ctrl+shift+w", false).unwrap();
     assert!(takes(Action::CloseTab, keystroke) && !takes(Action::Zoom, keystroke));
+}
+
+#[test]
+fn a_window_that_loses_its_terminal_has_its_keyboard_back() {
+    let mut model = with(2);
+    let moved = WindowMessage::Moved(Kind::Agents, None);
+    update(&mut model, 0, ModelMessage::Windows(moved));
+    let other = model.windows.others(HERE).next().unwrap().id;
+    // It shows the one that is left, though the first was looked at last.
+    send(&mut model, Message::Toggled(other));
+    assert_eq!(
+        (shows(&model), shown(&model, other)),
+        (Some(1), Some(TerminalId(0)))
+    );
+    // Neither key goes to one the other window shows.
+    let effects = model.terminal_key(HERE, Action::NextTab);
+    assert_eq!((effects, shows(&model)), (Some(Vec::new()), Some(1)));
+
+    send(&mut model, Message::Hidden(other));
+    let taken = send(&mut model, Message::Picked(other, TerminalId(1)));
+    let both = [Effect::LeaveTerminal(HERE), Effect::EnterTerminal(other)];
+    assert_eq!(taken, both);
+    assert_eq!(shows(&model), None);
+}
+
+#[test]
+fn a_failed_start_hides_nothing_of_the_others_and_passes() {
+    let mut model = with(1);
+    runs(&mut model, 0, "cargo run");
+    send(&mut model, Message::Wanted(HERE));
+    send(
+        &mut model,
+        Message::Failed(TerminalId(1), "It is not there.".into()),
+    );
+    let (mark, says) = overview(&model, HERE).unwrap();
+    assert_eq!(mark, Mark::Failed);
+    assert_eq!(says, "It is not there.\ncargo run \u{b7} harbor");
+    assert_eq!(shows(&model), Some(0));
+    // Not by what the terminals tell, but as the user goes on.
+    runs(&mut model, 0, "cargo test");
+    assert!(trouble(&model).is_some());
+    send(&mut model, Message::Hidden(HERE));
+    let runs = (Mark::Runs, "cargo test \u{b7} harbor".into());
+    assert_eq!(overview(&model, HERE), Some(runs));
+}
+
+#[test]
+fn what_runs_behind_the_shell_counts() {
+    let mut model = with(1);
+    let behind = Foreground::Behind(Some("npm run dev".to_owned()));
+    send(&mut model, Message::Looked(vec![(TerminalId(0), behind)]));
+    let told = (Mark::Runs, "npm run dev & \u{b7} harbor".into());
+    assert_eq!(overview(&model, HERE), Some(told));
+    let ends = Message::Ends(TerminalId(0));
+    assert_eq!(send(&mut model, ends.clone()), []);
+    assert_eq!(
+        send(&mut model, ends)[0],
+        Effect::EndTerminal(TerminalId(0))
+    );
+}
+
+#[test]
+fn a_title_that_is_not_shown_is_no_news() {
+    let mut model = with(1);
+    let reach = |model: &mut Model, title: &'static str| {
+        let titled = Message::Titled(TerminalId(0), title.into());
+        update(model, 0, ModelMessage::Terminals(titled)).reach
+    };
+    runs(&mut model, 0, "cargo run");
+    assert_eq!(reach(&mut model, "one"), Reach::Nothing);
+    // Where the system does not tell what runs, it is.
+    let unknown = vec![(TerminalId(0), Foreground::Program(None))];
+    send(&mut model, Message::Looked(unknown));
+    assert_eq!(reach(&mut model, "two"), Reach::Model);
+    // Nor is a failure that is told already.
+    send(&mut model, Message::Hidden(HERE));
+    let ended = || ModelMessage::Terminals(Message::CommandEnded(TerminalId(0), 1));
+    assert_eq!(update(&mut model, 0, ended()).reach, Reach::Model);
+    assert_eq!(update(&mut model, 0, ended()).reach, Reach::Nothing);
 }

@@ -3,7 +3,7 @@
 
 use nsh_core::prelude::*;
 
-use super::key::field;
+use super::key::{NO_KEY, field};
 use super::{lined, own_engine, tell};
 use crate::model::settings::Server;
 use crate::model::voice::engines::{self, Keeping, Message as EngineMessage, Secret};
@@ -11,6 +11,9 @@ use crate::shell::{Here, here};
 use crate::ui::{
     accent_button, button, edged, label_column_row, section_title, strip, warning_strip,
 };
+
+const WANTS: &str = "It needs an address, such as http://localhost:8080/v1, without a password in \
+                     it, and the name of one model, without spaces, commas or signs such as *.";
 
 pub(super) fn section() -> View {
     let Here { store, .. } = here();
@@ -29,34 +32,48 @@ pub(super) fn section() -> View {
     let address = begins(|of| &of.address);
     let model = begins(|of| &of.model);
     let key = signal(String::new());
-    let wrong = signal(false);
+    let wrong = signal(None::<&'static str>);
+    let busy = store.select(|model| model.voice.engines.keeping.is_some());
     let save = move || {
-        let name = SharedString::from(model.get_untracked().trim().to_owned());
-        let at = engines::address(&address.get_untracked());
-        wrong.set(at.is_none() || name.is_empty());
-        if let Some(at) = at.filter(|_| !name.is_empty()) {
-            let given = EngineMessage::ServerGiven {
-                address: at,
-                model: name,
-                key: Secret::new(&key.get_untracked()),
-            };
-            key.set(String::new());
-            tell(store, given);
+        // What was given before is not done yet.
+        if busy.get_untracked() {
+            return;
         }
+        let at = engines::address(&address.get_untracked());
+        let name = engines::model_name(&model.get_untracked());
+        let (Some(at), Some(name)) = (at, name) else {
+            wrong.set(Some(WANTS));
+            return;
+        };
+        let typed = key.get_untracked();
+        let given = Secret::new(&typed);
+        if given.is_none() && !typed.trim().is_empty() {
+            wrong.set(Some(NO_KEY));
+            return;
+        }
+        wrong.set(None);
+        key.set(String::new());
+        let given = EngineMessage::ServerGiven {
+            address: at,
+            model: name,
+            key: given,
+        };
+        tell(store, given);
     };
     let remove = move || {
+        if busy.get_untracked() {
+            return;
+        }
         for field in [address, model, key] {
             field.set(String::new());
         }
-        wrong.set(false);
+        wrong.set(None);
         tell(store, EngineMessage::ServerRemoved);
     };
     let refused = store.select(|model| match &model.voice.engines.refused {
-        Some((Keeping::Server(_), why)) => Some(why.clone()),
+        Some((Keeping::Server(_) | Keeping::Former(_), why)) => Some(why.clone()),
         _ => None,
     });
-    let wants = "It needs an address, such as http://localhost:8080/v1, without a password in it, \
-                 and the name of a model.";
     view()
         .w_full()
         .child(section_title("A server of your own"))
@@ -66,7 +83,10 @@ pub(super) fn section() -> View {
         )))
         // Over the fields: under them it would be out of sight at the page's end.
         .child(dynamic(move || {
-            let why = refused.get().or_else(|| wrong.get().then(|| wants.into()));
+            let why = wrong
+                .get()
+                .map(SharedString::from)
+                .or_else(|| refused.get());
             why.map(|why| lined(warning_strip(why)).into_element())
         }))
         .child(own_engine())

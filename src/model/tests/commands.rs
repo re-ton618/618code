@@ -17,7 +17,6 @@ fn known() -> Model {
         offered: ["compact", "new", "skill:greet", "skill:tidy"]
             .map(slash)
             .into(),
-        refused: vec![("move".into(), "Choose another.".into())],
     };
     report(&mut model, LOGIN, [Event::Slashes(slashes)]);
     model
@@ -129,13 +128,7 @@ fn the_apps_own_act_at_once_and_are_not_sent() {
     does(&mut model, "/switch anthropic sonnet");
     assert_eq!(setup(&model).model.as_str(), "anthropic/sonnet");
     // What is not is chosen in the panel.
-    for text in [
-        "/model",
-        "/model anthropic",
-        "/model none",
-        "/effort max",
-        "/permission",
-    ] {
+    for text in ["/model", "/effort", "/permission"] {
         let before = setup(&model);
         assert!(does(&mut model, text).contains(&opens), "{text}");
         assert_eq!(setup(&model), before, "{text}");
@@ -151,10 +144,12 @@ fn a_skill_is_sent_by_its_name_alone_or_looked_for() {
     report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
     // Nothing of these is for the model.
     let sent = say_to(&mut model, LOGIN, "/skill");
+    let sent = unseen(&mut model, sent);
     assert!(sent.effects.contains(&Effect::FocusComposer(LOGIN)));
     assert_eq!(typed(&model, LOGIN), "/skill:");
     assert!(!model.can_send(LOGIN));
-    say_to(&mut model, LOGIN, "/skill none of it");
+    let sent = say_to(&mut model, LOGIN, "/skill none of it");
+    unseen(&mut model, sent);
     assert_eq!(typed(&model, LOGIN), "/skill:none of it");
     assert!(!model.can_send(LOGIN));
     assert!(commands::refused(&model, LOGIN).is_some());
@@ -184,7 +179,7 @@ fn what_names_no_command_is_a_message_and_what_harms_is_none() {
     assert_eq!(refused, Outcome::from(Reach::Nothing));
     assert_eq!(typed(&model, LOGIN), "/move /tmp");
     let why = commands::refused(&model, LOGIN).unwrap();
-    assert_eq!(why.as_str(), "/move is not used here. Choose another.");
+    assert!(why.starts_with("/move is not used here."), "{why}");
 
     // The answer to a question is one, whatever it looks like.
     assert!(commands::of(&model, LIMITS).is_empty());
@@ -263,4 +258,133 @@ fn a_command_is_told_as_it_was_typed_after_a_restart_too() {
         panic!("what was typed");
     };
     assert_eq!(text.as_str(), "/review");
+}
+
+#[test]
+fn a_message_that_begins_like_a_command_is_not_lost() {
+    let mut model = known();
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    let setup = model.threads[&LOGIN].desk.setup.clone();
+    for text in [
+        "/permission denied when I run the tests, look into it",
+        "/effort high is too slow for this",
+        "/effort high\nand look again",
+        "/model the orders table with a row a day",
+        "/model opus\n\nMore of it",
+        "/skill issues are what we have here",
+        "/stop and use the other file",
+        "/attach the log",
+    ] {
+        let sent = say_to(&mut model, LOGIN, text);
+        assert_eq!(prompts(&sent), [text]);
+        report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    }
+    assert_eq!(model.threads[&LOGIN].desk.setup, setup);
+
+    // A few words are looked for in the panel, and stay to be sent.
+    for (text, stays) in [
+        ("/model none", "none"),
+        // Several are of that provider.
+        ("/model anthropic", "anthropic"),
+        ("/effort max", "max"),
+        ("/permission denied here now", "denied here now"),
+    ] {
+        let sent = say_to(&mut model, LOGIN, text);
+        assert!(sent.effects.contains(&Effect::OpenSetup(LOGIN)), "{text}");
+        assert!(prompts(&sent).is_empty(), "{text}");
+        assert_eq!(typed(&model, LOGIN), stays);
+    }
+    // What a press runs leaves what is typed besides it.
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(LOGIN, "/etc/hosts".into()),
+    );
+    let run = CommandMessage::Run(LOGIN, "effort".into(), "low".into());
+    update(&mut model, 0, Message::Commands(run));
+    assert_eq!(typed(&model, LOGIN), "/etc/hosts");
+}
+
+#[test]
+fn what_harms_is_refused_wherever_it_stands() {
+    // Before any agent told of the folder.
+    let mut model = model();
+    let resting = RESTING;
+    for text in [
+        "/move /tmp",
+        "/move:/tmp",
+        "  /cd /tmp",
+        "/session:info",
+        "/new /move /tmp",
+    ] {
+        let sent = say_to(&mut model, resting, text);
+        assert!(orders(&sent).is_empty(), "{text}");
+        assert!(!model.can_send(resting), "{text}");
+        assert!(commands::refused(&model, resting).is_some(), "{text}");
+        assert_eq!(typed(&model, resting), text);
+    }
+    // What follows /new is as if it were typed in the new one.
+    windows(&mut model, WindowMessage::Show(MAIN, tab(resting)));
+    let sent = say_to(&mut model, resting, "/new /effort high");
+    assert!(prompts(&sent).is_empty());
+    let new = select::current(&model, MAIN).unwrap();
+    assert_eq!(model.threads[&new].desk.setup.effort, Effort::High);
+}
+
+#[test]
+fn a_command_ends_at_a_colon_and_begins_after_white_space() {
+    let mut model = known();
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    say_to(&mut model, LOGIN, "/effort:high");
+    assert_eq!(model.threads[&LOGIN].desk.setup.effort, Effort::High);
+    let sent = say_to(&mut model, LOGIN, " \n /compact the end");
+    assert_eq!(prompts(&sent), ["/compact the end"]);
+}
+
+#[test]
+fn a_thread_is_called_after_what_it_is_about() {
+    let printed = || Event::Printed("Context window".into());
+    let ended = || Event::TurnEnded(TurnOutcome::Finished);
+    let title = |model: &Model, id: ThreadId| model.threads[&id].title.to_string();
+    let empty = |model: &mut Model| {
+        windows(model, WindowMessage::Show(MAIN, tab(RESTING)));
+        say_to(model, RESTING, "/new");
+        select::current(model, MAIN).unwrap()
+    };
+    // A command that only prints is not it.
+    let mut model = known();
+    let new = empty(&mut model);
+    say_to(&mut model, new, "/context");
+    report(&mut model, new, [printed(), ended()]);
+    assert_eq!(title(&model, new), UNTITLED);
+    say_to(&mut model, new, "Fix the login");
+    assert_eq!(title(&model, new), "Fix the login");
+
+    // One that prints and then works is.
+    let new = empty(&mut model);
+    say_to(&mut model, new, "/force:bash Run the tests");
+    let works = [printed(), Event::TextChunk("They pass.".into()), ended()];
+    report(&mut model, new, works);
+    assert_eq!(title(&model, new), "/force:bash Run the tests");
+
+    // Nor does one lose the name it has, whose past could not be read.
+    let thread = model.threads.get_mut(&RESTING).unwrap();
+    let mut lost = Thread::new(RESTING, thread.desk.clone(), 0);
+    lost.title = "Flaky checkout test".into();
+    *thread = lost;
+    say_to(&mut model, RESTING, "/context");
+    report(&mut model, RESTING, [printed(), ended()]);
+    assert_eq!(title(&model, RESTING), "Flaky checkout test");
+}
+
+#[test]
+fn what_a_thread_waits_for_is_told_in_a_line() {
+    let mut model = model();
+    let question = Question {
+        request: RequestId(9_000),
+        text: "Approve the plan?\n\n# Create it\n1. Look".into(),
+        choices: Vec::new(),
+        many: false,
+    };
+    report(&mut model, LOGIN, [Event::QuestionAsked(question)]);
+    assert_eq!(model.threads[&LOGIN].doing.as_str(), "Approve the plan?");
 }

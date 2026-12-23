@@ -1,6 +1,5 @@
 //! What the menu over the message box needs done: the names in a folder
-//! listed and searched off the UI's thread ([`crate::files::names`]), and
-//! what is picked written in the field.
+//! listed and searched off the UI's thread ([`crate::files::names`]).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,11 +7,11 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 
-use super::{Composer, Store};
+use super::Store;
 use crate::files::names::Names;
 use crate::git;
-use crate::model::hints::{self, Again, Message as HintMessage, Written};
-use crate::model::{Message, ProjectId, ThreadId};
+use crate::model::hints::{self, Again, Message as HintMessage, There};
+use crate::model::{Message, ProjectId, ThreadId, select};
 
 /// How long a folder that changed while its names show is let be: an agent
 /// may change files many times a second.
@@ -62,13 +61,22 @@ impl Store {
         });
     }
 
-    /// As an edit of the user's, who can undo it.
-    pub(super) fn write(&self, thread: ThreadId, written: Written) {
-        let Composer { field, .. } = self.composer(thread);
-        let Written { over, text, caret } = written;
-        field.focus();
-        field.set_selection(over.start, over.end);
-        field.insert_text(text);
-        field.set_selection(caret, caret);
+    pub(super) fn check_path(&self, thread: ThreadId, path: String) {
+        let folder = self.peek(|model| select::folder(model, thread));
+        let store = *self;
+        spawn(async move {
+            let checked = blocking(move || {
+                let at = Path::new(folder.unwrap_or_default().as_str()).join(&path);
+                let there = match at.metadata() {
+                    Ok(of) if of.is_dir() => There::Folder,
+                    Ok(_) => There::File,
+                    Err(_) => There::Nothing,
+                };
+                HintMessage::Checked(path, there)
+            });
+            if let Ok(checked) = checked.await {
+                store.dispatch(Message::Hints(checked));
+            }
+        });
     }
 }

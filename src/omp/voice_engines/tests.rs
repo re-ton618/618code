@@ -104,9 +104,12 @@ fn a_process_listens_as_the_settings_say_and_with_no_other_engine() {
 
     voice.engine = "local/whisper-base".into();
     let launch = launch_in(&own, &voice).unwrap();
-    assert!(launch.env.is_empty());
+    // The files the app looks for are those of the engine's own precision.
+    let precision = ("PI_TINY_DTYPE".to_owned(), String::new());
+    assert_eq!(launch.env, std::slice::from_ref(&precision));
     let told = read_yaml(&launch);
     assert_eq!(told["stt"]["enabled"], true);
+    assert_eq!(told["providers"]["tinyModelDtype"], "default");
     assert_eq!(told["stt"]["language"], "en");
     assert_eq!(told["modelRoles"]["dictation"], "local/whisper-base");
     assert_eq!(told["retry"]["fallbackChains"]["dictation"], json!([]));
@@ -123,7 +126,7 @@ fn a_process_listens_as_the_settings_say_and_with_no_other_engine() {
     assert!(!launch.args.contains(&"--extension".to_owned()));
     assert_eq!(read_yaml(&launch)["stt"]["language"], "");
     let source = ("PULSE_SOURCE".to_owned(), "alsa_input.usb".to_owned());
-    assert_eq!(launch.env, [source]);
+    assert_eq!(launch.env, [source, precision]);
 
     voice.engine = voice.server.as_ref().unwrap().selector();
     let launch = launch_in(&own, &voice).unwrap();
@@ -131,6 +134,8 @@ fn a_process_listens_as_the_settings_say_and_with_no_other_engine() {
     let extension = fs::read_to_string(at).unwrap();
     assert!(extension.contains(r#""baseUrl":"http://localhost:8080/v1""#));
     assert!(extension.contains(r#""id":"a\"b""#));
+    let provider = voice.server.as_ref().unwrap().provider();
+    assert!(extension.contains(&format!("registerProvider(\"{provider}\"")));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -175,4 +180,45 @@ fn what_listens_to_a_loudspeaker_is_no_microphone() {
     assert_eq!(connected("alsa_input.yeti", printed), Ok(()));
     assert!(connected("alsa_input.other", printed).is_err());
     assert!(connected("alsa_input.yeti", "").is_err());
+}
+
+#[test]
+fn a_download_takes_the_engine_as_it_is_and_works_apart_from_all_else() {
+    let fake = Fake::default();
+    let failed = downloads::download(&fake, "local/nothing-known").unwrap_err();
+    assert_eq!(failed, "It is not there.");
+    let ran = fake.ran.lock().unwrap();
+    let [(setup, env), (end, _)] = &ran[..] else {
+        panic!("it is run, and its worker ended: {ran:?}");
+    };
+    assert_eq!(setup, "setup speech");
+    let set = |name: &str| {
+        let mut set = env.iter().filter(|(of, _)| of == name);
+        set.next().map(|(_, value)| value.clone()).unwrap()
+    };
+    assert_eq!(set("PI_TINY_DTYPE"), "");
+    // By the device OMP names its worker: this is the one that is ended.
+    let device = set("PI_TINY_DEVICE");
+    assert_eq!(*end, format!("ps kill stt:{device}:auto"));
+    assert!(!["", "auto", "cpu", "gpu"].contains(&device.as_str()));
+    let overlays = set("PI_CONFIG_FILES");
+    let overlay = env::split_paths(&overlays).last().unwrap();
+    let told: Value = serde_json::from_str(&fs::read_to_string(overlay).unwrap()).unwrap();
+    assert_eq!(told["providers"]["tinyModelDtype"], "default");
+}
+
+#[test]
+fn a_file_is_written_by_many_at_once() {
+    let folder = Folder::new("speech-many", &[("a", "")]);
+    std::thread::scope(|scope| {
+        for writer in 0..8 {
+            let folder = &folder;
+            scope.spawn(move || {
+                for turn in 0..60 {
+                    write(folder, "listen.yml", &format!("{writer} {turn}")).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(fs::read_dir(&*folder).unwrap().count(), 2);
 }
