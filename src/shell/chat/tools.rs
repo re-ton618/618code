@@ -14,8 +14,8 @@ use crate::theme as tokens;
 use crate::ui::{Icon, caption};
 
 /// The most of an output that shows at once; the rest scrolls.
-const MOST_HEIGHT: f32 = 240.0;
-const PADDING_Y: f32 = 8.0;
+pub(super) const MOST_HEIGHT: f32 = 240.0;
+pub(super) const PADDING_Y: f32 = 8.0;
 /// The name of a file over what changed in it.
 const PATH_TEXT_SIZE: f32 = 10.0;
 const PATH_PADDING_Y: f32 = 6.0;
@@ -193,7 +193,7 @@ fn capped() -> Scroll {
 }
 
 /// What a command prints, its end in view while it runs.
-fn command(output: Memo<SharedString>, running: Memo<bool>) -> impl IntoElement {
+pub(super) fn command(output: Memo<SharedString>, running: Memo<bool>) -> impl IntoElement {
     let printed = element_ref();
     effect(move || {
         output.with(|_| {});

@@ -1,8 +1,9 @@
 //! The bar under the workspace, for a glance at all that goes on: how many
 //! threads run, then of the one used last in this window what it is, where
 //! it works, with the way to an editor there, and whom it handed work to,
-//! then what every thread at work does, what the one used last took so far,
-//! and at the end the usage limits. What a message is written with is in the
+//! then what every thread at work does, whether the microphone is open out
+//! of sight, what the one used last took so far, and at the end the usage
+//! limits. What a message is written with is in the
 //! thread's own tab.
 
 mod at_work;
@@ -12,6 +13,7 @@ mod figures;
 mod overview;
 mod subagents;
 mod usage;
+mod voice;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -151,6 +153,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                     subagents::subagents(current, handed, spoken)
                 }))
                 .child(at_work::at_work(current))
+                .child(voice::listens())
                 .child(figures::figures(current, changes_fit))
                 .child(usage::usage_cell(current, usage_fits)),
         )

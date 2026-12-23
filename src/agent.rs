@@ -125,6 +125,19 @@ impl Permission {
             Self::Full => "Full access",
         }
     }
+
+    /// The word for it that is typed.
+    pub(crate) const fn slug(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Edit => "edit",
+            Self::Full => "full",
+        }
+    }
+
+    pub(crate) fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|of| of.slug() == slug)
+    }
 }
 
 /// What the app asks of the agent of a thread.
@@ -204,8 +217,20 @@ pub(crate) enum Event {
     ModelNamed(SharedString),
     /// The answer to [`Command::Remember`], or why there is none.
     Remembered(Result<Vec<Past>, SharedString>),
+    /// What can be typed after a slash in the thread's folder, each time
+    /// that may be something else.
+    Slashes(Slashes),
     /// It began a turn by itself: something it left running ended.
     Woke,
+    /// The command that began the turn went to the model in other words, in
+    /// a message of this time: a past has it so.
+    Reworded {
+        at: Millis,
+    },
+    /// What a command that the agent carried out itself has to say, whole.
+    Printed(String),
+    /// It made room in the model's context.
+    MadeRoom(MadeRoom),
     /// More of what it thinks; the first one begins a thought.
     ThinkingChunk(String),
     /// More of what it says; the first one begins a message.
@@ -254,6 +279,36 @@ pub(crate) enum Event {
     /// What one more request of the turn to its model took.
     Spent(Spent),
     TurnEnded(TurnOutcome),
+}
+
+/// What an agent goes on with after its conversation was summed up.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MadeRoom {
+    /// The tokens the conversation took of the model's context, and those
+    /// it takes since, where that is known.
+    pub(crate) before: u32,
+    pub(crate) after: Option<u32>,
+    /// In Markdown.
+    pub(crate) summary: SharedString,
+}
+
+/// What can be typed after a slash in a message to an agent.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Slashes {
+    pub(crate) offered: Vec<Slash>,
+    /// What the agent knows too and is not to be told, as the app does not
+    /// hear of what it changes: its name, and what to do instead.
+    pub(crate) refused: Vec<(SharedString, SharedString)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Slash {
+    pub(crate) name: SharedString,
+    /// What it does, in a line.
+    pub(crate) about: SharedString,
+    /// What may follow it; empty for nothing.
+    pub(crate) takes: SharedString,
+    pub(crate) skill: bool,
 }
 
 /// What requests to a model took. The one that was under way as the user

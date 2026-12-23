@@ -12,14 +12,18 @@
 //! that write to one make two of it.
 
 mod calls;
+pub(crate) mod commands;
 mod form;
 mod history;
+mod local;
 pub(crate) mod offers;
 pub(crate) mod process;
 mod subagents;
 #[cfg(test)]
 mod tests;
 mod tools;
+pub(crate) mod voice;
+pub(crate) mod voice_engines;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -30,6 +34,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use self::calls::{Called, called};
 use self::form::Form;
+use self::local::{Local, Room};
 use self::process::{Frame, Line, Pipe, Programs};
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
@@ -47,7 +52,7 @@ const RESTS: Millis = 10 * 60_000;
 const PAGE: u32 = 256;
 /// The events a process is to tell of. It tells of requests and answers
 /// whether or not they are asked for.
-const HEARD: [&str; 14] = [
+const HEARD: [&str; 16] = [
     "agent_start",
     "agent_end",
     "message_update",
@@ -60,6 +65,8 @@ const HEARD: [&str; 14] = [
     "auto_retry_start",
     "auto_compaction_start",
     "auto_compaction_end",
+    "manual_compaction_start",
+    "manual_compaction_end",
     "retry_fallback_applied",
     "notice",
 ];
@@ -69,6 +76,10 @@ const STATE: &str = "state";
 const MODEL: &str = "model";
 const EFFORT: &str = "effort";
 const PAST: &str = "past";
+/// The same, also of what was summed up since.
+const WHOLE: &str = "whole";
+/// How much room there is after that.
+const ROOM: &str = "room";
 const STOP: &str = "stop";
 
 /// Something a process said, and whose it is.
@@ -121,6 +132,10 @@ struct Link {
     /// The message that is to be sent once all that is settled.
     waiting: Option<Message>,
     turn: Option<Turn>,
+    /// The command that turn is of, where it is one.
+    local: Option<Local>,
+    /// It made room, and is asked how much.
+    room: Option<Room>,
     /// It is to be asked for the past.
     wants_past: bool,
     /// The messages of the past told so far, while they come.
@@ -168,6 +183,9 @@ enum Awaited {
     Confirmation,
     /// Any words.
     Words,
+    /// One of these goes on with the plan, the last with planning: any
+    /// other words are what is to be different in it.
+    Plan(Vec<String>),
     Form(Form),
 }
 
@@ -213,6 +231,7 @@ impl Omp {
                         link.calls.clear();
                         link.complaint = None;
                         link.turn = Some(Turn::Prompted(id.clone()));
+                        link.local = Local::of(&text);
                         link.waiting = Some(Message {
                             id,
                             text: text.to_string(),
@@ -381,6 +400,7 @@ impl Omp {
         let pipe = self.programs.start(
             &setup.folder,
             &launch(&setup),
+            &[],
             Box::new(move |frame| {
                 // Nobody listens any more as the app closes.
                 let _ = heard.send(Heard { thread, run, frame });
@@ -405,6 +425,8 @@ impl Omp {
             muted: false,
             waiting: None,
             turn: None,
+            local: None,
+            room: None,
             wants_past: false,
             past: None,
             calls: HashMap::new(),
@@ -423,6 +445,7 @@ impl Omp {
                 let link = Link {
                     waiting: ended.waiting,
                     turn: ended.turn,
+                    local: ended.local,
                     wants_past: ended.wants_past,
                     ..link
                 };
@@ -546,6 +569,7 @@ impl Link {
             return;
         }
         self.asked.clear();
+        (self.local, self.room) = (None, None);
         self.rests_since = now;
         // One that was not sent has nothing to be stopped.
         if self.waiting.take().is_none() {
@@ -592,6 +616,19 @@ impl Link {
                 response["confirmed"] = text.trim().eq_ignore_ascii_case("yes").into();
             }
             Awaited::Words => response["value"] = text.into(),
+            Awaited::Plan(offered) => {
+                let is_one = offered.iter().any(|of| of == text);
+                response["value"] = if is_one {
+                    text.into()
+                } else {
+                    offered.last()?.as_str().into()
+                };
+                self.send(response);
+                if !is_one {
+                    self.send(json!({ "type": "steer", "message": text }));
+                }
+                return None;
+            }
             Awaited::Form(mut form) => {
                 form.answer(text);
                 return self.ask(id, form, numbers);
@@ -630,6 +667,10 @@ impl Link {
         let kind = said["type"].as_str().unwrap_or_default();
         match kind {
             "response" => return self.answered(now, said, epoch, numbers, tell),
+            commands::TOLD => {
+                tell(Event::Slashes(commands::read(&said["commands"])));
+                return;
+            }
             "session_settled" => {
                 self.busy = false;
                 self.rests_since = now;
@@ -682,6 +723,7 @@ impl Link {
             }
             "message_update" => update(&said["assistantMessageEvent"], tell),
             "message_end" => {
+                self.reworded(&said["message"], epoch, tell);
                 let used = said["message"]["usage"]["totalTokens"].as_u64();
                 if let Some(used @ 1..) = used {
                     tell(Event::ContextChanged { used: used as u32 });
@@ -691,9 +733,7 @@ impl Link {
                 }
             }
             "command_output" => {
-                let text = said["text"].as_str().unwrap_or_default();
-                tell(Event::TextChunk(text.to_owned()));
-                tell(Event::TextEnded);
+                self.printed(now, said["text"].as_str().unwrap_or_default(), tell);
             }
             "todo_updated" => {
                 if let Some(plan) = tools::plan(&said["phases"]) {
@@ -704,10 +744,10 @@ impl Link {
                 let why = said["errorMessage"].as_str().unwrap_or("the model failed");
                 tell(Event::Doing(format!("Trying again: {why}").into()));
             }
-            "auto_compaction_start" => {
+            "auto_compaction_start" | "manual_compaction_start" => {
                 tell(Event::Doing("Summarizing the conversation".into()));
             }
-            "auto_compaction_end" => tell(Event::Doing("Working".into())),
+            "auto_compaction_end" | "manual_compaction_end" => self.summed_up(said, tell),
             "retry_fallback_applied" => {
                 let to = said["to"].as_str().unwrap_or("another model");
                 tell(Event::Doing(format!("Going on with {to}").into()));
@@ -726,7 +766,10 @@ impl Link {
     }
 
     fn end(&mut self, now: Millis, outcome: TurnOutcome, tell: &mut impl FnMut(Event)) {
-        self.turn = None;
+        if self.ends_later(&outcome) {
+            return;
+        }
+        (self.turn, self.local) = (None, None);
         self.asked.clear();
         self.rests_since = now;
         tell(Event::TurnEnded(outcome));
@@ -777,6 +820,18 @@ impl Link {
                 }
             }
             STOP => self.muted = false,
+            ROOM => self.room_told(now, data, tell),
+            WHOLE => {
+                // What was asked for first will do where there is too much.
+                let past = self.past.take().unwrap_or_default();
+                let whole = history::branch(data);
+                let whole = if whole.is_empty() {
+                    past.iter().collect()
+                } else {
+                    whole
+                };
+                self.remembered(now, whole, epoch, numbers, tell);
+            }
             PAST => {
                 let Some(past) = &mut self.past else { return };
                 if let Some(why) = failed {
@@ -791,11 +846,17 @@ impl Link {
                     }));
                     return;
                 }
+                // These are what the agent goes on with: before a summary
+                // there was more.
+                if past
+                    .iter()
+                    .any(|message| message["role"] == history::SUMMARY)
+                {
+                    self.send(json!({ "id": WHOLE, "type": "get_entries" }));
+                    return;
+                }
                 let messages = self.past.take().unwrap_or_default();
-                let folder = &self.setup.folder;
-                let told = history::past(&messages, folder, epoch, || numbers.next());
-                self.rests_since = now;
-                tell(Event::Remembered(Ok(told.past)));
+                self.remembered(now, messages.iter().collect(), epoch, numbers, tell);
             }
             _ => {
                 let ours = matches!(&self.turn, Some(Turn::Prompted(prompt)) if prompt == id);
@@ -807,12 +868,24 @@ impl Link {
                 if let Some(why) = failed {
                     self.end(now, TurnOutcome::Failed(why), tell);
                 } else if data["agentInvoked"] == false {
-                    // A command OMP carried out itself.
-                    self.end(now, TurnOutcome::Finished, tell);
+                    self.answered_itself(now, tell);
                 }
             }
         }
         self.go_on();
+    }
+
+    fn remembered(
+        &mut self,
+        now: Millis,
+        messages: Vec<&Value>,
+        epoch: Millis,
+        numbers: &mut Numbers,
+        tell: &mut impl FnMut(Event),
+    ) {
+        let told = history::past(messages, &self.setup.folder, epoch, || numbers.next());
+        self.rests_since = now;
+        tell(Event::Remembered(Ok(told.past)));
     }
 
     /// Takes in what it wants of the user.
@@ -851,6 +924,11 @@ impl Link {
                 }
                 return;
             }
+            // A plan, which is no call.
+            "select" if said["planFilePath"].is_string() => {
+                choices.extend(options.iter().map(|says| (*says).to_owned().into()));
+                Awaited::Plan(options.iter().map(|says| (*says).to_owned()).collect())
+            }
             "select" if said["approval"] == true && options.len() > 1 => {
                 let request = RequestId(numbers.next());
                 let words = |at: usize| options[at].to_owned();
@@ -880,6 +958,12 @@ impl Link {
                 Awaited::Confirmation
             }
             "input" | "editor" => Awaited::Words,
+            // How a command of an extension answers.
+            "notify" if self.local.is_some() => {
+                let says = said["message"].as_str().unwrap_or_default();
+                tell(Event::Printed(says.to_owned()));
+                return;
+            }
             // The rest is to be shown, by an app that has a place for it.
             _ => return,
         };

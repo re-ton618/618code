@@ -90,6 +90,46 @@ impl RunningSubagents {
     }
 }
 
+/// The language of [`Voice`] that is found out.
+pub(crate) const ANY_LANGUAGE: &str = "auto";
+
+/// How the user speaks to the app.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Voice {
+    /// The message box has the microphone.
+    pub(crate) on: bool,
+    /// The selector of what turns speech into text; empty until chosen.
+    pub(crate) engine: SharedString,
+    /// The language's code, or [`ANY_LANGUAGE`].
+    pub(crate) language: SharedString,
+    /// The system's name of it; empty for its default.
+    pub(crate) microphone: SharedString,
+    pub(crate) server: Option<Server>,
+}
+
+/// A server of the user's own that turns speech into text, over OpenAI's
+/// protocol. Its key is OMP's to keep.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Server {
+    /// As far as the protocol's own paths: `http://localhost:8080/v1`.
+    pub(crate) address: SharedString,
+    pub(crate) model: SharedString,
+    /// OMP has a key for it.
+    pub(crate) keyed: bool,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            on: true,
+            engine: SharedString::default(),
+            language: "en".into(),
+            microphone: SharedString::default(),
+            server: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) theme: theme::Id,
@@ -103,6 +143,7 @@ pub(crate) struct Settings {
     pub(crate) default_profile: ProfileId,
     /// The slug of the editor that was chosen; none for the preferred one.
     pub(crate) editor: Option<SharedString>,
+    pub(crate) voice: Voice,
 }
 
 impl Default for Settings {
@@ -122,6 +163,7 @@ impl Default for Settings {
             }],
             default_profile: ProfileId(0),
             editor: None,
+            voice: Voice::default(),
         }
     }
 }
@@ -151,6 +193,11 @@ pub(crate) enum Message {
     ProfileAdded,
     /// The profile is to go. The last one stays.
     ProfileRemoved(ProfileId),
+    /// The microphone in the message box is to be shown, or not.
+    VoiceTurned(bool),
+    LanguageChosen(SharedString),
+    /// The microphone of this name, or the default for none.
+    MicrophoneChosen(SharedString),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -214,6 +261,18 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if settings.default_profile == id {
                 settings.default_profile = settings.profiles[0].id;
             }
+            vec![Effect::SaveSettings]
+        }
+        Message::VoiceTurned(on) => {
+            settings.voice.on = on;
+            vec![Effect::SaveSettings]
+        }
+        Message::LanguageChosen(language) => {
+            settings.voice.language = language;
+            vec![Effect::SaveSettings]
+        }
+        Message::MicrophoneChosen(microphone) => {
+            settings.voice.microphone = microphone;
             vec![Effect::SaveSettings]
         }
     };

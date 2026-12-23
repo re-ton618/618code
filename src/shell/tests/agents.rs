@@ -15,7 +15,7 @@ use crate::omp::process::Line;
 use crate::storage::WORK_KEY;
 use crate::testing::Fake;
 
-const FRAME: Duration = Duration::from_micros(16_667);
+pub(super) const FRAME: Duration = Duration::from_micros(16_667);
 /// A thread at rest.
 pub(super) const AUDIO: &str = "How does the audio thread work?";
 
@@ -87,7 +87,7 @@ fn threads_that_stream_at_once_change_the_screen_once_a_frame() {
 }
 
 /// The view an item of a batch draws anew.
-fn drawn(item: &MountItem) -> Option<NodeId> {
+pub(super) fn drawn(item: &MountItem) -> Option<NodeId> {
     match item {
         MountItem::Create { id, .. }
         | MountItem::Text { id, .. }

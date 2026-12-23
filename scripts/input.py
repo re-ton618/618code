@@ -5,8 +5,8 @@ Speaks wlr-virtual-pointer and virtual-keyboard to $WAYLAND_DISPLAY and stays
 plugged in, as a seat has a device only while there is one. The keyboard is a
 US one, whole: a key with Shift is what it is on a desk, which the keymaps
 wtype makes up are not. Each line read is a command: `move X Y`,
-`down [right]`, `up [right]`, `wheel LINES`, `key ctrl+shift+t`, `type TEXT`,
-`sleep MS`. X and Y are points of an output as large as the arguments say.
+`down [right]`, `up [right]`, `wheel LINES`, `key ctrl+shift+t`,
+`hold ctrl+shift+t MS`, `type TEXT`, `sleep MS`. X and Y are points of an output as large as the arguments say.
 """
 
 import array
@@ -91,7 +91,7 @@ with tempfile.TemporaryFile() as file:
     wire.sendmsg([message], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, passed)])
 
 
-def press(key, held=()):
+def press(key, held=(), seconds=0.01):
     mask = 0
     for name in held:
         code, bit = MODIFIERS[name]
@@ -100,7 +100,7 @@ def press(key, held=()):
         send(KEYBOARD, 2, struct.pack("=IIII", mask, 0, 0, 0))
     for down in (1, 0):
         send(KEYBOARD, 1, struct.pack("=III", now(), KEYS[key], down))
-        time.sleep(0.01)
+        time.sleep(seconds if down else 0.01)
     for name in reversed(held):
         code, bit = MODIFIERS[name]
         mask &= ~bit
@@ -114,9 +114,9 @@ def now():
 
 for line in iter(sys.stdin.readline, ""):
     command, *rest = line.split() or [""]
-    if command == "key":
+    if command in ("key", "hold"):
         *held, key = rest[0].split("+")
-        press(key or "=", held)
+        press(key or "=", held, *(int(ms) / 1000 for ms in rest[1:]))
         continue
     if command == "type":
         for letter in line.rstrip("\n").partition(" ")[2]:

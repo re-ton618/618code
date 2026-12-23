@@ -115,6 +115,7 @@ pub(crate) fn answer(model: &Model, thread: ThreadId, end: EntryId) -> String {
         let said = thread.conversation.between(turn.answer, turn.end);
         let texts = said.iter().filter_map(|entry| match &entry.kind {
             EntryKind::Assistant { text, .. } => Some(without_blank_ends(text)),
+            EntryKind::Printed(text) => Some(text.as_str()),
             _ => None,
         });
         Some(texts.collect::<Vec<_>>().join("\n\n"))

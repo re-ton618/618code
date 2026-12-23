@@ -3,7 +3,7 @@
 use nsh_core::prelude::SharedString;
 
 use crate::agent::{
-    ApprovalRequest, CallId, Decision, FileDiff, Millis, PlanStep, Question, Spent, Tool,
+    ApprovalRequest, CallId, Decision, FileDiff, MadeRoom, Millis, PlanStep, Question, Spent, Tool,
     TurnOutcome,
 };
 
@@ -36,6 +36,10 @@ pub(crate) enum EntryKind {
         text: String,
         streaming: bool,
     },
+    /// What a command the agent carried out itself had to say, as it is.
+    Printed(SharedString),
+    /// The conversation was summed up for the agent.
+    MadeRoom(MadeRoom),
     Tool(ToolCall),
     /// The turn's plan. It changes in place.
     Plan(Vec<PlanStep>),
@@ -58,6 +62,14 @@ pub(crate) enum EntryKind {
 impl EntryKind {
     pub(super) fn is_users(&self) -> bool {
         matches!(self, Self::User { .. })
+    }
+
+    /// Whether it is what a turn came to, where nothing else follows it.
+    fn answers(&self) -> bool {
+        matches!(
+            self,
+            Self::Assistant { .. } | Self::Printed(_) | Self::MadeRoom(_)
+        )
     }
 
     /// Whether the user is still to answer it.
@@ -136,7 +148,7 @@ pub(crate) enum Answer<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Turn {
     pub(crate) first: EntryId,
-    /// Where its answer begins, the prose after its last step; where it
+    /// Where its answer begins, what was said after its last step; where it
     /// ends, if it has none.
     pub(crate) answer: EntryId,
     pub(crate) end: EntryId,
@@ -204,7 +216,7 @@ impl Conversation {
         let entries = &self.entries[from..];
         let begun = entries.first().is_some_and(|entry| entry.kind.is_users());
         let first = from + usize::from(begun);
-        let says = |entry: &&Entry| matches!(entry.kind, EntryKind::Assistant { .. });
+        let says = |entry: &&Entry| entry.kind.answers();
         let said = self.entries[first..].iter().rev().take_while(says).count();
         let end = self.entries.len();
         let turn = Turn {

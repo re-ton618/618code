@@ -1,4 +1,6 @@
+mod commands;
 mod subagents;
+mod voice;
 
 use nsh_core::element::Placement;
 use nsh_core::geometry::px;

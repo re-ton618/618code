@@ -319,3 +319,18 @@ fn a_thread_left_scrolled_up_offers_the_way_to_its_end() {
     gone(&mut app, "label:Jump to latest");
     app.wait_for("text:Once more, please").unwrap();
 }
+
+#[test]
+fn a_command_opens_the_models_and_a_choice_gives_the_keyboard_back() {
+    let mut app = open(&[8]);
+    app.type_text("label:Message", "/model").unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("label:Models").unwrap();
+    app.press("text:Sonnet").unwrap();
+    gone(&mut app, "label:Models");
+    seconds(&mut app, 1);
+    // What is typed next is the message.
+    app.press_key("x").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("text:x").unwrap();
+}

@@ -14,15 +14,15 @@ use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
 
-const PADDING_X: f32 = 10.0;
-const STRIP_HEIGHT: f32 = 28.0;
-const STRIP_TEXT_SIZE: f32 = 11.0;
-const STRIP_GAP: f32 = 8.0;
+pub(super) const PADDING_X: f32 = 10.0;
+pub(super) const STRIP_HEIGHT: f32 = 28.0;
+pub(super) const STRIP_TEXT_SIZE: f32 = 11.0;
+pub(super) const STRIP_GAP: f32 = 8.0;
 const TAG_SIZE: f32 = 9.0;
 /// "NEXT" and "THEN" take the same room, with what is around them.
 const TAG_WIDTH: f32 = 46.0;
 const TAG_SPACING: f32 = 0.8;
-const REMOVE_ICON_SIZE: f32 = 10.0;
+pub(super) const REMOVE_ICON_SIZE: f32 = 10.0;
 /// The most messages that show waiting; the rest scroll.
 const MOST_QUEUED: f32 = 4.0;
 const FILE_WIDTH: f32 = 180.0;

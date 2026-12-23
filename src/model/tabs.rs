@@ -3,6 +3,7 @@
 //! (its layout algebra, `nsh_base::dock`, is plain data). That a tab is open
 //! once across all windows is [`super::windows`]' to keep.
 
+mod replacing;
 mod tiling;
 
 use nsh_base::dock::{
@@ -92,6 +93,11 @@ pub(crate) enum Message {
         beside: Kind,
     },
     Close(Kind),
+    /// Closes `old` and opens `new`, which is open nowhere, in its place.
+    Replace {
+        old: Kind,
+        new: Kind,
+    },
     /// The pointer was used on this tab or in its body: its group has the
     /// focus.
     Focus(Kind),
@@ -249,6 +255,7 @@ impl State {
             },
             Message::OpenBeside { kind, beside } => self.place(kind, Some(beside)),
             Message::Close(kind) => self.close(kind),
+            Message::Replace { old, new } => self.replace(old, new),
             Message::Focus(kind) => {
                 if let Some(group) = self.group_of(kind) {
                     self.focus = group.shown();

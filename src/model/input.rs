@@ -78,6 +78,7 @@ impl Model {
                 return self.shown_by_key(window, Kind::Thread(next));
             }
             Action::FocusComposer => return self.focus_composer(now, window, focus),
+            Action::Dictate => return self.speak_by_key(now, window, focus),
             Action::Stop => {
                 return match focus.and_then(Kind::thread) {
                     Some(thread) => self.stop(now, thread),

@@ -11,7 +11,7 @@ use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
-use super::{chat, select};
+use super::{chat, commands, select};
 use crate::agent::{
     Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId, SubagentOrder,
     TurnOutcome, TurnSetup,
@@ -37,7 +37,7 @@ pub(crate) enum Message {
     /// The file at this place is not.
     Detached(ThreadId, usize),
     /// What is typed goes to the agent: now, as the answer it waits for, or
-    /// once its turn ends.
+    /// once its turn ends. A command of the app's own is carried out.
     Sent(ThreadId),
     /// The same, with this in place of what is typed, which stays: a
     /// starting point of an empty thread, or what a turn that failed was
@@ -107,17 +107,32 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             vec![Effect::SaveWork]
         }
         Message::Sent(id) => {
+            let (waits, mut effects) = model.send_waits(id);
+            if waits {
+                return effects.into();
+            }
             if !model.can_send(id) {
-                return Reach::Nothing.into();
+                return if effects.is_empty() {
+                    Reach::Nothing.into()
+                } else {
+                    effects.into()
+                };
+            }
+            // The app's own are not for the agent, and need not wait.
+            if let Some((name, rest)) = commands::own(model, id) {
+                effects.extend(model.run(now, id, &name, &rest));
+                return effects.into();
             }
             if let Some(effect) = model.tell(id) {
-                return vec![effect].into();
+                effects.push(effect);
+                return effects.into();
             }
             let Some(desk) = model.desk_mut(id) else {
                 return Reach::Nothing.into();
             };
             let draft = std::mem::take(&mut desk.draft);
-            model.send(now, id, draft)
+            effects.extend(model.send(now, id, draft));
+            effects
         }
         Message::Prompted(id, draft) => model.send(now, id, draft),
         Message::Unqueued(id, number) => {
@@ -238,6 +253,12 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
+            Event::Slashes(slashes) => {
+                if model.commands.know(of.desk.project, slashes) {
+                    reach = Reach::Model;
+                }
+                continue;
+            }
             Event::Remembered(past) => {
                 if of.known == Known::Reading {
                     of.remember(past);
@@ -325,12 +346,18 @@ impl Model {
         if let Some(profile) = profile.and_then(|id| self.settings.profile(id)) {
             desk.setup = Setup::of(profile);
         }
-        let id = ThreadId(self.next_thread);
-        self.next_thread += 1;
-        self.threads.insert(id, Thread::new(id, desk, now));
+        let id = self.add_thread(desk, now);
         let mut effects = self.show(window, Kind::Thread(id));
         effects.push(Effect::FocusComposer(id));
         effects
+    }
+
+    /// An empty thread, which no tab shows yet.
+    pub(super) fn add_thread(&mut self, desk: Desk, now: Millis) -> ThreadId {
+        let id = ThreadId(self.next_thread);
+        self.next_thread += 1;
+        self.threads.insert(id, Thread::new(id, desk, now));
+        id
     }
 
     /// Whether what is typed for the thread can be sent. A question is
@@ -342,12 +369,14 @@ impl Model {
             if thread.status == Status::AwaitsAnswer {
                 !draft.text.trim().is_empty()
             } else {
-                !draft.is_empty() && (thread.parent.is_none() || thread.status.in_turn())
+                !draft.is_empty()
+                    && (thread.parent.is_none() || thread.status.in_turn())
+                    && commands::refusal(self, id).is_none()
             }
         })
     }
 
-    fn send(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Vec<Effect> {
+    pub(super) fn send(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Vec<Effect> {
         let mut effects = Vec::new();
         let Some(thread) = self.threads.get_mut(&id) else {
             return effects;

@@ -1,6 +1,8 @@
 //! A thread: a conversation with one agent, what it does now, and what the
 //! user is about to tell it.
 
+use std::collections::BTreeMap;
+
 use nsh_core::prelude::SharedString;
 
 use super::conversation::{Answer, CallState, Conversation, EntryId, EntryKind, ToolCall};
@@ -166,6 +168,9 @@ pub(crate) struct Thread {
     pub(super) runs_with: Option<Permission>,
     pub(crate) queue: Vec<Queued>,
     next_queued: u32,
+    /// The commands that went to the model in other words, by when: the
+    /// agent keeps only those.
+    pub(super) typed: BTreeMap<Millis, SharedString>,
     pub(crate) conversation: Conversation,
     /// How its tab is looked at: kept here, it goes with the thread to
     /// another pane or window, and stays while no tab shows it.
@@ -191,6 +196,7 @@ impl Thread {
             runs_with: None,
             queue: Vec::new(),
             next_queued: 0,
+            typed: BTreeMap::new(),
             conversation: Conversation::default(),
             view: chat::View::default(),
         }
@@ -224,7 +230,10 @@ impl Thread {
         let changed_at = self.changed_at;
         for past in past {
             match past {
-                Past::Prompt { at, text } => self.prompted(at, text, Vec::new()),
+                Past::Prompt { at, text } => {
+                    let text = self.typed.get(&at).cloned().unwrap_or(text);
+                    self.prompted(at, text, Vec::new());
+                }
                 Past::Answered {
                     at,
                     question,
@@ -465,6 +474,23 @@ impl Thread {
             }
             Event::Withdrawn(request) => self.withdrawn(request),
             Event::Doing(what) => self.go_on(what),
+            Event::Reworded { at } => {
+                let said = self.conversation.iter().rev();
+                let typed = said.filter_map(|(_, entry)| match &entry.kind {
+                    EntryKind::User { text, .. } => Some(text.clone()),
+                    _ => None,
+                });
+                self.typed.extend(typed.map(|text| (at, text)).take(1));
+                return Reach::Nothing;
+            }
+            Event::Printed(text) => {
+                // A thread is not about the command it happens to begin with.
+                if self.conversation.len() == 1 {
+                    self.title = UNTITLED.into();
+                }
+                self.told(at, EntryKind::Printed(text.into()));
+            }
+            Event::MadeRoom(room) => self.told(at, EntryKind::MadeRoom(room)),
             Event::ContextChanged { used } => self.context_used = used,
             Event::Spent(more) => {
                 // Told once the turn ends.
@@ -475,6 +501,7 @@ impl Thread {
             Event::SessionNamed(_)
             | Event::ModelNamed(_)
             | Event::Remembered(_)
+            | Event::Slashes(_)
             | Event::Woke
             | Event::Subagent { .. } => {
                 return Reach::Nothing;
@@ -551,6 +578,13 @@ impl Thread {
             },
         );
         Reach::Model
+    }
+
+    /// Adds what is whole at once.
+    fn told(&mut self, at: Millis, kind: EntryKind) {
+        self.close_text(at);
+        self.go_on("Working");
+        self.conversation.push(at, kind);
     }
 
     /// Something else begins: the thought or the message before it is whole.

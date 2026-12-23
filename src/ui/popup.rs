@@ -25,6 +25,10 @@ impl Popup {
         self.0.get()
     }
 
+    pub(crate) fn open(self) {
+        self.0.set(true);
+    }
+
     pub(crate) fn close(self) {
         self.0.set(false);
     }

@@ -1,6 +1,7 @@
 //! What the adapter tells its processes and what it makes of what they say,
 //! which is as OMP 19.8 says it.
 
+mod local;
 mod subagents;
 
 use std::sync::Arc;
@@ -505,17 +506,6 @@ fn work_that_was_left_running_wakes_the_agent() {
     bench.now += RESTS;
     bench.omp.tidy(bench.now, &mut Vec::new());
     assert!(bench.fake.ended(0));
-}
-
-#[test]
-fn a_command_of_omps_own_is_answered_without_a_turn() {
-    let (mut bench, id) = Bench::prompted(setup());
-    let events = bench.says(json!({ "type": "command_output", "text": "Fast tier: off" }));
-    assert_eq!(events[0], Event::TextChunk("Fast tier: off".into()));
-    let done = json!({
-        "type": "response", "id": id, "success": true, "data": { "agentInvoked": false },
-    });
-    assert_eq!(bench.says(done), [Event::TurnEnded(TurnOutcome::Finished)]);
 }
 
 #[test]

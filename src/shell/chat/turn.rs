@@ -223,16 +223,12 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
                 .child(figures),
         )
     };
-    let copy = copy_cell("Copy answer", move || {
-        store.peek(|model| turns::answer(model, thread, id))
-    });
-    view()
-        .w_full()
-        .child(row.children((turn.answer < turn.end).then_some(copy)))
-        .child(when(
-            move || changes && unfolded.get(),
-            move || files_changed(&changed),
-        ))
+    let answer = move || store.peek(|model| turns::answer(model, thread, id));
+    let copy = (!answer().is_empty()).then(|| copy_cell("Copy answer", answer));
+    view().w_full().child(row.children(copy)).child(when(
+        move || changes && unfolded.get(),
+        move || files_changed(&changed),
+    ))
 }
 
 /// What is told of `spent`: nothing where nothing is known.

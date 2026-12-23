@@ -147,14 +147,17 @@ fn capital(word: &str) -> String {
 }
 
 /// The name of a provider as it is written.
-fn written(provider: &str) -> SharedString {
+pub(super) fn written(provider: &str) -> SharedString {
     let known = match provider {
         "openai" => "OpenAI",
         "openai-codex" => "OpenAI Codex",
         "google-gemini-cli" => "Gemini CLI",
         "github-copilot" => "GitHub Copilot",
         "openrouter" => "OpenRouter",
-        "xai" => "xAI",
+        "xai" | "x-ai" => "xAI",
+        "nvidia" => "NVIDIA",
+        "assemblyai" => "AssemblyAI",
+        "elevenlabs" => "ElevenLabs",
         _ => {
             let words = provider.split('-').map(capital);
             return words.collect::<Vec<_>>().join(" ").into();

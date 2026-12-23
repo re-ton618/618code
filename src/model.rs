@@ -29,6 +29,9 @@
 pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
+// Until the menu that shows them is there.
+#[allow(dead_code)]
+pub(crate) mod commands;
 pub(crate) mod conversation;
 pub(crate) mod editors;
 pub(crate) mod folders;
@@ -46,6 +49,7 @@ mod tests;
 pub(crate) mod thread;
 pub(crate) mod threads;
 pub(crate) mod turns;
+pub(crate) mod voice;
 pub(crate) mod windows;
 
 use std::collections::BTreeMap;
@@ -80,6 +84,8 @@ pub(crate) struct Model {
     pub(crate) settings: Settings,
     pub(crate) chrome: chrome::State,
     pub(crate) folders: folders::State,
+    pub(crate) voice: voice::State,
+    pub(crate) commands: commands::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -98,6 +104,8 @@ pub(crate) enum Message {
     Chat(chat::Message),
     Chrome(chrome::Message),
     Folders(folders::Message),
+    Voice(voice::Message),
+    Commands(commands::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -132,12 +140,17 @@ pub(crate) enum Effect {
     ReadFile(FileId),
     /// Asks what is left of the providers' limits.
     AskUsage,
+    /// Asks for, downloads or gives a key to what turns speech into text.
+    VoiceEngines(voice::engines::Task),
     /// Opens the folder or the file at the path in the editor.
     OpenIn(Editor, SharedString),
     /// Brings the window to the front.
     FocusWindow(WindowId),
     /// Gives the keyboard to the pane of the window that shows the tab.
     FocusPane(WindowId, Kind),
+    /// The same at once, of a pane that is in front: it is to hear a key that
+    /// is down now come up.
+    HearKeyUp(WindowId, Kind),
     /// Makes the line of that pane bright for a moment: a key worked it.
     LightPane(WindowId, Kind),
     /// Lets the tab group of this id fill the window's workspace, or none.
@@ -145,6 +158,16 @@ pub(crate) enum Effect {
     FocusSearch(WindowId),
     /// Gives the keyboard to the composer of the thread.
     FocusComposer(ThreadId),
+    /// Puts the caret there in it, in UTF-16 units.
+    PlaceCaret(ThreadId, u32),
+    /// Tells what hears the microphone.
+    Voice(voice::Order),
+    /// Opens the panel of the model in that composer.
+    OpenSetup(ThreadId),
+    /// Lets the user choose files to go with the thread's next message.
+    ChooseFiles(ThreadId),
+    /// Asks an agent which commands there are in the project's folder.
+    AskCommands(ProjectId),
     SaveSettings,
     SaveLayout,
     /// Keeps the folders and the threads.
@@ -202,6 +225,8 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Chat(message) => chat::update(model, message),
         Message::Chrome(message) => chrome::update(model, message),
         Message::Folders(message) => folders::update(model, message),
+        Message::Voice(message) => voice::update(model, now, message),
+        Message::Commands(message) => commands::update(model, now, message),
         Message::Key {
             window,
             action,
@@ -209,6 +234,10 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         } => model.key_pressed(now, window, action, area).into(),
         Message::Picked { pick, area } => model.picked(now, pick, area).into(),
     };
+    if let Some(effects) = voice::mind(model, now) {
+        outcome.reach = Reach::Model;
+        outcome.effects.extend(effects);
+    }
     if outcome.reach == Reach::Model {
         model.look_at_focused();
     }
@@ -247,6 +276,8 @@ impl Model {
             settings,
             chrome: chrome::State::default(),
             folders: folders::State::default(),
+            voice: voice::State::default(),
+            commands: commands::State::default(),
             opening: None,
         };
         model.look_at_focused();

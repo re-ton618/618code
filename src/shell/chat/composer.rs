@@ -10,10 +10,12 @@
 //!
 //! The field is there in either form, and keeps the keyboard and its caret:
 //! typing alone opens it. A message sent leaves it open while it keeps the
-//! keyboard.
+//! keyboard. While one speaks a message it is open too: a microphone never
+//! listens unseen ([`voice`]).
 
 mod field;
 mod strips;
+mod voice;
 
 use std::time::Duration;
 
@@ -27,12 +29,12 @@ use super::menus;
 use crate::model::select;
 use crate::model::settings::WhileWorking;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Status, ThreadId, subagents};
+use crate::model::{Message, Status, ThreadId, commands, subagents, voice as speech};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::store::Composer;
 use crate::theme::CHROME_BORDER_WIDTH;
-use crate::ui::{Icon, Popup, Tone, chrome_button, strip};
+use crate::ui::{Icon, Tone, chrome_button, strip};
 
 /// The cells under the field.
 const CELLS_HEIGHT: f32 = 38.0;
@@ -58,14 +60,29 @@ fn makes_room(status: Status, composer: WhileWorking) -> bool {
 /// opens over the conversation. Both are the tab's own children.
 pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let Here { store, .. } = here();
-    let Composer { written, .. } = store.composer(thread);
+    let Composer {
+        written,
+        setup,
+        commanded,
+        ..
+    } = store.composer(thread);
+    // A tab that comes back does so without its panel.
+    cleanup(move || {
+        commanded.replace(false);
+        setup.close();
+    });
+    effect(move || {
+        if !setup.is_open() && commanded.replace(false) {
+            store.focus_composer(thread);
+        }
+    });
     let status = store.select(move |model| select::status(model, thread));
     let setting = store.select(|model| model.settings.composer);
     let compacts = computed(move || makes_room(status.get(), setting.get()));
-    let choosing = Popup::new();
     let pointed = signal(false);
+    let speaks = store.select(move |model| speech::strip(model, thread).is_some());
     let small = computed(move || {
-        let used = pointed.get() || written.get() || choosing.is_open();
+        let used = pointed.get() || written.get() || setup.is_open() || speaks.get();
         compacts.get() && !used
     });
 
@@ -93,6 +110,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let typed = signal(LINE_HEIGHT);
     let border = move || theme().border;
     let waits = store.select(move |model| subagents::waited_for(model, thread));
+    let refused = store.select(move |model| commands::refused(model, thread));
     let whole = view()
         .w_full()
         .flex_shrink_0()
@@ -116,8 +134,14 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                 .border_b_1()
                 .border_color(border)
         }))
+        .child(dynamic(move || {
+            refused
+                .get()
+                .map(|why| strip(why).border_b_1().border_color(border))
+        }))
         .child(queue(thread))
         .child(files(thread))
+        .child(voice::strip(thread))
         .child(
             view()
                 .w_full()
@@ -131,7 +155,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .h(px(CELLS_HEIGHT))
                         .flex_row()
                         .flex_shrink_0()
-                        .child(menus::model(thread, spoken, choosing)),
+                        .child(menus::model(thread, spoken, setup)),
                 )
                 .child(field(thread, typed))
                 .child(
@@ -140,6 +164,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .flex_row()
                         .flex_shrink_0()
                         .child(attach_cell(thread))
+                        .child(voice::mic_cell(thread))
                         // Under the cell that sends.
                         .child(view().w(px(BAR_CELL_WIDTH)).flex_shrink_0()),
                 ),
@@ -246,7 +271,7 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer { written, .. } = store.composer(thread);
     let sends = store.select(move |model| {
-        if model.can_send(thread) {
+        if model.can_send(thread) || speech::can_send(model, thread) {
             Sends::Message
         } else if model
             .threads

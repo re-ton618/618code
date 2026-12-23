@@ -105,12 +105,13 @@ fn flip(entries: &mut HashSet<EntryId>, entry: EntryId) {
     }
 }
 
-/// Whether an entry is unfolded before anyone pressed it: thoughts and what
-/// a turn changed are not, tool calls as Settings has them.
+/// Whether an entry is unfolded before anyone pressed it: thoughts,
+/// summaries and what a turn changed are not, tool calls as Settings has
+/// them.
 fn unfolded_at_first(entry: &Entry, tools: ToolDensity) -> bool {
     match &entry.kind {
         EntryKind::Tool(_) => tools == ToolDensity::Unfolded,
-        EntryKind::Thinking { .. } | EntryKind::TurnEnd { .. } => false,
+        EntryKind::Thinking { .. } | EntryKind::MadeRoom(_) | EntryKind::TurnEnd { .. } => false,
         _ => true,
     }
 }

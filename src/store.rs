@@ -18,15 +18,19 @@
 //! app at rest only tells the time, once a second, and asks for the limits
 //! again as one of them starts over.
 
+mod commands;
 mod editors;
 mod folders;
 mod offers;
+mod voice;
+mod voice_engines;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use nsh_base::DockArea;
@@ -47,6 +51,7 @@ use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId, input};
 use crate::omp::process::Programs;
 use crate::omp::{Heard, Omp};
+use crate::ui::Popup;
 use crate::{format, model, storage, theme};
 
 /// The least time between two changes by the agents: a frame at 60 a
@@ -71,12 +76,15 @@ pub(crate) struct Store {
     /// Counts the changes of each entry someone reads.
     entries: Stored<HashMap<(ThreadId, EntryId), Signal<u32>>>,
     agents: Stored<Omp>,
+    voice: voice::Voice,
     programs: Stored<Arc<dyn Programs>>,
     editors: Stored<Arc<dyn Editors>>,
     /// When the providers' limits were last asked for.
     usage_asked: Stored<Option<Instant>>,
     /// When each project's folder was last looked at.
     looked: Stored<HashMap<ProjectId, Instant>>,
+    /// Whether the last download of a speech engine still goes on.
+    downloads: Stored<Arc<AtomicBool>>,
     began: Instant,
     /// When that was, in milliseconds of the system's clock.
     epoch: Millis,
@@ -125,6 +133,11 @@ pub(crate) struct Composer {
     /// The user is in it: it has the keyboard, until it is left or the
     /// cell that sends is pressed.
     pub(crate) written: Signal<bool>,
+    /// The panel of the model, over its cell.
+    pub(crate) setup: Popup,
+    /// A command opened that: it closes on a choice, and the field gets the
+    /// keyboard back.
+    pub(crate) commanded: Stored<bool>,
 }
 
 #[derive(Default)]
@@ -152,16 +165,19 @@ impl Store {
     ) -> Self {
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
+        let (voice, hears_voice) = voice::Voice::new(programs.clone());
         let epoch = Self::epoch();
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
             entries: stored(HashMap::new()),
             agents: stored(Omp::new(programs.clone(), heard, epoch)),
+            voice,
             programs: stored(programs),
             editors: stored(editors),
             usage_asked: stored(None),
             looked: stored(HashMap::new()),
+            downloads: stored(Arc::default()),
             began: nsh_core::time::now(),
             epoch,
             clock: signal(0),
@@ -176,12 +192,15 @@ impl Store {
             store.clock.set(store.now());
             store.report(|agents, now, reports| agents.tidy(now, reports));
             store.renew_usage();
+            store.tidy_voice();
         });
         spawn(store.hear(hears));
+        spawn(store.hear_voice(hears_voice));
         store.ask_offers();
         store.ask_usage();
         store.read_branches();
         store.find_editors();
+        store.find_engines();
         store
     }
 
@@ -352,6 +371,7 @@ impl Store {
                 Effect::ListFolder(project, path) => self.list_folder(project, path),
                 Effect::ReadFile(file) => self.read_file(file),
                 Effect::AskUsage => self.ask_usage(),
+                Effect::VoiceEngines(task) => self.voice_engines(task),
                 Effect::OpenIn(editor, path) => self.open_in(editor, path),
                 Effect::FocusWindow(window) => {
                     // One that is made only now takes the keyboard itself.
@@ -360,6 +380,7 @@ impl Store {
                     }
                 }
                 Effect::FocusPane(window, kind) => self.focus_pane(window, kind),
+                Effect::HearKeyUp(window, kind) => self.pane(window, kind).focus(),
                 Effect::LightPane(window, kind) => self.light_pane(window, kind),
                 Effect::ZoomPane(window, pane) => {
                     if let Some(dock) = self.handles(window).dock.api::<DockAreaApi>() {
@@ -368,6 +389,15 @@ impl Store {
                 }
                 Effect::FocusSearch(window) => self.search(window).focus(),
                 Effect::FocusComposer(thread) => self.focus_composer(thread),
+                Effect::PlaceCaret(thread, at) => self.place_caret(thread, at),
+                Effect::Voice(order) => self.order_voice(order),
+                Effect::OpenSetup(thread) => {
+                    let composer = self.composer(thread);
+                    composer.commanded.replace(true);
+                    composer.setup.open();
+                }
+                Effect::ChooseFiles(thread) => self.attach(thread),
+                Effect::AskCommands(project) => self.ask_commands(project),
                 Effect::SaveSettings => self.save_soon(|unsaved| unsaved.settings = true),
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),
                 Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
@@ -531,6 +561,8 @@ impl Store {
                 owner.run(|| Composer {
                     field: element_ref(),
                     written: signal(false),
+                    setup: Popup::new(),
+                    commanded: stored(false),
                 })
             })
         })
@@ -636,7 +668,7 @@ impl Store {
     pub(crate) fn focus_composer(&self, thread: ThreadId) {
         let store = *self;
         request_animation_frame(move |_| {
-            let Composer { field, written } = store.composer(thread);
+            let Composer { field, written, .. } = store.composer(thread);
             written.set(true);
             field.focus();
         });

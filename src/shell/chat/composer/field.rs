@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 use crate::model::select;
 use crate::model::threads::Message as ThreadMessage;
+use crate::model::voice::{self, Message as VoiceMessage};
 use crate::model::{Message, Status, ThreadId};
 use crate::shell::{Here, here};
 use crate::store::Composer;
@@ -24,7 +25,7 @@ const TEXT_SIZE: f32 = 12.0;
 /// its text.
 pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
     let Here { store, .. } = here();
-    let Composer { field, written } = store.composer(thread);
+    let Composer { field, written, .. } = store.composer(thread);
     let draft = store.select(move |model| select::draft(model, thread));
     let placeholder = store.select(move |model| {
         let of = model.threads.get(&thread);
@@ -61,6 +62,16 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
         .on_submit(move |_: &str| {
             store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
             // It keeps the keyboard, and stays open for what is typed next.
+        })
+        .on_selection_change(move |selected: &Selection| {
+            let moved = VoiceMessage::CaretMoved(thread, selected.end);
+            store.dispatch(Message::Voice(moved));
+        })
+        .on_key_press(move |key: &str| {
+            let speaks = || store.peek(|model| voice::strip(model, thread).is_some());
+            if key == "Escape" && speaks() {
+                store.dispatch(Message::Voice(VoiceMessage::Discarded(thread)));
+            }
         })
         .on_focus(move || written.set(true))
         .on_blur(move || written.set(false))

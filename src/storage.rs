@@ -11,7 +11,7 @@ use crate::agent::{Effort, Permission};
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Profile, ProfileId, RunningSubagents, Settings, ToolDensity, WhileWorking,
+    Profile, ProfileId, RunningSubagents, Server, Settings, ToolDensity, Voice, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
 use crate::theme;
@@ -37,6 +37,48 @@ struct SavedSettings {
     default_profile: u32,
     /// The slug of the editor.
     editor: Option<String>,
+    voice: SavedVoice,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedVoice {
+    on: bool,
+    /// The selector of the engine.
+    engine: String,
+    language: String,
+    microphone: String,
+    server: Option<SavedServer>,
+}
+
+/// Without its key, which is OMP's to keep.
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedServer {
+    address: String,
+    model: String,
+    keyed: bool,
+}
+
+impl Default for SavedVoice {
+    fn default() -> Self {
+        Self::from(&Voice::default())
+    }
+}
+
+impl From<&Voice> for SavedVoice {
+    fn from(voice: &Voice) -> Self {
+        Self {
+            on: voice.on,
+            engine: voice.engine.to_string(),
+            language: voice.language.to_string(),
+            microphone: voice.microphone.to_string(),
+            server: voice.server.as_ref().map(|of| SavedServer {
+                address: of.address.to_string(),
+                model: of.model.to_string(),
+                keyed: of.keyed,
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -84,6 +126,17 @@ pub(crate) fn load_settings() -> Settings {
         profiles,
         default_profile: ProfileId(saved.default_profile),
         editor: saved.editor.map(Into::into),
+        voice: Voice {
+            on: saved.voice.on,
+            engine: saved.voice.engine.into(),
+            language: saved.voice.language.into(),
+            microphone: saved.voice.microphone.into(),
+            server: saved.voice.server.map(|of| Server {
+                address: of.address.into(),
+                model: of.model.into(),
+                keyed: of.keyed,
+            }),
+        },
     }
 }
 
@@ -112,6 +165,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                 .collect(),
             default_profile: settings.default_profile.0,
             editor: settings.editor.as_ref().map(ToString::to_string),
+            voice: SavedVoice::from(&settings.voice),
         },
     );
 }
@@ -149,5 +203,18 @@ fn save<T: Serialize>(key: &str, value: &T) {
         .and_then(|contents| Storage::set_item(key, contents).map_err(|error| error.to_string()));
     if let Err(error) = saved {
         log::warn!("618code: unable to save {key}: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_from_before_the_voice_begins_with_its_defaults() {
+        let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
+        assert!(saved.voice.on);
+        assert_eq!(saved.voice.language, "en");
+        assert!(saved.voice.server.is_none());
     }
 }

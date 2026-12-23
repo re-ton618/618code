@@ -23,8 +23,9 @@ use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
 use crate::model::thread::{Desk, Draft, Setup, Thread};
+use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
-use crate::omp::process::{Frame, Heard, Line, Pipe, Programs};
+use crate::omp::process::{Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::storage;
 use crate::store::Store;
 
@@ -78,6 +79,7 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     model.offers.asked = Asked::Told;
     model.offers.catalog = catalog();
     model.offers.usage = usage();
+    engines::stand_in(&mut model, Ready::Yes);
     model.take_touched();
     model.look_at_focused();
     model
@@ -311,6 +313,8 @@ pub(crate) struct Fake {
     processes: Mutex<Vec<Process>>,
     /// What it prints for the arguments it is run with.
     pub(crate) prints: Mutex<BTreeMap<String, String>>,
+    /// What it was given to read as it was run.
+    pub(crate) given: Mutex<Vec<String>>,
     /// Each path an editor was started with, after the editor's name.
     pub(crate) opened: Mutex<Vec<String>>,
 }
@@ -343,7 +347,13 @@ impl Drop for Kept {
 }
 
 impl Programs for Fake {
-    fn start(&self, folder: &str, args: &[String], heard: Heard) -> Result<Box<dyn Pipe>, String> {
+    fn start(
+        &self,
+        folder: &str,
+        args: &[String],
+        _: &[(String, String)],
+        heard: Heard,
+    ) -> Result<Box<dyn Pipe>, String> {
         if folder.ends_with("gone") {
             return Err(format!("{folder} is not there."));
         }
@@ -356,12 +366,21 @@ impl Programs for Fake {
         Ok(Box::new(Kept(told)))
     }
 
-    fn ask(&self, args: &[&str]) -> Result<String, String> {
-        let prints = self.prints.lock().unwrap();
-        let printed = prints.get(&args.join(" "));
-        printed
-            .cloned()
-            .ok_or_else(|| "It is not there.".to_owned())
+    fn run(&self, args: &[&str], _: &[(String, String)], input: &str) -> Result<Ran, String> {
+        let args = args.join(" ");
+        if !input.is_empty() {
+            self.given.lock().unwrap().push(input.to_owned());
+        }
+        let printed = self.prints.lock().unwrap().get(&args).cloned();
+        Ok(Ran {
+            succeeded: printed.is_some(),
+            printed: printed.unwrap_or_default(),
+            complaint: "It is not there.".to_owned(),
+        })
+    }
+
+    fn microphones(&self) -> Result<String, String> {
+        self.ask(&["microphones"])
     }
 }
 

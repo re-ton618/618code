@@ -48,6 +48,8 @@ pub(crate) enum Icon {
     Beside,
     /// Two angle brackets: an editor.
     Code,
+    /// Filled, as its outline has no room inside.
+    Microphone,
 }
 
 impl Icon {
@@ -88,6 +90,9 @@ impl Icon {
             }
             Self::Beside => r#"<path d="M3 4h18v16H3zM12 4v16"/>"#,
             Self::Code => r#"<path d="m8 6-6 6 6 6M16 6l6 6-6 6"/>"#,
+            Self::Microphone => {
+                r#"<path d="M9.500 3h5v9h-5z" fill="currentColor"/><path d="M4 11v6h16v-6M12 17v5"/>"#
+            }
         }
     }
 

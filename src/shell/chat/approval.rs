@@ -221,22 +221,25 @@ pub(super) fn question(thread: ThreadId, id: EntryId) -> impl IntoElement {
                 text,
                 choices: offered,
                 many,
-            }) => view()
-                .w_full()
-                .child(
-                    waiting(
-                        thread,
-                        id,
-                        text,
-                        Some(match (offered.is_empty(), many) {
-                            (true, _) => "Write your answer in the message box.".into(),
-                            (false, true) => "Pick any of them, or write your own.".into(),
-                            (false, false) => "Pick an answer, or write your own.".into(),
-                        }),
-                    )
-                    .border_b_1(),
-                )
-                .child(choices(thread, request, offered, many).bg(move || theme().card)),
+            }) => {
+                let how = match (offered.is_empty(), many) {
+                    (true, _) => "Write your answer in the message box.",
+                    (false, true) => "Pick any of them, or write your own.",
+                    (false, false) => "Pick an answer, or write your own.",
+                };
+                // A plan comes under what is asked of it.
+                let (asks, more) = match text.split_once('\n') {
+                    Some((asks, more)) => (
+                        SharedString::from(asks.to_owned()),
+                        format!("{}\n\n{how}", more.trim()).into(),
+                    ),
+                    None => (text, how.into()),
+                };
+                view()
+                    .w_full()
+                    .child(waiting(thread, id, asks, Some(more)).border_b_1())
+                    .child(choices(thread, request, offered, many).bg(move || theme().card))
+            }
             None => row::plain(line),
         })
     }))

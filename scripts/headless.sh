@@ -9,6 +9,7 @@
 #   scripts/headless.sh shot FILE      a screenshot of all of it, as PNG
 #   scripts/headless.sh key ctrl+shift+t   presses a key with what is held
 #                                      (letters, enter, tab, escape, left…)
+#   scripts/headless.sh hold ctrl+shift+d MS   the same, held for that long
 #   scripts/headless.sh type TEXT      types into what has the keyboard
 #   scripts/headless.sh click X Y [right]
 #   scripts/headless.sh drag X1 Y1 X2 Y2
@@ -85,6 +86,7 @@ CONF
   stop) end app; end input; end sway ;;
   shot) session; WAYLAND_DISPLAY=$WAYLAND_DISPLAY grim "$2" ;;
   key) input "key $2" ;;
+  hold) input "hold $2 $3"; sleep "$(($3 / 1000 + 1))" ;;
   type) input "type $2" ;;
   hover) input "move $2 $3" ;;
   click) input "move $2 $3" "sleep 60" "down ${4:-}" "sleep 40" "up ${4:-}" ;;
@@ -98,5 +100,5 @@ CONF
     sleep 0.8
     ;;
   msg) session; shift; swaymsg -s "$SWAYSOCK" -- "$@" ;;
-  *) sed -n '2,22p' "$0"; exit 2 ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac

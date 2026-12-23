@@ -84,6 +84,8 @@ actions! {
     NewThread "New thread" Threads ["mod+n", "mod+n", "mod+n"];
     NextWaiting "Next thread that needs you" Threads ["mod+j", "mod+j", "mod+j"];
     FocusComposer "Write a message" Threads ["mod+l", "mod+l", "mod+l"];
+    // i3 opens a tab with the other's.
+    Dictate "Speak a message" Threads ["mod+shift+d", "mod+d", "mod+shift+d"];
     Stop "Stop the turn" Threads ["mod+.", "mod+.", "mod+."];
     Search "Search threads" Threads ["mod+f", "mod+f", "mod+f"];
     ToggleSidebar "Show or hide the sidebar" Threads

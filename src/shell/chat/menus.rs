@@ -13,6 +13,7 @@ use crate::model::{Message, ThreadId, catalog, select};
 use crate::shell::model_list::model_list;
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, INFO_WIDTH, info};
 use crate::shell::{Here, here};
+use crate::store::Composer;
 use crate::ui::{
     self, Icon, Popup, ROW_HEIGHT, Tone, bar_popup, choice, chrome_cell, glyph, hint,
     label_column_row,
@@ -58,16 +59,19 @@ fn cell(spoken: bool, says: Memo<(SharedString, SharedString)>) -> View {
 
 /// The models, and under them the profile, the effort and the permission, a
 /// row each. It stays up as they are chosen, for they are often chosen
-/// together.
+/// together, unless a command opened it.
 fn panel(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
-    let setup = store.select(move |model| model.desk(thread).map(|desk| desk.setup.clone()));
+    let Composer {
+        setup, commanded, ..
+    } = store.composer(thread);
+    let chosen = store.select(move |model| model.desk(thread).map(|desk| desk.setup.clone()));
     let is =
-        move |read: &dyn Fn(&Setup) -> bool| setup.with(|setup| setup.as_ref().is_some_and(read));
+        move |read: &dyn Fn(&Setup) -> bool| chosen.with(|setup| setup.as_ref().is_some_and(read));
     let send = move |message| store.dispatch(Message::Threads(message));
     let profiles = store.select(select::profiles);
     let selector = move || {
-        setup.with(|setup| {
+        chosen.with(|setup| {
             let model = setup.as_ref().map(|setup| setup.model.clone());
             model.unwrap_or_default()
         })
@@ -102,6 +106,9 @@ fn panel(thread: ThreadId) -> impl IntoElement {
         .w_full()
         .child(model_list(selector, move |selector| {
             send(ThreadMessage::ModelChosen(thread, selector));
+            if commanded.get() {
+                setup.close();
+            }
         }))
         .child(label_column_row("Profile").child(dynamic(move || {
             let profiles = profiles.get();

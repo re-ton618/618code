@@ -11,6 +11,7 @@ use super::parts::STRIP_HEIGHT;
 use super::{Here, REGION_GAP, add_tab_menu, agents, chat, file, here, settings, tab_strip};
 use crate::model::Message;
 use crate::model::tabs::{Kind, Message as TabMessage};
+use crate::model::voice::Message as VoiceMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::strip;
@@ -217,10 +218,24 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
             TabMessage::Focus(kind),
         )));
     };
+    // It has the keyboard while the key to speak with is held.
+    let held = move |message: VoiceMessage| {
+        if store.peek(|model| model.voice.key_is_down()) {
+            here.dispatch(Message::Voice(message));
+        }
+    };
     view()
         .element_ref(&store.pane(window, kind))
         .focusable(shown)
         .on_focus(focus)
+        .on_key_down(move |event: &KeyEvent| {
+            held(match (kind, event.key.as_str()) {
+                (Kind::Thread(thread), "Escape") => VoiceMessage::Discarded(thread),
+                _ => VoiceMessage::Tapped,
+            });
+        })
+        .on_key_up(move |_: &KeyEvent| held(VoiceMessage::Released))
+        .on_blur(move || held(VoiceMessage::Released))
         .on_mouse_enter(move |event: &MouseEvent| {
             // Not while a tab or a split is dragged over it.
             if event.pressed_button.is_none() {

@@ -45,6 +45,10 @@ struct SavedThread {
     draft: String,
     #[serde(default)]
     files: Vec<String>,
+    /// The commands that went to the model in other words, each with when,
+    /// in milliseconds of the system's clock.
+    #[serde(default)]
+    typed: Vec<(i64, String)>,
 }
 
 impl Work {
@@ -82,6 +86,8 @@ impl Work {
             thread.title = text(&saved.title);
             thread.context_used = saved.context_used;
             thread.archived = saved.archived;
+            let typed = saved.typed.iter();
+            thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
             thread.session = saved.session.as_deref().map(text);
             if thread.session.is_some() {
                 thread.known = Known::Unread;
@@ -118,6 +124,11 @@ impl Model {
                 archived: thread.archived,
                 draft: draft.text.clone(),
                 files: draft.files.iter().map(ToString::to_string).collect(),
+                typed: thread
+                    .typed
+                    .iter()
+                    .map(|(at, text)| (at + epoch, text.to_string()))
+                    .collect(),
             }
         });
         Work {

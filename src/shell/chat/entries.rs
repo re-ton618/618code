@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 use super::row::{
     self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
 };
-use super::{approval, prose, tools, turn};
+use super::{approval, local, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::{EntryId, Model, ThreadId};
@@ -42,6 +42,8 @@ pub(super) enum Shape {
     Said,
     Thought,
     Prose,
+    Printed,
+    Room,
     Tool,
     Plan,
     Approval,
@@ -60,6 +62,8 @@ impl Shape {
             EntryKind::User { .. } => Self::Said,
             EntryKind::Thinking { .. } => Self::Thought,
             EntryKind::Assistant { .. } => Self::Prose,
+            EntryKind::Printed(_) => Self::Printed,
+            EntryKind::MadeRoom(_) => Self::Room,
             EntryKind::Tool(_) => Self::Tool,
             EntryKind::Plan(_) => Self::Plan,
             EntryKind::Approval { .. } => Self::Approval,
@@ -80,6 +84,8 @@ pub(super) fn entry(thread: ThreadId, id: EntryId, after_prose: Memo<bool>) -> V
         Shape::Said => said(thread, id).into_element(),
         Shape::Thought => thought(thread, id).into_element(),
         Shape::Prose => prose::prose(thread, id).into_element(),
+        Shape::Printed => local::printed(thread, id).into_element(),
+        Shape::Room => local::room(thread, id).into_element(),
         Shape::Tool => tools::tool(thread, id).into_element(),
         Shape::Plan => plan(thread, id).into_element(),
         Shape::Approval => approval::approval(thread, id).into_element(),

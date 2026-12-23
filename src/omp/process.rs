@@ -1,6 +1,7 @@
 //! OMP as a program: one process for each thread that is used, which speaks
-//! its RPC protocol (a JSON object a line) over its pipes, and the short
-//! runs that answer one question.
+//! its RPC protocol (a JSON object a line) over its pipes, one that writes
+//! down speech ([`super::voice`]), and the short runs that answer one
+//! question.
 //!
 //! Every process has two threads of its own, one that writes and one that
 //! reads: nothing here holds up the UI. It ends as its [`Pipe`] is dropped:
@@ -41,12 +42,42 @@ const IMAGES: [(&str, &str); 5] = [
 
 /// How OMP is reached: the program, or what a test puts in its place.
 pub(crate) trait Programs: Send + Sync {
-    /// Starts a process with `args` in `folder`. `heard` is told what it
-    /// says, from another thread, and last that it is gone.
-    fn start(&self, folder: &str, args: &[String], heard: Heard) -> Result<Box<dyn Pipe>, String>;
+    /// Starts a process with `args` in `folder`, and `env` over the app's own
+    /// environment. `heard` is told what it says, from another thread, and
+    /// last that it is gone.
+    fn start(
+        &self,
+        folder: &str,
+        args: &[String],
+        env: &[(String, String)],
+        heard: Heard,
+    ) -> Result<Box<dyn Pipe>, String>;
+
+    /// Runs OMP with `args`, with `env` besides what the app was started
+    /// with, and gives it `input`. It waits for its end.
+    fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String>;
 
     /// What OMP prints when it is run with `args`. It waits for that.
-    fn ask(&self, args: &[&str]) -> Result<String, String>;
+    fn ask(&self, args: &[&str]) -> Result<String, String> {
+        let ran = self.run(args, &[], "")?;
+        if ran.succeeded {
+            Ok(ran.printed)
+        } else {
+            Err(last_words(&ran.complaint))
+        }
+    }
+
+    /// What the sound server tells of the microphones, as `pactl` prints it.
+    /// It waits for that.
+    fn microphones(&self) -> Result<String, String>;
+}
+
+/// What came of a run.
+#[derive(Debug, Default)]
+pub(crate) struct Ran {
+    pub(crate) printed: String,
+    pub(crate) complaint: String,
+    pub(crate) succeeded: bool,
 }
 
 pub(crate) type Heard = Box<dyn Fn(Frame) + Send>;
@@ -80,12 +111,19 @@ pub(crate) enum Line {
 pub(crate) struct Installed;
 
 impl Programs for Installed {
-    fn start(&self, folder: &str, args: &[String], heard: Heard) -> Result<Box<dyn Pipe>, String> {
+    fn start(
+        &self,
+        folder: &str,
+        args: &[String],
+        env: &[(String, String)],
+        heard: Heard,
+    ) -> Result<Box<dyn Pipe>, String> {
         if !Path::new(folder).is_dir() {
             return Err(format!("{folder} is not there."));
         }
         let mut child = Command::new(program()?)
             .args(args)
+            .envs(env.iter().map(|(name, value)| (name, value)))
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -99,17 +137,37 @@ impl Programs for Installed {
         Ok(Box::new(Lines(lines)))
     }
 
-    fn ask(&self, args: &[&str]) -> Result<String, String> {
-        let output = Command::new(program()?)
+    fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String> {
+        let failed = |error| format!("OMP did not start: {error}");
+        let mut child = Command::new(program()?)
             .args(args)
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        // One that does not read it says itself what it is about.
+        let given = child
+            .stdin
+            .take()
+            .map(|mut to| to.write_all(input.as_bytes()));
+        drop(given);
+        let output = child.wait_with_output().map_err(failed)?;
+        Ok(Ran {
+            printed: String::from_utf8_lossy(&output.stdout).into_owned(),
+            complaint: String::from_utf8_lossy(&output.stderr).into_owned(),
+            succeeded: output.status.success(),
+        })
+    }
+
+    fn microphones(&self) -> Result<String, String> {
+        let output = Command::new("pactl")
+            .args(["-f", "json", "list", "sources"])
             .stdin(Stdio::null())
             .output()
-            .map_err(|error| format!("OMP did not start: {error}"))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-        } else {
-            Err(last_words(&String::from_utf8_lossy(&output.stderr)))
-        }
+            .map_err(|error| format!("pactl did not start: {error}"))?;
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 }
 
@@ -224,7 +282,7 @@ fn read(mut child: Child, heard: &Heard) {
 
 /// The first line of what is said at the end: the advice after it is for a
 /// terminal.
-fn last_words(complaint: &str) -> String {
+pub(super) fn last_words(complaint: &str) -> String {
     let said = complaint.lines().map(str::trim);
     said.filter(|line| !line.is_empty())
         .find(|line| !line.starts_with("at "))

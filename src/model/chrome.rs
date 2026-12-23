@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsh_core::prelude::SharedString;
 
 use super::conversation::EntryKind;
+use super::voice::engines::Task;
 use super::{Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, select};
 use crate::agent::{RequestId, Usage, UsageWindow};
@@ -32,17 +33,19 @@ pub(crate) enum Category {
     Layout,
     Profiles,
     Subagents,
+    Voice,
     Keybinds,
     About,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
         Self::Subagents,
+        Self::Voice,
         Self::Keybinds,
         Self::About,
     ];
@@ -53,6 +56,7 @@ impl Category {
             Self::Layout => "Layout",
             Self::Profiles => "Profiles",
             Self::Subagents => "Subagents",
+            Self::Voice => "Voice",
             Self::Keybinds => "Keybinds",
             Self::About => "About",
         }
@@ -77,7 +81,12 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
                 model.chrome.searches.insert(window, text);
             }
         }
-        Message::CategoryPressed(category) => model.chrome.category = category,
+        Message::CategoryPressed(category) => {
+            model.chrome.category = category;
+            if category == Category::Voice {
+                return vec![Task::List.into(), Task::ListMicrophones.into()].into();
+            }
+        }
         Message::ProjectPressed(project) => {
             if !model.chrome.folded.remove(&project) {
                 model.chrome.folded.insert(project);

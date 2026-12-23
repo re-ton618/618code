@@ -212,13 +212,17 @@ fn certain(text: &str) -> usize {
     if whole < 2 { head } else { text.len() }
 }
 
-/// What the agent says, as Markdown.
+/// What the agent says, or goes on with once it made room, as Markdown.
 pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
     let Here { store, .. } = here();
     let stretches = store.entry(thread, id, |entry| match &entry.kind {
         EntryKind::Assistant { text, streaming } => {
             let stretches = stretches(text, *streaming).into_iter();
             stretches.enumerate().collect::<Vec<_>>()
+        }
+        EntryKind::MadeRoom(room) => {
+            let stretches = stretches(&room.summary, false).into_iter();
+            stretches.enumerate().collect()
         }
         _ => Vec::new(),
     });

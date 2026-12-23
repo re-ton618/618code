@@ -8,6 +8,8 @@ mod chrome;
 mod folder;
 mod subagents;
 mod turns;
+mod voice;
+mod voice_page;
 
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};

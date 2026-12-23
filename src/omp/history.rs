@@ -7,7 +7,12 @@ use serde_json::Value;
 
 use super::calls::Called;
 use super::{outcome, spent, tools};
-use crate::agent::{CallId, Event, Millis, Past, TurnOutcome};
+use crate::agent::{CallId, Event, MadeRoom, Millis, Past, TurnOutcome};
+
+/// The role of what the agent goes on with after a conversation was summed
+/// up. The entry of a transcript has the same with a type of its own.
+pub(super) const SUMMARY: &str = "compactionSummary";
+const SUMMED_UP: &str = "compaction";
 
 /// What a conversation tells.
 pub(super) struct Told {
@@ -41,18 +46,26 @@ pub(super) fn past<'a>(
         let mut event = |at, event| past.push(Past::Event { at, event });
         let role = match message["type"].as_str() {
             Some("custom_message") => Some("custom"),
+            Some(SUMMED_UP) => Some(SUMMARY),
             _ => message["role"].as_str(),
         };
         match role {
-            // What an agent says in the user's place is not the user's.
-            Some("user") if message["attribution"] != "agent" => {
+            // What an agent says in the user's place is not the user's; a
+            // skill the user asked for is.
+            Some(role @ ("user" | "custom"))
+                if message["attribution"] != "agent"
+                    && (role == "user" || message["customType"] == "skill-prompt") =>
+            {
                 // What is said while it works ends nothing.
                 if message["steering"] != true
                     && let Some((at, outcome)) = ending.take()
                 {
                     event(at, Event::TurnEnded(outcome));
                 }
-                let mut text = said(&message["content"]);
+                let mut text = match message["details"]["prompt"].as_str() {
+                    Some(typed) => typed.to_owned(),
+                    None => said(&message["content"]),
+                };
                 if text.is_empty() {
                     text = "(an image)".to_owned();
                 }
@@ -62,6 +75,24 @@ pub(super) fn past<'a>(
                 });
                 ending = Some((at, TurnOutcome::Stopped));
                 (rested, woken) = (false, None);
+            }
+            // Whether the user asked for it is not kept: it is of the turn
+            // before it, as when OMP does it by itself.
+            Some(SUMMARY) => {
+                let tokens = |of: &str| message[of].as_u64().map(|tokens| tokens as u32);
+                let summary = message["summary"].as_str().unwrap_or_default();
+                event(
+                    at,
+                    Event::MadeRoom(MadeRoom {
+                        before: tokens("tokensBefore").unwrap_or_default(),
+                        after: tokens("tokensAfter"),
+                        summary: summary.to_owned().into(),
+                    }),
+                );
+                if ending.is_none() {
+                    ending = Some((at, TurnOutcome::Finished));
+                    rested = true;
+                }
             }
             // What something it left running came to, or another agent's
             // word. OMP's own reminders are of the role `developer`: they
@@ -177,13 +208,28 @@ pub(super) fn past<'a>(
 }
 
 /// What an entry of a transcript is to [`past`], if anything: the message in
-/// it, or itself where it is what woke the agent.
+/// it, or itself where it is what woke the agent, or a summary.
 pub(super) fn message(entry: &Value) -> Option<&Value> {
     match entry["type"].as_str() {
         Some("message") => Some(&entry["message"]),
-        Some("custom_message") => Some(entry),
+        Some("custom_message" | SUMMED_UP) => Some(entry),
         _ => None,
     }
+}
+
+/// The messages of all that is kept, `{ entries, leafId }`, on the way to where
+/// the conversation is now: those of ways that were left are passed over.
+pub(super) fn branch(kept: &Value) -> Vec<&Value> {
+    let entries = kept["entries"].as_array().map_or(&[][..], Vec::as_slice);
+    let by_id: HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
+        .collect();
+    let find = |id: &Value| by_id.get(id.as_str()?).copied();
+    let way = std::iter::successors(find(&kept["leafId"]), |entry| find(&entry["parentId"]));
+    let mut messages: Vec<&Value> = way.filter_map(message).collect();
+    messages.reverse();
+    messages
 }
 
 /// When a message was, by the system's clock: an entry has that in words.
@@ -195,7 +241,7 @@ pub(super) fn time(message: &Value) -> Option<Millis> {
 }
 
 /// The text of a message's `content`.
-fn said(content: &Value) -> String {
+pub(super) fn said(content: &Value) -> String {
     if let Some(text) = content.as_str() {
         return text.to_owned();
     }
