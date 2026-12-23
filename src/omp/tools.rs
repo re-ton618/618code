@@ -43,7 +43,9 @@ pub(super) fn begun(name: &str, args: &Value, folder: &str) -> Option<Tool> {
             found: None,
         },
         "edit" => Tool::Edit(edited(args, folder).map(FileDiff::named).collect()),
-        "write" => {
+        // One to an address, as `agent://Reader`, is no file: it shows as a
+        // call of its own.
+        "write" if !path().contains("://") => {
             let contents = args["content"].as_str().unwrap_or_default();
             Tool::Write(Rc::new([FileDiff::written(path(), contents)]))
         }
@@ -219,6 +221,16 @@ mod tests {
     use super::*;
 
     const FOLDER: &str = "/home/me/app";
+
+    #[test]
+    fn a_message_to_an_agent_is_no_file() {
+        let write = |path| begun("write", &json!({ "path": path, "content": "Go" }), FOLDER);
+        assert_eq!(write("notes.md").unwrap().files().len(), 1);
+        let Some(Tool::Other { name, about }) = write("agent://Reader") else {
+            panic!("it is a call");
+        };
+        assert_eq!((name.as_str(), about.as_str()), ("write", "agent://Reader"));
+    }
 
     #[test]
     fn an_edit_names_its_files_and_then_has_their_lines() {
