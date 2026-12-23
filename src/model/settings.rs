@@ -5,7 +5,7 @@ use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
 use super::keybinds::{self, Keybinds};
-use super::{Effect, Model, Outcome, Reach};
+use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Effort, Permission};
 use crate::theme;
 
@@ -68,11 +68,34 @@ impl ToolDensity {
     }
 }
 
+/// What becomes of the subagents of a thread that is to go on with another
+/// permission. That takes a new process, and they end with the old one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum RunningSubagents {
+    /// The next message waits for them.
+    #[default]
+    Finish,
+    End,
+}
+
+impl RunningSubagents {
+    pub(crate) const ALL: [Self; 2] = [Self::Finish, Self::End];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Finish => "Wait for them",
+            Self::End => "End them",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) theme: theme::Id,
     pub(crate) composer: WhileWorking,
     pub(crate) tools: ToolDensity,
+    pub(crate) subagents: RunningSubagents,
     pub(crate) keybinds: Keybinds,
     /// One at least.
     pub(crate) profiles: Vec<Profile>,
@@ -88,6 +111,7 @@ impl Default for Settings {
             theme: theme::Id::default(),
             composer: WhileWorking::default(),
             tools: ToolDensity::default(),
+            subagents: RunningSubagents::default(),
             keybinds: Keybinds::default(),
             profiles: vec![Profile {
                 id: ProfileId(0),
@@ -118,6 +142,7 @@ pub(crate) enum Message {
     ThemeChosen(theme::Id),
     ComposerChosen(WhileWorking),
     ToolsChosen(ToolDensity),
+    SubagentsChosen(RunningSubagents),
     Keybinds(keybinds::Change),
     /// The profile of this id is to be as given.
     ProfileChanged(Profile),
@@ -128,7 +153,7 @@ pub(crate) enum Message {
     ProfileRemoved(ProfileId),
 }
 
-pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     let settings = &mut model.settings;
     let effects = match message {
         Message::ThemeChosen(id) if id == settings.theme => return Reach::Nothing.into(),
@@ -143,6 +168,14 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::ToolsChosen(density) => {
             settings.tools = density;
             vec![Effect::SaveSettings]
+        }
+        Message::SubagentsChosen(running) => {
+            settings.subagents = running;
+            let ids: Vec<_> = model.threads.keys().copied().collect();
+            let go_on = ids.into_iter().filter_map(|id| model.go_on(now, id));
+            let mut effects: Vec<_> = go_on.collect();
+            effects.push(Effect::SaveSettings);
+            effects
         }
         Message::Keybinds(change) => {
             settings.keybinds.update(change);

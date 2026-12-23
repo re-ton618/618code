@@ -24,12 +24,12 @@ use crate::model::select;
 use crate::model::settings::WhileWorking;
 use crate::model::thread::{Draft, Queued};
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Status, ThreadId};
+use crate::model::{Message, Status, ThreadId, subagents};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::store::Composer;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
-use crate::ui::{Icon, Popup, Tone, caption, chrome_button, hint, selection};
+use crate::ui::{Icon, Popup, Tone, caption, chrome_button, hint, selection, strip};
 
 /// One line of text, and what is over and under the field's lines: a field
 /// of one line is as tall as a bar's cell.
@@ -109,6 +109,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     // How tall the field's text is: the bar grows with it.
     let typed = signal(LINE_HEIGHT);
     let border = move || theme().border;
+    let waits = store.select(move |model| subagents::waited_for(model, thread));
     let whole = view()
         .w_full()
         .flex_shrink_0()
@@ -127,6 +128,11 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .transition()
         .duration(OPENS_MS)
         .ease_out()
+        .child(when(waits, move || {
+            strip("Sent once the subagents are done, as the permission changed.")
+                .border_b_1()
+                .border_color(border)
+        }))
         .child(queue(thread))
         .child(files(thread))
         .child(

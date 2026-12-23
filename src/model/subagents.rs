@@ -20,6 +20,19 @@ use super::{Effect, Millis, Model, Reach, Status, ThreadId};
 use crate::agent::{Command, Event, News, Spent, SubagentOrder, Task};
 use crate::plain;
 
+/// How long after one ended its thread's agent has surely taken in what came
+/// of it: OMP wakes it after a second.
+const TAKEN_IN: Millis = 3_000;
+
+/// Whether the subagents of a thread still need its agent's process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Busy {
+    Working,
+    /// The last one ended, and until then its thread's agent may not know.
+    Until(Millis),
+    No,
+}
+
 /// Whom one works for, and at what.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Parent {
@@ -187,6 +200,29 @@ pub(crate) fn counts(model: &Model, parent: ThreadId) -> (usize, usize) {
     all.fold((0, 0), |(count, work), thread| {
         (count + 1, work + usize::from(thread.status.in_turn()))
     })
+}
+
+/// Whether those of a thread are done, and what came of it is taken in.
+pub(super) fn busy(model: &Model, parent: ThreadId, now: Millis) -> Busy {
+    let all = model.threads.values();
+    let mut until = now;
+    for thread in all.filter(|thread| thread.works_for() == Some(parent)) {
+        if thread.status.in_turn() {
+            return Busy::Working;
+        }
+        until = until.max(thread.changed_at + TAKEN_IN);
+    }
+    if until > now {
+        Busy::Until(until)
+    } else {
+        Busy::No
+    }
+}
+
+/// Whether what is to be sent in the thread waits for its subagents.
+pub(crate) fn waited_for(model: &Model, parent: ThreadId) -> bool {
+    let thread = model.threads.get(&parent);
+    thread.is_some_and(|thread| !thread.queue.is_empty() && thread.can_go_on())
 }
 
 /// The user's own thread that `id` is, or works for.

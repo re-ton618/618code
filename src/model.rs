@@ -117,6 +117,8 @@ pub(crate) enum Message {
 pub(crate) enum Effect {
     /// Tells the agent of a thread.
     Order(Order),
+    /// Says [`threads::Message::GoOn`] of the thread after this long.
+    GoOnAfter(ThreadId, Millis),
     /// Lets the user choose a folder.
     ChooseFolder(projects::Purpose),
     /// Looks up what is checked out in the folders.
@@ -196,7 +198,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Projects(message) => projects::update(model, now, message),
         Message::Offers(message) => catalog::update(model, message),
         Message::Editors(message) => editors::update(model, message),
-        Message::Settings(message) => settings::update(model, message),
+        Message::Settings(message) => settings::update(model, now, message),
         Message::Chat(message) => chat::update(model, message),
         Message::Chrome(message) => chrome::update(model, message),
         Message::Folders(message) => folders::update(model, message),

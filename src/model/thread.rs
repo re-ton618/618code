@@ -116,7 +116,8 @@ impl Setup {
     }
 }
 
-/// A message sent while a turn runs: it goes out as the turn ends.
+/// A message sent while a turn runs, or while the thread's subagents are
+/// waited for: it goes out after that.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Queued {
     /// Its number, given once in a thread.
@@ -160,6 +161,9 @@ pub(crate) struct Thread {
     pub(crate) context_used: u32,
     pub(crate) archived: bool,
     pub(crate) desk: Desk,
+    /// The permission its agent was last given, if it was told anything yet.
+    /// Another takes a new process.
+    pub(super) runs_with: Option<Permission>,
     pub(crate) queue: Vec<Queued>,
     next_queued: u32,
     pub(crate) conversation: Conversation,
@@ -184,6 +188,7 @@ impl Thread {
             context_used: 0,
             archived: false,
             desk,
+            runs_with: None,
             queue: Vec::new(),
             next_queued: 0,
             conversation: Conversation::default(),
@@ -199,6 +204,11 @@ impl Thread {
     /// Something was said in it.
     pub(crate) fn begun(&self) -> bool {
         self.session.is_some() || !self.conversation.is_empty()
+    }
+
+    /// Nothing of its own keeps what waits to be sent.
+    pub(crate) fn can_go_on(&self) -> bool {
+        !self.status.in_turn() && self.known != Known::Reading
     }
 
     /// Takes in what was said before this run of the app.

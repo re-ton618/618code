@@ -1,10 +1,11 @@
 //! The agents a thread's own hands work to.
 
 use super::*;
-use crate::agent::{News, Spent, SubagentOrder, Task};
+use crate::agent::{News, Permission, Spent, SubagentOrder, Task};
 use crate::files::Found;
 use crate::model::chrome::{self, Group};
 use crate::model::folders::Message as FolderMessage;
+use crate::model::settings::{Message as SettingsMessage, RunningSubagents};
 use crate::model::subagents;
 use crate::model::turns;
 use crate::model::windows::Region;
@@ -349,4 +350,78 @@ fn what_one_took_is_the_same_each_time_its_tab_opens() {
     did(&mut model, "Reader", ended());
     show(&mut model, id, all());
     assert_eq!(given(&model, id), 300);
+}
+
+/// What the thread's agent was told to go on with, and with which permission.
+fn prompted(outcome: &Outcome) -> Vec<(&str, Permission)> {
+    let effects = outcome.effects.iter().filter_map(|effect| match effect {
+        Effect::Order(Order {
+            thread: LOGIN,
+            command: Command::Prompt { text, setup, .. },
+        }) => Some((text.as_str(), setup.permission)),
+        _ => None,
+    });
+    effects.collect()
+}
+
+/// Its agent handed work to one and rests, with another permission chosen.
+fn permission_changed() -> Model {
+    let mut model = model();
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    choose(&mut model, Permission::Edit);
+    assert_eq!(
+        prompted(&say(&mut model, LOGIN, "Go")),
+        [("Go", Permission::Edit)]
+    );
+    hand(&mut model, "Reader");
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    choose(&mut model, Permission::Full);
+    model
+}
+
+fn choose(model: &mut Model, permission: Permission) -> Outcome {
+    threads(model, ThreadMessage::PermissionChosen(LOGIN, permission))
+}
+
+#[test]
+fn a_message_that_would_end_them_waits_until_what_came_of_them_is_taken_in() {
+    let mut model = permission_changed();
+    assert_eq!(prompted(&say(&mut model, LOGIN, "Next")), []);
+    assert_eq!(prompted(&say(&mut model, LOGIN, "Then")), []);
+    assert!(subagents::waited_for(&model, LOGIN));
+
+    // They end at 2 s; the agent is woken by that, and sends nothing then.
+    let ended = did(
+        &mut model,
+        "Reader",
+        Event::TurnEnded(TurnOutcome::Finished),
+    );
+    assert_eq!(prompted(&ended), []);
+    assert!(ended.effects.contains(&Effect::GoOnAfter(LOGIN, 3_000)));
+    let go_on = |model: &mut Model| {
+        let message = Message::Threads(ThreadMessage::GoOn(LOGIN));
+        update(model, 5_000, message)
+    };
+    report(&mut model, LOGIN, [Event::Woke]);
+    assert_eq!(prompted(&go_on(&mut model)), []);
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    assert_eq!(prompted(&go_on(&mut model)), [("Next", Permission::Full)]);
+    // The other one waits for that turn, as ever.
+    assert!(!subagents::waited_for(&model, LOGIN));
+    let ended = report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    assert_eq!(prompted(&ended), [("Then", Permission::Full)]);
+}
+
+#[test]
+fn a_message_need_not_wait_for_them_under_the_same_permission_or_if_they_may_end() {
+    let mut model = permission_changed();
+    say(&mut model, LOGIN, "Next");
+    let back = choose(&mut model, Permission::Edit);
+    assert_eq!(prompted(&back), [("Next", Permission::Edit)]);
+
+    let mut model = permission_changed();
+    say(&mut model, LOGIN, "Next");
+    let end = SettingsMessage::SubagentsChosen(RunningSubagents::End);
+    let ended = update(&mut model, 1_000, Message::Settings(end));
+    assert_eq!(prompted(&ended), [("Next", Permission::Full)]);
 }

@@ -7,6 +7,7 @@ mod appearance;
 mod keybinds;
 mod layout;
 mod profiles;
+mod subagents;
 
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
@@ -49,6 +50,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Appearance => appearance::page(),
                 Category::Layout => layout::page(),
                 Category::Profiles => profiles::page(),
+                Category::Subagents => subagents::page(),
                 Category::Keybinds => keybinds::page(),
                 Category::About => about::page(),
             });

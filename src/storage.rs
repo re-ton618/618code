@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::agent::{Effort, Permission};
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
-use crate::model::settings::{Profile, ProfileId, Settings, ToolDensity, WhileWorking};
+use crate::model::settings::{
+    Profile, ProfileId, RunningSubagents, Settings, ToolDensity, WhileWorking,
+};
 use crate::model::windows::SavedLayout;
 use crate::theme;
 
@@ -27,6 +29,7 @@ struct SavedSettings {
     theme: String,
     working_composer: WhileWorking,
     tools: ToolDensity,
+    subagents: RunningSubagents,
     preset: Preset,
     modifier: Base,
     step: u8,
@@ -68,6 +71,7 @@ pub(crate) fn load_settings() -> Settings {
         theme: theme::Id::from_slug(&saved.theme).unwrap_or_default(),
         composer: saved.working_composer,
         tools: saved.tools,
+        subagents: saved.subagents,
         keybinds: Keybinds {
             preset: saved.preset,
             base: saved.modifier,
@@ -91,6 +95,7 @@ pub(crate) fn save_settings(settings: &Settings) {
             theme: settings.theme.slug().to_owned(),
             working_composer: settings.composer,
             tools: settings.tools,
+            subagents: settings.subagents,
             preset,
             modifier: base,
             step,

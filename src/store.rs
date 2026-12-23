@@ -345,6 +345,7 @@ impl Store {
         for effect in effects {
             match effect {
                 Effect::Order(order) => self.order(order),
+                Effect::GoOnAfter(thread, wait) => self.go_on_after(thread, wait),
                 Effect::ChooseFolder(purpose) => self.choose_folder(purpose),
                 Effect::ReadBranches => self.read_branches(),
                 Effect::LookAtFolder(project) => self.look_at_folder(project),
@@ -379,6 +380,14 @@ impl Store {
 
     fn order(&self, order: Order) {
         self.report(|agents, now, reports| agents.order(now, order, reports));
+    }
+
+    fn go_on_after(&self, thread: ThreadId, wait: Millis) {
+        let store = *self;
+        spawn(async move {
+            timer(Duration::from_millis(wait.unsigned_abs())).await;
+            store.dispatch(Message::Threads(ThreadMessage::GoOn(thread)));
+        });
     }
 
     /// Dispatches what the agents have to say as `of` is done with them.
