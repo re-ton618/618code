@@ -14,7 +14,7 @@ use crate::testing::Folder;
 const MAIN_RS: &str = "fn main() {\n    println!(\"one\");\n}\n";
 
 /// An app with one thread, which works in the folder.
-fn app_in(folder: &Folder) -> (Headless, Arc<MemoryStorage>) {
+pub(super) fn app_in(folder: &Folder) -> (Headless, Arc<MemoryStorage>) {
     let thread = json!({
         "id": 1, "title": "Tidy up", "project": 0, "profile": 0, "model": "",
         "effort": "low", "permission": "full", "session": null, "changed_at": 0,

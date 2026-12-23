@@ -2,12 +2,14 @@
 //! it differs from its last commit ([`changes`]), from the program.
 
 mod changes;
+mod names;
 mod run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) use changes::{Changed, PatchLine, Status, What, ignored, patch, status};
+pub(crate) use names::{Touched, names, touched};
 
 /// The branch that is checked out where `folder` is, or the short name of
 /// the commit where none is; empty outside of a repository.

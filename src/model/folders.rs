@@ -410,6 +410,7 @@ impl Model {
 
     /// Looks at the project's folder, which may have changed, if it is seen.
     pub(super) fn look_at(&mut self, project: ProjectId) -> Option<Effect> {
+        self.hints.folder_changed(project);
         let State { folders, seen, .. } = &mut self.folders;
         if !seen.iter().any(|sight| sight.0 == project) {
             return None;

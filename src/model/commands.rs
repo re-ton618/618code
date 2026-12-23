@@ -68,7 +68,7 @@ pub(crate) struct State {
 
 impl State {
     /// Takes what an agent told of a folder; whether that is any news.
-    pub(super) fn know(&mut self, project: ProjectId, slashes: Slashes) -> bool {
+    pub(in crate::model) fn know(&mut self, project: ProjectId, slashes: Slashes) -> bool {
         if self.known.get(&project) == Some(&slashes) {
             return false;
         }
@@ -194,8 +194,15 @@ impl Model {
             let files = std::mem::take(&mut desk.draft.files);
             return self.send(now, id, Draft { text, files });
         }
+        let caret = text.encode_utf16().count() as u32;
         desk.draft.text = text;
-        vec![Effect::FocusComposer(id), Effect::SaveWork]
+        // As if it were typed there: that opens the menu.
+        self.hints.typed();
+        vec![
+            Effect::FocusComposer(id),
+            Effect::PlaceCaret(id, caret),
+            Effect::SaveWork,
+        ]
     }
 }
 

@@ -29,12 +29,11 @@
 pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
-// Until the menu that shows them is there.
-#[allow(dead_code)]
 pub(crate) mod commands;
 pub(crate) mod conversation;
 pub(crate) mod editors;
 pub(crate) mod folders;
+pub(crate) mod hints;
 pub(crate) mod input;
 pub(crate) mod keybinds;
 pub(crate) mod layout_text;
@@ -86,6 +85,7 @@ pub(crate) struct Model {
     pub(crate) folders: folders::State,
     pub(crate) voice: voice::State,
     pub(crate) commands: commands::State,
+    pub(crate) hints: hints::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -106,6 +106,7 @@ pub(crate) enum Message {
     Folders(folders::Message),
     Voice(voice::Message),
     Commands(commands::Message),
+    Hints(hints::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -138,6 +139,13 @@ pub(crate) enum Effect {
     ListFolder(ProjectId, SharedString),
     /// Looks up what is in this file.
     ReadFile(FileId),
+    /// Lists the names of all that is in the project's folder, for `@` in a
+    /// message.
+    ListNames(ProjectId, hints::Again),
+    /// Looks for the file that is typed after an `@`.
+    FindNames,
+    /// Writes in the composer of the thread, as the user would.
+    Write(ThreadId, hints::Written),
     /// Asks what is left of the providers' limits.
     AskUsage,
     /// Asks for, downloads or gives a key to what turns speech into text.
@@ -227,6 +235,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Folders(message) => folders::update(model, message),
         Message::Voice(message) => voice::update(model, now, message),
         Message::Commands(message) => commands::update(model, now, message),
+        Message::Hints(message) => hints::update(model, now, message),
         Message::Key {
             window,
             action,
@@ -243,6 +252,10 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     }
     if outcome.reach != Reach::Entries {
         outcome.effects.extend(model.see_folders());
+        if let Some(effects) = model.follow_typing(now) {
+            outcome.reach = Reach::Model;
+            outcome.effects.extend(effects);
+        }
     }
     outcome
 }
@@ -278,6 +291,7 @@ impl Model {
             folders: folders::State::default(),
             voice: voice::State::default(),
             commands: commands::State::default(),
+            hints: hints::State::default(),
             opening: None,
         };
         model.look_at_focused();

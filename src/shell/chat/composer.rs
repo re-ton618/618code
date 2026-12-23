@@ -14,6 +14,7 @@
 //! listens unseen ([`voice`]).
 
 mod field;
+mod hints;
 mod strips;
 mod voice;
 
@@ -23,6 +24,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use self::field::{LINE_HEIGHT, PADDING_Y, field};
+use self::hints::hints;
 use self::strips::{files, queue};
 use super::compact::{self, compact};
 use super::menus;
@@ -108,6 +110,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let spoken = computed(move || width.get() >= NARROW);
     // How tall the field's text is: the bar grows with it.
     let typed = signal(LINE_HEIGHT);
+    let begins = signal(0.0);
     let border = move || theme().border;
     let waits = store.select(move |model| subagents::waited_for(model, thread));
     let refused = store.select(move |model| commands::refused(model, thread));
@@ -157,7 +160,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .flex_shrink_0()
                         .child(menus::model(thread, spoken, setup)),
                 )
-                .child(field(thread, typed))
+                .child(field(thread, typed, begins))
                 .child(
                     view()
                         .h(px(CELLS_HEIGHT))
@@ -168,7 +171,8 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         // Under the cell that sends.
                         .child(view().w(px(BAR_CELL_WIDTH)).flex_shrink_0()),
                 ),
-        );
+        )
+        .children(hints(thread, begins));
     let dock = view()
         .w_full()
         .flex_shrink_0()
@@ -231,6 +235,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
 /// is not the user's to choose, so there is a field and the cell that sends.
 pub(super) fn telling(thread: ThreadId) -> View {
     let typed = signal(LINE_HEIGHT);
+    let begins = signal(0.0);
     view()
         .w_full()
         .h(move || px(typed.get() + 2.0 * PADDING_Y + CHROME_BORDER_WIDTH))
@@ -240,13 +245,14 @@ pub(super) fn telling(thread: ThreadId) -> View {
         .bg(move || theme().card)
         .border_t_1()
         .border_color(move || theme().border)
-        .child(field(thread, typed))
+        .child(field(thread, typed, begins))
         .child(
             view()
                 .h(px(CELLS_HEIGHT))
                 .flex_shrink_0()
                 .child(send_cell(thread)),
         )
+        .children(hints(thread, begins))
 }
 
 /// Lets files be chosen to go with the message.

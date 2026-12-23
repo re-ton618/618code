@@ -84,6 +84,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
+            model.hints.typed();
             if let Some(thread) = model.threads.get_mut(&target) {
                 thread.desk.draft.text = text;
                 if let Some(parent) = &mut thread.parent {

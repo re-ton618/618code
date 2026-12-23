@@ -6,6 +6,7 @@ mod agents;
 mod chat;
 mod chrome;
 mod folder;
+mod hints;
 mod subagents;
 mod turns;
 mod voice;

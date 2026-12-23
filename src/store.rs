@@ -21,6 +21,7 @@
 mod commands;
 mod editors;
 mod folders;
+mod hints;
 mod offers;
 mod voice;
 mod voice_engines;
@@ -370,6 +371,9 @@ impl Store {
                 Effect::LookAtFolder(project) => self.look_at_folder(project),
                 Effect::ListFolder(project, path) => self.list_folder(project, path),
                 Effect::ReadFile(file) => self.read_file(file),
+                Effect::ListNames(project, again) => self.list_names(project, again),
+                Effect::FindNames => self.find_names(),
+                Effect::Write(thread, written) => self.write(thread, written),
                 Effect::AskUsage => self.ask_usage(),
                 Effect::VoiceEngines(task) => self.voice_engines(task),
                 Effect::OpenIn(editor, path) => self.open_in(editor, path),

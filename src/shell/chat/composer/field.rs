@@ -3,6 +3,7 @@
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 
+use crate::model::hints::Message as HintMessage;
 use crate::model::select;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
@@ -22,8 +23,8 @@ const MOST_LINES: f32 = 8.0;
 const TEXT_SIZE: f32 = 12.0;
 
 /// The field, between the cells of the composer's bar. It grows taller with
-/// its text.
-pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
+/// its text; `left` is told where it begins.
+pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer { field, written, .. } = store.composer(thread);
     let draft = store.select(move |model| select::draft(model, thread));
@@ -46,6 +47,19 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
             }
         }
     });
+    // What is offered for what is typed goes by the caret. While an input
+    // method composes, the keys are its own.
+    let focused = signal(false);
+    let selected = signal(None::<Selection>);
+    let composing = signal(false);
+    let caret = computed(move || {
+        let Selection { start, end, .. } = selected.get()?;
+        (focused.get() && !composing.get() && start == end).then_some(start)
+    });
+    effect(move || {
+        let caret = HintMessage::Caret(thread, caret.get());
+        untracked(|| store.dispatch(Message::Hints(caret)));
+    });
     let field = input()
         .element_ref(&field)
         .label("Message")
@@ -63,8 +77,9 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
             store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
             // It keeps the keyboard, and stays open for what is typed next.
         })
-        .on_selection_change(move |selected: &Selection| {
-            let moved = VoiceMessage::CaretMoved(thread, selected.end);
+        .on_selection_change(move |to: &Selection| {
+            selected.set(Some(*to));
+            let moved = VoiceMessage::CaretMoved(thread, to.end);
             store.dispatch(Message::Voice(moved));
         })
         .on_key_press(move |key: &str| {
@@ -73,8 +88,15 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
                 store.dispatch(Message::Voice(VoiceMessage::Discarded(thread)));
             }
         })
-        .on_focus(move || written.set(true))
-        .on_blur(move || written.set(false))
+        .on_composition_change(move |of: &Composition| composing.set(of.composing))
+        .on_focus(move || {
+            written.set(true);
+            focused.set(true);
+        })
+        .on_blur(move || {
+            written.set(false);
+            focused.set(false);
+        })
         .on_content_size_change(move |size: &Size<Points>| {
             height.set(size.height.0.clamp(LINE_HEIGHT, MOST_LINES * LINE_HEIGHT));
         })
@@ -95,6 +117,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
         .flex_1()
         .min_w(px(0.0))
         .flex_row()
+        .on_layout(move |frame: &Bounds<Points>| left.set(frame.origin.x.0))
         .transition_colors()
         .focus_within(|s| s.bg(move || theme().background))
         .child(field)
