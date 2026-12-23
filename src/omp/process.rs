@@ -18,6 +18,8 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
+use crate::programs;
+
 /// Where OMP is looked for after the `PATH`, in the user's folder: an app
 /// started from the desktop does not have the shell's.
 const HOMES: [&str; 4] = [
@@ -128,13 +130,12 @@ fn program() -> Result<&'static Path, String> {
             if let Some(named) = std::env::var_os("OMP_BIN") {
                 return Some(named.into());
             }
-            let name = format!("omp{}", std::env::consts::EXE_SUFFIX);
             let path = std::env::var_os("PATH").unwrap_or_default();
-            let on_path = std::env::split_paths(&path).map(|folder| folder.join(&name));
-            let home = std::env::home_dir().unwrap_or_default();
-            on_path
-                .chain(HOMES.iter().map(|at| home.join(at)))
-                .find(|at| at.is_file())
+            programs::on_path(&path, "omp").or_else(|| {
+                let home = std::env::home_dir()?;
+                let mut homes = HOMES.iter().map(|at| home.join(at));
+                homes.find(|at| programs::can_run(at))
+            })
         })
         .as_deref()
         .ok_or_else(|| "OMP was not found on this computer.".to_owned())

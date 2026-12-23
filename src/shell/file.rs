@@ -12,19 +12,21 @@ use nsh_base::{Editor, editor, theme};
 use nsh_core::prelude::*;
 
 use super::chat::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, MONO};
-use super::parts::changed_lines;
+use super::parts::{BAR_CELL_WIDTH, changed_lines};
 use super::{Here, here};
 use crate::files::Contents;
 use crate::model::Message;
+use crate::model::editors::{self, Message as EditorMessage};
 use crate::model::folders::{self, FileId, Message as FolderMessage, parted};
 use crate::theme::CHROME_BORDER_WIDTH;
-use crate::ui::{hint, strip};
+use crate::ui::{Icon, Tone, chrome_button, hint, strip};
 
 const BAR_HEIGHT: f32 = 28.0;
 const PADDING: f32 = 10.0;
 const GAP: f32 = 8.0;
 const NAME_SIZE: f32 = 11.0;
 const FOLDER_SIZE: f32 = 10.0;
+const EDITOR_ICON_SIZE: f32 = 12.0;
 
 type Shown = Memo<Option<Rc<Contents>>>;
 
@@ -76,8 +78,8 @@ pub(super) fn file(id: FileId) -> impl IntoElement {
         }))
 }
 
-/// What the file is called, the folder it is in, and how many lines it has
-/// or how many changed.
+/// What the file is called, the folder it is in, how many lines it has or
+/// how many changed, and the way to the user's editor.
 fn bar(id: FileId, contents: Shown) -> View {
     let Here { store, .. } = here();
     let path = store.select(move |model| {
@@ -105,17 +107,17 @@ fn bar(id: FileId, contents: Shown) -> View {
             Contents::Nothing(_) => None,
         })
     };
-    view()
-        .w_full()
-        .h(px(BAR_HEIGHT + CHROME_BORDER_WIDTH))
-        .flex_shrink_0()
+    let editor = store.select(|model| editors::in_use(model).map(|editor| editor.name));
+    let opens = computed(move || {
+        contents.with(|contents| !matches!(contents.as_deref(), None | Some(Contents::Nothing(_))))
+    });
+    let named = view()
+        .flex_1()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap(px(GAP))
         .px(px(PADDING))
-        .bg(move || theme().card)
-        .border_b_1()
-        .border_color(move || theme().border)
         .role(AccessibilityRole::Header)
         .label(move || path.get())
         .tooltip(hint(move || path.get()))
@@ -134,7 +136,42 @@ fn bar(id: FileId, contents: Shown) -> View {
                 .number_of_lines(1)
                 .text_color(move || theme().muted_foreground),
         )
-        .child(dynamic(figure))
+        .child(dynamic(figure));
+    view()
+        .w_full()
+        .h(px(BAR_HEIGHT + CHROME_BORDER_WIDTH))
+        .flex_shrink_0()
+        .flex_row()
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(named)
+        .child(dynamic(move || {
+            let editor = editor.get().filter(|_| opens.get())?;
+            Some(open_in(id, editor))
+        }))
+}
+
+fn open_in(id: FileId, editor: &'static str) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let open = move || {
+        if let Some(path) = store.peek(|model| folders::full_path(model, id)) {
+            store.dispatch(Message::Editors(EditorMessage::Open(path)));
+        }
+    };
+    chrome_button(
+        Icon::Code,
+        EDITOR_ICON_SIZE,
+        "Open file in editor",
+        Tone::Quiet,
+        open,
+    )
+    .w(px(BAR_CELL_WIDTH))
+    .border_l_1()
+    .border_color(move || theme().border)
+    .tooltip(hint(move || {
+        SharedString::from(format!("Open the file \u{b7} {editor}"))
+    }))
 }
 
 /// The text, its lines numbered.

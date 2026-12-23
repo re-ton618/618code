@@ -78,6 +78,8 @@ pub(crate) struct Settings {
     pub(crate) profiles: Vec<Profile>,
     /// The profile a thread begins with unless another is picked.
     pub(crate) default_profile: ProfileId,
+    /// The slug of the editor that was chosen; none for the preferred one.
+    pub(crate) editor: Option<SharedString>,
 }
 
 impl Default for Settings {
@@ -95,6 +97,7 @@ impl Default for Settings {
                 permission: Permission::default(),
             }],
             default_profile: ProfileId(0),
+            editor: None,
         }
     }
 }

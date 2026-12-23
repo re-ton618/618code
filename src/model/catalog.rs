@@ -3,7 +3,7 @@
 
 use nsh_core::prelude::SharedString;
 
-use super::{Effect, Model, Outcome, Reach};
+use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Effort, Offered, Usage};
 
 /// The models there are.
@@ -88,6 +88,13 @@ impl Model {
 }
 
 // Selects.
+
+/// Whether one of the limits started over since it was told: what is known
+/// of it is of the time before.
+pub(crate) fn usage_is_past(model: &Model, now: Millis) -> bool {
+    let mut windows = model.offers.usage.iter().flat_map(|of| &of.windows);
+    windows.any(|window| window.resets_at.is_some_and(|at| at <= now))
+}
 
 pub(crate) fn offered<'a>(model: &'a Model, selector: &str) -> Option<&'a Offered> {
     let models = &model.offers.catalog.models;

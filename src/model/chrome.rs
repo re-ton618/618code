@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsh_core::prelude::SharedString;
 
 use super::conversation::EntryKind;
-use super::select;
 use super::{Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
-use crate::agent::RequestId;
+use super::{catalog, select};
+use crate::agent::{RequestId, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
 pub(crate) const NEARLY_USED: f32 = 0.8;
@@ -171,19 +171,20 @@ pub(crate) fn sections(model: &Model, window: WindowId) -> Vec<Section> {
         .collect()
 }
 
-/// What the Agents tab lists a thread under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// What the Agents tab lists a thread under. In this order they are there,
+/// and in each folder of the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Group {
     /// They wait for the user.
     Waiting,
-    Running,
-    /// They ended, well or not, and the user has not gone on with them.
+    /// They ended, well or not, and the user has not looked since.
     Ended,
+    Running,
     Rest,
 }
 
 impl Group {
-    pub(crate) const ALL: [Self; 4] = [Self::Waiting, Self::Running, Self::Ended, Self::Rest];
+    pub(crate) const ALL: [Self; 4] = [Self::Waiting, Self::Ended, Self::Running, Self::Rest];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -194,12 +195,12 @@ impl Group {
         }
     }
 
-    const fn of(status: Status) -> Self {
+    pub(super) const fn of(status: Status) -> Self {
         match status {
             Status::AwaitsApproval | Status::AwaitsAnswer => Self::Waiting,
             Status::Running => Self::Running,
-            Status::Done | Status::Failed => Self::Ended,
-            Status::Idle => Self::Rest,
+            Status::Done | Status::Failed { seen: false } => Self::Ended,
+            Status::Failed { seen: true } | Status::Idle => Self::Rest,
         }
     }
 }
@@ -285,27 +286,43 @@ pub(crate) fn changes(model: &Model, id: ThreadId) -> (u32, u32) {
         })
 }
 
-/// The limit that is used up the most, once one nearly is.
-pub(crate) fn tightest_limit(model: &Model) -> Option<(SharedString, SharedString, f32)> {
-    model
-        .offers
-        .usage
+/// A limit, and the provider whose it is.
+pub(crate) type Limit = (SharedString, UsageWindow);
+
+/// The limit that is used up the most of all there are.
+pub(crate) fn tightest_limit(model: &Model) -> Option<Limit> {
+    tightest(&model.offers.usage, |_| true)
+}
+
+/// The one of those that the thread's model counts against; none where its
+/// provider tells of none.
+pub(crate) fn limit_of(model: &Model, thread: ThreadId) -> Option<Limit> {
+    let runs = catalog::offered(model, &model.desk(thread)?.setup.model)?;
+    let mut usage = model.offers.usage.iter();
+    let own = usage.find(|usage| usage.provider == runs.provider)?;
+    let name = runs.selector.split_once('/').map_or("", |(_, name)| name);
+    let name = name.to_lowercase();
+    tightest(std::slice::from_ref(own), |window| {
+        let mut models = window.models.iter();
+        window.models.is_empty() || models.any(|model| name.contains(&model.to_lowercase()))
+    })
+}
+
+fn tightest(usage: &[Usage], counts: impl Fn(&UsageWindow) -> bool) -> Option<Limit> {
+    usage
         .iter()
-        .flat_map(|usage| {
-            usage
-                .windows
-                .iter()
-                .map(move |window| (&usage.provider, window))
-        })
-        .filter(|(_, window)| window.used >= NEARLY_USED)
+        .flat_map(|of| of.windows.iter().map(move |window| (&of.provider, window)))
+        .filter(|(_, window)| counts(window))
         .max_by(|(_, one), (_, other)| one.used.total_cmp(&other.used))
-        .map(|(provider, window)| (provider.clone(), window.label.clone(), window.used))
+        .map(|(provider, window)| (provider.clone(), window.clone()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Message as ModelMessage, threads, update};
+    use crate::agent::{Event, Report, TurnOutcome};
+    use crate::model::tabs::Kind;
+    use crate::model::{Message as ModelMessage, threads, update, windows};
 
     fn model() -> Model {
         crate::testing::world()
@@ -390,13 +407,74 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_is_told_of_once_it_is_nearly_used_up() {
+    fn a_thread_is_told_the_tightest_limit_its_own_model_counts_against() {
         let mut model = model();
-        let (provider, _, used) = tightest_limit(&model).unwrap();
-        assert_eq!((provider, used), ("OpenAI".into(), 0.87));
-        for window in model.offers.usage.iter_mut().flat_map(|of| &mut of.windows) {
-            window.used = window.used.min(0.5);
+        let thread = ThreadId(1);
+        let told = |limit: Option<Limit>| {
+            let (provider, window) = limit?;
+            Some((provider.to_string(), window.used))
+        };
+        // The test world's threads run on Anthropic's Opus.
+        let own = |used| Some(("Anthropic".to_owned(), used));
+        assert_eq!(told(limit_of(&model, thread)), own(0.62));
+        let all = Some(("OpenAI".to_owned(), 0.87));
+        assert_eq!(told(tightest_limit(&model)), all);
+        // One for other models is not its, nor one of another provider.
+        let sonnets = UsageWindow {
+            used: 0.95,
+            models: vec!["Sonnet".into()],
+            ..model.offers.usage[0].windows[0].clone()
+        };
+        model.offers.usage[0].windows.push(sonnets);
+        for (selector, limit) in [
+            ("anthropic/opus", own(0.62)),
+            ("anthropic/sonnet", own(0.95)),
+            ("google/flash", None),
+            ("acme/one", None),
+        ] {
+            model.desk_mut(thread).unwrap().setup.model = selector.into();
+            assert_eq!(told(limit_of(&model, thread)), limit, "{selector}");
         }
-        assert_eq!(tightest_limit(&model), None);
+    }
+
+    #[test]
+    fn a_folder_lists_who_waits_then_the_news_then_who_works_then_the_rest() {
+        let mut model = model();
+        let harbor = |model: &Model| -> Vec<u32> {
+            let threads = sections(model, WindowId::MAIN).remove(0).threads;
+            threads.iter().map(|id| id.0).collect()
+        };
+        // One asks, one failed, one runs and one is at rest.
+        assert_eq!(harbor(&model), [4, 7, 1, 8]);
+        // Looked at, the one that failed is no news, though it still says
+        // that it failed.
+        let show = |model: &mut Model, id| {
+            let show = windows::Message::Show(WindowId::MAIN, Kind::Thread(ThreadId(id)));
+            update(model, 0, ModelMessage::Windows(show));
+        };
+        show(&mut model, 7);
+        assert_eq!(harbor(&model), [4, 1, 7, 8]);
+        assert_eq!(
+            model.threads[&ThreadId(7)].status,
+            Status::Failed { seen: true }
+        );
+
+        let end = |model: &mut Model, id| {
+            let report = Report {
+                thread: ThreadId(id),
+                at: 0,
+                event: Event::TurnEnded(TurnOutcome::Finished),
+            };
+            update(model, 0, ModelMessage::Agents(vec![report]));
+        };
+        // Out of sight it comes up as it finishes; in front of the user it
+        // goes to the rest at once.
+        let mut looked_at = self::model();
+        end(&mut model, 1);
+        assert_eq!(harbor(&model), [4, 1, 7, 8]);
+        assert!(group(&model, Group::Ended).contains(&ThreadId(1)));
+        end(&mut looked_at, 1);
+        assert_eq!(harbor(&looked_at), [4, 7, 1, 8]);
+        assert!(group(&looked_at, Group::Rest).contains(&ThreadId(1)));
     }
 }

@@ -50,6 +50,15 @@ pub(crate) fn until(time: Millis) -> SharedString {
     }
 }
 
+/// How much of a time is left, roughly: "<1m left", "3h left", "4d left".
+pub(crate) fn left(time: Millis) -> SharedString {
+    if time < MINUTE {
+        "<1m left".into()
+    } else {
+        format!("{} left", ago(time)).into()
+    }
+}
+
 /// Where something is, from the user's own folder on: `~/Work/harbor`.
 pub(crate) fn path(path: &str) -> SharedString {
     let home = std::env::home_dir();

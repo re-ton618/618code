@@ -255,7 +255,9 @@ fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
             Status::Running | Status::AwaitsApproval => {
                 format!("Queue a message for {name}\u{2026}")
             }
-            Status::Idle | Status::Done | Status::Failed => format!("Message {name}\u{2026}"),
+            Status::Idle | Status::Done | Status::Failed { .. } => {
+                format!("Message {name}\u{2026}")
+            }
         }
     });
     let field = input()
@@ -525,7 +527,7 @@ mod tests {
         for status in [
             Status::Idle,
             Status::Done,
-            Status::Failed,
+            Status::Failed { seen: true },
             Status::AwaitsAnswer,
         ] {
             assert!(!compact(status), "{status:?}");

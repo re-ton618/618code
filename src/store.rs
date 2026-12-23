@@ -15,9 +15,12 @@
 //! The agents' processes are heard on threads of their own. One loop takes
 //! in what they said, at most once a frame and for all threads together,
 //! and dispatches it as one message. It sleeps while none says anything: an
-//! app at rest only tells the time, once a second.
+//! app at rest only tells the time, once a second, and asks for the limits
+//! again as one of them starts over.
 
+mod editors;
 mod folders;
+mod offers;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,7 +37,7 @@ use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::agent::{Millis, Order, Report};
-use crate::model::catalog::Message as OfferMessage;
+use crate::editors::Editors;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::keybinds::Action;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
@@ -43,7 +46,7 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId, input};
 use crate::omp::process::Programs;
-use crate::omp::{Heard, Omp, offers};
+use crate::omp::{Heard, Omp};
 use crate::{format, model, storage, theme};
 
 /// The least time between two changes by the agents: a frame at 60 a
@@ -57,9 +60,6 @@ const PANE_LIT: Duration = Duration::from_secs(2);
 /// How long after a key a pane that comes under the pointer was brought
 /// there by the key.
 const PANES_SETTLE: Duration = Duration::from_millis(250);
-/// How long the providers' limits are not asked for again: that goes over
-/// the network.
-const USAGE_KEEPS: Duration = Duration::from_secs(60);
 /// How long a change waits to be saved: a drag makes many of them.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -72,6 +72,7 @@ pub(crate) struct Store {
     entries: Stored<HashMap<(ThreadId, EntryId), Signal<u32>>>,
     agents: Stored<Omp>,
     programs: Stored<Arc<dyn Programs>>,
+    editors: Stored<Arc<dyn Editors>>,
     /// When the providers' limits were last asked for.
     usage_asked: Stored<Option<Instant>>,
     /// When each project's folder was last looked at.
@@ -141,9 +142,14 @@ pub(crate) fn store() -> Store {
 }
 
 impl Store {
-    /// Made once, by the root: draws the app of `model` in its theme, and
-    /// asks the agents, which `programs` reach, what they offer.
-    pub(crate) fn new(model: Model, programs: Arc<dyn Programs>) -> Self {
+    /// Made once, by the root: draws the app of `model` in its theme, asks
+    /// the agents, which `programs` reach, what they offer, and looks which
+    /// `editors` there are.
+    pub(crate) fn new(
+        model: Model,
+        programs: Arc<dyn Programs>,
+        editors: Arc<dyn Editors>,
+    ) -> Self {
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
         let epoch = Self::epoch();
@@ -153,6 +159,7 @@ impl Store {
             entries: stored(HashMap::new()),
             agents: stored(Omp::new(programs.clone(), heard, epoch)),
             programs: stored(programs),
+            editors: stored(editors),
             usage_asked: stored(None),
             looked: stored(HashMap::new()),
             began: nsh_core::time::now(),
@@ -168,11 +175,13 @@ impl Store {
         set_interval(CLOCK_TICK, move || {
             store.clock.set(store.now());
             store.report(|agents, now, reports| agents.tidy(now, reports));
+            store.renew_usage();
         });
         spawn(store.hear(hears));
         store.ask_offers();
         store.ask_usage();
         store.read_branches();
+        store.find_editors();
         store
     }
 
@@ -337,6 +346,7 @@ impl Store {
                 Effect::ListFolder(project, path) => self.list_folder(project, path),
                 Effect::ReadFile(file) => self.read_file(file),
                 Effect::AskUsage => self.ask_usage(),
+                Effect::OpenIn(editor, path) => self.open_in(editor, path),
                 Effect::FocusWindow(window) => {
                     // One that is made only now takes the keyboard itself.
                     if let Some(window) = self.handles(window).window.get() {
@@ -389,48 +399,6 @@ impl Store {
         }
     }
 
-    /// Asks which models there are.
-    pub(crate) fn ask_offers(&self) {
-        let store = *self;
-        let programs = self.programs.get();
-        self.owner.run(|| {
-            spawn(async move {
-                let answers = blocking(move || offers::catalog(&*programs)).await;
-                let told = match answers {
-                    Ok(Ok(answers)) => answers.read(),
-                    Ok(Err(why)) => Err(why.into()),
-                    Err(error) => Err(error.to_string().into()),
-                };
-                store.dispatch(Message::Offers(OfferMessage::Told(told)));
-            });
-        });
-    }
-
-    /// Asks what is left of the providers' limits, unless it was just asked.
-    fn ask_usage(&self) {
-        let now = nsh_core::time::now();
-        let asked = self.usage_asked.get();
-        if asked.is_some_and(|at| now.saturating_duration_since(at) < USAGE_KEEPS) {
-            return;
-        }
-        self.usage_asked.replace(Some(now));
-        let store = *self;
-        let programs = self.programs.get();
-        self.owner.run(|| {
-            spawn(async move {
-                let printed = blocking(move || programs.ask(&["usage", "--json"])).await;
-                match printed {
-                    Ok(Ok(printed)) => {
-                        let usage = offers::usage(&printed, store.epoch);
-                        store.dispatch(Message::Offers(OfferMessage::UsageTold(usage)));
-                    }
-                    Ok(Err(why)) => log::warn!("618code: the usage is not known: {why}"),
-                    Err(error) => log::warn!("618code: the usage is not known: {error}"),
-                }
-            });
-        });
-    }
-
     // The folders.
 
     /// Lets the user choose a folder in the system's dialog.
@@ -446,13 +414,10 @@ impl Store {
 
     /// Lets the user choose files to go with the thread's next message.
     pub(crate) fn attach(&self, thread: ThreadId) {
-        let folder = self.peek(|model| {
-            let project = model.project(model.desk(thread)?.project)?;
-            Some(project.folder.to_string())
-        });
+        let folder = self.peek(|model| model::select::folder(model, thread));
         let mut dialog = OpenDialog::files().multiple(true).title("Attach files");
         if let Some(folder) = folder {
-            dialog = dialog.directory(folder);
+            dialog = dialog.directory(folder.to_string());
         }
         self.choose(dialog, move |store, chosen| {
             if !chosen.is_empty() {

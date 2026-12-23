@@ -30,6 +30,7 @@ pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
 pub(crate) mod conversation;
+pub(crate) mod editors;
 pub(crate) mod folders;
 pub(crate) mod input;
 pub(crate) mod keybinds;
@@ -53,6 +54,7 @@ use nsh_core::prelude::SharedString;
 
 pub(crate) use crate::agent::{Millis, ThreadId};
 use crate::agent::{Order, Report};
+use crate::editors::Editor;
 pub(crate) use conversation::EntryId;
 use folders::FileId;
 pub(crate) use projects::{Project, ProjectId};
@@ -72,6 +74,7 @@ pub(crate) struct Model {
     /// The threads the user looked at, the last one first.
     pub(crate) recent: Vec<ThreadId>,
     pub(crate) offers: catalog::State,
+    pub(crate) editors: editors::State,
     pub(crate) windows: Windows,
     pub(crate) settings: Settings,
     pub(crate) chrome: chrome::State,
@@ -88,6 +91,7 @@ pub(crate) enum Message {
     Threads(threads::Message),
     Projects(projects::Message),
     Offers(catalog::Message),
+    Editors(editors::Message),
     Windows(windows::Message),
     Settings(settings::Message),
     Chat(chat::Message),
@@ -125,6 +129,8 @@ pub(crate) enum Effect {
     ReadFile(FileId),
     /// Asks what is left of the providers' limits.
     AskUsage,
+    /// Opens the folder or the file at the path in the editor.
+    OpenIn(Editor, SharedString),
     /// Brings the window to the front.
     FocusWindow(WindowId),
     /// Gives the keyboard to the pane of the window that shows the tab.
@@ -188,6 +194,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Windows(message) => windows::update(model, message),
         Message::Projects(message) => projects::update(model, now, message),
         Message::Offers(message) => catalog::update(model, message),
+        Message::Editors(message) => editors::update(model, message),
         Message::Settings(message) => settings::update(model, message),
         Message::Chat(message) => chat::update(model, message),
         Message::Chrome(message) => chrome::update(model, message),
@@ -232,6 +239,7 @@ impl Model {
             threads,
             recent,
             offers: catalog::State::default(),
+            editors: editors::State::default(),
             windows,
             settings,
             chrome: chrome::State::default(),

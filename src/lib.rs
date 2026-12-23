@@ -4,12 +4,14 @@
 
 mod agent;
 pub mod app;
+mod editors;
 mod files;
 mod format;
 mod git;
 mod model;
 mod omp;
 mod plain;
+mod programs;
 mod shell;
 mod storage;
 mod store;
@@ -40,15 +42,23 @@ pub fn App() -> impl IntoElement {
         store::Store::epoch(),
         layout.as_ref(),
     );
-    root(model, Arc::new(omp::process::Installed))
+    root(
+        model,
+        Arc::new(omp::process::Installed),
+        Arc::new(editors::Installed),
+    )
 }
 
 /// The store, which draws the app in its theme, and a window for each that
 /// `model` has. They share the store and nothing else.
-fn root(model: model::Model, programs: Arc<dyn omp::process::Programs>) -> impl IntoElement {
+fn root(
+    model: model::Model,
+    programs: Arc<dyn omp::process::Programs>,
+    editors: Arc<dyn editors::Editors>,
+) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, programs);
+    let store = store::Store::new(model, programs, editors);
     provide_context(store);
     let windows = store.select(|model| {
         model

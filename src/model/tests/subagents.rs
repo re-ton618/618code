@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::agent::{News, SubagentOrder, Task};
+use crate::files::Found;
 use crate::model::chrome::{self, Group};
+use crate::model::folders::Message as FolderMessage;
 use crate::model::subagents;
+use crate::model::windows::Region;
 
 fn told(model: &mut Model, name: &'static str, news: News) -> Outcome {
     let name = name.into();
@@ -265,4 +268,33 @@ fn a_task_is_told_by_its_few_words_or_its_first_line_that_says_something() {
     assert_eq!(line("Read two files", whole), "Read two files");
     assert_eq!(line("", whole), "Read a.txt");
     assert_eq!(line("", "# Only this"), "# Only this");
+}
+
+#[test]
+fn a_folder_in_sight_is_looked_at_as_one_uses_its_tools() {
+    let mut model = model();
+    hand(&mut model, "Reader");
+    windows(&mut model, WindowMessage::Show(MAIN, tab(LOGIN)));
+    let used = |model: &mut Model| told(model, "Reader", News::Used).effects;
+    assert_eq!(used(&mut model), []);
+    let project = model.desk(LOGIN).unwrap().project;
+    windows(
+        &mut model,
+        WindowMessage::SidebarToggled(MAIN, Region::Folder),
+    );
+    update(
+        &mut model,
+        0,
+        Message::Folders(FolderMessage::LookBegan(project)),
+    );
+    let found = Found {
+        folder: model.project(project).unwrap().folder.clone(),
+        ..Found::default()
+    };
+    update(
+        &mut model,
+        0,
+        Message::Folders(FolderMessage::Looked(project, found)),
+    );
+    assert_eq!(used(&mut model), [Effect::LookAtFolder(project)]);
 }

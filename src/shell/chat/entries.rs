@@ -39,8 +39,6 @@ const THOUGHT_MEASURE: f32 = 700.0;
 const STEP_HEIGHT: f32 = 22.0;
 const STEPS_PADDING_Y: f32 = 5.0;
 const DONE_SIZE: f32 = 10.0;
-/// The tint of the strip of a turn that failed.
-const FAILED_TINT: f32 = 0.1;
 const FAILED_LINE_HEIGHT: f32 = 16.0;
 const CELLS_HEIGHT: f32 = 32.0;
 
@@ -427,7 +425,7 @@ fn failure(thread: ThreadId, why: SharedString, prompt: Draft) -> View {
                 .w_full()
                 .flex_row()
                 .pr(px(END_PADDING))
-                .bg(move || theme().destructive.opacity(FAILED_TINT))
+                .bg(tokens::failed_tint)
                 .border_b_1()
                 .border_color(move || theme().border)
                 .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))

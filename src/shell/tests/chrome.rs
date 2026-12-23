@@ -1,11 +1,15 @@
 //! What is around the chat: the Agents tab, the bars, the sidebar and
 //! Settings.
 
+use std::sync::Arc;
+
 use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
+use serde_json::json;
 
-use super::{bounds, fresh, gone, seconds, start};
+use super::{bounds, count, fresh, gone, seconds, start, start_on};
 use crate::storage::SETTINGS_KEY;
+use crate::testing::Fake;
 
 const HEIGHT: f32 = 900.0;
 
@@ -147,6 +151,56 @@ fn the_usage_popup_tells_every_limit_and_when_it_starts_over() {
     app.wait_for("text:Resets in 39m").unwrap();
     app.press_key("escape").unwrap();
     gone(&mut app, "text:Resets in 39m");
+}
+
+#[test]
+fn a_limit_that_starts_over_is_asked_for_again() {
+    let fake = Arc::<Fake>::default();
+    let tells = |used: f32, resets_at: u64| {
+        let printed = json!({ "reports": [{ "provider": "anthropic", "limits": [{
+            "label": "5 Hours", "window": { "resetsAt": resets_at },
+            "amount": { "usedFraction": used },
+        }] }] });
+        let mut prints = fake.prints.lock().unwrap();
+        prints.insert("usage --json".to_owned(), printed.to_string());
+    };
+    // The tests' clock begins at this second.
+    let in_seconds = |seconds: u64| (1_800_000_000 + seconds) * 1_000;
+    tells(0.5, in_seconds(90));
+    let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
+    tiled(&mut app, 1440.0);
+    app.wait_for("label:Usage limits >> text:50%").unwrap();
+    tells(0.25, in_seconds(9_000));
+    seconds(&mut app, 80);
+    assert_eq!(count(&app, "label:Usage limits >> text:50%"), 1);
+    seconds(&mut app, 20);
+    app.wait_for("label:Usage limits >> text:25%").unwrap();
+}
+
+#[test]
+fn the_bar_opens_the_current_folder_in_the_editor_that_is_chosen() {
+    let storage = MemoryStorage::new(None);
+    let fake = Arc::<Fake>::default();
+    let mut app = start_on(storage.clone(), fake.clone(), false);
+    tiled(&mut app, 1440.0);
+    let opened = |app: &mut Headless| {
+        app.press("label:Open in editor").unwrap();
+        seconds(app, 1);
+        std::mem::take(&mut *fake.opened.lock().unwrap())
+    };
+    app.wait_for("label:Open in editor").unwrap();
+    assert_eq!(opened(&mut app), ["Zed /nowhere/harbor"]);
+    app.press("role:tab >> text:Gapless playback of Opus")
+        .unwrap();
+    assert_eq!(opened(&mut app), ["Zed /nowhere/618player"]);
+
+    app.press("label:Open in another editor").unwrap();
+    app.press("text:VS Code").unwrap();
+    seconds(&mut app, 1);
+    assert!(storage.entries()[SETTINGS_KEY].contains(r#""editor":"vscode""#));
+    // It was to open at once and did not start, which the cell tells.
+    app.hover("label:Open in editor").unwrap();
+    app.wait_for("text:VS Code did not start.").unwrap();
 }
 
 #[test]
@@ -318,7 +372,7 @@ fn at_half_a_screen_nothing_overlaps() {
         tiled(&mut app, width);
         assert!(across(&app, "label:Usage limits").1 <= width - 8.0);
         let (strip, strip_end) = across(&app, "label:Agents at work");
-        assert!(strip >= across(&app, "label:Switch thread").1);
+        assert!(strip >= across(&app, "label:Open in another editor").1);
         assert!(strip_end <= across(&app, "label:Usage limits").0);
         assert!(across(&app, "label:Model").1 <= across(&app, "label:Attach files").0);
         let (search, search_end) = across(&app, "label:Search threads");
@@ -327,4 +381,15 @@ fn at_half_a_screen_nothing_overlaps() {
         assert!(search_end - search >= 200.0);
         assert!(across(&app, "label:Stop").1 <= width - 8.0);
     }
+
+    // At the least width with every cell the strip still has words.
+    app.press("label:Hide the sidebar").unwrap();
+    seconds(&mut app, 1);
+    let first = "label:Agents at work >> label:Show Fix login";
+    let (_, end) = across(&app, first);
+    let (rest, _) = across(&app, "label:Agents at work >> label:Show all agents");
+    assert!(end <= rest);
+    let (_, time_end) = across(&app, &format!("{first} >> text:/s$/"));
+    assert!(time_end <= end);
+    assert!(width_of(&app, &format!("{first} >> text:/^[A-Z]/")) >= 20.0);
 }

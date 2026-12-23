@@ -6,6 +6,7 @@
 use nsh_core::prelude::SharedString;
 
 use super::catalog;
+use super::chrome::Group;
 use super::conversation::EntryKind;
 use super::folders;
 use super::settings::ProfileId;
@@ -89,18 +90,18 @@ pub(crate) fn counts(model: &Model) -> Counts {
 }
 
 /// The threads by project, as the sidebar lists them: the projects in
-/// their order, the threads of each as they were begun, so that a row
-/// stays where it is while its thread works.
+/// their order, the threads of each by their [`Group`] and in it as they
+/// were begun, so that a row only moves as its thread's state changes.
 pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
     model
         .projects
         .iter()
         .map(|project| {
-            let threads = listed(model)
+            let mut threads: Vec<_> = listed(model)
                 .filter(|thread| thread.desk.project == project.id)
-                .map(|thread| thread.id)
                 .collect();
-            (project.id, threads)
+            threads.sort_by_key(|thread| Group::of(thread.status));
+            (project.id, threads.iter().map(|thread| thread.id).collect())
         })
         .collect()
 }
@@ -148,6 +149,12 @@ pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedStrin
     let (effort, permission) = (setup.effort.label(), setup.permission.label());
     let how = format!("{effort} \u{b7} {permission}");
     (catalog::name(model, &setup.model), how.into())
+}
+
+/// The folder a thread works in, from the root on.
+pub(crate) fn folder(model: &Model, id: ThreadId) -> Option<SharedString> {
+    let project = model.project(model.desk(id)?.project)?;
+    Some(project.folder.clone())
 }
 
 /// Where a thread works: the project, and its branch or, without one, where

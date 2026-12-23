@@ -122,6 +122,11 @@ fn it_is_told_of_with_its_task_and_its_end_and_no_more_is_asked_for() {
     let told = news(bench.says(progress(Some(about))));
     assert_eq!(told, [News::Tasked(task(about))]);
     assert!(bench.says(progress(Some(about))).is_empty());
+    // It is not followed, but the files it changes are seen.
+    let mut used = progress(Some(about));
+    used["payload"]["progress"]["recentTools"] = json!([{ "tool": "edit", "endMs": 7 }]);
+    assert_eq!(news(bench.says(used.clone())), [News::Used]);
+    assert!(bench.says(used).is_empty());
     assert!(bench.told().is_empty());
 
     let ended = news(bench.says(lifecycle("completed")));

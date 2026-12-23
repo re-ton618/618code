@@ -46,6 +46,8 @@ pub(crate) enum Icon {
     Model,
     /// A window with a pane at its right half.
     Beside,
+    /// Two angle brackets: an editor.
+    Code,
 }
 
 impl Icon {
@@ -85,6 +87,7 @@ impl Icon {
                 r#"<path d="M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>"#
             }
             Self::Beside => r#"<path d="M3 4h18v16H3zM12 4v16"/>"#,
+            Self::Code => r#"<path d="m8 6-6 6 6 6M16 6l6 6-6 6"/>"#,
         }
     }
 

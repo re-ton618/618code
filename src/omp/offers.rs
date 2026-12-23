@@ -86,8 +86,12 @@ pub(crate) fn usage(printed: &str, epoch: Millis) -> Vec<Usage> {
         let limits = report["limits"].as_array().into_iter().flatten();
         let windows: Vec<UsageWindow> = limits
             .filter_map(|limit| {
+                let label = limit["label"].as_str()?;
+                let lasts = limit["window"]["label"].as_str().unwrap_or(label);
                 Some(UsageWindow {
-                    label: limit["label"].as_str()?.to_owned().into(),
+                    label: label.to_owned().into(),
+                    lasts: lasts.to_lowercase().into(),
+                    models: models_of(report, limit),
                     used: limit["amount"]["usedFraction"].as_f64()? as f32,
                     resets_at: limit["window"]["resetsAt"].as_i64().map(|at| at - epoch),
                 })
@@ -106,6 +110,42 @@ pub(crate) fn usage(printed: &str, epoch: Millis) -> Vec<Usage> {
     all
 }
 
+/// What names the models that `limit` of `report` is for; none where it is
+/// for all of them.
+fn models_of(report: &Value, limit: &Value) -> Vec<SharedString> {
+    let scope = &limit["scope"];
+    // Elsewhere a tier is the plan the user pays for.
+    let by_tier =
+        ["anthropic", "openai-codex"].contains(&report["provider"].as_str().unwrap_or(""));
+    let Some(tier) = scope["tier"].as_str().filter(|_| by_tier) else {
+        let model = scope["modelId"].as_str();
+        return model
+            .map(|model| model.to_owned().into())
+            .into_iter()
+            .collect();
+    };
+    let mut models = vec![capital(tier).into()];
+    // Either of these two counts against the other's limit while it has
+    // none of its own.
+    let other = match tier {
+        "fable" => "mythos",
+        "mythos" => "fable",
+        _ => return models,
+    };
+    let mut limits = report["limits"].as_array().into_iter().flatten();
+    if !limits.any(|limit| limit["scope"]["tier"] == other) {
+        models.push(capital(other).into());
+    }
+    models
+}
+
+/// The word with a capital.
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
 /// The name of a provider as it is written.
 fn written(provider: &str) -> SharedString {
     let known = match provider {
@@ -116,11 +156,7 @@ fn written(provider: &str) -> SharedString {
         "openrouter" => "OpenRouter",
         "xai" => "xAI",
         _ => {
-            let words = provider.split('-').map(|word| {
-                let mut letters = word.chars();
-                let first = letters.next().map(|first| first.to_ascii_uppercase());
-                first.into_iter().chain(letters).collect::<String>()
-            });
+            let words = provider.split('-').map(capital);
             return words.collect::<Vec<_>>().join(" ").into();
         }
     };
@@ -129,6 +165,8 @@ fn written(provider: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -157,7 +195,7 @@ mod tests {
     fn a_limit_has_a_share_and_starts_over_in_the_apps_time() {
         let printed = r#"{"reports":[
             {"provider":"anthropic","limits":[
-                {"label":"Claude 7 Day","window":{"resetsAt":5000},"amount":{"usedFraction":0.22}},
+                {"label":"Claude 7 Day","window":{"label":"7 Day","resetsAt":5000},"amount":{"usedFraction":0.22}},
                 {"label":"Odd","amount":{}}]},
             {"provider":"other","limits":[]}]}"#;
         let [usage] = &usage(printed, 2_000)[..] else {
@@ -168,7 +206,32 @@ mod tests {
             panic!("one can be told");
         };
         assert_eq!(window.resets_at, Some(3_000));
+        assert_eq!(window.lasts.as_str(), "7 day");
         assert_eq!(window.used, 0.22);
         assert!(super::usage("nonsense", 0).is_empty());
+    }
+
+    #[test]
+    fn a_limit_is_for_all_models_or_for_those_of_its_tier() {
+        let models = |provider: &str, scopes: Value| -> Vec<String> {
+            let limits = scopes.as_array().unwrap().iter().map(|scope| {
+                json!({ "label": "7 Day", "scope": scope, "amount": { "usedFraction": 0.2 } })
+            });
+            let limits: Vec<Value> = limits.collect();
+            let printed = json!({ "reports": [{ "provider": provider, "limits": limits }] });
+            let [usage] = &usage(&printed.to_string(), 0)[..] else {
+                panic!("one has limits");
+            };
+            let windows = usage.windows.iter();
+            windows.map(|window| window.models.join(" ")).collect()
+        };
+        let fable = json!([{ "shared": true }, { "tier": "fable" }]);
+        assert_eq!(models("anthropic", fable), ["", "Fable Mythos"]);
+        let both = json!([{ "tier": "fable" }, { "tier": "mythos" }]);
+        assert_eq!(models("anthropic", both), ["Fable", "Mythos"]);
+        let spark = json!([{ "tier": "spark", "modelId": "GPT-5.3-Codex-Spark", "shared": true }]);
+        assert_eq!(models("openai-codex", spark), ["Spark"]);
+        let plan = json!([{ "tier": "business" }, { "modelId": "gpt-5" }]);
+        assert_eq!(models("github-copilot", plan), ["", "gpt-5"]);
     }
 }

@@ -88,6 +88,7 @@ impl Model {
                     parent.refused = Some(why);
                 }
             }
+            News::Used => return Reach::Nothing,
             News::Did(event) => match *event {
                 Event::Remembered(past) if thread.known == Known::Reading => {
                     // Whether it works is known already.
@@ -221,7 +222,7 @@ pub(crate) fn ended(model: &Model, id: ThreadId) -> Option<SharedString> {
     let thread = model.threads.get(&id)?;
     match thread.status {
         status if status.in_turn() => None,
-        Status::Failed => Some(Status::Failed.label().into()),
+        status @ Status::Failed { .. } => Some(status.label().into()),
         _ => Some(thread.doing.clone()),
     }
 }

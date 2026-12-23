@@ -58,6 +58,8 @@ struct Subagent {
     asked: u32,
     /// Its past, once it ended, or why nobody has it any more.
     kept: Option<Result<Vec<Past>, SharedString>>,
+    /// When its last tool ended, by OMP's clock.
+    used: Option<i64>,
 }
 
 #[derive(Default)]
@@ -234,6 +236,11 @@ impl Subagents {
                         };
                         of.task = task.clone();
                         tell(news(name, News::Tasked(task)));
+                    }
+                    let used = progress["recentTools"][0]["endMs"].as_i64();
+                    if used.is_some() && used != of.used {
+                        of.used = used;
+                        tell(news(name, News::Used));
                     }
                 }
             }

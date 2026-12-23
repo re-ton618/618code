@@ -6,7 +6,7 @@ use nsh_core::prelude::SharedString;
 
 use super::conversation::{Entry, EntryId, EntryKind};
 use super::settings::ToolDensity;
-use super::thread::{Draft, Status};
+use super::thread::Draft;
 use super::{Model, Outcome, Reach, ThreadId};
 
 /// How a thread's tab is looked at. It is the thread's, so it outlives the
@@ -146,7 +146,7 @@ pub(crate) fn changed_in_turn(model: &Model, thread: ThreadId, end: EntryId) -> 
 pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Draft> {
     let thread = model.threads.get(&thread)?;
     let (last, _) = thread.conversation.last()?;
-    if last != end || thread.status != Status::Failed || thread.parent.is_some() {
+    if last != end || !thread.status.failed() || thread.parent.is_some() {
         return None;
     }
     thread

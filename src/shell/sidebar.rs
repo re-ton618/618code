@@ -1,7 +1,8 @@
-//! The thread sidebar: every thread, by project. What waits for the user is
-//! to be seen from across the room: its row is tinted and says what it asks
-//! or, while its project is folded away, is counted in the project's header.
-//! (Its frame, its width and whether it shows are [`super`]'s.)
+//! The thread sidebar: every thread, by project, and there by what it is to
+//! the user now ([`chrome::Group`]). What waits for the user is to be seen
+//! from across the room: its row is tinted and says what it asks or, while
+//! its project is folded away, is counted in the project's header. (Its
+//! frame, its width and whether it shows are [`super`]'s.)
 
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -287,7 +288,7 @@ fn row(id: ThreadId) -> impl IntoElement {
             }
         });
     let said = text(of(|line| {
-        if line.status.in_turn() || line.status == Status::Failed {
+        if line.status.in_turn() || line.status.failed() {
             line.doing.clone()
         } else {
             format!("{} \u{b7} {}", line.agent, line.doing).into()
@@ -297,7 +298,7 @@ fn row(id: ThreadId) -> impl IntoElement {
     .number_of_lines(1)
     .text_color(move || match status.get() {
         Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
-        Status::Failed => theme().destructive,
+        Status::Failed { .. } => theme().destructive,
         _ => theme().muted_foreground,
     });
 

@@ -11,6 +11,9 @@ use crate::ui::Icon;
 pub(super) const BAR_HEIGHT: f32 = 40.0;
 /// An icon cell of a bar, its edge included.
 pub(super) const BAR_CELL_WIDTH: f32 = 40.0;
+/// The cell that opens the menu of what is beside it, its edge included.
+pub(super) const MORE_WIDTH: f32 = 24.0;
+pub(super) const MORE_ICON_SIZE: f32 = 10.0;
 /// Icons in bars and headers.
 pub(super) const BAR_ICON_SIZE: f32 = 12.0;
 /// The header of a tab group or of the sidebar: its cells are this tall,
@@ -45,7 +48,7 @@ pub(super) fn status_mark(status: impl Fn() -> Status + 'static) -> View {
                 .view(MARK_SIZE)
                 .text_color(tokens::success)
                 .into_element(),
-            Status::Failed => Icon::Close
+            Status::Failed { .. } => Icon::Close
                 .view(MARK_SIZE)
                 .text_color(move || theme().destructive)
                 .into_element(),
@@ -124,7 +127,7 @@ pub(super) fn changed_lines(
 pub(super) fn doing_color(status: Status) -> AdaptiveColor {
     match status {
         Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
-        Status::Failed => theme().destructive,
+        Status::Failed { .. } => theme().destructive,
         Status::Running => theme().foreground,
         Status::Idle | Status::Done => theme().muted_foreground,
     }

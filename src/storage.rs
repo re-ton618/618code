@@ -32,6 +32,8 @@ struct SavedSettings {
     step: u8,
     profiles: Vec<SavedProfile>,
     default_profile: u32,
+    /// The slug of the editor.
+    editor: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,6 +79,7 @@ pub(crate) fn load_settings() -> Settings {
         },
         profiles,
         default_profile: ProfileId(saved.default_profile),
+        editor: saved.editor.map(Into::into),
     }
 }
 
@@ -103,6 +106,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                 })
                 .collect(),
             default_profile: settings.default_profile.0,
+            editor: settings.editor.as_ref().map(ToString::to_string),
         },
     );
 }

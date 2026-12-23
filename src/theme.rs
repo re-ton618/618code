@@ -249,6 +249,11 @@ pub(crate) fn loud_warning_tint() -> AdaptiveColor {
     warning().opacity(LOUD_TINT)
 }
 
+/// The fill of what failed.
+pub(crate) fn failed_tint() -> AdaptiveColor {
+    theme().destructive.opacity(TINT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

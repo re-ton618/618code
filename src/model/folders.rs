@@ -454,6 +454,13 @@ pub(crate) fn wanted(model: &Model, project: ProjectId) -> Option<Request> {
     })
 }
 
+/// Where an open file is, from the root on.
+pub(crate) fn full_path(model: &Model, id: FileId) -> Option<SharedString> {
+    let open = open(model, id)?;
+    let folder = &model.project(open.project)?.folder;
+    Some(format!("{folder}/{}", open.path).into())
+}
+
 /// What there is to look up of an open file, by itself.
 pub(crate) fn wanted_file(model: &Model, id: FileId) -> Option<(ProjectId, Request)> {
     let project = open(model, id)?.project;

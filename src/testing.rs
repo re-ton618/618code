@@ -16,6 +16,7 @@ use crate::agent::{
     ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis, Offered,
     Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
 };
+use crate::editors::{Editor, Editors};
 use crate::model::Model;
 use crate::model::catalog::{Asked, Catalog};
 use crate::model::projects::{Project, ProjectId};
@@ -105,6 +106,8 @@ fn catalog() -> Catalog {
 fn usage() -> Vec<Usage> {
     let window = |label: &'static str, used, resets_in| UsageWindow {
         label: label.into(),
+        lasts: label.to_lowercase().into(),
+        models: Vec::new(),
         used,
         resets_at: Some(resets_in),
     };
@@ -301,12 +304,15 @@ fn diff(path: &'static str) -> FileDiff {
 }
 
 /// OMP as the tests have it: it starts a process for whoever asks, keeps
-/// what that is told, and says what the test has it say.
+/// what that is told, and says what the test has it say. It is their
+/// editors too, which keep what was opened in them.
 #[derive(Default)]
 pub(crate) struct Fake {
     processes: Mutex<Vec<Process>>,
     /// What it prints for the arguments it is run with.
     pub(crate) prints: Mutex<BTreeMap<String, String>>,
+    /// Each path an editor was started with, after the editor's name.
+    pub(crate) opened: Mutex<Vec<String>>,
 }
 
 struct Process {
@@ -356,6 +362,28 @@ impl Programs for Fake {
         printed
             .cloned()
             .ok_or_else(|| "It is not there.".to_owned())
+    }
+}
+
+impl Editors for Fake {
+    fn find(&self) -> Vec<Editor> {
+        let there = [("zed", "Zed"), ("vscode", "VS Code")];
+        let editor = |(slug, name)| Editor {
+            slug,
+            name,
+            program: slug.into(),
+        };
+        there.map(editor).into()
+    }
+
+    /// VS Code is broken.
+    fn open(&self, editor: &Editor, path: &str) -> Result<(), String> {
+        if editor.slug == "vscode" {
+            return Err("VS Code did not start.".to_owned());
+        }
+        let opened = format!("{} {path}", editor.name);
+        self.opened.lock().unwrap().push(opened);
+        Ok(())
     }
 }
 
@@ -502,7 +530,7 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     } else {
         model(settings, layout.as_ref())
     };
-    crate::root(model, fake)
+    crate::root(model, fake.clone(), fake)
 }
 
 /// The words for a decision, as OMP offers them.

@@ -1,18 +1,27 @@
-//! The cell of the usage limits, in the warning's color once one is nearly
-//! used up, and its popup: how much of each provider's limits is, and when
-//! they start over.
+//! The cell of the usage limits: the tightest one that the current thread's
+//! model counts against, in words where there is room for them, else as an
+//! icon. A thread whose provider tells of no limit has the icon at any
+//! width, which then speaks for all providers. Either is in the warning's
+//! color once its limit is nearly used up. In the popup is how much of each
+//! provider's limits is, and when they start over.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::agent::{Usage, UsageWindow};
 use crate::format;
-use crate::model::chrome::{self, NEARLY_USED};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
+use crate::model::ThreadId;
+use crate::model::chrome::{self, Limit, NEARLY_USED};
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, INFO_WIDTH};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Popup, bar_popup, chrome_cell, hint, progress, section_title, strip};
 
+/// The cell in words, its left edge included.
+pub(super) const WIDTH: f32 = INFO_WIDTH;
+/// Between whose limit it is and how much of it is used.
+const SHARE_GAP: f32 = 4.0;
+const LASTS_TEXT_SIZE: f32 = 10.0;
 const POPUP_WIDTH: f32 = 320.0;
 /// A limit: its line of text over its line of progress.
 const ROW_HEIGHT: f32 = 44.0;
@@ -22,41 +31,110 @@ const TEXT_SIZE: f32 = 11.0;
 /// The share's column: "100%" stands still as it counts.
 const SHARE_WIDTH: f32 = 32.0;
 
-pub(super) fn usage_cell() -> impl IntoElement {
+/// The cell, in words while there is `room` for them and the thread has
+/// a limit.
+pub(super) fn usage_cell(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> impl IntoElement {
     let Here { store, .. } = here();
-    let tight = store.select(chrome::tightest_limit);
+    let own = store.select(move |model| chrome::limit_of(model, current.get()?));
+    let all = store.select(chrome::tightest_limit);
+    let limit = computed(move || own.get().or_else(|| all.get()));
+    let spoken = computed(move || room.get() && own.with(Option::is_some));
+    let popup = Popup::new();
+    dynamic(move || {
+        let spoken = spoken.get();
+        untracked(|| {
+            let trigger = cell(spoken, limit).style_when(
+                move || popup.is_open(),
+                |s| s.bg(move || theme().background),
+            );
+            bar_popup(popup, POPUP_WIDTH, trigger, || limits().into_element()).into_element()
+        })
+    })
+}
+
+fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
+    let nearly = computed(move || {
+        limit.with(|limit| matches!(limit, Some((_, window)) if window.used >= NEARLY_USED))
+    });
     let color = move |quiet: fn() -> AdaptiveColor| {
         move || {
-            if tight.with(Option::is_some) {
+            if nearly.get() {
                 tokens::warning()
             } else {
                 quiet()
             }
         }
     };
-    let popup = Popup::new();
-    let trigger = chrome_cell("Usage limits")
-        .w(px(BAR_CELL_WIDTH))
+    let cell = chrome_cell("Usage limits")
         .border_l_1()
         .border_color(move || theme().border)
-        .style_when(
-            move || popup.is_open(),
-            |s| s.bg(move || theme().background),
-        )
-        .tooltip(hint(move || match tight.get() {
-            Some((provider, window, used)) => SharedString::from(format!(
-                "{provider} \u{b7} {window}: {} used",
-                percent(used)
+        .tooltip(hint(move || match limit.get() {
+            Some((provider, window)) => SharedString::from(format!(
+                "{provider} \u{b7} {}: {} used",
+                window.label,
+                percent(window.used)
             )),
             None => "Usage limits".into(),
-        }))
-        .child(
+        }));
+    if !spoken {
+        return cell.w(px(BAR_CELL_WIDTH)).child(
             Icon::Gauge
                 .view(BAR_ICON_SIZE)
                 .text_color(color(|| theme().muted_foreground))
                 .group_hover(move |s| s.text_color(color(|| theme().foreground))),
         );
-    bar_popup(popup, POPUP_WIDTH, trigger, || limits().into_element())
+    }
+    let clock = here().store.clock();
+    let says = computed(move || {
+        limit.with(|limit| {
+            let (provider, window) = limit.as_ref()?;
+            let name = window.models.first().unwrap_or(provider);
+            let lasts = &window.lasts;
+            let under = match window.resets_at {
+                Some(at) => format!("{lasts} \u{b7} {}", format::left(at - clock.get())),
+                None => lasts.to_string(),
+            };
+            Some((name.to_string(), percent(window.used), under))
+        })
+    });
+    let part = move |read: fn(&(String, String, String)) -> &String| {
+        text(move || {
+            says.with(|says| {
+                let part = says.as_ref().map(|says| read(says).clone());
+                SharedString::from(part.unwrap_or_default())
+            })
+        })
+        .number_of_lines(1)
+    };
+    let over = move |says: Text| {
+        says.text_size(px(TEXT_SIZE))
+            .text_color(color(|| theme().foreground))
+    };
+    cell.flex_col()
+        .items_stretch()
+        .w(px(WIDTH))
+        .px(px(PADDING))
+        .child(
+            // A long name is cut short, and not the share after it.
+            view()
+                .flex_row()
+                .gap(px(SHARE_GAP))
+                .child(
+                    over(part(|(name, ..)| name))
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0)),
+                )
+                .child(
+                    over(part(|(_, share, _)| share))
+                        .flex_shrink_0()
+                        .tabular_nums(),
+                ),
+        )
+        .child(
+            part(|(.., under)| under)
+                .text_size(px(LASTS_TEXT_SIZE))
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 fn percent(used: f32) -> String {

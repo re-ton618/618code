@@ -267,6 +267,8 @@ pub(crate) enum News {
         text: SharedString,
         why: SharedString,
     },
+    /// A tool of its ended, followed or not: files may be others now.
+    Used,
     /// What it says and does, while it is followed. That its turn ended is
     /// told in any case.
     Did(Box<Event>),
@@ -522,8 +524,13 @@ pub(crate) struct Usage {
 /// A limit that starts over after a while.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UsageWindow {
-    /// How long it lasts: "5 hours".
+    /// What its provider calls it: "Claude 7 Day (Fable)".
     pub(crate) label: SharedString,
+    /// How long it lasts: "7 day".
+    pub(crate) lasts: SharedString,
+    /// What the models it is for have in their names, the one it is called
+    /// after first; none where it is for all of its provider's.
+    pub(crate) models: Vec<SharedString>,
     /// From 0 to 1.
     pub(crate) used: f32,
     /// When it starts over, where that is known.

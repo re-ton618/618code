@@ -14,7 +14,7 @@ use nsh_core::element::desktop::title_bar;
 use nsh_core::prelude::*;
 
 use self::search::{Place, search};
-use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE};
+use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH};
 use super::{DEFAULT_SIZE, Here, here};
 use crate::model::keybinds::Action;
 use crate::model::settings::{Message as SettingsMessage, WhileWorking};
@@ -27,9 +27,6 @@ use crate::ui::{
     menu_choice, menu_divider, menu_row, menu_title, pressable,
 };
 
-/// The cell that opens the menu of what is beside it, its edge included.
-const MORE_WIDTH: f32 = 24.0;
-const MORE_ICON_SIZE: f32 = 10.0;
 /// Between a cell's icon and its text, and the cell's inset.
 const CELL_ICON_GAP: f32 = 6.0;
 const CELL_PADDING: f32 = 12.0;

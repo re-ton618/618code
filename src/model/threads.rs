@@ -12,7 +12,7 @@ use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
 use super::{chat, select};
 use crate::agent::{
-    Command, Decision, Effort, Event, Order, Permission, Report, RequestId, SubagentOrder,
+    Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId, SubagentOrder,
     TurnOutcome, TurnSetup,
 };
 
@@ -241,6 +241,10 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
             }
             // They may work on while the thread's own agent rests.
             Event::Subagent { name, news } => {
+                if news == News::Used {
+                    let project = of.desk.project;
+                    effects.extend(model.look_at(project));
+                }
                 reach = reach.max(model.subagent_told(at, thread, name, news));
                 continue;
             }
@@ -354,7 +358,7 @@ impl Model {
                 }
             }
             Status::Running | Status::AwaitsApproval => thread.enqueue(draft),
-            Status::Idle | Status::Done | Status::Failed => {
+            Status::Idle | Status::Done | Status::Failed { .. } => {
                 effects.extend(self.prompt(now, id, draft));
             }
         }
@@ -418,12 +422,13 @@ impl Model {
             return Vec::new();
         }
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
-        if let Some(parent) = &thread.parent {
-            return vec![parent.order(SubagentOrder::Stop)];
-        }
-        thread.unqueue_all();
         let project = thread.desk.project;
-        let mut effects = vec![order(id, Command::Stop), Effect::SaveWork];
+        let mut effects = if let Some(parent) = &thread.parent {
+            vec![parent.order(SubagentOrder::Stop)]
+        } else {
+            thread.unqueue_all();
+            vec![order(id, Command::Stop), Effect::SaveWork]
+        };
         // The tool it was stopped in never tells that it ended.
         effects.extend(self.look_at(project));
         effects

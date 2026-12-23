@@ -28,7 +28,10 @@ pub(crate) enum Status {
     AwaitsAnswer,
     /// It finished, and the user has not looked since.
     Done,
-    Failed,
+    Failed {
+        /// The user looked at it since.
+        seen: bool,
+    },
 }
 
 impl Status {
@@ -38,6 +41,10 @@ impl Status {
             self,
             Self::Running | Self::AwaitsApproval | Self::AwaitsAnswer
         )
+    }
+
+    pub(crate) const fn failed(self) -> bool {
+        matches!(self, Self::Failed { .. })
     }
 
     pub(crate) const fn awaits_user(self) -> bool {
@@ -51,7 +58,7 @@ impl Status {
             Self::AwaitsApproval => "Needs approval",
             Self::AwaitsAnswer => "Needs an answer",
             Self::Done => "Finished",
-            Self::Failed => "Failed",
+            Self::Failed { .. } => "Failed",
         }
     }
 }
@@ -239,11 +246,14 @@ impl Thread {
         self.changed_at = changed_at;
     }
 
-    /// The user looks at it: what it finished is no news any more.
+    /// The user looks at it: how it ended is no news any more. One that
+    /// failed still says so.
     pub(crate) fn seen(&mut self) {
-        if self.status == Status::Done {
-            self.status = Status::Idle;
-        }
+        self.status = match self.status {
+            Status::Done => Status::Idle,
+            Status::Failed { .. } => Status::Failed { seen: true },
+            status => status,
+        };
     }
 
     /// The user's message begins a turn.
@@ -570,7 +580,7 @@ impl Thread {
         (self.status, self.doing) = match &outcome {
             TurnOutcome::Finished => (Status::Done, "Finished".into()),
             TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
-            TurnOutcome::Failed(why) => (Status::Failed, why.clone()),
+            TurnOutcome::Failed(why) => (Status::Failed { seen: false }, why.clone()),
         };
         let took = at - self.turn_began.take().unwrap_or(at);
         // One that works for another is told of though nobody reads it: what
