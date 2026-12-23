@@ -233,7 +233,7 @@ fn every_tab_keeps_its_own_draft() {
     app.wait_for("text:Try it again, but").unwrap();
     app.press("role:tab >> text:Chart axis").unwrap();
     app.wait_for("text:And the time axis?").unwrap();
-    app.on_pick_paths(vec!["/home/me/screenshot.png".into()])
+    app.on_open_dialog(vec!["/home/me/screenshot.png".into()])
         .unwrap();
     app.press("label:Attach files").unwrap();
     app.wait_for("text:screenshot.png").unwrap();

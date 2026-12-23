@@ -259,7 +259,7 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
     let storage = MemoryStorage::new(None);
     let mut app = start_on(storage.clone(), fake.clone(), true);
     app.wait_for("text:No threads yet").unwrap();
-    app.on_pick_paths(vec!["/home/me/app".into()]).unwrap();
+    app.on_open_dialog(vec!["/home/me/app".into()]).unwrap();
     app.press("label:New thread >> nth=0").unwrap();
     app.wait_for("text:/^Acme One.*High effort/").unwrap();
     app.type_text("label:Message", "Hello there").unwrap();

@@ -24,6 +24,7 @@ mod offers;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,7 +33,6 @@ use nsh_base::DockArea;
 use nsh_base::dock::DockAreaApi;
 use nsh_core::element::create_root;
 use nsh_core::element::desktop::WindowRef;
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -417,9 +417,9 @@ impl Store {
 
     /// Lets the user choose a folder in the system's dialog.
     fn choose_folder(&self, purpose: Purpose) {
-        let dialog = OpenDialog::folders().title("Choose a folder");
-        self.choose(dialog, move |store, chosen| {
-            if let Some(folder) = chosen.into_iter().next() {
+        let dialog = file_dialog().title("Choose a folder");
+        self.choose(dialog.open_folder(), move |store, chosen| {
+            for folder in chosen {
                 let chosen = ProjectMessage::Chosen(folder, purpose);
                 store.dispatch(Message::Projects(chosen));
             }
@@ -429,11 +429,11 @@ impl Store {
     /// Lets the user choose files to go with the thread's next message.
     pub(crate) fn attach(&self, thread: ThreadId) {
         let folder = self.peek(|model| model::select::folder(model, thread));
-        let mut dialog = OpenDialog::files().multiple(true).title("Attach files");
+        let mut dialog = file_dialog().title("Attach files");
         if let Some(folder) = folder {
             dialog = dialog.directory(folder.to_string());
         }
-        self.choose(dialog, move |store, chosen| {
+        self.choose(dialog.open_files(), move |store, chosen| {
             if !chosen.is_empty() {
                 let files = chosen.into_iter().map(SharedString::from).collect();
                 store.dispatch(Message::Threads(ThreadMessage::Attached(thread, files)));
@@ -441,15 +441,20 @@ impl Store {
         });
     }
 
-    /// Shows the dialog, and gives `then` what was chosen in it.
-    fn choose(&self, dialog: OpenDialog, then: impl FnOnce(Self, Vec<String>) + 'static) {
+    /// Gives `then` what the user chose in a dialog, if anything.
+    fn choose<P: IntoIterator<Item = PathBuf>>(
+        &self,
+        chosen: impl Future<Output = Result<P, String>> + 'static,
+        then: impl FnOnce(Self, Vec<String>) + 'static,
+    ) {
         let store = *self;
         self.owner.run(|| {
             spawn(async move {
-                match pick_paths(dialog).await {
+                match chosen.await {
                     Ok(chosen) => {
-                        let chosen = chosen.into_iter().flatten();
-                        let paths = chosen.map(|path| path.to_string_lossy().into_owned());
+                        let paths = chosen
+                            .into_iter()
+                            .map(|path| path.to_string_lossy().into_owned());
                         then(store, paths.collect());
                     }
                     Err(error) => log::error!("618code: nothing can be chosen: {error}"),
