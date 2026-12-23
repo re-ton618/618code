@@ -178,11 +178,9 @@ impl Conversation {
 
     /// An entry of this turn that waits for something, to be changed.
     pub(super) fn edit_open(&mut self) -> Option<&mut Entry> {
-        let from = self
-            .entries
-            .iter()
-            .rposition(|entry| matches!(entry.kind, EntryKind::User { .. }))
-            .unwrap_or(0);
+        let before = |entry: &Entry| matches!(entry.kind, EntryKind::TurnEnd { .. });
+        let from = self.entries.iter().rposition(before);
+        let from = from.map_or(0, |end| end + 1);
         let open = |entry: &Entry| match &entry.kind {
             EntryKind::Tool(call) => call.state == CallState::Running,
             kind => kind.awaits_user(),

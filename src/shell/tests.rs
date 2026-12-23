@@ -5,6 +5,7 @@
 mod agents;
 mod chat;
 mod chrome;
+mod subagents;
 
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};

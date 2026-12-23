@@ -10,7 +10,7 @@ use super::conversation::EntryKind;
 use super::settings::ProfileId;
 use super::tabs::Kind;
 use super::thread::Status;
-use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId};
+use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
 use crate::{format, plain};
 
 /// A thread as a row, a tab or a cell shows it.
@@ -100,9 +100,10 @@ pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
         .collect()
 }
 
-/// The threads that are not archived.
-fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
-    model.threads.values().filter(|thread| !thread.archived)
+/// The threads that are the user's own, and not archived.
+pub(super) fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
+    let all = model.threads.values();
+    all.filter(|thread| !thread.archived && thread.parent.is_none())
 }
 
 /// The tab in front in a window.
@@ -110,12 +111,14 @@ pub(crate) fn focused(model: &Model, window: WindowId) -> Option<Kind> {
     model.windows.get(window).and_then(|of| of.tabs.focus())
 }
 
-/// The thread a window is about: the one in front or, behind another kind
-/// of tab, the one used last of those open there.
+/// The thread a window is about: the one in front, or the one that this
+/// works for; behind another kind of tab, the one used last of those open
+/// there.
 pub(crate) fn current(model: &Model, window: WindowId) -> Option<ThreadId> {
     let here = |&id: &ThreadId| model.windows.window_of(Kind::Thread(id)) == Some(window);
     focused(model, window)
         .and_then(Kind::thread)
+        .map(|id| subagents::top(model, id))
         .or_else(|| model.recent.iter().copied().find(here))
 }
 

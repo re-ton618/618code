@@ -4,7 +4,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use crate::model::select::{self, ThreadLine};
+use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::{Status, ThreadId};
 use crate::shell::parts::{quiet_color, status_mark};
@@ -97,23 +97,37 @@ pub(super) fn current_thread(
 
 /// The threads the user looked at, as they are when it opens.
 fn recent(popup: Popup, current: Memo<Option<ThreadId>>) -> impl IntoElement {
-    let threads: Vec<ThreadId> = here()
-        .store
-        .peek(|model| model.recent.iter().take(MOST_RECENT).copied().collect());
+    let Here { store, .. } = here();
+    let threads: Vec<ThreadId> =
+        store.peek(|model| model.recent.iter().take(MOST_RECENT).copied().collect());
     view()
         .w_full()
         .child(section_title("Recent threads"))
-        .children(threads.into_iter().map(|id| row(popup, current, id)))
+        .children(threads.into_iter().map(|id| {
+            let line = store.select(move |model| select::line(model, id));
+            let under = move || {
+                line.with(|line| {
+                    let status = line.status.label();
+                    format!("{} \u{b7} {} \u{b7} {status}", line.project, line.agent).into()
+                })
+            };
+            row(popup, id, move || current.get() == Some(id), under)
+        }))
 }
 
-fn row(popup: Popup, current: Memo<Option<ThreadId>>, id: ThreadId) -> impl IntoElement {
+/// A thread to be shown, over what `under` says of it.
+pub(super) fn row(
+    popup: Popup,
+    id: ThreadId,
+    chosen: impl Fn() -> bool + 'static,
+    under: impl Fn() -> SharedString + 'static,
+) -> impl IntoElement {
     let here = here();
     let Here { store, .. } = here;
-    let line = store.select(move |model| select::line(model, id));
-    let of = move |read: fn(&ThreadLine) -> SharedString| move || line.with(read);
-    let status = move || -> Status { line.with(|line| line.status) };
+    let title = store.select(move |model| select::tab_title(model, Kind::Thread(id)));
+    let status = store.select(move |model| -> Status { select::status(model, id) });
     let time = store.time_of(id);
-    let chosen = computed(move || current.get() == Some(id));
+    let chosen = computed(chosen);
     let row = button()
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -124,18 +138,18 @@ fn row(popup: Popup, current: Memo<Option<ThreadId>>, id: ThreadId) -> impl Into
         .style_when(chosen, |s| s.bg(tokens::chosen_tint));
     pressable!(row, card)
         .selected(chosen)
-        .accessibility_label(of(|line| line.title.clone()))
+        .accessibility_label(move || title.get())
         .on_press(move || {
             popup.close();
             here.show(Kind::Thread(id));
         })
-        .child(status_mark(status))
+        .child(status_mark(move || status.get()))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    text(of(|line| line.title.clone()))
+                    text(title)
                         .text_size(px(ROW_TITLE_SIZE))
                         .number_of_lines(1)
                         .text_color(move || {
@@ -147,13 +161,10 @@ fn row(popup: Popup, current: Memo<Option<ThreadId>>, id: ThreadId) -> impl Into
                         }),
                 )
                 .child(
-                    text(of(|line| {
-                        let status = line.status.label();
-                        format!("{} \u{b7} {} \u{b7} {status}", line.project, line.agent).into()
-                    }))
-                    .text_size(px(ROW_LINE_SIZE))
-                    .number_of_lines(1)
-                    .text_color(move || quiet_color(status())),
+                    text(under)
+                        .text_size(px(ROW_LINE_SIZE))
+                        .number_of_lines(1)
+                        .text_color(move || quiet_color(status.get())),
                 ),
         )
         .child(

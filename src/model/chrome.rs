@@ -207,10 +207,8 @@ impl Group {
 /// The threads of `group`: those in a turn by how long they are, so that a
 /// row stays where it is; the rest by when they last did something.
 pub(crate) fn group(model: &Model, group: Group) -> Vec<ThreadId> {
-    let mut threads: Vec<&Thread> = model
-        .threads
-        .values()
-        .filter(|thread| !thread.archived && Group::of(thread.status) == group)
+    let mut threads: Vec<&Thread> = select::listed(model)
+        .filter(|thread| Group::of(thread.status) == group)
         .collect();
     match group {
         Group::Waiting => threads.sort_by_key(|thread| (thread.changed_at, thread.id)),

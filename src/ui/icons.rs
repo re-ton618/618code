@@ -34,6 +34,8 @@ pub(crate) enum Icon {
     Question,
     /// Four panes: every thread at once.
     Agents,
+    /// A pane under another: what an agent handed work to.
+    Subagents,
     /// How much of a limit is used up.
     Gauge,
     /// What an agent thinks: a bulb.
@@ -73,6 +75,7 @@ impl Icon {
                 r#"<path d="M8 8a4 4 0 1 1 6 3.500c-1.300.8-2 1.500-2 3.500M12 19v.01"/>"#
             }
             Self::Agents => r#"<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>"#,
+            Self::Subagents => r#"<path d="M4 3h7v7H4zM14 14h7v7h-7zM7.500 10v7.500H14"/>"#,
             Self::Gauge => r#"<path d="M5 19a9 9 0 1 1 14 0M12 14l4-5"/>"#,
             Self::Thinking => r#"<path d="M9 18h6M10 21h4M8.500 15a6 6 0 1 1 7 0"/>"#,
             Self::Model => {

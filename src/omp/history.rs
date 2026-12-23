@@ -1,9 +1,19 @@
 //! A conversation as OMP kept it, as the events that made it.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
+use super::calls::Called;
 use super::{outcome, tools};
 use crate::agent::{CallId, Event, Millis, Past, TurnOutcome};
+
+/// What a conversation tells.
+pub(super) struct Told {
+    pub(super) past: Vec<Past>,
+    /// The calls nothing came of so far, by the ids OMP gave them.
+    pub(super) open: HashMap<String, Called>,
+}
 
 /// What `messages` tell of, in their order. `number` numbers the calls;
 /// `epoch` is when the app started, in milliseconds of the system's clock.
@@ -12,7 +22,7 @@ pub(super) fn past(
     folder: &str,
     epoch: Millis,
     mut number: impl FnMut() -> u32,
-) -> Vec<Past> {
+) -> Told {
     let mut past = Vec::new();
     // How the turn that is told of ended, as far as it is told, and when.
     let mut ending: Option<(Millis, TurnOutcome)> = None;
@@ -26,7 +36,10 @@ pub(super) fn past(
         match message["role"].as_str() {
             // What an agent says in the user's place is not the user's.
             Some("user") if message["attribution"] != "agent" => {
-                if let Some((at, outcome)) = ending.take() {
+                // What is said while it works ends nothing.
+                if message["steering"] != true
+                    && let Some((at, outcome)) = ending.take()
+                {
                     event(at, Event::TurnEnded(outcome));
                 }
                 let mut text = said(&message["content"]);
@@ -113,7 +126,19 @@ pub(super) fn past(
             event: Event::TurnEnded(outcome),
         });
     }
-    past
+    let open = calls.into_iter().filter_map(|(id, call, _, tool)| {
+        let called = Called {
+            call,
+            tool,
+            output: String::new(),
+            held: None,
+        };
+        Some((id.as_str()?.to_owned(), called))
+    });
+    Told {
+        past,
+        open: open.collect(),
+    }
 }
 
 /// The text of a message's `content`.

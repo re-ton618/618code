@@ -151,8 +151,27 @@ pub(crate) enum Command {
         request: RequestId,
         text: SharedString,
     },
+    /// Something for an agent it handed work to, by that one's name.
+    Subagent {
+        name: SharedString,
+        order: SubagentOrder,
+    },
     /// The user is done with the thread.
     Leave,
+}
+
+/// What the app asks of an agent that another one handed work to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SubagentOrder {
+    /// All it says and does is to be told: what it did so far
+    /// ([`Event::Remembered`]), then the rest as it goes on.
+    Follow,
+    /// Nobody looks at it any more.
+    Leave,
+    /// A message of the user's, to be read while it works.
+    Tell(SharedString),
+    /// It is to end now. The one that started it goes on.
+    Stop,
 }
 
 /// What a turn runs with.
@@ -224,7 +243,42 @@ pub(crate) enum Event {
     ContextChanged {
         used: u32,
     },
+    /// News of an agent it handed work to, whose name is given once in a
+    /// thread. Those that this one hands work to in turn are told of in the
+    /// same way: as the thread's.
+    Subagent {
+        name: SharedString,
+        news: News,
+    },
     TurnEnded(TurnOutcome),
+}
+
+/// What is told of an agent that another one handed work to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum News {
+    /// It works from now on. One that ended may begin again.
+    Began,
+    /// What it is to do, each time more of that is known.
+    Tasked(Task),
+    /// It has this message of the user's.
+    Told(SharedString),
+    /// It does not get this one, and why.
+    Refused {
+        text: SharedString,
+        why: SharedString,
+    },
+    /// What it says and does, while it is followed. That its turn ended is
+    /// told in any case.
+    Did(Box<Event>),
+}
+
+/// What an agent is to do for another.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Task {
+    /// In a few words; empty while nobody found them.
+    pub(crate) about: SharedString,
+    /// As it was given.
+    pub(crate) whole: SharedString,
 }
 
 /// Something of a conversation's past.

@@ -1,6 +1,8 @@
 //! What the adapter tells its processes and what it makes of what they say,
 //! which is as OMP 19.8 says it.
 
+mod subagents;
+
 use std::sync::Arc;
 
 use nsh_core::prelude::SharedString;
@@ -154,7 +156,12 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
         bench.fake.args(),
         "--mode rpc-ui --approval-mode always-ask --model acme/one --thinking high"
     );
-    let first = ["negotiate_protocol", "set_event_filter", "get_state"];
+    let first = [
+        "negotiate_protocol",
+        "set_event_filter",
+        "set_subagent_subscription",
+        "get_state",
+    ];
     assert_eq!(bench.told(), first);
     bench.fake.is_ready("acme/one");
     assert_eq!(bench.events(), [Event::SessionNamed("s-1".into())]);

@@ -9,7 +9,7 @@ use super::keybinds::{APPLE, Action};
 use super::settings::ProfileId;
 use super::tabs::{Direction, Kind, Message as TabMessage, Tile};
 use super::windows::Message as WindowMessage;
-use super::{Effect, Millis, Model, ThreadId, WindowId, windows};
+use super::{Effect, Millis, Model, ThreadId, WindowId, select, windows};
 
 /// Where the tab picked from the list a key opens goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,10 +220,8 @@ impl Model {
     /// after `after` when that waits too: pressed again and again, the key
     /// goes through all of them.
     fn next_waiting(&self, after: Option<ThreadId>) -> Option<ThreadId> {
-        let mut waiting: Vec<_> = self
-            .threads
-            .values()
-            .filter(|thread| thread.status.awaits_user() && !thread.archived)
+        let mut waiting: Vec<_> = select::listed(self)
+            .filter(|thread| thread.status.awaits_user())
             .map(|thread| (thread.changed_at, thread.id))
             .collect();
         waiting.sort_unstable();

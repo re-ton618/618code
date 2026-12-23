@@ -1,13 +1,14 @@
 //! The bar under the workspace, for a glance at all that goes on: how many
-//! threads run, then of the one used last in this window what it is and
-//! where it works, then what every thread at work does, what the one used
-//! last took so far, and at the end the usage limits. What a message is
-//! written with is in the thread's own tab.
+//! threads run, then of the one used last in this window what it is, where
+//! it works and whom it handed work to, then what every thread at work does,
+//! what the one used last took so far, and at the end the usage limits. What
+//! a message is written with is in the thread's own tab.
 
 mod at_work;
 mod current_thread;
 mod figures;
 mod overview;
+mod subagents;
 mod usage;
 
 use nsh_base::theme;
@@ -15,7 +16,7 @@ use nsh_core::prelude::*;
 
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, INFO_WIDTH, info};
 use super::{DEFAULT_SIZE, Here, WINDOW_PADDING, here};
-use crate::model::{ThreadId, select};
+use crate::model::{self, Model, ThreadId, select};
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::hint;
 
@@ -30,8 +31,6 @@ const ENOUGH_MIDDLE: f32 = 330.0;
 const THREAD_WIDTH: f32 = 168.0;
 const LEAST_THREAD: f32 = 88.0;
 const MOST_THREAD: f32 = 400.0;
-/// Its least width for the folder's cell to be there.
-const FOLDER_FROM: f32 = 140.0;
 /// From this width of the bar on there is room for what the thread changed.
 const CHANGES_FROM: f32 = 900.0;
 
@@ -40,24 +39,35 @@ const CHANGES_FROM: f32 = 900.0;
 struct Cells {
     folder: bool,
     thread: f32,
+    /// Whether there is room for the subagents' cell in words; else it is
+    /// an icon and a number.
+    spoken: bool,
 }
 
 impl Cells {
     /// Of a bar `width` wide inside its line, whose leading cells are to
-    /// end `sidebar` from its start, where the sidebar shows. As the bar
-    /// gets narrow, first the folder goes, which the tooltip of the current
-    /// thread's cell has too, then that cell gets smaller.
-    fn of(width: f32, sidebar: Option<f32>) -> Self {
+    /// end `sidebar` from its start, where the sidebar shows, and which
+    /// tells of `subagents` or not. As the bar gets narrow, first those lose
+    /// their words, then the current thread's cell gets smaller, and at its
+    /// least the folder goes, which that cell's tooltip has too.
+    fn of(width: f32, sidebar: Option<f32>, subagents: bool) -> Self {
         let wanted = sidebar.map_or(THREAD_WIDTH, |to| {
             (to - overview::WIDTH).clamp(LEAST_THREAD, MOST_THREAD)
         });
         let middle = (width * MIDDLE_SHARE).min(ENOUGH_MIDDLE);
         let room = width - overview::WIDTH - BAR_CELL_WIDTH - middle;
+        let spoken = room - INFO_WIDTH - subagents::width(true) >= wanted.min(THREAD_WIDTH);
+        let room = if subagents {
+            room - subagents::width(spoken)
+        } else {
+            room
+        };
         let beside = room - INFO_WIDTH;
-        let folder = beside >= wanted.min(FOLDER_FROM);
+        let folder = beside >= LEAST_THREAD;
         Self {
             folder,
             thread: wanted.min(if folder { beside } else { room }),
+            spoken,
         }
     }
 }
@@ -73,6 +83,8 @@ pub(super) fn bottom_bar() -> impl IntoElement {
     });
     // Inside its line.
     let width = signal(DEFAULT_SIZE.0 as f32 - 2.0 * INSET);
+    let handed = store.select(move |model| handed(model, current.get()));
+    let hands_on = computed(move || handed.get().0 > 0);
     let cells = computed(move || {
         let width = width.get();
         // Where the sidebar ends, from the bar's own start: it begins where
@@ -80,8 +92,9 @@ pub(super) fn bottom_bar() -> impl IntoElement {
         let sidebar = sidebar
             .get()
             .map(|sidebar| sidebar.width(width + 2.0 * INSET) - INSET);
-        Cells::of(width, sidebar)
+        Cells::of(width, sidebar, hands_on.get())
     });
+    let spoken = computed(move || cells.get().spoken);
     let folder_shown = computed(move || cells.get().folder && current.get().is_some());
     let changes_fit = computed(move || width.get() >= CHANGES_FROM);
 
@@ -102,10 +115,19 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                     cells.get().thread
                 }))
                 .child(when(folder_shown, move || folder(current)))
+                .child(when(hands_on, move || {
+                    subagents::subagents(current, handed, spoken)
+                }))
                 .child(at_work::at_work(current))
                 .child(figures::figures(current, changes_fit))
                 .child(usage::usage_cell()),
         )
+}
+
+/// How many agents the current thread's own handed work to, and how many of
+/// them work.
+fn handed(model: &Model, current: Option<ThreadId>) -> (usize, usize) {
+    current.map_or((0, 0), |thread| model::subagents::counts(model, thread))
 }
 
 /// The folder the current thread works in over the branch it is on, with
@@ -143,12 +165,21 @@ mod tests {
         for width in 542..2000 {
             let width = width as f32;
             for sidebar in [None, Some(191.0), Some(width * 0.33)] {
-                let cells = Cells::of(width, sidebar);
-                let folder = if cells.folder { INFO_WIDTH } else { 0.0 };
-                let left = width - overview::WIDTH - cells.thread - folder - BAR_CELL_WIDTH;
-                // But for the error of adding it up.
-                let least = (width * MIDDLE_SHARE).min(ENOUGH_MIDDLE) - 0.01;
-                assert!(left >= least, "{width} {sidebar:?}");
+                for some in [false, true] {
+                    let cells = Cells::of(width, sidebar, some);
+                    let folder = if cells.folder { INFO_WIDTH } else { 0.0 };
+                    let handed = if some {
+                        subagents::width(cells.spoken)
+                    } else {
+                        0.0
+                    };
+                    let leading = overview::WIDTH + cells.thread + folder + handed;
+                    // But for the error of adding it up.
+                    let least = (width * MIDDLE_SHARE).min(ENOUGH_MIDDLE) - 0.01;
+                    let left = width - leading - BAR_CELL_WIDTH;
+                    assert!(left >= least, "{width} {sidebar:?} {some}");
+                    assert!(cells.thread >= LEAST_THREAD, "{width} {sidebar:?} {some}");
+                }
             }
         }
     }
@@ -157,7 +188,7 @@ mod tests {
     fn the_leading_cells_end_where_the_sidebar_does() {
         // A whole window, and half a one with the sidebar at its least.
         for (width, sidebar) in [(1422.0, 250.0), (682.0, 191.0), (702.0, 191.0)] {
-            let thread = Cells::of(width, Some(sidebar)).thread;
+            let thread = Cells::of(width, Some(sidebar), false).thread;
             assert_eq!(thread, sidebar - overview::WIDTH, "{width}");
         }
     }
@@ -165,9 +196,11 @@ mod tests {
     #[test]
     fn half_a_screen_has_the_folder_and_the_narrowest_window_does_not() {
         for width in [1422.0, 682.0] {
-            assert!(Cells::of(width, None).folder, "{width}");
+            for some in [false, true] {
+                assert!(Cells::of(width, None, some).folder, "{width} {some}");
+            }
         }
-        let cells = Cells::of(542.0, None);
+        let cells = Cells::of(542.0, None, false);
         assert!(!cells.folder && cells.thread >= LEAST_THREAD);
     }
 }

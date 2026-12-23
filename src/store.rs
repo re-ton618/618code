@@ -672,7 +672,7 @@ impl Store {
                 storage::save_settings(&model.settings);
             }
             if layout {
-                storage::save_layout(&model.windows.saved());
+                storage::save_layout(&model.layout());
             }
             if work {
                 storage::save_work(&model.work(self.epoch));

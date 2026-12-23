@@ -11,10 +11,12 @@
 //! which waits until the old one has let go of the session: two processes
 //! that write to one make two of it.
 
+mod calls;
 mod form;
 mod history;
 pub(crate) mod offers;
 pub(crate) mod process;
+mod subagents;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -26,10 +28,12 @@ use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use self::calls::{Called, called};
 use self::form::Form;
 use self::process::{Frame, Line, Pipe, Programs};
+use self::subagents::{Moment, Subagents};
 use crate::agent::{
-    ApprovalRequest, CallId, Command, Decision, Event, Millis, Order, Permission, Question, Report,
+    ApprovalRequest, Command, Decision, Event, Millis, Order, Permission, Question, Report,
     RequestId, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 
@@ -82,6 +86,9 @@ pub(crate) struct Omp {
     /// Takes what the processes say to whoever gives it to [`Omp::take`].
     heard: UnboundedSender<Heard>,
     links: BTreeMap<ThreadId, Link>,
+    /// The agents the threads' own handed work to: they are known for longer
+    /// than the process they ran in.
+    subagents: BTreeMap<ThreadId, Subagents>,
     /// When the app started, in milliseconds of the system's clock.
     epoch: Millis,
     numbers: Numbers,
@@ -143,26 +150,6 @@ enum Turn {
     Own,
 }
 
-struct Called {
-    call: CallId,
-    tool: Tool,
-    output: String,
-    /// It is not told of yet, since then: it may have to be allowed first.
-    held: Option<Millis>,
-}
-
-impl Called {
-    /// It runs: it is told of, if it was not.
-    fn begin(&mut self, tell: &mut impl FnMut(Event)) {
-        if self.held.take().is_some() {
-            tell(Event::ToolStarted {
-                call: self.call,
-                tool: self.tool.clone(),
-            });
-        }
-    }
-}
-
 /// What it waits for the user to say, by the id it gave that.
 struct Asked {
     id: String,
@@ -194,6 +181,7 @@ impl Omp {
             programs,
             heard,
             links: BTreeMap::new(),
+            subagents: BTreeMap::new(),
             epoch,
             numbers: Numbers::default(),
         }
@@ -253,11 +241,24 @@ impl Omp {
                     tell(Event::QuestionAsked(question));
                 }
             }
+            Command::Subagent { name, order } => {
+                let link = self.links.get(&thread);
+                let mut moment = Moment {
+                    now,
+                    epoch: self.epoch,
+                    numbers: &mut self.numbers,
+                    pipe: link.and_then(|link| link.pipe.as_deref()),
+                };
+                if let Some(subagents) = self.subagents.get_mut(&thread) {
+                    subagents.order(&name, order, &mut moment, &mut tell);
+                }
+            }
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
                     link.stop(now);
                 }
                 self.links.remove(&thread);
+                self.subagents.remove(&thread);
             }
         }
     }
@@ -275,16 +276,33 @@ impl Omp {
                 event,
             });
         };
+        let subagents = self.subagents.get_mut(&thread);
+        let subagents = subagents.expect("they are known as it starts");
         match frame {
-            Frame::Said(said) => link.said(now, &said, self.epoch, &mut self.numbers, &mut tell),
+            Frame::Said(said) => {
+                let mut moment = Moment {
+                    now,
+                    epoch: self.epoch,
+                    numbers: &mut self.numbers,
+                    pipe: link.pipe.as_deref(),
+                };
+                if subagents.said(&said, &mut moment, &mut tell) {
+                    link.rests_since = now;
+                } else {
+                    link.said(now, &said, self.epoch, &mut self.numbers, &mut tell);
+                }
+            }
             Frame::Gone(complaint) => {
                 let link = self.links.remove(&thread).expect("it was there");
                 if link.pipe.is_none() {
                     // It was to end, for one with another setup to begin.
+                    let why = "The thread's permission changed, which ended it.";
+                    subagents.gone(&TurnOutcome::Failed(why.into()), &mut tell);
                     self.follow(now, thread, link, &mut tell);
                     return;
                 }
                 let why = SharedString::from(link.complaint.unwrap_or(complaint));
+                subagents.gone(&TurnOutcome::Failed(why.clone()), &mut tell);
                 if link.wants_past || link.past.is_some() {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -320,8 +338,11 @@ impl Omp {
                 }
             }
         }
-        self.links
-            .retain(|_, link| !link.rests() || now - link.rests_since < RESTS);
+        let subagents = &self.subagents;
+        self.links.retain(|thread, link| {
+            let works = subagents.get(thread).is_some_and(Subagents::work);
+            works || !link.rests() || now - link.rests_since < RESTS
+        });
     }
 
     /// The process of the thread, to run with `setup`: the one it has or,
@@ -368,10 +389,13 @@ impl Omp {
         for line in [
             json!({ "type": "negotiate_protocol", "protocolVersion": 2 }),
             json!({ "type": "set_event_filter", "events": HEARD, "messageUpdates": "delta" }),
+            json!({ "type": "set_subagent_subscription", "level": "progress" }),
             json!({ "id": STATE, "type": "get_state" }),
         ] {
             pipe.send(Line::Json(line));
         }
+        let subagents = self.subagents.entry(thread).or_default();
+        subagents.start(&setup.folder);
         Ok(Link {
             run,
             pipe: Some(pipe),
@@ -672,7 +696,11 @@ impl Link {
             "tool_execution_start"
             | "tool_execution_update"
             | "tool_stream_update"
-            | "tool_execution_end" => self.called(now, kind, said, numbers, tell),
+            | "tool_execution_end" => {
+                let asks = self.setup.permission != Permission::Full;
+                let folder = &self.setup.folder;
+                called(&mut self.calls, now, asks, said, folder, numbers, tell);
+            }
             "extension_ui_request" => self.requested(said, numbers, tell),
             _ => {}
         }
@@ -746,9 +774,9 @@ impl Link {
                 }
                 let messages = self.past.take().unwrap_or_default();
                 let folder = &self.setup.folder;
-                let past = history::past(&messages, folder, epoch, || numbers.next());
+                let told = history::past(&messages, folder, epoch, || numbers.next());
                 self.rests_since = now;
-                tell(Event::Remembered(Ok(past)));
+                tell(Event::Remembered(Ok(told.past)));
             }
             _ => {
                 let ours = matches!(&self.turn, Some(Turn::Prompted(prompt)) if prompt == id);
@@ -766,70 +794,6 @@ impl Link {
             }
         }
         self.go_on();
-    }
-
-    /// Takes in what a tool does.
-    fn called(
-        &mut self,
-        now: Millis,
-        kind: &str,
-        said: &Value,
-        numbers: &mut Numbers,
-        tell: &mut impl FnMut(Event),
-    ) {
-        let id = said["toolCallId"].as_str().unwrap_or_default();
-        let folder = &self.setup.folder;
-        if kind == "tool_execution_start" {
-            let name = said["toolName"].as_str().unwrap_or_default();
-            if let Some(tool) = tools::begun(name, &said["args"], folder) {
-                let call = CallId(numbers.next());
-                let mut called = Called {
-                    call,
-                    tool,
-                    output: String::new(),
-                    held: Some(now),
-                };
-                if self.setup.permission == Permission::Full {
-                    called.begin(tell);
-                }
-                self.calls.insert(id.to_owned(), called);
-            }
-            return;
-        }
-        let (result, details) = match kind {
-            "tool_stream_update" => (&Value::Null, &said["update"]),
-            "tool_execution_update" => {
-                let result = &said["partialResult"];
-                (result, &result["details"])
-            }
-            _ => (&said["result"], &said["result"]["details"]),
-        };
-        let ended = kind == "tool_execution_end";
-        if ended && let Some(plan) = tools::plan(&details["phases"]) {
-            tell(Event::PlanChanged(plan));
-        }
-        let Some(called) = self.calls.get_mut(id) else {
-            return;
-        };
-        let call = called.call;
-        let known = tools::known(&called.tool, details, folder);
-        if let Some(tool) = known.filter(|known| *known != called.tool) {
-            called.tool.clone_from(&tool);
-            // What asks for it shows it too, held back or not.
-            tell(Event::ToolChanged { call, tool });
-        }
-        if !result.is_null() {
-            called.begin(tell);
-            let output = tools::output(result);
-            if output != called.output {
-                called.output.clone_from(&output);
-                tell(Event::ToolOutput { call, output });
-            }
-        }
-        if ended {
-            let succeeded = said["isError"] != true;
-            tell(Event::ToolEnded { call, succeeded });
-        }
     }
 
     /// Takes in what it wants of the user.
@@ -925,6 +889,10 @@ impl Link {
                 Some(says) => reason = says,
                 None => about.push(line),
             }
+        }
+        if name == "task" && reason.is_empty() {
+            // OMP gives them full access, whatever the thread has.
+            reason = "Subagents then work without asking you.";
         }
         let command = about
             .first()

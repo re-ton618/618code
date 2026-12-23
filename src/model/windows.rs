@@ -313,18 +313,20 @@ impl Windows {
         windows
     }
 
-    pub(crate) fn saved(&self) -> SavedLayout {
+    /// What is to be kept, of the tabs that `keeps` takes.
+    fn saved(&self, keeps: impl Fn(Kind) -> bool) -> SavedLayout {
+        let window = |window: &Window| {
+            let mut tabs = window.tabs.clone();
+            tabs.retain(&keeps);
+            SavedWindow {
+                id: window.id,
+                layout: encode(&tabs.layout().center),
+                focus: tabs.focus().map(Kind::slug),
+                sidebar: window.sidebar,
+            }
+        };
         SavedLayout {
-            windows: self
-                .list
-                .iter()
-                .map(|window| SavedWindow {
-                    id: window.id,
-                    layout: encode(&window.tabs.layout().center),
-                    focus: window.tabs.focus().map(Kind::slug),
-                    sidebar: window.sidebar,
-                })
-                .collect(),
+            windows: self.list.iter().map(window).collect(),
         }
     }
 
@@ -367,6 +369,15 @@ impl Windows {
 }
 
 impl Model {
+    /// The windows as they are to be kept. A tab of an agent that a thread's
+    /// own handed work to is of this run alone.
+    pub(crate) fn layout(&self) -> SavedLayout {
+        self.windows.saved(|kind| {
+            let thread = kind.thread().and_then(|id| self.threads.get(&id));
+            thread.is_none_or(|thread| thread.parent.is_none())
+        })
+    }
+
     /// Changes the workspace of `window`. An extra window that loses its
     /// last tab goes.
     pub(super) fn arrange(&mut self, window: WindowId, message: TabMessage) -> Vec<Effect> {
@@ -387,6 +398,7 @@ impl Model {
                 self.remove_window(window);
             }
             self.forget_unused();
+            effects.extend(self.leave_closed());
         }
         effects
     }
@@ -489,6 +501,7 @@ impl Model {
         let windows = &self.windows;
         self.threads.retain(|&id, thread| {
             thread.begun()
+                || thread.parent.is_some()
                 || !thread.desk.draft.is_empty()
                 || windows.window_of(Kind::Thread(id)).is_some()
         });

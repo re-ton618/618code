@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 
 use super::conversation::{Answer, CallState, Conversation, EntryId, EntryKind, ToolCall};
 use super::settings::{Profile, ProfileId, Settings};
+use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
     CallId, Decision, Effort, Event, Millis, Past, Permission, PlanStep, Question, RequestId,
@@ -133,6 +134,8 @@ pub(crate) enum Known {
 #[derive(Debug)]
 pub(crate) struct Thread {
     pub(crate) id: ThreadId,
+    /// Of one that another thread's agent handed work to: whose it is.
+    pub(crate) parent: Option<Parent>,
     pub(crate) title: SharedString,
     /// What the agent knows the conversation by, once it has one.
     pub(crate) session: Option<SharedString>,
@@ -160,6 +163,7 @@ impl Thread {
     pub(crate) fn new(id: ThreadId, desk: Desk, now: Millis) -> Self {
         Self {
             id,
+            parent: None,
             title: UNTITLED.into(),
             session: None,
             known: Known::Whole,
@@ -175,6 +179,11 @@ impl Thread {
             conversation: Conversation::default(),
             view: chat::View::default(),
         }
+    }
+
+    /// The thread it works for, where the user did not begin it.
+    pub(crate) fn works_for(&self) -> Option<ThreadId> {
+        self.parent.as_ref().map(|parent| parent.thread)
     }
 
     /// Something was said in it.
@@ -216,6 +225,10 @@ impl Thread {
                         },
                     );
                 }
+                Past::Event {
+                    at,
+                    event: Event::Woke,
+                } => self.woke(at),
                 Past::Event { at, event } => {
                     self.apply(at, event);
                 }
@@ -241,7 +254,8 @@ impl Thread {
         self.conversation.push(at, EntryKind::User { text, files });
         self.status = Status::Running;
         self.doing = "Starting".into();
-        self.turn_began = Some(at);
+        // It may be for one that works.
+        self.turn_began.get_or_insert(at);
         self.changed_at = at;
     }
 
@@ -430,7 +444,11 @@ impl Thread {
             Event::Doing(what) => self.go_on(what),
             Event::ContextChanged { used } => self.context_used = used,
             // These are of the thread, not of a turn of it.
-            Event::SessionNamed(_) | Event::ModelNamed(_) | Event::Remembered(_) | Event::Woke => {
+            Event::SessionNamed(_)
+            | Event::ModelNamed(_)
+            | Event::Remembered(_)
+            | Event::Woke
+            | Event::Subagent { .. } => {
                 return Reach::Nothing;
             }
             Event::TurnEnded(outcome) => self.end(at, outcome),
@@ -525,7 +543,7 @@ impl Thread {
             .conversation
             .iter()
             .rev()
-            .take_while(|(_, entry)| !matches!(entry.kind, EntryKind::User { .. }))
+            .take_while(|(_, entry)| !matches!(entry.kind, EntryKind::TurnEnd { .. }))
             .any(|(_, entry)| matches!(entry.kind, EntryKind::Plan(_)));
         if this_turn {
             let is_plan = |kind: &EntryKind| matches!(kind, EntryKind::Plan(_));
@@ -539,6 +557,17 @@ impl Thread {
     }
 
     fn end(&mut self, at: Millis, outcome: TurnOutcome) {
+        (self.status, self.doing) = match &outcome {
+            TurnOutcome::Finished => (Status::Done, "Finished".into()),
+            TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
+            TurnOutcome::Failed(why) => (Status::Failed, why.clone()),
+        };
+        let took = at - self.turn_began.take().unwrap_or(at);
+        // One that works for another is told of though nobody reads it: what
+        // was said in it has its end too, once that is asked for.
+        if self.parent.is_some() && self.known != Known::Whole {
+            return;
+        }
         self.close_text(at);
         // What the end came in the middle of.
         while let Some(entry) = self.conversation.edit_open() {
@@ -558,12 +587,6 @@ impl Thread {
                 step.state = StepState::Waiting;
             }
         }
-        (self.status, self.doing) = match &outcome {
-            TurnOutcome::Finished => (Status::Done, "Finished".into()),
-            TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
-            TurnOutcome::Failed(why) => (Status::Failed, why.clone()),
-        };
-        let took = at - self.turn_began.take().unwrap_or(at);
         self.conversation
             .push(at, EntryKind::TurnEnd { outcome, took });
     }

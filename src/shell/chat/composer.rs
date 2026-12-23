@@ -213,6 +213,28 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     [room.into_element(), dock.into_element()]
 }
 
+/// What is written to an agent that another one handed work to: how it works
+/// is not the user's to choose, so there is a field and the cell that sends.
+pub(super) fn telling(thread: ThreadId) -> View {
+    let typed = signal(LINE_HEIGHT);
+    view()
+        .w_full()
+        .h(move || px(typed.get() + 2.0 * PADDING_Y + CHROME_BORDER_WIDTH))
+        .flex_shrink_0()
+        .flex_row()
+        .items_end()
+        .bg(move || theme().card)
+        .border_t_1()
+        .border_color(move || theme().border)
+        .child(field(thread, typed))
+        .child(
+            view()
+                .h(px(CELLS_HEIGHT))
+                .flex_shrink_0()
+                .child(send_cell(thread)),
+        )
+}
+
 /// The field, between the cells of the composer's bar. It grows taller with
 /// its text.
 fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
@@ -220,6 +242,10 @@ fn field(thread: ThreadId, height: Signal<f32>) -> impl IntoElement {
     let Composer { field, written } = store.composer(thread);
     let draft = store.select(move |model| select::draft(model, thread));
     let placeholder = store.select(move |model| {
+        let of = model.threads.get(&thread);
+        if let Some(handed) = of.filter(|of| of.parent.is_some()) {
+            return format!("Tell {} something\u{2026}", handed.title);
+        }
         let profile = model
             .desk(thread)
             .and_then(|desk| model.settings.profile(desk.setup.profile));
@@ -439,14 +465,19 @@ enum Sends {
     Stop,
 }
 
-/// Sends what is typed; stops the turn that runs while nothing is.
+/// Sends what is typed; stops the turn that runs while nothing is, unless
+/// the tab has another cell for that.
 fn send_cell(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer { written, .. } = store.composer(thread);
     let sends = store.select(move |model| {
         if model.can_send(thread) {
             Sends::Message
-        } else if select::status(model, thread).in_turn() {
+        } else if model
+            .threads
+            .get(&thread)
+            .is_some_and(|of| of.status.in_turn() && of.parent.is_none())
+        {
             Sends::Stop
         } else {
             Sends::Nothing

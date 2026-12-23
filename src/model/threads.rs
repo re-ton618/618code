@@ -12,7 +12,8 @@ use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
 use super::{chat, select};
 use crate::agent::{
-    Command, Decision, Effort, Event, Order, Permission, Report, RequestId, TurnOutcome, TurnSetup,
+    Command, Decision, Effort, Event, Order, Permission, Report, RequestId, SubagentOrder,
+    TurnOutcome, TurnSetup,
 };
 
 #[derive(Debug, Clone)]
@@ -80,8 +81,11 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
-            if let Some(desk) = model.desk_mut(target) {
-                desk.draft.text = text;
+            if let Some(thread) = model.threads.get_mut(&target) {
+                thread.desk.draft.text = text;
+                if let Some(parent) = &mut thread.parent {
+                    parent.refused = None;
+                }
             }
             vec![Effect::SaveWork]
         }
@@ -102,6 +106,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Sent(id) => {
             if !model.can_send(id) {
                 return Reach::Nothing.into();
+            }
+            if let Some(effect) = model.tell(id) {
+                return vec![effect].into();
             }
             let Some(desk) = model.desk_mut(id) else {
                 return Reach::Nothing.into();
@@ -183,6 +190,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             thread.archived = true;
             model.recent.retain(|&other| other != id);
             effects.extend(model.close_everywhere(Kind::Thread(id)));
+            effects.extend(model.drop_subagents(id));
             effects.push(order(id, Command::Leave));
             effects.push(Effect::SaveWork);
             effects
@@ -231,6 +239,11 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
+            // They may work on while the thread's own agent rests.
+            Event::Subagent { name, news } => {
+                reach = reach.max(model.subagent_told(at, thread, name, news));
+                continue;
+            }
             // Late: the turn was stopped.
             _ if !of.status.in_turn() => continue,
             event => {
@@ -251,7 +264,7 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
     Outcome { reach, effects }
 }
 
-fn order(thread: ThreadId, command: Command) -> Effect {
+pub(super) fn order(thread: ThreadId, command: Command) -> Effect {
     Effect::Order(Order { thread, command })
 }
 
@@ -291,13 +304,15 @@ impl Model {
     }
 
     /// Whether what is typed for the thread can be sent. A question is
-    /// answered in words: files alone are no answer.
+    /// answered in words: files alone are no answer. One that works for
+    /// another is written to while it does.
     pub(crate) fn can_send(&self, id: ThreadId) -> bool {
-        self.desk(id).is_some_and(|desk| {
-            if select::status(self, id) == Status::AwaitsAnswer {
-                !desk.draft.text.trim().is_empty()
+        self.threads.get(&id).is_some_and(|thread| {
+            let draft = &thread.desk.draft;
+            if thread.status == Status::AwaitsAnswer {
+                !draft.text.trim().is_empty()
             } else {
-                !desk.draft.is_empty()
+                !draft.is_empty() && (thread.parent.is_none() || thread.status.in_turn())
             }
         })
     }
@@ -367,8 +382,12 @@ impl Model {
     /// Asks the agent for what was said in the thread before.
     fn read(&mut self, id: ThreadId) -> Option<Effect> {
         let setup = self.setup(id)?;
-        self.threads.get_mut(&id)?.known = Known::Reading;
-        Some(order(id, Command::Remember(setup)))
+        let thread = self.threads.get_mut(&id)?;
+        thread.known = Known::Reading;
+        Some(match &thread.parent {
+            Some(parent) => parent.order(SubagentOrder::Follow),
+            None => order(id, Command::Remember(setup)),
+        })
     }
 
     /// What goes on in the thread as its turn finished: the message that
@@ -393,6 +412,9 @@ impl Model {
             return Vec::new();
         }
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
+        if let Some(parent) = &thread.parent {
+            return vec![parent.order(SubagentOrder::Stop)];
+        }
         thread.unqueue_all();
         vec![order(id, Command::Stop), Effect::SaveWork]
     }
@@ -403,7 +425,7 @@ impl Model {
     }
 
     /// Closes the tab wherever it is open.
-    fn close_everywhere(&mut self, kind: Kind) -> Vec<Effect> {
+    pub(super) fn close_everywhere(&mut self, kind: Kind) -> Vec<Effect> {
         match self.windows.window_of(kind) {
             Some(window) => self.arrange(window, TabMessage::Close(kind)),
             None => Vec::new(),

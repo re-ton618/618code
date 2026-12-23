@@ -16,6 +16,8 @@ pub(crate) struct View {
     /// The entries that are the other way round than they are at first
     /// ([`unfolded_at_first`]).
     flipped: HashSet<EntryId>,
+    /// The task of one that works for another is shown whole.
+    pub(crate) task_unfolded: bool,
     pub(crate) scroll: Scroll,
 }
 
@@ -34,6 +36,8 @@ pub(crate) enum Scroll {
 pub(crate) enum Message {
     /// The entry was pressed: it unfolds, or folds.
     Flipped(ThreadId, EntryId),
+    /// The task over the conversation was: it does the same.
+    TaskFlipped(ThreadId),
     Scrolled(ThreadId, Scroll),
 }
 
@@ -44,6 +48,12 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
                 && !thread.view.flipped.remove(&entry)
             {
                 thread.view.flipped.insert(entry);
+            }
+            Reach::Model.into()
+        }
+        Message::TaskFlipped(id) => {
+            if let Some(thread) = model.threads.get_mut(&id) {
+                thread.view.task_unfolded = !thread.view.task_unfolded;
             }
             Reach::Model.into()
         }
@@ -110,7 +120,7 @@ pub(crate) fn changed_in_turn(model: &Model, thread: ThreadId, end: EntryId) -> 
     let turn = (0..end.0)
         .rev()
         .map_while(|at| thread.conversation.get(EntryId(at)))
-        .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }));
+        .take_while(|entry| !matches!(entry.kind, EntryKind::TurnEnd { .. }));
     for diff in turn.flat_map(|entry| entry.kind.changed()) {
         // From the end of the turn on: an earlier edit of a file moves it
         // to where it was come to first.
@@ -131,11 +141,12 @@ pub(crate) fn changed_in_turn(model: &Model, thread: ThreadId, end: EntryId) -> 
 }
 
 /// What the user said to begin the turn that failed at `end`, to be said
-/// again; none once something came after it.
+/// again; none once something came after it, nor where another agent began
+/// it.
 pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Draft> {
     let thread = model.threads.get(&thread)?;
     let (last, _) = thread.conversation.last()?;
-    if last != end || thread.status != Status::Failed {
+    if last != end || thread.status != Status::Failed || thread.parent.is_some() {
         return None;
     }
     thread

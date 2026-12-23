@@ -17,16 +17,16 @@ use crate::testing::Fake;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 /// A thread at rest.
-const AUDIO: &str = "How does the audio thread work?";
+pub(super) const AUDIO: &str = "How does the audio thread work?";
 
-fn app(empty: bool) -> (Headless, Arc<Fake>) {
+pub(super) fn app(empty: bool) -> (Headless, Arc<Fake>) {
     let fake = Arc::new(Fake::default());
     let app = start_on(MemoryStorage::new(None), fake.clone(), empty);
     (app, fake)
 }
 
 /// Sends `text` in the thread called `title`, whose process gets ready.
-fn send(app: &mut Headless, fake: &Fake, title: &str, text: &str) -> String {
+pub(super) fn send(app: &mut Headless, fake: &Fake, title: &str, text: &str) -> String {
     app.press(&format!("label:{title}")).unwrap();
     app.type_text("label:Message", text).unwrap();
     app.press("label:Send").unwrap();

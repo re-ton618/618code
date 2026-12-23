@@ -216,7 +216,7 @@ fn footer(thread: ThreadId) -> impl IntoElement {
     let working = store.select(move |model| {
         let thread = model.threads.get(&thread)?;
         let (_, last) = thread.conversation.last()?;
-        let told = model.settings.composer == WhileWorking::Compact;
+        let told = model.settings.composer == WhileWorking::Compact && thread.parent.is_none();
         (thread.status == Status::Running && !told).then(|| Shape::of(last) == Shape::Prose)
     });
     dynamic(move || {

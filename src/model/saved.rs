@@ -95,7 +95,9 @@ impl Work {
 impl Model {
     /// What is to be kept, at a time when the app started at `epoch`.
     pub(crate) fn work(&self, epoch: Millis) -> Work {
-        let kept = |thread: &&Thread| thread.begun() || !thread.desk.draft.is_empty();
+        let kept = |thread: &&Thread| {
+            thread.parent.is_none() && (thread.begun() || !thread.desk.draft.is_empty())
+        };
         let threads = self.threads.values().filter(kept).map(|thread| {
             let Desk {
                 draft,

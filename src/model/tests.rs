@@ -1,3 +1,5 @@
+mod subagents;
+
 use nsh_core::element::Placement;
 use nsh_core::geometry::px;
 
@@ -541,7 +543,7 @@ fn the_windows_are_restored_as_they_were_saved() {
         },
     );
 
-    let saved = serde_json::to_string(&model.windows.saved()).unwrap();
+    let saved = serde_json::to_string(&model.layout()).unwrap();
     let saved: windows::SavedLayout = serde_json::from_str(&saved).unwrap();
     let mut restored = crate::testing::restored(Some(&saved));
     assert_eq!(layout(&restored, MAIN), "h(t(thread-1,agents,settings*))");

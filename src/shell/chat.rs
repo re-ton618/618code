@@ -1,5 +1,6 @@
 //! A thread's tab: its conversation, or what an empty one offers, over its
-//! composer.
+//! composer. That of an agent another one handed work to has the same
+//! conversation, in a frame of its own ([`subagent`]).
 //!
 //! The view is made each time the tab is shown and goes as it is hidden or
 //! moved: what is to stay is in the model ([`crate::model::chat`]).
@@ -13,6 +14,7 @@ mod entries;
 mod menus;
 mod prose;
 mod row;
+mod subagent;
 mod tools;
 
 use nsh_base::theme;
@@ -52,29 +54,46 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
     effect(move || {
         untracked(|| store.dispatch(Message::Threads(ThreadMessage::Shown(thread))));
     });
+    // Whose it is never changes.
+    let handed = store.peek(|model| {
+        let of = model.threads.get(&thread);
+        of.is_some_and(|of| of.parent.is_some())
+    });
+    let (over, under) = if handed {
+        let [header, field] = subagent::frame(thread);
+        (Some(header), vec![field])
+    } else {
+        (None, composer::composer(thread).into())
+    };
 
     view()
         .flex_1()
         .min_h(px(0.0))
+        .children(over)
         .child(dynamic(move || {
             let shown = shown.get();
             untracked(|| match shown {
+                Body::Empty if handed => view()
+                    .flex_1()
+                    .child(strip("Nothing said yet."))
+                    .into_element(),
                 Body::Empty => empty::empty(thread).into_element(),
                 Body::Conversation => conversation::conversation(thread).into_element(),
                 Body::Reading => view()
                     .flex_1()
                     .child(strip("Opening the conversation\u{2026}"))
                     .into_element(),
-                Body::Lost(why) => lost(thread, why).into_element(),
+                Body::Lost(why) => lost(thread, why, !handed).into_element(),
             })
         }))
-        .children(composer::composer(thread))
+        .children(under)
 }
 
-/// A conversation OMP could not tell, and the way to ask it again.
-fn lost(thread: ThreadId, why: SharedString) -> View {
+/// A conversation OMP could not tell, and the way to ask it `again`, where
+/// that may help.
+fn lost(thread: ThreadId, why: SharedString, again: bool) -> View {
     let Here { store, .. } = here();
-    let again = move || store.dispatch(Message::Threads(ThreadMessage::ReadAgain(thread)));
+    let ask = move || store.dispatch(Message::Threads(ThreadMessage::ReadAgain(thread)));
     let border = move || theme().border;
     view()
         .flex_1()
@@ -83,18 +102,20 @@ fn lost(thread: ThreadId, why: SharedString) -> View {
                 .border_b_1()
                 .border_color(border),
         )
-        .child(
-            view()
-                .w_full()
-                .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
-                .flex_row()
-                .bg(move || theme().card)
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    accent_button("Try again", again)
-                        .border_r_1()
-                        .border_color(border),
-                ),
-        )
+        .when(again, |body| {
+            body.child(
+                view()
+                    .w_full()
+                    .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
+                    .flex_row()
+                    .bg(move || theme().card)
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        accent_button("Try again", ask)
+                            .border_r_1()
+                            .border_color(border),
+                    ),
+            )
+        })
 }

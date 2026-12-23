@@ -37,6 +37,7 @@ pub(crate) mod projects;
 pub(crate) mod saved;
 pub(crate) mod select;
 pub(crate) mod settings;
+pub(crate) mod subagents;
 pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
@@ -259,6 +260,8 @@ impl Model {
         if let Some(thread) = self.threads.get_mut(&id) {
             thread.seen();
         }
+        // One that was handed its work is a part of the thread it is of.
+        let id = subagents::top(self, id);
         if self.recent.first() != Some(&id) {
             self.recent.retain(|&other| other != id);
             self.recent.insert(0, id);
