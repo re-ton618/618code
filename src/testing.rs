@@ -3,6 +3,10 @@
 //! say.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use nsh_core::prelude::*;
@@ -414,6 +418,55 @@ impl Fake {
             Line::Prompt { id, .. } => Some(id.clone()),
             Line::Json(_) => None,
         })
+    }
+}
+
+/// A folder with files in it, for as long as this is there.
+pub(crate) struct Folder(PathBuf);
+
+impl Folder {
+    /// `name` is one test's alone. Each file is its path and what is in it.
+    pub(crate) fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let folder = format!("618code-{name}-{}", std::process::id());
+        let folder = Self(std::env::temp_dir().join(folder));
+        for (path, contents) in files {
+            let path = folder.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        folder
+    }
+
+    /// The same as a repository, all of them in its first commit.
+    pub(crate) fn repository(name: &str, files: &[(&str, &str)]) -> Self {
+        let folder = Self::new(name, files);
+        folder.git(&["init", "-q", "-b", "main"]);
+        folder.git(&["add", "-A"]);
+        folder.git(&["commit", "-qm", "First"]);
+        folder
+    }
+
+    pub(crate) fn git(&self, args: &[&str]) {
+        let done = Command::new("git")
+            .current_dir(&self.0)
+            .args(["-c", "user.name=a", "-c", "user.email=a@b"])
+            .args(args)
+            .output();
+        assert!(done.unwrap().status.success(), "git {args:?}");
+    }
+}
+
+impl Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 

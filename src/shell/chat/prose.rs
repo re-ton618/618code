@@ -39,8 +39,8 @@ const TABLE_TEXT_SIZE: f32 = 11.0;
 const TABLE_LINE_HEIGHT: f32 = 16.0;
 const TABLE_PADDING_X: f32 = 10.0;
 const TABLE_PADDING_Y: f32 = 5.0;
-pub(super) const CODE_TEXT_SIZE: f32 = 11.0;
-pub(super) const CODE_LINE_HEIGHT: f32 = 17.0;
+pub(in crate::shell) const CODE_TEXT_SIZE: f32 = 11.0;
+pub(in crate::shell) const CODE_LINE_HEIGHT: f32 = 17.0;
 /// Code in a line of text, a little smaller than it: monospaced letters
 /// look larger.
 const INLINE_CODE_SIZE: f32 = 11.5;

@@ -5,6 +5,7 @@
 mod agents;
 mod chat;
 mod chrome;
+mod folder;
 mod subagents;
 
 use std::sync::Arc;

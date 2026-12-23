@@ -249,6 +249,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
             event => {
                 let finished = event == Event::TurnEnded(TurnOutcome::Finished);
                 let ended = matches!(event, Event::TurnEnded(_));
+                let project = of.desk.project;
+                let changes =
+                    matches!(event, Event::ToolEnded { call, .. } if of.changes_files(call));
                 reach = reach.max(of.apply(at, event));
                 if ended {
                     effects.extend([Effect::SaveWork, Effect::ReadBranches, Effect::AskUsage]);
@@ -257,6 +260,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     effects.extend(model.next_turn(at, thread));
                 } else if ended {
                     of.unqueue_all();
+                }
+                if changes {
+                    effects.extend(model.look_at(project));
                 }
             }
         }
@@ -416,7 +422,11 @@ impl Model {
             return vec![parent.order(SubagentOrder::Stop)];
         }
         thread.unqueue_all();
-        vec![order(id, Command::Stop), Effect::SaveWork]
+        let project = thread.desk.project;
+        let mut effects = vec![order(id, Command::Stop), Effect::SaveWork];
+        // The tool it was stopped in never tells that it ended.
+        effects.extend(self.look_at(project));
+        effects
     }
 
     /// The profile a thread runs with.

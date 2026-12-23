@@ -7,9 +7,11 @@ use nsh_core::prelude::SharedString;
 
 use super::catalog;
 use super::conversation::EntryKind;
+use super::folders;
 use super::settings::ProfileId;
 use super::tabs::Kind;
 use super::thread::Status;
+use super::windows::Region;
 use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
 use crate::{format, plain};
 
@@ -64,6 +66,9 @@ pub(crate) fn tab_title(model: &Model, kind: Kind) -> SharedString {
             .unwrap_or_default(),
         Kind::Settings => "Settings".into(),
         Kind::Agents => "Agents".into(),
+        Kind::File(id) => folders::open(model, id)
+            .map(folders::title)
+            .unwrap_or_default(),
     }
 }
 
@@ -174,9 +179,9 @@ pub(crate) fn projects(model: &Model) -> Vec<(ProjectId, SharedString)> {
     projects.map(|of| (of.id, of.name.clone())).collect()
 }
 
-pub(crate) fn shows_sidebar(model: &Model, window: WindowId) -> bool {
+pub(crate) fn shows_sidebar(model: &Model, window: WindowId, region: Region) -> bool {
     let window = model.windows.get(window);
-    window.is_some_and(|window| window.sidebar.is_shown())
+    window.is_some_and(|window| window.sidebar(region).is_shown())
 }
 
 /// How much of the model's context the thread takes, from 0 to 1.

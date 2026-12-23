@@ -283,17 +283,34 @@ pub(super) fn diffs(files: &[FileDiff]) -> View {
     )
 }
 
+/// The tint of a line of a diff.
+pub(in crate::shell) fn change_tint(change: Change) -> impl Fn() -> AdaptiveColor + Copy {
+    move || match change {
+        Change::Same => AdaptiveColor::TRANSPARENT,
+        Change::Added => tokens::success().opacity(CHANGE_TINT),
+        Change::Removed => theme().destructive.opacity(CHANGE_TINT),
+    }
+}
+
+pub(in crate::shell) const fn sign(change: Change) -> &'static str {
+    match change {
+        Change::Same => "",
+        Change::Added => "+",
+        Change::Removed => "\u{2212}",
+    }
+}
+
+pub(in crate::shell) fn sign_color(change: Change) -> impl Fn() -> AdaptiveColor + Copy {
+    move || match change {
+        Change::Removed => theme().destructive,
+        _ => tokens::success(),
+    }
+}
+
 /// What an edit changed: the numbers and the signs of its lines, which stay
 /// as the lines scroll sideways, and the lines. Their tints go up to the
 /// lines over and under it.
 fn diff(diff: &FileDiff) -> Scroll {
-    let tint = |change: Change| {
-        move || match change {
-            Change::Same => AdaptiveColor::TRANSPARENT,
-            Change::Added => tokens::success().opacity(CHANGE_TINT),
-            Change::Removed => theme().destructive.opacity(CHANGE_TINT),
-        }
-    };
     let cell = |says: SharedString| {
         text(says)
             .font_family(MONO)
@@ -306,7 +323,7 @@ fn diff(diff: &FileDiff) -> Scroll {
         view()
             .h(px(CODE_LINE_HEIGHT))
             .flex_row()
-            .bg(tint(change))
+            .bg(change_tint(change))
             .child(
                 cell(match line.number {
                     0 => SharedString::default(),
@@ -318,20 +335,10 @@ fn diff(diff: &FileDiff) -> Scroll {
                 .text_color(tokens::text_faint),
             )
             .child(
-                cell(
-                    match change {
-                        Change::Same => "",
-                        Change::Added => "+",
-                        Change::Removed => "\u{2212}",
-                    }
-                    .into(),
-                )
-                .w(px(SIGN_WIDTH))
-                .text_center()
-                .text_color(move || match change {
-                    Change::Removed => theme().destructive,
-                    _ => tokens::success(),
-                }),
+                cell(sign(change).into())
+                    .w(px(SIGN_WIDTH))
+                    .text_center()
+                    .text_color(sign_color(change)),
             )
     });
     let lines = diff.lines.iter().map(|line| {
@@ -339,7 +346,7 @@ fn diff(diff: &FileDiff) -> Scroll {
             .h(px(CODE_LINE_HEIGHT))
             .flex_row()
             .pr(px(END_PADDING))
-            .bg(tint(line.change))
+            .bg(change_tint(line.change))
             .child(
                 cell(line.text.clone())
                     .whitespace_nowrap()

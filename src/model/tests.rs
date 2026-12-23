@@ -5,6 +5,7 @@ use nsh_core::geometry::px;
 
 use super::chat::{Message as ChatMessage, Scroll};
 use super::conversation::{Answer, CallState, EntryKind};
+use super::folders::Message as FolderMessage;
 use super::keybinds::Action;
 use super::layout_text::encode;
 use super::projects::{Message as ProjectMessage, Purpose};
@@ -13,7 +14,7 @@ use super::settings::ProfileId;
 use super::tabs::Message as TabMessage;
 use super::thread::{Draft, Known, UNTITLED};
 use super::threads::Message as ThreadMessage;
-use super::windows::Message as WindowMessage;
+use super::windows::{Message as WindowMessage, Page, Region};
 use super::*;
 use crate::agent::{
     ApprovalRequest, CallId, Command, Decision, Event, Past, PlanStep, Question, RequestId,
@@ -525,14 +526,37 @@ fn the_windows_are_restored_as_they_were_saved() {
     let mut model = model();
     windows(&mut model, WindowMessage::Moved(tab(OPUS), None));
     windows(&mut model, WindowMessage::Show(MAIN, Kind::Settings));
-    let sized = WindowMessage::SidebarSized {
+    let sized = |region, width| WindowMessage::SidebarSized {
         window: MAIN,
-        width: 1_500.0,
+        region,
+        width,
         of: 2_000.0,
     };
-    windows(&mut model, sized);
+    windows(&mut model, sized(Region::Threads, 1_500.0));
+    windows(&mut model, sized(Region::Folder, 500.0));
+    windows(
+        &mut model,
+        WindowMessage::SidebarToggled(MAIN, Region::Folder),
+    );
+    windows(&mut model, WindowMessage::PageChosen(MAIN, Page::Git));
     let second = WindowId(1);
-    windows(&mut model, WindowMessage::SidebarToggled(second));
+    windows(
+        &mut model,
+        WindowMessage::SidebarToggled(second, Region::Threads),
+    );
+    // Files are not there again, nor is a window that has nothing else.
+    for path in ["a.rs", "b.rs"] {
+        let opened = FolderMessage::Opened {
+            window: MAIN,
+            project: ProjectId(0),
+            path: path.into(),
+            view: folders::View::Text,
+        };
+        update(&mut model, 0, Message::Folders(opened));
+    }
+    let file = select::focused(&model, MAIN).unwrap();
+    windows(&mut model, WindowMessage::Moved(file, None));
+    assert_eq!(model.windows.iter().count(), 3);
     // One that is gone by the next run has no tab there.
     threads(
         &mut model,
@@ -547,9 +571,11 @@ fn the_windows_are_restored_as_they_were_saved() {
     let saved: windows::SavedLayout = serde_json::from_str(&saved).unwrap();
     let mut restored = crate::testing::restored(Some(&saved));
     assert_eq!(layout(&restored, MAIN), "h(t(thread-1,agents,settings*))");
-    assert_eq!(select::focused(&restored, MAIN), Some(Kind::Settings));
-    let sidebar = restored.windows.get(MAIN).unwrap().sidebar;
-    assert_eq!(sidebar.width(1_000.0), 330.0);
+    assert_eq!(restored.windows.iter().count(), 2);
+    let main = restored.windows.get(MAIN).unwrap();
+    assert_eq!(main.sidebar.width(1_000.0), 330.0);
+    assert_eq!(main.folder.width(1_000.0), 250.0);
+    assert!(main.folder.shown && main.page == Page::Git);
     assert_eq!(layout(&restored, second), "h(t(thread-2*))");
     assert!(restored.windows.get(second).unwrap().sidebar.shown);
     // The next window gets a number of its own.

@@ -25,7 +25,7 @@ pub(super) const END_PADDING: f32 = 12.0;
 /// A row without its line.
 pub(super) const ROW_HEIGHT: f32 = 28.0;
 pub(super) const ROW_TEXT_SIZE: f32 = 11.0;
-pub(super) const MONO: &str = "monospace";
+pub(in crate::shell) const MONO: &str = "monospace";
 const VERB_WIDTH: f32 = 60.0;
 /// "1m 04s" stands still as it counts.
 const TIME_WIDTH: f32 = 44.0;

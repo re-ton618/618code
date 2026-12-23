@@ -4,6 +4,7 @@
 
 mod agent;
 pub mod app;
+mod files;
 mod format;
 mod git;
 mod model;

@@ -6,14 +6,15 @@ use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use super::Here;
-use super::parts::{STRIP_HEIGHT, status_mark};
+use super::parts::{MARK_SIZE, STRIP_HEIGHT, status_mark};
+use crate::model::folders::{self, View as FileView};
 use crate::model::keybinds::Action;
 use crate::model::select;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Message, WindowId};
-use crate::theme::CHROME_BORDER_WIDTH;
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, MenuRows, Tone, chrome_button, hint, menu_divider, menu_row, subject_menu};
 
 /// A tab, its right edge included.
@@ -56,10 +57,25 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
     let tabs = move |message| here.dispatch(Message::Windows(WindowMessage::Tabs(window, message)));
     let title = store.select(move |model| select::tab_title(model, kind));
 
-    let mark = kind.thread().map(|thread| {
-        let status = store.select(move |model| select::status(model, thread));
-        status_mark(move || status.get())
-    });
+    let mark = match kind {
+        Kind::Thread(thread) => {
+            let status = store.select(move |model| select::status(model, thread));
+            Some(status_mark(move || status.get()).into_element())
+        }
+        Kind::File(id) => {
+            let view = store.peek(|model| folders::open(model, id).map(|open| open.view));
+            let icon = match view {
+                Some(FileView::Changes) => Icon::Edit,
+                _ => Icon::File,
+            };
+            Some(
+                icon.view(MARK_SIZE)
+                    .text_color(tokens::text_faint)
+                    .into_element(),
+            )
+        }
+        Kind::Settings | Kind::Agents => None,
+    };
     let label = view()
         .flex_1()
         .min_w(px(0.0))

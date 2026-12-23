@@ -86,6 +86,40 @@ pub(super) fn info(cell: View, says: Memo<(SharedString, SharedString)>) -> View
         )
 }
 
+/// Between the lines added and those removed.
+const LINES_GAP: f32 = 4.0;
+
+/// How many lines were added and removed, in text of this size: nothing of
+/// what is none, nor where it is not known.
+pub(super) fn changed_lines(
+    lines: impl Fn() -> Option<(u32, u32)> + Copy + 'static,
+    text_size: f32,
+) -> View {
+    let figure = move |sign: char, of: fn((u32, u32)) -> u32, color: fn() -> AdaptiveColor| {
+        let count = computed(move || lines().map_or(0, of));
+        when(
+            move || count.get() > 0,
+            move || {
+                text(move || SharedString::from(format!("{sign}{}", count.get())))
+                    .text_size(px(text_size))
+                    .tabular_nums()
+                    .number_of_lines(1)
+                    .text_color(color)
+            },
+        )
+    };
+    view()
+        .flex_shrink_0()
+        .flex_row()
+        .gap(px(LINES_GAP))
+        .child(figure('+', |(added, _)| added, tokens::success))
+        .child(figure(
+            '\u{2212}',
+            |(_, removed)| removed,
+            || theme().destructive,
+        ))
+}
+
 /// The color of what a thread does now, by its status.
 pub(super) fn doing_color(status: Status) -> AdaptiveColor {
     match status {

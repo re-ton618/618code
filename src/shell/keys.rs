@@ -19,8 +19,17 @@ pub(super) fn bind(Here { store, window }: Here) {
         let desk = thread.and_then(|thread| model.desk(thread));
         desk.is_some_and(|desk| !desk.draft.text.is_empty())
     });
+    // What shows a file has keys of its own, most of them to write with,
+    // which it is not for: there the app's come first.
+    let in_file =
+        store.select(move |model| matches!(select::focused(model, window), Some(Kind::File(_))));
     effect(move || {
         let (keybinds, typed) = (keybinds.get(), typed.get());
+        let over_focused = if in_file.get() {
+            OverFocused::Always
+        } else {
+            OverFocused::Pointer
+        };
         for &action in Action::ALL {
             let Some(keystroke) = keybinds.keystroke(action) else {
                 continue;
@@ -28,7 +37,7 @@ pub(super) fn bind(Here { store, window }: Here) {
             let options = KeyOptions {
                 when: when(keystroke, typed),
                 repeat: action.repeats(),
-                over_focused: OverFocused::Pointer,
+                over_focused,
                 ..KeyOptions::default()
             };
             on_key_with(&keystroke.to_string(), options, move |_| {

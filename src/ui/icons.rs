@@ -25,6 +25,8 @@ pub(crate) enum Icon {
     /// A paper clip.
     Attach,
     Folder,
+    /// The same with a plus in it.
+    AddFolder,
     Terminal,
     File,
     /// A pencil.
@@ -67,6 +69,7 @@ impl Icon {
                 r#"<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.700"/>"#
             }
             Self::Folder => r#"<path d="M3 5h6l3 3h9v11H3z"/>"#,
+            Self::AddFolder => r#"<path d="M3 5h6l3 3h9v11H3zM12 10.500v6M9 13.500h6"/>"#,
             Self::Terminal => r#"<path d="m5 7 5 5-5 5M12 18h7"/>"#,
             Self::File => r#"<path d="M14 3H5v18h14V8zM14 3v5h5"/>"#,
             Self::Edit => r#"<path d="M4 20v-4L16 4l4 4L8 20zM13 7l4 4"/>"#,

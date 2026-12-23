@@ -133,7 +133,7 @@ fn header() -> View {
         .child(next)
         .child(
             chrome_button(
-                Icon::Folder,
+                Icon::AddFolder,
                 BAR_ICON_SIZE,
                 "Add a folder",
                 Tone::Quiet,

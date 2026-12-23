@@ -376,6 +376,11 @@ impl Tool {
         }
     }
 
+    /// Whether files may be others once it ended.
+    pub(crate) const fn changes_files(&self) -> bool {
+        !matches!(self, Self::Read { .. } | Self::Search { .. })
+    }
+
     /// The files it changes.
     pub(crate) fn files(&self) -> &[FileDiff] {
         match self {
@@ -395,7 +400,7 @@ pub(crate) struct FileDiff {
     pub(crate) lines: Vec<DiffLine>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DiffLine {
     pub(crate) change: Change,
     /// Its number in the file: the old one of a removed line, else the new;

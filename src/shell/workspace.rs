@@ -8,7 +8,7 @@ use nsh_core::element::{StyleRefinement, watch_measure};
 use nsh_core::prelude::*;
 
 use super::parts::STRIP_HEIGHT;
-use super::{Here, REGION_GAP, add_tab_menu, agents, chat, here, settings, tab_strip};
+use super::{Here, REGION_GAP, add_tab_menu, agents, chat, file, here, settings, tab_strip};
 use crate::model::Message;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::windows::Message as WindowMessage;
@@ -237,6 +237,7 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
                 Kind::Thread(thread) => chat::chat(thread).into_element(),
                 Kind::Settings => settings::settings().into_element(),
                 Kind::Agents => agents::agents().into_element(),
+                Kind::File(id) => file::file(id).into_element(),
             },
         ))
 }

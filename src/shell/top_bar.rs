@@ -1,6 +1,6 @@
-//! The window's title bar: the File menu, the sidebar's toggle and a new
-//! thread on the left, the search centered, Settings and the window buttons
-//! on the right.
+//! The window's title bar: the File menu, the thread sidebar's toggle and a
+//! new thread on the left, the search centered, the folder sidebar's toggle,
+//! Settings and the window buttons on the right.
 
 mod search;
 
@@ -15,11 +15,12 @@ use nsh_core::prelude::*;
 
 use self::search::{Place, search};
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE};
-use super::{Here, here};
+use super::{DEFAULT_SIZE, Here, here};
 use crate::model::keybinds::Action;
 use crate::model::settings::{Message as SettingsMessage, WhileWorking};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
+use crate::model::windows::Region;
 use crate::model::{Message, select};
 use crate::ui::{
     Icon, Tone, bar_menu, cell_label, chrome_button, chrome_glyph, chrome_text_glyph, glyph,
@@ -32,6 +33,9 @@ const MORE_ICON_SIZE: f32 = 10.0;
 /// Between a cell's icon and its text, and the cell's inset.
 const CELL_ICON_GAP: f32 = 6.0;
 const CELL_PADDING: f32 = 12.0;
+/// From this width of the bar on a new thread's cell says what it is, and
+/// the search has all of its room beside it.
+const LABEL_FROM: f32 = 640.0;
 /// The cell at the bar's left end that macOS's traffic lights sit centered
 /// in, as wide as two of its cells.
 #[cfg(target_os = "macos")]
@@ -49,7 +53,9 @@ const TRAFFIC_LIGHT_HEIGHT: f32 = 16.0;
 pub(super) fn top_bar() -> impl IntoElement {
     let here = here();
     let border = move || theme().border;
-    let (bar, leading, trailing) = (signal(0.0f32), signal(0.0f32), signal(0.0f32));
+    let bar = signal(DEFAULT_SIZE.0 as f32);
+    let (leading, trailing) = (signal(0.0f32), signal(0.0f32));
+    let labeled = computed(move || bar.get() >= LABEL_FROM);
     let measure = |width: Signal<f32>| {
         move |frame: &Bounds<Points>| {
             width.set(frame.size.width.0);
@@ -64,14 +70,23 @@ pub(super) fn top_bar() -> impl IntoElement {
         .on_layout(measure(leading))
         .child(traffic_lights_room())
         .child(file_menu(here))
-        .child(sidebar_toggle(here))
-        .child(new_thread(here))
+        .child(
+            sidebar_toggle(here, Region::Threads)
+                .border_r_1()
+                .border_color(border),
+        )
+        .child(new_thread(here, labeled))
         .child(profiles_menu(here));
     let last = view()
         .flex_row()
         .h_full()
         .flex_shrink_0()
         .on_layout(measure(trailing))
+        .child(
+            sidebar_toggle(here, Region::Folder)
+                .border_l_1()
+                .border_color(border),
+        )
         .child(
             chrome_button(
                 Icon::Settings,
@@ -111,19 +126,34 @@ pub(super) fn top_bar() -> impl IntoElement {
         )
 }
 
-/// Shows and hides the sidebar: in the accent while it shows.
-fn sidebar_toggle(Here { store, window }: Here) -> impl IntoElement {
-    let shown = store.select(move |model| select::shows_sidebar(model, window));
-    let toggle = move |label, tone| {
-        chrome_button(Icon::Sidebar, BAR_ICON_SIZE, label, tone, move || {
-            store.press(window, Action::ToggleSidebar);
-        })
-        .w(px(BAR_CELL_WIDTH))
-        .border_r_1()
-        .border_color(move || theme().border)
+/// Shows and hides a sidebar: in the accent while it shows. The caller gives
+/// it its edge.
+fn sidebar_toggle(Here { store, window }: Here, region: Region) -> View {
+    let shown = store.select(move |model| select::shows_sidebar(model, window, region));
+    let (icon, action, show, hide) = match region {
+        Region::Threads => (
+            Icon::Sidebar,
+            Action::ToggleSidebar,
+            "Show the sidebar",
+            "Hide the sidebar",
+        ),
+        Region::Folder => (
+            Icon::Folder,
+            Action::ToggleFolder,
+            "Show files and changes",
+            "Hide files and changes",
+        ),
     };
-    when(shown, move || toggle("Hide the sidebar", Tone::Accent))
-        .otherwise(move || toggle("Show the sidebar", Tone::Quiet))
+    let toggle = move |label, tone| {
+        chrome_button(icon, BAR_ICON_SIZE, label, tone, move || {
+            store.press(window, action);
+        })
+        .w_full()
+    };
+    view().w(px(BAR_CELL_WIDTH)).h_full().child(
+        when(shown, move || toggle(hide, Tone::Accent))
+            .otherwise(move || toggle(show, Tone::Quiet)),
+    )
 }
 
 /// File: what else the window's cells and keys do, by name.
@@ -139,9 +169,10 @@ fn file_menu(here: Here) -> impl IntoElement {
 
 fn file_rows(here: Here) -> Vec<AnyElement> {
     let Here { store, window } = here;
-    let (composer, sidebar) = store.peek(|model| {
-        let sidebar = select::shows_sidebar(model, window);
-        (model.settings.composer, sidebar)
+    let (composer, sidebar, folder) = store.peek(|model| {
+        let shows = |region| select::shows_sidebar(model, window, region);
+        let composer = model.settings.composer;
+        (composer, shows(Region::Threads), shows(Region::Folder))
     });
     let mut rows = vec![menu_title("New thread").into_element()];
     rows.extend(profile_rows(here));
@@ -160,6 +191,12 @@ fn file_rows(here: Here) -> Vec<AnyElement> {
         "Show sidebar"
     };
     rows.push(menu_row(sidebar, move || store.press(window, Action::ToggleSidebar)).into_element());
+    let folder = if folder {
+        "Hide files and changes"
+    } else {
+        "Show files and changes"
+    };
+    rows.push(menu_row(folder, move || store.press(window, Action::ToggleFolder)).into_element());
     rows.push(menu_row("Agents", move || here.show(Kind::Agents)).into_element());
     rows.push(menu_row("Settings", move || here.show(Kind::Settings)).into_element());
     rows.push(menu_divider().into_element());
@@ -167,8 +204,9 @@ fn file_rows(here: Here) -> Vec<AnyElement> {
     rows
 }
 
-/// Begins a thread, with what the last one here was begun with.
-fn new_thread(Here { store, window }: Here) -> impl IntoElement {
+/// Begins a thread, with what the last one here was begun with. It is only
+/// its icon where the bar has no room for more.
+fn new_thread(Here { store, window }: Here, labeled: Memo<bool>) -> impl IntoElement {
     let cell = button()
         .group()
         .h_full()
@@ -183,7 +221,7 @@ fn new_thread(Here { store, window }: Here) -> impl IntoElement {
         .accessibility_label("New thread")
         .on_press(move || store.press(window, Action::NewThread))
         .child(glyph(Icon::Add, BAR_ICON_SIZE, Tone::Quiet))
-        .child(cell_label("New thread"))
+        .child(when(labeled, || cell_label("New thread")))
 }
 
 /// The cell beside it: the menu that picks the profile.

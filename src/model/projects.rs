@@ -3,6 +3,7 @@
 use nsh_core::prelude::SharedString;
 
 use super::settings::ProfileId;
+use super::tabs::Kind;
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -89,7 +90,12 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             model.projects.retain(|project| project.id != id);
             // Archived, all of them.
             model.threads.retain(|_, thread| thread.desk.project != id);
-            vec![Effect::SaveWork].into()
+            let mut effects = vec![Effect::SaveWork];
+            for file in model.folders.files_of(id) {
+                effects.extend(model.close_everywhere(Kind::File(file)));
+            }
+            model.folders.forget(id);
+            effects.into()
         }
         Message::BranchesRead(branches) => {
             let mut reach = Reach::Nothing;

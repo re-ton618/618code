@@ -17,6 +17,10 @@ mod row;
 mod subagent;
 mod tools;
 
+pub(super) use prose::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE};
+pub(super) use row::MONO;
+pub(super) use tools::{change_tint, sign, sign_color};
+
 use nsh_base::theme;
 use nsh_core::prelude::*;
 

@@ -323,7 +323,8 @@ fn at_half_a_screen_nothing_overlaps() {
         assert!(across(&app, "label:Model").1 <= across(&app, "label:Attach files").0);
         let (search, search_end) = across(&app, "label:Search threads");
         assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
-        assert!(search_end <= across(&app, "label:Settings").0);
+        assert!(search_end <= across(&app, "label:Show files and changes").0);
+        assert!(search_end - search >= 200.0);
         assert!(across(&app, "label:Stop").1 <= width - 8.0);
     }
 }

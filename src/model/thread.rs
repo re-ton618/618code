@@ -457,6 +457,16 @@ impl Thread {
         Reach::Model
     }
 
+    /// Whether files may be others once this call ended.
+    pub(super) fn changes_files(&self, call: CallId) -> bool {
+        let mut entries = self.conversation.iter().rev();
+        let tool = entries.find_map(|(_, entry)| match &entry.kind {
+            EntryKind::Tool(of) if of.call == call => Some(&of.tool),
+            _ => None,
+        });
+        tool.is_some_and(Tool::changes_files)
+    }
+
     fn call(&mut self, call: CallId) -> Option<&mut ToolCall> {
         let of_call = |kind: &EntryKind| matches!(kind, EntryKind::Tool(tool) if tool.call == call);
         match &mut self.conversation.edit(of_call)?.kind {

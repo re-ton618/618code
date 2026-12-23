@@ -19,7 +19,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::chat::approval;
-use super::parts::{MARK_SIZE, doing_color, quiet_color, status_mark};
+use super::parts::{MARK_SIZE, changed_lines, doing_color, quiet_color, status_mark};
 use super::{Here, here};
 use crate::model::chrome::{self, Asks, Group};
 use crate::model::select::{self, ThreadLine};
@@ -286,19 +286,7 @@ fn row(id: ThreadId, columns: Memo<Columns>) -> View {
     };
     let changes = move || {
         let changes = store.select(move |model| chrome::changes(model, id));
-        let count = |sign: char, of: fn((u32, u32)) -> u32| {
-            let says = move || match changes.get() {
-                (0, 0) => SharedString::default(),
-                changes => format!("{sign}{}", of(changes)).into(),
-            };
-            one_line(text(says), LINE_SIZE).tabular_nums()
-        };
-        view()
-            .flex_row()
-            .gap(px(TAG_GAP))
-            .child(count('+', |(added, _)| added).text_color(tokens::success))
-            .child(count('\u{2212}', |(_, removed)| removed).text_color(|| theme().destructive))
-            .into_element()
+        changed_lines(move || Some(changes.get()), LINE_SIZE).into_element()
     };
     let took = store.time_of(id);
     let took = one_line(text(move || took.get()), LINE_SIZE)

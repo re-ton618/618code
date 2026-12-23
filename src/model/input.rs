@@ -8,7 +8,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers, When};
 use super::keybinds::{APPLE, Action};
 use super::settings::ProfileId;
 use super::tabs::{Direction, Kind, Message as TabMessage, Tile};
-use super::windows::Message as WindowMessage;
+use super::windows::{Message as WindowMessage, Region};
 use super::{Effect, Millis, Model, ThreadId, WindowId, select, windows};
 
 /// Where the tab picked from the list a key opens goes.
@@ -86,7 +86,12 @@ impl Model {
             }
             Action::Search => return vec![Effect::FocusSearch(window)],
             Action::ToggleSidebar => {
-                return windows::update(self, WindowMessage::SidebarToggled(window)).effects;
+                let toggled = WindowMessage::SidebarToggled(window, Region::Threads);
+                return windows::update(self, toggled).effects;
+            }
+            Action::ToggleFolder => {
+                let toggled = WindowMessage::SidebarToggled(window, Region::Folder);
+                return windows::update(self, toggled).effects;
             }
             Action::OpenAgents => return self.shown_by_key(window, Kind::Agents),
             Action::OpenSettings => return self.shown_by_key(window, Kind::Settings),

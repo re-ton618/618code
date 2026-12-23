@@ -88,6 +88,8 @@ actions! {
     Search "Search threads" Threads ["mod+f", "mod+f", "mod+f"];
     ToggleSidebar "Show or hide the sidebar" Threads
         ["mod+b", "mod+b", "mod+b"];
+    ToggleFolder "Show or hide files and changes" Threads
+        ["mod+e", "mod+e", "mod+e"];
     OpenAgents "Open Agents" Threads ["mod+shift+a", "mod+shift+a", "mod+shift+a"];
     OpenSettings "Open Settings" Threads ["mod+,", "mod+,", "mod+,"];
     FocusLeft "Focus left" Panes ["main+left", "main+left", "main+h"];

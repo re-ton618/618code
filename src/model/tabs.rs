@@ -12,11 +12,14 @@ use nsh_core::element::Placement;
 use nsh_core::geometry::{Points, Size};
 
 use super::ThreadId;
+use super::folders::FileId;
 
 pub(crate) use tiling::Tile;
 
 /// What the slug of a thread's tab begins with, before the thread's number.
 const THREAD_SLUG: &str = "thread-";
+/// The same of a file's.
+const FILE_SLUG: &str = "file-";
 
 /// What a tab is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,13 +29,16 @@ pub(crate) enum Kind {
     Settings,
     /// Every thread at once.
     Agents,
+    /// A file, or its changes ([`super::folders`]). Not kept for the next
+    /// run.
+    File(FileId),
 }
 
 impl Kind {
     pub(crate) fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
-            Self::Settings | Self::Agents => None,
+            Self::Settings | Self::Agents | Self::File(_) => None,
         }
     }
 
@@ -42,6 +48,7 @@ impl Kind {
             Self::Thread(ThreadId(number)) => format!("{THREAD_SLUG}{number}"),
             Self::Settings => "settings".to_owned(),
             Self::Agents => "agents".to_owned(),
+            Self::File(FileId(number)) => format!("{FILE_SLUG}{number}"),
         }
     }
 
@@ -50,8 +57,9 @@ impl Kind {
             "settings" => Some(Self::Settings),
             "agents" => Some(Self::Agents),
             _ => {
-                let number = slug.strip_prefix(THREAD_SLUG)?.parse().ok()?;
-                Some(Self::Thread(ThreadId(number)))
+                let number = |start| slug.strip_prefix(start)?.parse().ok();
+                let thread = number(THREAD_SLUG).map(|of| Self::Thread(ThreadId(of)));
+                thread.or_else(|| number(FILE_SLUG).map(|of| Self::File(FileId(of))))
             }
         }
     }
@@ -393,6 +401,7 @@ mod tests {
 
     use super::{Direction, Kind, Message, State};
     use crate::model::ThreadId;
+    use crate::model::folders::FileId;
     use crate::model::layout_text::{decode, encode};
 
     const L: Kind = Kind::Thread(ThreadId(1));
@@ -606,7 +615,7 @@ mod tests {
 
     #[test]
     fn a_slug_names_one_tab() {
-        for kind in [L, Kind::Settings, Kind::Agents] {
+        for kind in [L, Kind::Settings, Kind::Agents, Kind::File(FileId(1))] {
             assert_eq!(Kind::from_slug(&kind.slug()), Some(kind));
             assert_eq!(Kind::of(&kind.panel()), Some(kind));
         }

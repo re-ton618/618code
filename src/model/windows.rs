@@ -50,14 +50,61 @@ impl WindowId {
 pub(crate) struct Window {
     pub(crate) id: WindowId,
     pub(crate) tabs: tabs::State,
+    /// The threads, on the left.
     pub(crate) sidebar: Sidebar,
+    /// The folder of its current thread, on the right, and what it shows
+    /// of it.
+    pub(crate) folder: Sidebar,
+    pub(crate) page: Page,
+}
+
+/// The sidebars a window has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Region {
+    Threads,
+    Folder,
+}
+
+/// What the sidebar on the right shows of a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Page {
+    #[default]
+    Files,
+    Git,
+}
+
+impl Window {
+    fn new(id: WindowId, tabs: tabs::State, sidebar: Sidebar) -> Self {
+        Self {
+            id,
+            tabs,
+            sidebar,
+            folder: Sidebar::default(),
+            page: Page::default(),
+        }
+    }
+
+    pub(crate) fn sidebar(&self, region: Region) -> &Sidebar {
+        match region {
+            Region::Threads => &self.sidebar,
+            Region::Folder => &self.folder,
+        }
+    }
+
+    fn sidebar_mut(&mut self, region: Region) -> &mut Sidebar {
+        match region {
+            Region::Threads => &mut self.sidebar,
+            Region::Folder => &mut self.folder,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Sidebar {
     pub(crate) shown: bool,
-    /// While the window is too narrow to begin with one: whether it was
-    /// opened there. What the user chose for a wide window waits.
+    /// While the window is too narrow to begin with one, or to have two:
+    /// whether it was opened there. What the user chose for a wide window waits.
     #[serde(skip)]
     pub(crate) narrow: Option<bool>,
     /// Of the window's width.
@@ -67,6 +114,12 @@ pub(crate) struct Sidebar {
     /// window, waits.
     #[serde(skip)]
     dragged: Option<f32>,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self::new(false)
+    }
 }
 
 impl Sidebar {
@@ -105,6 +158,14 @@ impl Sidebar {
         (window * self.share).round() < LEAST_SIDEBAR
     }
 
+    /// As it was kept, its share one it can have.
+    fn in_range(self) -> Self {
+        Self {
+            share: self.share.clamp(LEAST_SIDEBAR_SHARE, MOST_SIDEBAR_SHARE),
+            ..self
+        }
+    }
+
     /// It was dragged to be `width` wide.
     fn drag(&mut self, width: f32, window: f32) {
         if self.is_held(window) {
@@ -137,6 +198,11 @@ struct SavedWindow {
     /// The slug of its focused tab.
     focus: Option<String>,
     sidebar: Sidebar,
+    /// Layouts of before there was one have none.
+    #[serde(default)]
+    folder: Sidebar,
+    #[serde(default)]
+    page: Page,
 }
 
 #[derive(Debug, Clone)]
@@ -169,14 +235,16 @@ pub(crate) enum Message {
     /// The window got the keyboard, or lost it.
     Focused(WindowId),
     Blurred(WindowId),
-    SidebarToggled(WindowId),
+    SidebarToggled(WindowId, Region),
     /// The window became too narrow to begin with a sidebar, or no longer
     /// is.
-    SidebarNarrowed(WindowId, bool),
+    SidebarsNarrowed(WindowId, bool),
+    PageChosen(WindowId, Page),
     /// The sidebar was dragged to be this wide, in a window as wide as
     /// `of`.
     SidebarSized {
         window: WindowId,
+        region: Region,
         width: f32,
         of: f32,
     },
@@ -223,39 +291,59 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::Moved(kind, to) => model.move_tab(kind, to).into(),
         Message::Closed(window) => model.close_window(window).into(),
         // The user may have been at the folders since.
-        Message::Focused(window) => Outcome {
-            reach: model.windows.has_keyboard(Some(window)),
-            effects: vec![Effect::ReadBranches],
-        },
+        Message::Focused(window) => {
+            let mut effects = model.look_at_seen();
+            effects.push(Effect::ReadBranches);
+            Outcome {
+                reach: model.windows.has_keyboard(Some(window)),
+                effects,
+            }
+        }
         // The one that got it may have said so first.
         Message::Blurred(window) if model.windows.focused == Some(window) => {
             model.windows.has_keyboard(None).into()
         }
         Message::Blurred(_) => Reach::Nothing.into(),
-        Message::SidebarToggled(window) => {
+        Message::SidebarToggled(window, region) => {
             let Some(window) = model.windows.get_mut(window) else {
                 return Reach::Nothing.into();
             };
-            let sidebar = &mut window.sidebar;
-            if let Some(opened) = &mut sidebar.narrow {
-                *opened = !*opened;
+            let sidebar = window.sidebar_mut(region);
+            if let Some(opened) = sidebar.narrow {
+                // There is room for one.
+                window.sidebar.narrow = Some(false);
+                window.folder.narrow = Some(false);
+                window.sidebar_mut(region).narrow = Some(!opened);
                 return Reach::Model.into();
             }
             sidebar.shown = !sidebar.shown;
             vec![Effect::SaveLayout].into()
         }
-        Message::SidebarNarrowed(window, narrow) => match model.windows.get_mut(window) {
+        Message::SidebarsNarrowed(window, narrow) => match model.windows.get_mut(window) {
             Some(window) if window.sidebar.narrow.is_some() != narrow => {
                 window.sidebar.narrow = narrow.then_some(false);
+                window.folder.narrow = narrow.then_some(false);
                 Reach::Model.into()
             }
             _ => Reach::Nothing.into(),
         },
-        Message::SidebarSized { window, width, of } => {
+        Message::PageChosen(window, page) => {
             let Some(window) = model.windows.get_mut(window) else {
                 return Reach::Nothing.into();
             };
-            window.sidebar.drag(width, of);
+            window.page = page;
+            vec![Effect::SaveLayout].into()
+        }
+        Message::SidebarSized {
+            window,
+            region,
+            width,
+            of,
+        } => {
+            let Some(window) = model.windows.get_mut(window) else {
+                return Reach::Nothing.into();
+            };
+            window.sidebar_mut(region).drag(width, of);
             vec![Effect::SaveLayout].into()
         }
     }
@@ -292,41 +380,44 @@ impl Windows {
             if tabs.focus().is_none() && !saved.id.is_main() {
                 continue;
             }
-            let mut sidebar = saved.sidebar;
-            sidebar.share = sidebar.share.clamp(LEAST_SIDEBAR_SHARE, MOST_SIDEBAR_SHARE);
             windows.next = windows.next.max(saved.id.0 + 1);
             windows.list.push(Window {
                 id: saved.id,
                 tabs,
-                sidebar,
+                sidebar: saved.sidebar.in_range(),
+                folder: saved.folder.in_range(),
+                page: saved.page,
             });
         }
         if windows.list.is_empty() {
             let first = decode(FIRST_LAYOUT).expect("the first layout is one");
             let tabs = tabs::State::from_node(&first);
-            windows.list.push(Window {
-                id: WindowId::MAIN,
-                tabs,
-                sidebar: Sidebar::new(true),
-            });
+            let main = Window::new(WindowId::MAIN, tabs, Sidebar::new(true));
+            windows.list.push(main);
         }
         windows
     }
 
-    /// What is to be kept, of the tabs that `keeps` takes.
+    /// What is to be kept, of the tabs that `keeps` takes; without the extra
+    /// windows that have nothing else.
     fn saved(&self, keeps: impl Fn(Kind) -> bool) -> SavedLayout {
-        let window = |window: &Window| {
+        let kept = self.list.iter().filter_map(|window| {
             let mut tabs = window.tabs.clone();
             tabs.retain(&keeps);
-            SavedWindow {
+            if tabs.focus().is_none() && !window.id.is_main() {
+                return None;
+            }
+            Some(SavedWindow {
                 id: window.id,
                 layout: encode(&tabs.layout().center),
                 focus: tabs.focus().map(Kind::slug),
                 sidebar: window.sidebar,
-            }
-        };
+                folder: window.folder,
+                page: window.page,
+            })
+        });
         SavedLayout {
-            windows: self.list.iter().map(window).collect(),
+            windows: kept.collect(),
         }
     }
 
@@ -369,12 +460,16 @@ impl Windows {
 }
 
 impl Model {
-    /// The windows as they are to be kept. A tab of an agent that a thread's
-    /// own handed work to is of this run alone.
+    /// The windows as they are to be there again. A file that is open is of
+    /// this run alone, and so is an agent that a thread's own handed work to.
     pub(crate) fn layout(&self) -> SavedLayout {
-        self.windows.saved(|kind| {
-            let thread = kind.thread().and_then(|id| self.threads.get(&id));
-            thread.is_none_or(|thread| thread.parent.is_none())
+        self.windows.saved(|kind| match kind {
+            Kind::File(_) => false,
+            Kind::Thread(id) => {
+                let thread = self.threads.get(&id);
+                thread.is_none_or(|thread| thread.parent.is_none())
+            }
+            Kind::Agents | Kind::Settings => true,
         })
     }
 
@@ -454,11 +549,8 @@ impl Model {
                 }
                 let id = WindowId(self.windows.next);
                 self.windows.next += 1;
-                self.windows.list.push(Window {
-                    id,
-                    tabs: tabs::State::default(),
-                    sidebar: Sidebar::new(false),
-                });
+                let new = Window::new(id, tabs::State::default(), Sidebar::default());
+                self.windows.list.push(new);
                 id
             }
         };
@@ -496,7 +588,8 @@ impl Model {
         Some(gone)
     }
 
-    /// Threads nothing was ever said in, nor typed, go with their tab.
+    /// Threads nothing was ever said in, nor typed, go with their tab, and
+    /// so does what a tab showed of a file.
     fn forget_unused(&mut self) {
         let windows = &self.windows;
         self.threads.retain(|&id, thread| {
@@ -507,6 +600,8 @@ impl Model {
         });
         let threads = &self.threads;
         self.recent.retain(|id| threads.contains_key(id));
+        let is_open = |id| windows.window_of(Kind::File(id)).is_some();
+        self.folders.keep(is_open);
     }
 }
 
@@ -524,8 +619,8 @@ mod tests {
             (sidebar.is_shown(), sidebar.shown, effects.is_empty())
         };
         // It closes as the window gets narrow, and what is kept stays.
-        let narrowed = |narrow| Message::SidebarNarrowed(WindowId::MAIN, narrow);
-        let toggled = || Message::SidebarToggled(WindowId::MAIN);
+        let narrowed = |narrow| Message::SidebarsNarrowed(WindowId::MAIN, narrow);
+        let toggled = || Message::SidebarToggled(WindowId::MAIN, Region::Threads);
         assert_eq!(send(narrowed(true)), (false, true, true));
         assert_eq!(send(toggled()), (true, true, true));
         // Still narrow: what was opened stays.
@@ -536,6 +631,24 @@ mod tests {
         assert_eq!(send(toggled()), (false, false, false));
         assert_eq!(send(narrowed(true)), (false, false, true));
         assert_eq!(send(narrowed(false)), (false, false, true));
+    }
+
+    #[test]
+    fn a_narrow_window_has_room_for_one_sidebar() {
+        let mut model = crate::testing::world();
+        let mut send = |message| {
+            update(&mut model, 0, ModelMessage::Windows(message));
+            let window = model.windows.get(WindowId::MAIN).unwrap();
+            [Region::Threads, Region::Folder].map(|region| window.sidebar(region).is_shown())
+        };
+        let toggled = |region| Message::SidebarToggled(WindowId::MAIN, region);
+        assert_eq!(send(toggled(Region::Folder)), [true, true]);
+        let narrowed = |narrow| Message::SidebarsNarrowed(WindowId::MAIN, narrow);
+        assert_eq!(send(narrowed(true)), [false, false]);
+        assert_eq!(send(toggled(Region::Threads)), [true, false]);
+        assert_eq!(send(toggled(Region::Folder)), [false, true]);
+        assert_eq!(send(toggled(Region::Folder)), [false, false]);
+        assert_eq!(send(narrowed(false)), [true, true]);
     }
 
     #[test]

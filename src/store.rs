@@ -17,15 +17,17 @@
 //! and dispatches it as one message. It sleeps while none says anything: an
 //! app at rest only tells the time, once a second.
 
+mod folders;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nsh_base::DockArea;
 use nsh_base::dock::DockAreaApi;
+use nsh_core::element::create_root;
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
@@ -39,10 +41,10 @@ use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
-use crate::model::{Effect, EntryId, Message, Model, Reach, ThreadId, WindowId, input};
+use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId, input};
 use crate::omp::process::Programs;
 use crate::omp::{Heard, Omp, offers};
-use crate::{format, git, model, storage, theme};
+use crate::{format, model, storage, theme};
 
 /// The least time between two changes by the agents: a frame at 60 a
 /// second. A timer and not the display's frames, which stop while the
@@ -72,6 +74,8 @@ pub(crate) struct Store {
     programs: Stored<Arc<dyn Programs>>,
     /// When the providers' limits were last asked for.
     usage_asked: Stored<Option<Instant>>,
+    /// When each project's folder was last looked at.
+    looked: Stored<HashMap<ProjectId, Instant>>,
     began: Instant,
     /// When that was, in milliseconds of the system's clock.
     epoch: Millis,
@@ -79,7 +83,7 @@ pub(crate) struct Store {
     clock: Signal<Millis>,
     windows: Stored<HashMap<WindowId, Handles>>,
     /// The body of each tab, in the window it is open in.
-    panes: Stored<HashMap<(WindowId, Kind), ElementRef>>,
+    panes: Stored<HashMap<(WindowId, Kind), Pane>>,
     composers: Stored<HashMap<ThreadId, Composer>>,
     /// What is to be saved once the changes settle, and when.
     unsaved: Stored<Unsaved>,
@@ -105,6 +109,12 @@ struct Handles {
     lights: Stored<u64>,
     /// When a key last worked the workspace.
     keyed: Stored<Option<Instant>>,
+}
+
+/// What the store reaches of a tab, and what that is made under.
+struct Pane {
+    owner: Owner,
+    body: ElementRef,
 }
 
 /// What the store reaches of a thread's composer.
@@ -144,6 +154,7 @@ impl Store {
             agents: stored(Omp::new(programs.clone(), heard, epoch)),
             programs: stored(programs),
             usage_asked: stored(None),
+            looked: stored(HashMap::new()),
             began: nsh_core::time::now(),
             epoch,
             clock: signal(0),
@@ -322,6 +333,9 @@ impl Store {
                 Effect::Order(order) => self.order(order),
                 Effect::ChooseFolder(purpose) => self.choose_folder(purpose),
                 Effect::ReadBranches => self.read_branches(),
+                Effect::LookAtFolder(project) => self.look_at_folder(project),
+                Effect::ListFolder(project, path) => self.list_folder(project, path),
+                Effect::ReadFile(file) => self.read_file(file),
                 Effect::AskUsage => self.ask_usage(),
                 Effect::FocusWindow(window) => {
                     // One that is made only now takes the keyboard itself.
@@ -419,19 +433,6 @@ impl Store {
 
     // The folders.
 
-    fn read_branches(&self) {
-        let branches = self.peek(|model| {
-            let projects = model.projects.iter();
-            projects
-                .map(|project| {
-                    let branch = git::branch(Path::new(project.folder.as_str()));
-                    (project.id, branch.into())
-                })
-                .collect()
-        });
-        self.dispatch(Message::Projects(ProjectMessage::BranchesRead(branches)));
-    }
-
     /// Lets the user choose a folder in the system's dialog.
     fn choose_folder(&self, purpose: Purpose) {
         let dialog = OpenDialog::folders().title("Choose a folder");
@@ -514,12 +515,28 @@ impl Store {
 
     /// The handle of the body of a tab.
     pub(crate) fn pane(&self, window: WindowId, kind: Kind) -> ElementRef {
-        let owner = self.owner;
+        let known = self
+            .panes
+            .with(|panes| panes.get(&(window, kind)).map(|pane| pane.body));
+        if let Some(body) = known {
+            return body;
+        }
+        let (owner, body) = self.owner.run(|| create_root(element_ref));
         self.panes.with(|panes| {
-            *panes
-                .entry((window, kind))
-                .or_insert_with(|| owner.run(element_ref))
-        })
+            // Those of tabs that were closed go: every file has its own.
+            panes.retain(|&(window, kind), pane| {
+                let open = self.peek(|model| {
+                    let window = model.windows.get(window);
+                    window.is_some_and(|window| window.tabs.is_open(kind))
+                });
+                if !open {
+                    pane.owner.dispose();
+                }
+                open
+            });
+            panes.insert((window, kind), Pane { owner, body });
+        });
+        body
     }
 
     /// The handle of the thread's composer.

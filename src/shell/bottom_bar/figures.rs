@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::model::chrome::{self, NEARLY_USED};
 use crate::model::{ThreadId, select};
+use crate::shell::parts::changed_lines;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{hint, progress};
@@ -49,11 +50,6 @@ pub(super) fn figures(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> View
             .number_of_lines(1)
             .tabular_nums()
     };
-    let count = move |sign: char, of: fn((u32, u32)) -> u32| {
-        line(text(move || {
-            SharedString::from(format!("{sign}{}", of(changes.get())))
-        }))
-    };
     view()
         .h_full()
         .flex_shrink_0()
@@ -63,10 +59,11 @@ pub(super) fn figures(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> View
             move || {
                 cell(CHANGES_WIDTH)
                     .tooltip(hint("Lines this thread added and removed"))
-                    .child(count('+', |(added, _)| added).text_color(tokens::success))
                     .child(
-                        count('\u{2212}', |(_, removed)| removed)
-                            .text_color(move || theme().destructive),
+                        changed_lines(move || Some(changes.get()), TEXT_SIZE)
+                            .flex_col()
+                            .gap(px(0.0))
+                            .line_height(px(LINE_HEIGHT)),
                     )
             },
         ))

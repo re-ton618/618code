@@ -30,6 +30,7 @@ pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
 pub(crate) mod conversation;
+pub(crate) mod folders;
 pub(crate) mod input;
 pub(crate) mod keybinds;
 pub(crate) mod layout_text;
@@ -48,10 +49,12 @@ pub(crate) mod windows;
 use std::collections::BTreeMap;
 
 use nsh_core::geometry::{Points, Size};
+use nsh_core::prelude::SharedString;
 
 pub(crate) use crate::agent::{Millis, ThreadId};
 use crate::agent::{Order, Report};
 pub(crate) use conversation::EntryId;
+use folders::FileId;
 pub(crate) use projects::{Project, ProjectId};
 use saved::Work;
 use settings::Settings;
@@ -72,6 +75,7 @@ pub(crate) struct Model {
     pub(crate) windows: Windows,
     pub(crate) settings: Settings,
     pub(crate) chrome: chrome::State,
+    pub(crate) folders: folders::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -88,6 +92,7 @@ pub(crate) enum Message {
     Settings(settings::Message),
     Chat(chat::Message),
     Chrome(chrome::Message),
+    Folders(folders::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -111,6 +116,13 @@ pub(crate) enum Effect {
     ChooseFolder(projects::Purpose),
     /// Looks up what is checked out in the folders.
     ReadBranches,
+    /// Looks up what is in the project's folder and in the files of it
+    /// that are in sight ([`folders::wanted`]).
+    LookAtFolder(ProjectId),
+    /// Looks up what is in this folder of the project's.
+    ListFolder(ProjectId, SharedString),
+    /// Looks up what is in this file.
+    ReadFile(FileId),
     /// Asks what is left of the providers' limits.
     AskUsage,
     /// Brings the window to the front.
@@ -170,7 +182,7 @@ impl From<Reach> for Outcome {
 
 /// Changes `model` by `message`, which came at `now`.
 pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
-    let outcome = match message {
+    let mut outcome = match message {
         Message::Agents(reports) => threads::reported(model, reports),
         Message::Threads(message) => threads::update(model, now, message),
         Message::Windows(message) => windows::update(model, message),
@@ -179,6 +191,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Settings(message) => settings::update(model, message),
         Message::Chat(message) => chat::update(model, message),
         Message::Chrome(message) => chrome::update(model, message),
+        Message::Folders(message) => folders::update(model, message),
         Message::Key {
             window,
             action,
@@ -188,6 +201,9 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     };
     if outcome.reach == Reach::Model {
         model.look_at_focused();
+    }
+    if outcome.reach != Reach::Entries {
+        outcome.effects.extend(model.see_folders());
     }
     outcome
 }
@@ -219,6 +235,7 @@ impl Model {
             windows,
             settings,
             chrome: chrome::State::default(),
+            folders: folders::State::default(),
             opening: None,
         };
         model.look_at_focused();

@@ -1,0 +1,191 @@
+//! The tab of a file, only to be read: its text in the colors of its
+//! language, or its changes since the last commit. It follows the file as
+//! that changes.
+
+mod changes;
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use nsh_base::editor::{EditorApi, EditorClasses, EditorEvent};
+use nsh_base::{Editor, editor, theme};
+use nsh_core::prelude::*;
+
+use super::chat::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, MONO};
+use super::parts::changed_lines;
+use super::{Here, here};
+use crate::files::Contents;
+use crate::model::Message;
+use crate::model::folders::{self, FileId, Message as FolderMessage, parted};
+use crate::theme::CHROME_BORDER_WIDTH;
+use crate::ui::{hint, strip};
+
+const BAR_HEIGHT: f32 = 28.0;
+const PADDING: f32 = 10.0;
+const GAP: f32 = 8.0;
+const NAME_SIZE: f32 = 11.0;
+const FOLDER_SIZE: f32 = 10.0;
+
+type Shown = Memo<Option<Rc<Contents>>>;
+
+/// What a tab has under its bar.
+#[derive(Debug, Clone, PartialEq)]
+enum Shape {
+    Text,
+    Changes,
+    Nothing(SharedString),
+}
+
+pub(super) fn file(id: FileId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let contents: Shown = store.select(move |model| folders::open(model, id)?.contents.clone());
+    let shape = computed(move || {
+        contents.with(|contents| {
+            Some(match &**contents.as_ref()? {
+                Contents::Text { .. } => Shape::Text,
+                Contents::Changes { .. } => Shape::Changes,
+                Contents::Nothing(why) => Shape::Nothing(why.clone()),
+            })
+        })
+    });
+    let cut = computed(move || {
+        contents.with(|contents| {
+            matches!(
+                contents.as_deref(),
+                Some(Contents::Text { cut: true, .. } | Contents::Changes { cut: true, .. })
+            )
+        })
+    });
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(bar(id, contents))
+        .child(when(cut, || {
+            strip("This is long: only its beginning is shown.")
+                .border_b_1()
+                .border_color(move || theme().border)
+        }))
+        // It stays as the contents change, and with it where it is scrolled.
+        .child(dynamic(move || {
+            let shape = shape.get()?;
+            Some(untracked(|| match shape {
+                Shape::Text => text_of(id, contents).into_element(),
+                Shape::Changes => changes::changes(id, contents).into_element(),
+                Shape::Nothing(why) => strip(why).into_element(),
+            }))
+        }))
+}
+
+/// What the file is called, the folder it is in, and how many lines it has
+/// or how many changed.
+fn bar(id: FileId, contents: Shown) -> View {
+    let Here { store, .. } = here();
+    let path = store.select(move |model| {
+        let open = folders::open(model, id);
+        open.map(|open| open.path.clone()).unwrap_or_default()
+    });
+    let part = move |of: fn((&str, &str)) -> String| {
+        move || SharedString::from(path.with(|path| of(parted(path))))
+    };
+    let figure = move || {
+        let small = |says: String| {
+            text(says)
+                .flex_shrink_0()
+                .text_size(px(FOLDER_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().muted_foreground)
+                .into_element()
+        };
+        contents.with(|contents| match contents.as_deref()? {
+            Contents::Text { lines: 1, .. } => Some(small("1 line".to_owned())),
+            Contents::Text { lines, cut, .. } => (!cut).then(|| small(format!("{lines} lines"))),
+            &Contents::Changes { added, removed, .. } => {
+                Some(changed_lines(move || Some((added, removed)), FOLDER_SIZE).into_element())
+            }
+            Contents::Nothing(_) => None,
+        })
+    };
+    view()
+        .w_full()
+        .h(px(BAR_HEIGHT + CHROME_BORDER_WIDTH))
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap(px(GAP))
+        .px(px(PADDING))
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .role(AccessibilityRole::Header)
+        .label(move || path.get())
+        .tooltip(hint(move || path.get()))
+        .child(
+            text(part(|(_, name)| name.to_owned()))
+                .min_w(px(0.0))
+                .text_size(px(NAME_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(part(|(within, _)| within.to_owned()))
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(FOLDER_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(dynamic(figure))
+}
+
+/// The text, its lines numbered.
+fn text_of(id: FileId, contents: Shown) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let language = store.peek(|model| {
+        let open = folders::open(model, id);
+        open.map(|open| SharedString::from(parted(&open.path).1.to_owned()))
+    });
+    let text = move || {
+        contents.with(|contents| match contents.as_deref() {
+            Some(Contents::Text { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+    };
+    let mut classes = EditorClasses::default();
+    classes.line_number = Some("text-text-faint".into());
+    classes.selection = Some("bg-primary/35".into());
+    // Nothing is typed here.
+    classes.caret = Some("bg-transparent".into());
+
+    let shown = component_ref::<Editor>();
+    let (across, down) = store.peek(|model| {
+        let open = folders::open(model, id);
+        open.map(|open| open.scroll).unwrap_or_default()
+    });
+    set_timeout(Duration::ZERO, move || {
+        if let Some(editor) = shown.api::<EditorApi>() {
+            editor.set_scroll_offset(point(px(across), px(down)));
+        }
+    });
+    editor()
+        .component_ref(&shown)
+        .value(text)
+        .language(language)
+        .read_only(true)
+        .folding(false)
+        .active_line(false)
+        .indent_guides(false)
+        .scroll_beyond_last_line(false)
+        .font_family(MONO)
+        .font_size(px(CODE_TEXT_SIZE))
+        .line_height(px(CODE_LINE_HEIGHT))
+        .classes(classes)
+        .accessibility_label("Contents")
+        .on_scroll(move |event: &EditorEvent| {
+            if let EditorEvent::Scroll(at, ..) = event {
+                let scrolled = FolderMessage::Scrolled(id, (at.x.0, at.y.0));
+                store.dispatch(Message::Folders(scrolled));
+            }
+        })
+        .flex_1()
+        .min_h(px(0.0))
+}

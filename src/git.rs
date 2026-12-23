@@ -1,7 +1,13 @@
-//! What the app reads of git by itself: which branch a folder is on.
+//! What the app reads of git: which branch a folder is on, by itself; how
+//! it differs from its last commit ([`changes`]), from the program.
+
+mod changes;
+mod run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+pub(crate) use changes::{Changed, PatchLine, Status, What, ignored, patch, status};
 
 /// The branch that is checked out where `folder` is, or the short name of
 /// the commit where none is; empty outside of a repository.
