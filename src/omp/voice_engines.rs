@@ -61,9 +61,17 @@ pub(crate) fn keep_files_in(folder: &Path) {
     let _ = FOLDER.set(folder.join("voice"));
 }
 
+#[cfg(not(test))]
 fn folder() -> PathBuf {
     let kept = FOLDER.get().cloned();
     kept.unwrap_or_else(|| env::temp_dir().join(format!("618code-voice-{}", std::process::id())))
+}
+
+/// One for all tests, which go on side by side: none of them can clear it.
+#[cfg(test)]
+fn folder() -> PathBuf {
+    let kept = FOLDER.get().cloned();
+    kept.unwrap_or_else(|| env::current_dir().unwrap().join("target/618code-voice"))
 }
 
 /// The arguments and the environment of a process that listens as `voice`
