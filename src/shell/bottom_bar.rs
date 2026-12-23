@@ -1,9 +1,9 @@
 //! The bar under the workspace, for a glance at all that goes on: how many
 //! threads run, then of the one used last in this window what it is, where
-//! it works, with the way to an editor there, and whom it handed work to,
-//! then what every thread at work does, whether the microphone is open out
-//! of sight, what the one used last took so far, and at the end the usage
-//! limits. What a message is written with is in the
+//! it works, with the way to an editor and to the terminals, and whom it
+//! handed work to, then what every thread at work does, whether the
+//! microphone is open out of sight, what the one used last took so far, and
+//! at the end the usage limits. What a message is written with is in the
 //! thread's own tab.
 
 mod at_work;
@@ -12,6 +12,7 @@ mod editor;
 mod figures;
 mod overview;
 mod subagents;
+mod terminals;
 mod usage;
 mod voice;
 
@@ -20,7 +21,7 @@ use nsh_core::prelude::*;
 
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, INFO_WIDTH, info};
 use super::{DEFAULT_SIZE, Here, WINDOW_PADDING, here};
-use crate::model::{self, Model, ThreadId, editors, select};
+use crate::model::{self, Model, ThreadId, editors, select, terminals as open};
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::hint;
 
@@ -36,15 +37,18 @@ const ENOUGH_MIDDLE: f32 = 330.0;
 /// The current thread's cell where nothing is to line up with it, and its
 /// least and its most width where something is.
 const THREAD_WIDTH: f32 = 168.0;
-const LEAST_THREAD: f32 = 88.0;
+const LEAST_THREAD: f32 = 80.0;
 const MOST_THREAD: f32 = 400.0;
+/// The folder's cell where the bar is narrow.
+const NARROW_FOLDER: f32 = 84.0;
 /// From this width of the bar on there is room for what the thread changed.
 const CHANGES_FROM: f32 = 900.0;
 
 /// Which cells the bar has room for, and how wide the current thread's is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Cells {
-    folder: bool,
+    /// None where there is no room.
+    folder: Option<f32>,
     thread: f32,
     /// The editor's two.
     editor: bool,
@@ -55,19 +59,28 @@ struct Cells {
     usage: bool,
 }
 
+/// What there is to have a cell for, besides what always has one.
+#[derive(Debug, Clone, Copy)]
+struct There {
+    editor: bool,
+    terminal: bool,
+    subagents: bool,
+}
+
 impl Cells {
     /// Of a bar `width` wide inside its line, whose leading cells are to
     /// end `sidebar` from its start, where the sidebar shows, and which has
-    /// an `editor` to open and `subagents` to tell of or not. As the bar
-    /// gets narrow, first the usage loses its words, then the subagents do,
-    /// then the current thread's cell gets smaller, and at its least the
-    /// folder goes, which that cell's tooltip has too, and last the editor.
-    fn of(width: f32, sidebar: Option<f32>, editor: bool, subagents: bool) -> Self {
+    /// what `there` says to tell of. As the bar gets narrow, first the usage
+    /// loses its words, then the subagents do, then the folder and the
+    /// current thread's cell get smaller, and at its least the folder goes,
+    /// which that cell's tooltip has too, and last the editor. The way to
+    /// the terminals stays: nothing else tells of one.
+    fn of(width: f32, sidebar: Option<f32>, there: There) -> Self {
         let wanted = sidebar.map_or(THREAD_WIDTH, |to| {
             (to - overview::WIDTH).clamp(LEAST_THREAD, MOST_THREAD)
         });
         let handed = |spoken| {
-            if subagents {
+            if there.subagents {
                 subagents::width(spoken)
             } else {
                 0.0
@@ -76,16 +89,23 @@ impl Cells {
         let middle = (width * MIDDLE_SHARE).clamp(LEAST_MIDDLE, ENOUGH_MIDDLE);
         // Less with each cell that takes its part.
         let mut left = width - overview::WIDTH - middle - BAR_CELL_WIDTH;
-        let editor = editor && left - editor::WIDTH - handed(false) >= LEAST_THREAD;
+        if there.terminal {
+            left -= terminals::WIDTH;
+        }
+        let editor = there.editor && left - editor::WIDTH - handed(false) >= LEAST_THREAD;
         if editor {
             left -= editor::WIDTH;
         }
         let spoken = left - INFO_WIDTH - handed(true) >= wanted.min(THREAD_WIDTH);
         left -= handed(spoken);
-        let folder = left - INFO_WIDTH >= LEAST_THREAD;
-        if folder {
-            left -= INFO_WIDTH;
-        }
+        let folder = if left - INFO_WIDTH >= wanted.min(THREAD_WIDTH) {
+            Some(INFO_WIDTH)
+        } else {
+            // Not where the thread's cell would end before the sidebar.
+            let least = sidebar.map_or(LEAST_THREAD, |_| wanted.min(THREAD_WIDTH));
+            Some(NARROW_FOLDER).filter(|narrow| left - narrow >= least)
+        };
+        left -= folder.unwrap_or_default();
         let thread = wanted.min(left);
         left -= thread;
         Self {
@@ -94,7 +114,7 @@ impl Cells {
             editor,
             spoken,
             // What the folder leaves as it goes is the threads'.
-            usage: folder && left >= usage::WIDTH - BAR_CELL_WIDTH,
+            usage: folder == Some(INFO_WIDTH) && left >= usage::WIDTH - BAR_CELL_WIDTH,
         }
     }
 }
@@ -116,6 +136,8 @@ pub(super) fn bottom_bar() -> impl IntoElement {
     let width = signal(DEFAULT_SIZE.0 as f32 - 2.0 * INSET);
     let handed = store.select(move |model| handed(model, current.get()));
     let hands_on = computed(move || handed.get().0 > 0);
+    let running = store.select(move |model| open::overview(model, window));
+    let offered = computed(move || running.with(Option::is_some));
     let cells = computed(move || {
         let width = width.get();
         // Where the sidebar ends, from the bar's own start: it begins where
@@ -123,11 +145,16 @@ pub(super) fn bottom_bar() -> impl IntoElement {
         let sidebar = sidebar
             .get()
             .map(|sidebar| sidebar.width(width + 2.0 * INSET) - INSET);
-        Cells::of(width, sidebar, can_edit.get(), hands_on.get())
+        let there = There {
+            editor: can_edit.get(),
+            terminal: offered.get(),
+            subagents: hands_on.get(),
+        };
+        Cells::of(width, sidebar, there)
     });
     let spoken = computed(move || cells.get().spoken);
     let editor_shown = computed(move || cells.get().editor);
-    let folder_shown = computed(move || cells.get().folder && current.get().is_some());
+    let folder_shown = computed(move || cells.get().folder.is_some() && current.get().is_some());
     let changes_fit = computed(move || width.get() >= CHANGES_FROM);
     let usage_fits = computed(move || cells.get().usage);
 
@@ -147,8 +174,11 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                 .child(current_thread::current_thread(current, move || {
                     cells.get().thread
                 }))
-                .child(when(folder_shown, move || folder(current)))
+                .child(when(folder_shown, move || {
+                    folder(current, move || cells.get().folder.unwrap_or(INFO_WIDTH))
+                }))
                 .child(when(editor_shown, move || editor::editor(current)))
+                .child(when(offered, move || terminals::terminals(running)))
                 .child(when(hands_on, move || {
                     subagents::subagents(current, handed, spoken)
                 }))
@@ -167,7 +197,7 @@ fn handed(model: &Model, current: Option<ThreadId>) -> (usize, usize) {
 
 /// The folder the current thread works in over the branch it is on, with
 /// their right edge.
-fn folder(current: Memo<Option<ThreadId>>) -> View {
+fn folder(current: Memo<Option<ThreadId>>, width: impl Fn() -> f32 + 'static) -> View {
     let Here { store, .. } = here();
     let says = store.select(move |model| {
         let thread = current.get();
@@ -177,7 +207,7 @@ fn folder(current: Memo<Option<ThreadId>>) -> View {
     });
     let cell = view()
         .h_full()
-        .w(px(INFO_WIDTH))
+        .w(move || px(width()))
         .flex_shrink_0()
         .justify_center()
         .border_r_1()
@@ -194,8 +224,14 @@ fn folder(current: Memo<Option<ThreadId>>) -> View {
 mod tests {
     use super::*;
 
-    /// With an editor or not, and with subagents or not.
-    const ALL: [(bool, bool); 4] = [(false, false), (false, true), (true, false), (true, true)];
+    /// With an editor or not, terminals or not, and subagents or not.
+    fn all() -> impl Iterator<Item = There> {
+        (0..8).map(|of| There {
+            editor: of & 1 != 0,
+            terminal: of & 2 != 0,
+            subagents: of & 4 != 0,
+        })
+    }
 
     #[test]
     fn the_threads_at_work_keep_their_part_of_a_bar_of_any_width() {
@@ -203,14 +239,15 @@ mod tests {
         for width in 542..2000 {
             let width = width as f32;
             for sidebar in [None, Some(191.0), Some(width * 0.33)] {
-                for (editor, some) in ALL {
-                    let cells = Cells::of(width, sidebar, editor, some);
+                for there in all() {
+                    let cells = Cells::of(width, sidebar, there);
                     let part = |there, width| if there { width } else { 0.0 };
                     let leading = overview::WIDTH
                         + cells.thread
-                        + part(cells.folder, INFO_WIDTH)
+                        + cells.folder.unwrap_or_default()
                         + part(cells.editor, editor::WIDTH)
-                        + part(some, subagents::width(cells.spoken));
+                        + part(there.terminal, terminals::WIDTH)
+                        + part(there.subagents, subagents::width(cells.spoken));
                     let usage = if cells.usage {
                         usage::WIDTH
                     } else {
@@ -219,14 +256,11 @@ mod tests {
                     // But for the error of adding it up.
                     let least = (width * MIDDLE_SHARE).clamp(LEAST_MIDDLE, ENOUGH_MIDDLE) - 0.01;
                     let left = width - leading - usage;
-                    assert!(left >= least, "{width} {sidebar:?} {editor} {some}");
+                    assert!(left >= least, "{width} {sidebar:?} {there:?}");
                     // Words are given up before the folder is.
-                    assert!(cells.folder || !(cells.usage || cells.spoken));
+                    assert!(cells.folder.is_some() || !(cells.usage || cells.spoken));
                     let thread = cells.thread;
-                    assert!(
-                        thread >= LEAST_THREAD,
-                        "{width} {sidebar:?} {editor} {some}"
-                    );
+                    assert!(thread >= LEAST_THREAD, "{width} {sidebar:?} {there:?}");
                 }
             }
         }
@@ -236,29 +270,35 @@ mod tests {
     fn the_leading_cells_end_where_the_sidebar_does() {
         // A whole window, and half a one with the sidebar at its least.
         for (width, sidebar) in [(1422.0, 250.0), (682.0, 191.0), (702.0, 191.0)] {
-            for (editor, some) in ALL {
-                let thread = Cells::of(width, Some(sidebar), editor, some).thread;
-                assert_eq!(thread, sidebar - overview::WIDTH, "{width} {editor} {some}");
+            for there in all() {
+                let thread = Cells::of(width, Some(sidebar), there).thread;
+                assert_eq!(thread, sidebar - overview::WIDTH, "{width} {there:?}");
             }
         }
     }
 
     #[test]
     fn a_narrow_bar_gives_up_words_then_the_folder_then_the_editor() {
-        let has = |width, some| {
-            let cells = Cells::of(width, None, true, some);
+        let has = |width, subagents| {
+            let there = There {
+                editor: true,
+                terminal: true,
+                subagents,
+            };
+            let cells = Cells::of(width, None, there);
             (cells.usage, cells.spoken, cells.folder, cells.editor)
         };
         // A whole window, half a one and the narrowest.
-        assert_eq!(has(1422.0, true), (true, true, true, true));
-        assert_eq!(has(682.0, true), (false, false, false, true));
-        assert_eq!(has(542.0, true), (false, false, false, false));
+        assert_eq!(has(1422.0, true), (true, true, Some(INFO_WIDTH), true));
+        assert_eq!(has(682.0, true), (false, false, None, true));
+        assert_eq!(has(542.0, true), (false, false, None, false));
         // Without subagents there is room for one cell more.
         let without = |width| {
             let (_, _, folder, editor) = has(width, false);
             (folder, editor)
         };
-        assert_eq!(without(682.0), (true, true));
-        assert_eq!(without(542.0), (false, true));
+        assert_eq!(without(682.0), (Some(NARROW_FOLDER), true));
+        assert_eq!(without(600.0), (None, true));
+        assert_eq!(without(542.0), (None, false));
     }
 }

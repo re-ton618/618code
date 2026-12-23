@@ -94,6 +94,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             for file in model.folders.files_of(id) {
                 effects.extend(model.close_everywhere(Kind::File(file)));
             }
+            effects.extend(model.end_terminals_of(id));
             model.folders.forget(id);
             effects.into()
         }

@@ -8,9 +8,13 @@
 //! `muted-foreground` TEXT_MUTED, `text-faint` TEXT_FAINT, `primary`
 //! ACCENT, `destructive` DANGER, `success` and `warning`.
 
+mod ansi;
+
 use nsh_base::theme;
 use nsh_core::element::Tokens;
 use nsh_core::prelude::*;
+
+pub(crate) use ansi::terminal_palette;
 
 /// Every line in the app is one point wide.
 pub(crate) const CHROME_BORDER_WIDTH: f32 = 1.0;

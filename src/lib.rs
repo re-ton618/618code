@@ -15,6 +15,7 @@ mod programs;
 mod shell;
 mod storage;
 mod store;
+mod terminals;
 #[cfg(test)]
 mod testing;
 mod theme;
@@ -46,6 +47,7 @@ pub fn App() -> impl IntoElement {
         model,
         Arc::new(omp::process::Installed),
         Arc::new(editors::Installed),
+        Arc::new(terminals::Installed),
     )
 }
 
@@ -55,10 +57,11 @@ fn root(
     model: model::Model,
     programs: Arc<dyn omp::process::Programs>,
     editors: Arc<dyn editors::Editors>,
+    shells: Arc<dyn terminals::Shells>,
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, programs, editors);
+    let store = store::Store::new(model, programs, editors, shells);
     provide_context(store);
     let windows = store.select(|model| {
         model

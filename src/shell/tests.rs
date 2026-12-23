@@ -8,6 +8,7 @@ mod chrome;
 mod folder;
 mod hints;
 mod subagents;
+mod terminals;
 mod turns;
 mod voice;
 mod voice_page;

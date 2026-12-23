@@ -585,6 +585,7 @@ impl Model {
         if self.opening.is_some_and(|opening| opening.window == window) {
             self.opening = None;
         }
+        self.terminals.leave(window);
         Some(gone)
     }
 

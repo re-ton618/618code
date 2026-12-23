@@ -65,6 +65,9 @@ impl Model {
     ) -> Vec<Effect> {
         use Placement::{Bottom, Left, Right, Top};
 
+        if let Some(effects) = self.terminal_key(window, action) {
+            return effects;
+        }
         let step = f32::from(self.settings.keybinds.step) / 100.0;
         let focus = self.windows.get(window).and_then(|of| of.tabs.focus());
         let tile = |tile| TabMessage::Tile { tile, area };
@@ -94,6 +97,7 @@ impl Model {
                 let toggled = WindowMessage::SidebarToggled(window, Region::Folder);
                 return windows::update(self, toggled).effects;
             }
+            Action::ToggleTerminal => return self.toggle_terminal(window),
             Action::OpenAgents => return self.shown_by_key(window, Kind::Agents),
             Action::OpenSettings => return self.shown_by_key(window, Kind::Settings),
             Action::ToNewWindow => {

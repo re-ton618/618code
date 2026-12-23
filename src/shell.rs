@@ -14,10 +14,13 @@
 //! │   sidebar   │ │                                  │ │  folder   │
 //! └─────────────┘ └──────────────────────────────────┘ └───────────┘
 //!   8
-//! ┌───────┬───────────┬────────┬────┬───┬─────────────────┬────────┐
-//! │ 3 run │ Fix login │ harbor │ <> │ ⌄ │ Editing 12s │ … │ 23% 7d │  40  bottom_bar
-//! └───────┴───────────┴────────┴────┴───┴─────────────────┴────────┘
+//! ┌───────┬───────────┬────────┬────┬───┬────┬─────────────┬────────┐
+//! │ 3 run │ Fix login │ harbor │ <> │ ⌄ │ >_ │ Editing 12s │ 23% 7d │  40  bottom_bar
+//! └───────┴───────────┴────────┴────┴───┴────┴─────────────┴────────┘
 //! ```
+//!
+//! A terminal shows in a panel over all of it, while it is asked for
+//! ([`terminals`]).
 //!
 //! A view is a function that finds the store and its window by [`here`] and
 //! reads what it shows through selects.
@@ -35,6 +38,7 @@ mod parts;
 mod settings;
 mod sidebar;
 mod tab_strip;
+mod terminals;
 #[cfg(test)]
 mod tests;
 mod top_bar;
@@ -196,7 +200,8 @@ fn root(id: WindowId) -> impl IntoElement {
                 .child(middle(width))
                 .child(bottom_bar::bottom_bar()),
         )
-        .child(workspace::outlines());
+        .child(workspace::outlines())
+        .child(terminals::panel());
     #[cfg(not(target_os = "macos"))]
     let root = root.child(window_frame::resize_edges());
     root.child(open_tab::open_tab())

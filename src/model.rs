@@ -43,6 +43,7 @@ pub(crate) mod select;
 pub(crate) mod settings;
 pub(crate) mod subagents;
 pub(crate) mod tabs;
+pub(crate) mod terminals;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thread;
@@ -65,6 +66,7 @@ pub(crate) use projects::{Project, ProjectId};
 use saved::Work;
 use settings::Settings;
 use tabs::Kind;
+use terminals::TerminalId;
 pub(crate) use thread::{Desk, Status, Thread};
 pub(crate) use windows::WindowId;
 use windows::Windows;
@@ -86,6 +88,7 @@ pub(crate) struct Model {
     pub(crate) voice: voice::State,
     pub(crate) commands: commands::State,
     pub(crate) hints: hints::State,
+    pub(crate) terminals: terminals::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -107,6 +110,7 @@ pub(crate) enum Message {
     Voice(voice::Message),
     Commands(commands::Message),
     Hints(hints::Message),
+    Terminals(terminals::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -176,6 +180,13 @@ pub(crate) enum Effect {
     ChooseFiles(ThreadId),
     /// Asks an agent which commands there are in the project's folder.
     AskCommands(ProjectId),
+    /// Starts the user's shell in this folder.
+    StartTerminal(TerminalId, SharedString),
+    /// Ends it, and all that runs in it.
+    EndTerminal(TerminalId),
+    /// The window shows a terminal, which has the keyboard, or none any more.
+    EnterTerminal(WindowId),
+    LeaveTerminal(WindowId),
     SaveSettings,
     SaveLayout,
     /// Keeps the folders and the threads.
@@ -236,6 +247,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Voice(message) => voice::update(model, now, message),
         Message::Commands(message) => commands::update(model, now, message),
         Message::Hints(message) => hints::update(model, now, message),
+        Message::Terminals(message) => terminals::update(model, message),
         Message::Key {
             window,
             action,
@@ -292,6 +304,7 @@ impl Model {
             voice: voice::State::default(),
             commands: commands::State::default(),
             hints: hints::State::default(),
+            terminals: terminals::State::default(),
             opening: None,
         };
         model.look_at_focused();

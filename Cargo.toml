@@ -17,8 +17,8 @@ nsh-core = "=0.11.0"
 # The controls, the dock and `text_view`, whose Markdown needs no feature.
 # `highlight` colors its code blocks (syntect). `editor` is for the text of
 # a file in a tab, of any length. How one changed is rows of the app's own, as
-# in the chat, so that both look alike.
-nsh-base = { version = "=0.11.0", default-features = false, features = ["editor", "highlight"] }
+# in the chat, so that both look alike. `term` draws a terminal and emulates it.
+nsh-base = { version = "=0.11.0", default-features = false, features = ["editor", "highlight", "term"] }
 base64 = "0.23"
 # The time of day in the user's time zone, which `std` does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -26,8 +26,11 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Takes what OMP's processes say from their threads to the UI's.
 tokio = { version = "1.54", features = ["sync"] }
+# The pseudo-terminals the user's shells run in, on every system.
+portable-pty = "0.9"
 
-# Ends a `git` that hangs together with what it started. NSH has it too.
+# Ends a `git` that hangs, and a terminal, together with what was started in
+# them. NSH has it too.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 

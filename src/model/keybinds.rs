@@ -92,6 +92,7 @@ actions! {
         ["mod+b", "mod+b", "mod+b"];
     ToggleFolder "Show or hide files and changes" Threads
         ["mod+e", "mod+e", "mod+e"];
+    ToggleTerminal "Show or hide the terminal" Threads ["mod+`", "mod+`", "mod+`"];
     OpenAgents "Open Agents" Threads ["mod+shift+a", "mod+shift+a", "mod+shift+a"];
     OpenSettings "Open Settings" Threads ["mod+,", "mod+,", "mod+,"];
     FocusLeft "Focus left" Panes ["main+left", "main+left", "main+h"];

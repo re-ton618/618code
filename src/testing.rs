@@ -7,8 +7,10 @@ use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
@@ -28,6 +30,7 @@ use crate::model::windows::SavedLayout;
 use crate::omp::process::{Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::storage;
 use crate::store::Store;
+use crate::terminals::{Foreground, Output, Shell, Shells};
 
 const MINUTE: Millis = 60_000;
 const HOUR: Millis = 60 * MINUTE;
@@ -307,7 +310,7 @@ fn diff(path: &'static str) -> FileDiff {
 
 /// OMP as the tests have it: it starts a process for whoever asks, keeps
 /// what that is told, and says what the test has it say. It is their
-/// editors too, which keep what was opened in them.
+/// editors too, which keep what was opened in them, and their shell.
 #[derive(Default)]
 pub(crate) struct Fake {
     processes: Mutex<Vec<Process>>,
@@ -317,6 +320,8 @@ pub(crate) struct Fake {
     pub(crate) given: Mutex<Vec<String>>,
     /// Each path an editor was started with, after the editor's name.
     pub(crate) opened: Mutex<Vec<String>>,
+    /// The shells that were started, in their order.
+    pub(crate) shells: Mutex<Vec<Arc<FakeShell>>>,
 }
 
 struct Process {
@@ -406,7 +411,79 @@ impl Editors for Fake {
     }
 }
 
+impl Shells for Fake {
+    fn start(
+        &self,
+        folder: &str,
+        size: TerminalSize,
+        output: Arc<Output>,
+    ) -> Result<Arc<dyn Shell>, String> {
+        if folder.ends_with("gone") {
+            return Err(format!("{folder} is not there."));
+        }
+        let shell = Arc::new(FakeShell {
+            folder: folder.to_owned(),
+            output,
+            foreground: Mutex::default(),
+            typed: Mutex::default(),
+            size: Mutex::new(size),
+            ended: AtomicBool::new(false),
+        });
+        self.shells.lock().unwrap().push(shell.clone());
+        Ok(shell)
+    }
+}
+
+/// A shell as the tests have it: it keeps what is typed, and writes what the
+/// test has it write to its `output`.
+pub(crate) struct FakeShell {
+    pub(crate) folder: String,
+    pub(crate) output: Arc<Output>,
+    pub(crate) foreground: Mutex<Foreground>,
+    typed: Mutex<Vec<u8>>,
+    pub(crate) size: Mutex<TerminalSize>,
+    ended: AtomicBool,
+}
+
+impl Shell for FakeShell {
+    fn name(&self) -> &str {
+        "bash"
+    }
+
+    fn write(&self, bytes: Vec<u8>) {
+        self.typed.lock().unwrap().extend(bytes);
+    }
+
+    fn resize(&self, size: TerminalSize) {
+        *self.size.lock().unwrap() = size;
+    }
+
+    fn foreground(&self) -> Foreground {
+        self.foreground.lock().unwrap().clone()
+    }
+
+    fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+    }
+}
+
+impl FakeShell {
+    /// What was typed since this was last asked.
+    pub(crate) fn typed(&self) -> String {
+        String::from_utf8(std::mem::take(&mut self.typed.lock().unwrap())).unwrap()
+    }
+
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+}
+
 impl Fake {
+    /// The shell of this number, from 0.
+    pub(crate) fn shell(&self, number: usize) -> Arc<FakeShell> {
+        self.shells.lock().unwrap()[number].clone()
+    }
+
     /// How many processes were started.
     pub(crate) fn started(&self) -> usize {
         self.processes.lock().unwrap().len()
@@ -549,7 +626,7 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     } else {
         model(settings, layout.as_ref())
     };
-    crate::root(model, fake.clone(), fake)
+    crate::root(model, fake.clone(), fake.clone(), fake)
 }
 
 /// The words for a decision, as OMP offers them.

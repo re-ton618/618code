@@ -23,11 +23,13 @@ mod editors;
 mod folders;
 mod hints;
 mod offers;
+mod terminals;
 mod voice;
 mod voice_engines;
+mod windows;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,7 +38,6 @@ use std::time::{Duration, Instant};
 
 use nsh_base::DockArea;
 use nsh_base::dock::DockAreaApi;
-use nsh_core::element::create_root;
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -44,14 +45,14 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use crate::agent::{Millis, Order, Report};
 use crate::editors::Editors;
 use crate::model::conversation::{Entry, EntryKind};
-use crate::model::keybinds::Action;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
-use crate::model::tabs::{Kind, Message as TabMessage};
+use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
-use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId, input};
+use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
 use crate::omp::process::Programs;
 use crate::omp::{Heard, Omp};
+use crate::terminals::Shells;
 use crate::ui::Popup;
 use crate::{format, model, storage, theme};
 
@@ -95,6 +96,9 @@ pub(crate) struct Store {
     /// The body of each tab, in the window it is open in.
     panes: Stored<HashMap<(WindowId, Kind), Pane>>,
     composers: Stored<HashMap<ThreadId, Composer>>,
+    /// The shells, and what is on their screens.
+    terminals: Stored<terminals::Terminals>,
+    written: terminals::Written,
     /// What is to be saved once the changes settle, and when.
     unsaved: Stored<Unsaved>,
     /// The app is closing: what its windows still tell changes nothing.
@@ -158,15 +162,17 @@ pub(crate) fn store() -> Store {
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
     /// the agents, which `programs` reach, what they offer, and looks which
-    /// `editors` there are.
+    /// `editors` there are. Its terminals run `shells`.
     pub(crate) fn new(
         model: Model,
         programs: Arc<dyn Programs>,
         editors: Arc<dyn Editors>,
+        shells: Arc<dyn Shells>,
     ) -> Self {
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
         let (voice, hears_voice) = voice::Voice::new(programs.clone());
+        let (terminals, wrote) = terminals::Terminals::new(shells);
         let epoch = Self::epoch();
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
@@ -185,6 +191,8 @@ impl Store {
             windows: stored(HashMap::new()),
             panes: stored(HashMap::new()),
             composers: stored(HashMap::new()),
+            terminals: stored(terminals),
+            written: signal(BTreeMap::new()),
             unsaved: stored(Unsaved::default()),
             closing: stored(false),
             owner: Owner::current(),
@@ -194,9 +202,11 @@ impl Store {
             store.report(|agents, now, reports| agents.tidy(now, reports));
             store.renew_usage();
             store.tidy_voice();
+            store.look_at_terminals();
         });
         spawn(store.hear(hears));
         spawn(store.hear_voice(hears_voice));
+        store.run_terminals(wrote);
         store.ask_offers();
         store.ask_usage();
         store.read_branches();
@@ -402,6 +412,10 @@ impl Store {
                 }
                 Effect::ChooseFiles(thread) => self.attach(thread),
                 Effect::AskCommands(project) => self.ask_commands(project),
+                Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
+                Effect::EndTerminal(id) => self.end_terminal(id),
+                Effect::EnterTerminal(window) => self.enter_terminal(window),
+                Effect::LeaveTerminal(window) => self.leave_terminal(window),
                 Effect::SaveSettings => self.save_soon(|unsaved| unsaved.settings = true),
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),
                 Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
@@ -494,187 +508,6 @@ impl Store {
                     Err(error) => log::error!("618code: nothing can be chosen: {error}"),
                 }
             });
-        });
-    }
-
-    // The windows, and what is in them.
-
-    fn handles(&self, window: WindowId) -> Handles {
-        let owner = self.owner;
-        self.windows.with(|windows| {
-            *windows.entry(window).or_insert_with(|| {
-                owner.run(|| Handles {
-                    dock: component_ref(),
-                    search: element_ref(),
-                    area: stored(Size::default()),
-                    window: stored(None),
-                    lit: signal(None),
-                    lights: stored(0),
-                    keyed: stored(None),
-                })
-            })
-        })
-    }
-
-    /// The window is open: `opened` reaches it.
-    pub(crate) fn opened(&self, window: WindowId, opened: WindowRef) {
-        self.handles(window).window.replace(Some(opened));
-    }
-
-    /// The handle of the window's dock area.
-    pub(crate) fn dock(&self, window: WindowId) -> ComponentRef<DockArea> {
-        self.handles(window).dock
-    }
-
-    /// The handle of the search field of the window's top bar.
-    pub(crate) fn search(&self, window: WindowId) -> ElementRef {
-        self.handles(window).search
-    }
-
-    /// The handle of the body of a tab.
-    pub(crate) fn pane(&self, window: WindowId, kind: Kind) -> ElementRef {
-        let known = self
-            .panes
-            .with(|panes| panes.get(&(window, kind)).map(|pane| pane.body));
-        if let Some(body) = known {
-            return body;
-        }
-        let (owner, body) = self.owner.run(|| create_root(element_ref));
-        self.panes.with(|panes| {
-            // Those of tabs that were closed go: every file has its own.
-            panes.retain(|&(window, kind), pane| {
-                let open = self.peek(|model| {
-                    let window = model.windows.get(window);
-                    window.is_some_and(|window| window.tabs.is_open(kind))
-                });
-                if !open {
-                    pane.owner.dispose();
-                }
-                open
-            });
-            panes.insert((window, kind), Pane { owner, body });
-        });
-        body
-    }
-
-    /// The handle of the thread's composer.
-    pub(crate) fn composer(&self, thread: ThreadId) -> Composer {
-        let owner = self.owner;
-        self.composers.with(|composers| {
-            *composers.entry(thread).or_insert_with(|| {
-                owner.run(|| Composer {
-                    field: element_ref(),
-                    written: signal(false),
-                    setup: Popup::new(),
-                    commanded: stored(false),
-                })
-            })
-        })
-    }
-
-    /// The window's workspace was laid out as large as `area`.
-    pub(crate) fn laid_out(&self, window: WindowId, area: Size<Points>) {
-        self.handles(window).area.replace(area);
-    }
-
-    /// How large the window's workspace is.
-    pub(crate) fn area(&self, window: WindowId) -> Size<Points> {
-        self.handles(window).area.get()
-    }
-
-    /// A key of `action` was pressed in the window.
-    pub(crate) fn press(&self, window: WindowId, action: Action) {
-        let handles = self.handles(window);
-        handles.keyed.replace(Some(nsh_core::time::now()));
-        let area = handles.area.get();
-        self.dispatch(Message::Key {
-            window,
-            action,
-            area,
-        });
-    }
-
-    /// `pick` was picked from the list a key opened over the window, or the
-    /// list was closed.
-    pub(crate) fn pick(&self, window: WindowId, pick: Option<input::Pick>) {
-        let handles = self.handles(window);
-        handles.keyed.replace(Some(nsh_core::time::now()));
-        let area = handles.area.get();
-        self.dispatch(Message::Picked { pick, area });
-    }
-
-    /// The tab whose pane has a bright line in the window.
-    pub(crate) fn pane_lit(&self, window: WindowId) -> ReadSignal<Option<Kind>> {
-        self.handles(window).lit.read_only()
-    }
-
-    fn light_pane(&self, window: WindowId, kind: Kind) {
-        let Handles { lit, lights, .. } = self.handles(window);
-        let light = lights.with(|lights| {
-            *lights += 1;
-            *lights
-        });
-        lit.set(Some(kind));
-        set_timeout(PANE_LIT, move || {
-            if lights.get() == light {
-                lit.set(None);
-            }
-        });
-    }
-
-    /// The pointer came over the pane that shows the tab: it gets the
-    /// focus, so that the keys work the pane that is pointed at. Not a pane
-    /// that a key put under a pointer at rest.
-    pub(crate) fn pane_hovered(&self, window: WindowId, kind: Kind) {
-        let keyed = self.handles(window).keyed.get();
-        let now = nsh_core::time::now();
-        if keyed.is_some_and(|at| now.saturating_duration_since(at) < PANES_SETTLE) {
-            return;
-        }
-        self.dispatch(Message::Windows(WindowMessage::Tabs(
-            window,
-            TabMessage::Focus(kind),
-        )));
-    }
-
-    /// Gives the window's focused pane the keyboard: Enter or Escape in the
-    /// search.
-    pub(crate) fn leave_search(&self, window: WindowId) {
-        if let Some(kind) = self.peek(|model| model::select::focused(model, window)) {
-            self.owner.run(|| self.focus_pane(window, kind));
-        }
-    }
-
-    /// Gives the pane that shows the tab the keyboard, on the next frame:
-    /// the pane may be made in this one, and the list it was picked from
-    /// gives the keyboard back as it closes.
-    fn focus_pane(&self, window: WindowId, kind: Kind) {
-        let store = *self;
-        request_animation_frame(move |_| {
-            let shown = store.peek(|model| {
-                model
-                    .windows
-                    .get(window)
-                    .is_some_and(|window| window.tabs.shows(kind))
-            });
-            if !shown {
-                return;
-            }
-            // Where the workspace shows one pane at a time, that one.
-            if let Some(dock) = store.dock(window).api::<DockAreaApi>() {
-                dock.select_panel(kind.panel());
-            }
-            store.pane(window, kind).focus();
-        });
-    }
-
-    /// Opens the thread's composer and gives it the keyboard.
-    pub(crate) fn focus_composer(&self, thread: ThreadId) {
-        let store = *self;
-        request_animation_frame(move |_| {
-            let Composer { field, written, .. } = store.composer(thread);
-            written.set(true);
-            field.focus();
         });
     }
 

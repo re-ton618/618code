@@ -372,7 +372,12 @@ fn at_half_a_screen_nothing_overlaps() {
         tiled(&mut app, width);
         assert!(across(&app, "label:Usage limits").1 <= width - 8.0);
         let (strip, strip_end) = across(&app, "label:Agents at work");
-        assert!(strip >= across(&app, "label:Open in another editor").1);
+        let (terminals, terminals_end) = across(&app, "label:Terminals");
+        assert!(strip >= terminals_end);
+        // The least window has no room for the editor.
+        if width == 700.0 {
+            assert!(terminals >= across(&app, "label:Open in another editor").1);
+        }
         assert!(strip_end <= across(&app, "label:Usage limits").0);
         assert!(across(&app, "label:Model").1 <= across(&app, "label:Attach files").0);
         let (search, search_end) = across(&app, "label:Search threads");
