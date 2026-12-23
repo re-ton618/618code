@@ -1,0 +1,292 @@
+//! What is around the chat: the Agents tab, the bars, the sidebar and
+//! Settings.
+
+use nsh_core::prelude::*;
+use nsh_testing::{DragOptions, Headless, MemoryStorage};
+
+use super::{bounds, fresh, gone, seconds, start};
+use crate::storage::SETTINGS_KEY;
+
+const HEIGHT: f32 = 900.0;
+
+/// A window opens as large as it likes, and is then tiled.
+fn tiled(app: &mut Headless, width: f32) {
+    app.set_viewport(size(px(width), px(HEIGHT))).unwrap();
+    seconds(app, 1);
+}
+
+fn wide() -> Headless {
+    let mut app = fresh();
+    tiled(&mut app, 1440.0);
+    app
+}
+
+/// Where what `selector` finds begins and ends across the window.
+fn across(app: &Headless, selector: &str) -> (f32, f32) {
+    let bounds = bounds(app, selector);
+    (bounds.origin.x.0, bounds.origin.x.0 + bounds.size.width.0)
+}
+
+fn width_of(app: &Headless, selector: &str) -> f32 {
+    bounds(app, selector).size.width.0
+}
+
+#[test]
+fn the_search_goes_through_what_it_finds_and_opens_the_one_picked() {
+    let mut app = wide();
+    app.type_text("label:Search threads", "lattice").unwrap();
+    app.wait_for("label:Threads found").unwrap();
+    // The sidebar lists what is found, too.
+    gone(&mut app, "label:Collapse harbor");
+    app.wait_for("label:Collapse lattice").unwrap();
+
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("role:tab >> text:Chart axis").unwrap();
+    // It is over: nothing hangs there, and every project is back.
+    gone(&mut app, "label:Threads found");
+    app.wait_for("label:Collapse harbor").unwrap();
+
+    app.type_text("label:Search threads", "no such thing")
+        .unwrap();
+    app.wait_for("text:No threads found.").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("label:Collapse harbor").unwrap();
+}
+
+#[test]
+fn the_agents_tab_answers_and_stops_threads_in_place() {
+    let mut app = wide();
+    app.press("role:tab >> text:Agents").unwrap();
+    app.wait_for("text:2 waiting").unwrap();
+    app.press("label:Allow once").unwrap();
+    gone(&mut app, "label:Allow once");
+    app.wait_for("text:4 running").unwrap();
+    app.press("label:Error at once").unwrap();
+    app.wait_for("text:5 running").unwrap();
+    gone(&mut app, "label:Needs you");
+    // Without leaving the tab.
+    assert!(app.shows("CHANGES"));
+
+    app.press("label:All threads >> label:Stop >> nth=0")
+        .unwrap();
+    app.wait_for("text:4 running").unwrap();
+}
+
+#[test]
+fn the_overview_popup_answers_and_opens_threads() {
+    let mut app = wide();
+    app.press("label:Active threads").unwrap();
+    app.press("label:Allow once").unwrap();
+    app.wait_for("text:4 running").unwrap();
+    app.wait_for("text:1 waiting").unwrap();
+    // It is still up. Its first cell stops the one that waits yet; the bar
+    // has one of its own before it.
+    app.press("label:Stop >> nth=1").unwrap();
+    app.wait_for("text:0 waiting").unwrap();
+    app.press("label:Stop >> nth=1").unwrap();
+    app.wait_for("text:3 running").unwrap();
+    // Opening a thread closes it.
+    app.press("label:Open Crosshair picks the wrong candle")
+        .unwrap();
+    app.wait_for("role:tab >> text:Crosshair picks the wrong candle")
+        .unwrap();
+    gone(&mut app, "text:Show all agents");
+}
+
+#[test]
+fn a_projects_threads_fold_away_and_those_that_wait_are_counted() {
+    let mut app = wide();
+    app.wait_for("label:Flaky checkout test").unwrap();
+    assert!(!app.shows("1 waiting"));
+    app.press("label:Collapse harbor").unwrap();
+    gone(&mut app, "label:Flaky checkout test");
+    app.wait_for("text:1 waiting").unwrap();
+    app.press("label:Expand harbor").unwrap();
+    app.wait_for("label:Flaky checkout test").unwrap();
+    gone(&mut app, "text:1 waiting");
+}
+
+#[test]
+fn a_threads_menu_opens_moves_stops_and_archives_it() {
+    let mut app = wide();
+    let row = "label:Merge notes edited offline";
+    let choose = |app: &mut Headless, item: &str| {
+        app.right_click(row).unwrap();
+        app.press(&format!("text:{item}")).unwrap();
+    };
+    choose(&mut app, "Open");
+    app.wait_for("role:tab >> text:Merge notes edited offline")
+        .unwrap();
+    choose(&mut app, "Open beside");
+    let tab = |app: &Headless, title: &str| across(app, &format!("role:tab >> text:{title}")).0;
+    assert!(tab(&app, "Merge notes edited offline") > tab(&app, "Agents"));
+    choose(&mut app, "Move to new window");
+    assert_eq!(app.window_ids().unwrap(), ["main", "window-1"]);
+
+    choose(&mut app, "Stop");
+    app.wait_for("text:2 running").unwrap();
+    // At rest there is nothing to stop. Its window goes with it.
+    app.right_click(row).unwrap();
+    app.wait_for("text:Archive").unwrap();
+    assert_eq!(app.screen().count("text:Stop").unwrap(), 0);
+    app.press("text:Archive").unwrap();
+    gone(&mut app, row);
+    assert_eq!(app.window_ids().unwrap(), ["main"]);
+}
+
+#[test]
+fn the_usage_popup_tells_every_limit_and_when_it_starts_over() {
+    let mut app = wide();
+    app.press("label:Usage limits").unwrap();
+    app.wait_for("text:87%").unwrap();
+    assert_eq!(app.screen().count("text:/^Resets in /").unwrap(), 5);
+    app.wait_for("text:Resets in 40m").unwrap();
+    // The time goes on while it is up.
+    seconds(&mut app, 61);
+    app.wait_for("text:Resets in 39m").unwrap();
+    app.press_key("escape").unwrap();
+    gone(&mut app, "text:Resets in 39m");
+}
+
+#[test]
+fn a_composer_grows_with_its_text_inside_its_tab() {
+    let mut app = wide();
+    let cells = ["Active threads", "Model", "Usage limits", "Dictate"];
+    let height = |app: &Headless, label: &str| {
+        let bounds = bounds(app, &format!("label:{label}"));
+        (bounds.size.height.0, bounds.origin.y.0)
+    };
+    app.type_text("label:Message", "One").unwrap();
+    let before = cells.map(|label| height(&app, label));
+    let message = height(&app, "Message");
+    app.clear("label:Message").unwrap();
+    app.type_text("label:Message", "One\ntwo\nthree\nfour")
+        .unwrap();
+    assert!(height(&app, "Message").0 >= 4.0 * 18.0);
+    // As high as they were, and in the same place at the bottom.
+    assert_eq!(cells.map(|label| height(&app, label)), before);
+    // Nor is anything left of it once the text is gone.
+    app.clear("label:Message").unwrap();
+    assert_eq!(cells.map(|label| height(&app, label)), before);
+    assert_eq!(height(&app, "Message"), message);
+}
+
+#[test]
+fn the_sidebar_dragged_in_a_window_at_its_least_is_as_it_was_in_a_wide_one() {
+    let row = "label:Flaky checkout test";
+    let mut app = wide();
+    let was = width_of(&app, row);
+    tiled(&mut app, 900.0);
+    let least = width_of(&app, row);
+    assert!(least < was);
+    let by = point(px(80.0), px(0.0));
+    app.drag("label:Resize the sidebar", by, DragOptions::default())
+        .unwrap();
+    assert!((width_of(&app, row) - least - 80.0).abs() < 2.0);
+    tiled(&mut app, 1440.0);
+    assert_eq!(width_of(&app, row), was);
+}
+
+#[test]
+fn the_bar_tells_of_the_thread_used_last() {
+    let mut app = wide();
+    let cell = "label:Switch thread >> text";
+    app.press("role:tab >> text:Gapless playback of Opus")
+        .unwrap();
+    app.wait_for(&format!("{cell}:Gapless playback of Opus"))
+        .unwrap();
+    // Another kind of tab has no composer, and the bar goes on about it.
+    app.press("label:Settings").unwrap();
+    gone(&mut app, "label:Message");
+    app.wait_for(&format!("{cell}:Gapless playback of Opus"))
+        .unwrap();
+    app.wait_for("text:gapless-opus").unwrap();
+    app.wait_for("text:/% context$/").unwrap();
+
+    app.press("role:tab >> text:Fix login").unwrap();
+    app.wait_for(&format!("{cell}:Fix login")).unwrap();
+    for title in ["Fix login", "Gapless playback of Opus"] {
+        app.right_click(&format!("role:tab >> text:{title}"))
+            .unwrap();
+        app.press("text:Move to new window").unwrap();
+    }
+    app.wait_for("text:No thread open").unwrap();
+}
+
+#[test]
+fn a_theme_is_drawn_at_once_and_kept() {
+    let storage = MemoryStorage::new(None);
+    let mut app = start(storage.clone());
+    app.press("label:Settings").unwrap();
+    app.press("label:Next theme").unwrap();
+    app.wait_for("text:Graphite").unwrap();
+    app.press("label:Light").unwrap();
+    app.wait_for("text:Light Modern").unwrap();
+    seconds(&mut app, 1);
+    assert!(storage.entries()[SETTINGS_KEY].contains(r#""theme":"light-modern""#));
+}
+
+#[test]
+fn a_profiles_model_is_what_the_next_thread_begins_with() {
+    let mut app = wide();
+    app.press("label:Settings").unwrap();
+    app.press("label:Profiles").unwrap();
+    // The first profile's.
+    app.press("label:Sonnet >> nth=0").unwrap();
+    app.press("label:New thread").unwrap();
+    app.wait_for("role:tab >> text:New thread").unwrap();
+    app.press("label:Model").unwrap();
+    app.wait_for("label:Sonnet").unwrap();
+    assert!(app.screen().selected("label:Sonnet").unwrap());
+}
+
+#[test]
+fn a_profile_is_called_what_is_typed_and_never_nothing() {
+    let mut app = wide();
+    app.press("label:Settings").unwrap();
+    app.press("label:Profiles").unwrap();
+    let field = "label:Profile name >> nth=0";
+    let typed = |app: &Headless| {
+        let typed = app.screen().input_text(field).unwrap();
+        typed.map(str::to_owned)
+    };
+    app.clear(field).unwrap();
+    app.type_text(field, "Night shift").unwrap();
+    app.wait_for("text:NIGHT SHIFT").unwrap();
+    app.press("label:New thread").unwrap();
+    app.wait_for("label:Night shift").unwrap();
+    // Everything that names it follows.
+    app.press("role:tab >> text:Fix login").unwrap();
+    app.wait_for("text:Queue a message for Night shift\u{2026}")
+        .unwrap();
+
+    app.press("role:tab >> text:Settings").unwrap();
+    app.clear(field).unwrap();
+    assert_eq!(typed(&app).as_deref(), Some(""));
+    app.wait_for("text:NIGHT SHIFT").unwrap();
+    app.type_text("label:Search threads", "Hi").unwrap();
+    assert_eq!(typed(&app).as_deref(), Some("Night shift"));
+}
+
+#[test]
+fn at_half_a_screen_nothing_overlaps() {
+    let mut app = fresh();
+    tiled(&mut app, 700.0);
+    // It begins without the sidebar, which takes its least when asked for.
+    gone(&mut app, "label:Collapse harbor");
+    app.press("label:Show the sidebar").unwrap();
+    app.wait_for("label:Collapse harbor").unwrap();
+    let row = width_of(&app, "label:Flaky checkout test");
+    assert!(row >= 190.0, "a thread's row is {row} wide");
+
+    for width in [700.0, 560.0] {
+        tiled(&mut app, width);
+        assert!(across(&app, "label:Usage limits").1 <= width - 8.0);
+        assert!(across(&app, "label:Folder").1 <= across(&app, "label:Attach a file").0);
+        let (search, search_end) = across(&app, "label:Search threads");
+        assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
+        assert!(search_end <= across(&app, "label:Settings").0);
+        assert!(across(&app, "label:Stop").1 <= width - 8.0);
+    }
+}

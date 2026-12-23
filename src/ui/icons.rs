@@ -1,0 +1,103 @@
+//! The app's icons: line glyphs on a 24 × 24 grid, drawn in the text color.
+
+use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Icon {
+    Settings,
+    /// The window buttons the app draws (none on macOS).
+    Minimize,
+    Maximize,
+    Close,
+    Add,
+    Search,
+    /// A tick: done, or what takes what a row offers.
+    Check,
+    /// Down and to the right: what opens or unfolds that way.
+    ChevronDown,
+    ChevronRight,
+    /// A window with a column at its left.
+    Sidebar,
+    Send,
+    /// Filled: an outline of its size is a box to tick.
+    Stop,
+    Microphone,
+    /// A paper clip.
+    Attach,
+    Folder,
+    Terminal,
+    File,
+    /// A pencil.
+    Edit,
+    Warning,
+    /// A question mark.
+    Question,
+    /// Four panes: every thread at once.
+    Agents,
+    /// How much of a limit is used up.
+    Gauge,
+    /// What an agent thinks: a bulb.
+    Thinking,
+    /// The model an agent runs: a chip.
+    Model,
+    /// A window with a pane at its right half.
+    Beside,
+}
+
+impl Icon {
+    fn paths(self) -> &'static str {
+        match self {
+            Self::Settings => {
+                r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>"#
+            }
+            Self::Minimize => r#"<path d="M5 12h14"/>"#,
+            Self::Maximize => r#"<rect x="5" y="5" width="14" height="14"/>"#,
+            Self::Close => r#"<path d="M18 6 6 18M6 6l12 12"/>"#,
+            Self::Add => r#"<path d="M12 5v14M5 12h14"/>"#,
+            Self::Search => r#"<circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/>"#,
+            Self::Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
+            Self::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
+            Self::ChevronRight => r#"<path d="m9 18 6-6-6-6"/>"#,
+            Self::Sidebar => r#"<path d="M3 4h18v16H3zM9 4v16"/>"#,
+            Self::Send => r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#,
+            Self::Stop => r#"<path d="M4 4h16v16H4z" fill="currentColor"/>"#,
+            Self::Microphone => {
+                r#"<path d="M9 3h6v11H9z"/><path d="M5 11v3a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-3"/><path d="M12 18v3"/>"#
+            }
+            Self::Attach => {
+                r#"<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.700"/>"#
+            }
+            Self::Folder => r#"<path d="M3 5h6l3 3h9v11H3z"/>"#,
+            Self::Terminal => r#"<path d="m5 7 5 5-5 5M12 18h7"/>"#,
+            Self::File => r#"<path d="M14 3H5v18h14V8zM14 3v5h5"/>"#,
+            Self::Edit => r#"<path d="M4 20v-4L16 4l4 4L8 20zM13 7l4 4"/>"#,
+            Self::Warning => r#"<path d="M12 3 2 21h20zM12 10v5M12 18v.01"/>"#,
+            Self::Question => {
+                r#"<path d="M8 8a4 4 0 1 1 6 3.500c-1.300.8-2 1.500-2 3.500M12 19v.01"/>"#
+            }
+            Self::Agents => r#"<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>"#,
+            Self::Gauge => r#"<path d="M5 19a9 9 0 1 1 14 0M12 14l4-5"/>"#,
+            Self::Thinking => r#"<path d="M9 18h6M10 21h4M8.500 15a6 6 0 1 1 7 0"/>"#,
+            Self::Model => {
+                r#"<path d="M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>"#
+            }
+            Self::Beside => r#"<path d="M3 4h18v16H3zM12 4v16"/>"#,
+        }
+    }
+
+    fn markup(self) -> String {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">{}</svg>"#,
+            self.paths()
+        )
+    }
+
+    /// The glyph, `size` points square, in its text color.
+    pub(crate) fn view(self, size: f32) -> Svg {
+        svg(ImageSrc::svg_markup(&self.markup()))
+            .w(px(size))
+            .h(px(size))
+            .flex_shrink_0()
+    }
+}

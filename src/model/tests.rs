@@ -1,0 +1,702 @@
+use nsh_core::element::Placement;
+use nsh_core::geometry::px;
+
+use super::chat::{Message as ChatMessage, Scroll};
+use super::conversation::{Answer, CallState, EntryKind};
+use super::keybinds::Action;
+use super::layout_text::encode;
+use super::settings::{Message as SettingsMessage, ProfileId};
+use super::tabs::Message as TabMessage;
+use super::thread::{Draft, UNTITLED};
+use super::threads::Message as ThreadMessage;
+use super::windows::Message as WindowMessage;
+use super::*;
+use crate::agent::{
+    ApprovalRequest, CallId, Command, Decision, Event, Question, RequestId, Tool, TurnOutcome,
+};
+
+const MAIN: WindowId = WindowId::MAIN;
+const LOGIN: ThreadId = ThreadId(1);
+const OPUS: ThreadId = ThreadId(2);
+const LIMITS: ThreadId = ThreadId(4);
+const RESTING: ThreadId = ThreadId(8);
+
+fn model() -> Model {
+    Model::new(0, Settings::default(), None)
+}
+
+fn area() -> Size<Points> {
+    Size::new(px(1_000.0), px(800.0))
+}
+
+/// The layout of a window, as text.
+fn layout(model: &Model, window: WindowId) -> String {
+    encode(&model.windows.get(window).unwrap().tabs.layout().center)
+}
+
+fn tab(thread: ThreadId) -> Kind {
+    Kind::Thread(thread)
+}
+
+fn threads(model: &mut Model, message: ThreadMessage) -> Outcome {
+    update(model, 1_000, Message::Threads(message))
+}
+
+fn windows(model: &mut Model, message: WindowMessage) -> Outcome {
+    update(model, 1_000, Message::Windows(message))
+}
+
+fn key(model: &mut Model, window: WindowId, action: Action) -> Vec<Effect> {
+    let message = Message::Key {
+        window,
+        action,
+        area: area(),
+    };
+    update(model, 1_000, message).effects
+}
+
+fn report(model: &mut Model, thread: ThreadId, events: impl IntoIterator<Item = Event>) -> Outcome {
+    let reports = events
+        .into_iter()
+        .map(|event| Report {
+            thread,
+            at: 2_000,
+            event,
+        })
+        .collect();
+    update(model, 2_000, Message::Agents(reports))
+}
+
+fn say(model: &mut Model, thread: ThreadId, text: &str) -> Outcome {
+    let draft = Draft {
+        text: text.to_owned(),
+        ..Draft::default()
+    };
+    threads(model, ThreadMessage::Prompted(thread, draft))
+}
+
+fn orders(outcome: &Outcome) -> Vec<&Command> {
+    outcome
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Order(order) => Some(&order.command),
+            _ => None,
+        })
+        .collect()
+}
+
+fn last(model: &Model, thread: ThreadId) -> &EntryKind {
+    &model.threads[&thread].conversation.last().unwrap().1.kind
+}
+
+fn command(line: &'static str) -> Tool {
+    Tool::Command { line: line.into() }
+}
+
+fn approval(request: u32) -> Event {
+    Event::ApprovalAsked(ApprovalRequest {
+        request: RequestId(request),
+        tool: command("make"),
+        reason: "Builds it.".into(),
+    })
+}
+
+#[test]
+fn the_demo_world_has_threads_in_every_state_and_two_long_ones() {
+    let model = model();
+    for status in [
+        Status::Idle,
+        Status::Running,
+        Status::AwaitsApproval,
+        Status::AwaitsAnswer,
+        Status::Done,
+        Status::Failed,
+    ] {
+        assert!(
+            model.threads.values().any(|thread| thread.status == status),
+            "{status:?}"
+        );
+    }
+    let lengths = [8, 10].map(|id| model.threads[&ThreadId(id)].conversation.len());
+    assert!(lengths.iter().all(|&length| length >= 300), "{lengths:?}");
+    // Nothing in the past is still open but what a thread waits for.
+    for thread in model.threads.values() {
+        assert_eq!(thread.awaited().is_some(), thread.status.awaits_user());
+        assert!(thread.changed_at <= 0, "{}", thread.title);
+    }
+    assert_eq!(select::counts(&model).waiting, 2);
+    assert_eq!(select::counts(&model).running, 3);
+}
+
+#[test]
+fn a_chunk_reaches_its_own_entry_and_nothing_else() {
+    let mut model = model();
+    say(&mut model, RESTING, "Go on");
+    model.take_touched();
+
+    // The first one makes the entry; that is news to the whole model.
+    let begun = report(&mut model, RESTING, [Event::TextChunk("One".into())]);
+    assert_eq!(begun.reach, Reach::Model);
+    model.take_touched();
+
+    let more = report(
+        &mut model,
+        RESTING,
+        [
+            Event::TextChunk(" and two".into()),
+            Event::TextChunk(" and three".into()),
+        ],
+    );
+    assert_eq!(more.reach, Reach::Entries);
+    let (id, _) = model.threads[&RESTING].conversation.last().unwrap();
+    assert_eq!(model.take_touched(), [(RESTING, id)]);
+    assert!(matches!(last(&model, RESTING),
+        EntryKind::Assistant { text, streaming: true } if text == "One and two and three"));
+
+    // One tick of several threads reaches as far as its farthest report.
+    let call = CallId(9_000);
+    let mixed = report(
+        &mut model,
+        RESTING,
+        [
+            Event::TextChunk(".".into()),
+            Event::ToolStarted {
+                call,
+                tool: command("make"),
+            },
+            Event::ToolOutput {
+                call,
+                chunk: "ok\n".into(),
+            },
+        ],
+    );
+    assert_eq!(mixed.reach, Reach::Model);
+    // What was being said is whole once something else begins.
+    let said = model.threads[&RESTING].conversation.get(id).unwrap();
+    assert!(matches!(
+        said.kind,
+        EntryKind::Assistant {
+            streaming: false,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_message_begins_a_turn_and_names_a_thread_that_has_no_title() {
+    let mut model = model();
+    let begun = threads(
+        &mut model,
+        ThreadMessage::Started {
+            window: MAIN,
+            profile: Some(ProfileId(2)),
+            project: Some(ProjectId(1)),
+        },
+    );
+    let Some(Kind::Thread(id)) = select::focused(&model, MAIN) else {
+        panic!("the new thread is in front");
+    };
+    assert!(begun.effects.contains(&Effect::FocusComposer(id)));
+    assert_eq!(model.threads[&id].title, UNTITLED);
+
+    let sent = say_to(&mut model, id, "Fix the cover\nplease");
+    let [Command::Prompt { text, setup }] = orders(&sent)[..] else {
+        panic!("one prompt goes out, not {:?}", sent.effects);
+    };
+    assert_eq!(text.as_str(), "Fix the cover\nplease");
+    assert_eq!(setup.folder.as_str(), "~/Work/618player");
+    let thread = &model.threads[&id];
+    assert_eq!(thread.title.as_str(), "Fix the cover");
+    assert_eq!(thread.status, Status::Running);
+    assert!(thread.desk.draft.is_empty());
+
+    // Nothing typed, nothing sent.
+    let nothing = threads(&mut model, ThreadMessage::Sent(id));
+    assert_eq!(nothing, Outcome::from(Reach::Nothing));
+}
+
+#[test]
+fn a_window_is_about_the_thread_used_last_in_it() {
+    let mut model = model();
+    windows(&mut model, WindowMessage::Show(MAIN, tab(OPUS)));
+    windows(&mut model, WindowMessage::Show(MAIN, Kind::Agents));
+    assert_eq!(select::current(&model, MAIN), Some(OPUS));
+    // The next thread is begun where that one works.
+    threads(
+        &mut model,
+        ThreadMessage::Started {
+            window: MAIN,
+            profile: None,
+            project: None,
+        },
+    );
+    let begun = select::current(&model, MAIN).unwrap();
+    assert_ne!(begun, OPUS);
+    let project = |id| model.threads[&id].desk.project;
+    assert_eq!(project(begun), project(OPUS));
+
+    // Not one that is open in another window, or in none.
+    let mut model = self::model();
+    for thread in [LOGIN, OPUS] {
+        windows(&mut model, WindowMessage::Moved(tab(thread), None));
+    }
+    assert_eq!(select::current(&model, MAIN), None);
+}
+
+/// Types it in the thread's composer and sends it.
+fn say_to(model: &mut Model, thread: ThreadId, text: &str) -> Outcome {
+    threads(model, ThreadMessage::DraftChanged(thread, text.into()));
+    threads(model, ThreadMessage::Sent(thread))
+}
+
+#[test]
+fn messages_of_a_running_turn_wait_for_its_end_one_by_one() {
+    let mut model = model();
+    for text in ["First", "Second", "Third"] {
+        assert!(orders(&say_to(&mut model, LOGIN, text)).is_empty());
+    }
+    let second = model.threads[&LOGIN].queue[1].id;
+    threads(&mut model, ThreadMessage::Unqueued(LOGIN, second));
+
+    let ended = report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    let [Command::Prompt { text, .. }] = orders(&ended)[..] else {
+        panic!("the first goes out");
+    };
+    assert_eq!(text.as_str(), "First");
+    assert_eq!(model.threads[&LOGIN].queue.len(), 1);
+    assert_eq!(model.threads[&LOGIN].status, Status::Running);
+}
+
+#[test]
+fn a_stop_ends_the_turn_at_once_and_gives_back_what_waited() {
+    let mut model = model();
+    let call = CallId(9_000);
+    report(
+        &mut model,
+        LOGIN,
+        [
+            Event::ToolStarted {
+                call,
+                tool: command("make"),
+            },
+            approval(9_001),
+        ],
+    );
+    say_to(&mut model, LOGIN, "And the tests");
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(LOGIN, "Half".into()),
+    );
+
+    let stopped = threads(&mut model, ThreadMessage::Stopped(LOGIN));
+    assert_eq!(orders(&stopped), [&Command::Stop]);
+    let thread = &model.threads[&LOGIN];
+    assert_eq!(thread.status, Status::Idle);
+    assert_eq!(thread.awaited(), None);
+    assert!(thread.queue.is_empty());
+    assert_eq!(thread.desk.draft.text, "And the tests\n\nHalf");
+    let open = thread
+        .conversation
+        .iter()
+        .any(|(_, entry)| match &entry.kind {
+            EntryKind::Tool(call) => call.state == CallState::Running,
+            EntryKind::Approval { answer, .. } => *answer == Answer::Awaited,
+            _ => false,
+        });
+    assert!(!open);
+
+    // What was on its way is passed over, and a second stop does nothing.
+    let length = thread.conversation.len();
+    let late = report(&mut model, LOGIN, [Event::TextChunk("late".into())]);
+    assert_eq!(late.reach, Reach::Nothing);
+    assert_eq!(model.threads[&LOGIN].conversation.len(), length);
+    assert!(
+        threads(&mut model, ThreadMessage::Stopped(LOGIN))
+            .effects
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_approval_is_decided_once() {
+    let mut model = model();
+    let entry = model.threads[&OPUS].awaited().unwrap();
+    let EntryKind::Approval { asked, .. } =
+        &model.threads[&OPUS].conversation.get(entry).unwrap().kind
+    else {
+        panic!("it waits for an approval");
+    };
+    let request = asked.request;
+    let decide = |decision| ThreadMessage::Decided {
+        thread: OPUS,
+        request,
+        decision,
+    };
+    model.take_touched();
+    let decided = threads(&mut model, decide(Decision::AllowAlways));
+    assert_eq!(
+        orders(&decided),
+        [&Command::Decide {
+            request,
+            decision: Decision::AllowAlways
+        }]
+    );
+    assert_eq!(model.take_touched(), [(OPUS, entry)]);
+    assert_eq!(model.threads[&OPUS].status, Status::Running);
+    // Pressed twice, or answered in the chat and in the Agents tab.
+    let again = threads(&mut model, decide(Decision::Deny));
+    assert_eq!(again, Outcome::from(Reach::Nothing));
+}
+
+#[test]
+fn what_is_sent_to_a_question_answers_it() {
+    let mut model = model();
+    // A file is no answer, and stays for the message after it.
+    threads(&mut model, ThreadMessage::Attached(LIMITS, "a.log".into()));
+    assert!(!model.can_send(LIMITS));
+    let sent = say_to(&mut model, LIMITS, "At once");
+    assert_eq!(
+        model.threads[&LIMITS].desk.draft.attachments,
+        ["a.log"].map(SharedString::from)
+    );
+    let [Command::Reply { text, .. }] = orders(&sent)[..] else {
+        panic!("an answer goes out, not {:?}", sent.effects);
+    };
+    assert_eq!(text.as_str(), "At once");
+    assert_eq!(model.threads[&LIMITS].status, Status::Running);
+
+    // A choice is the same.
+    let request = RequestId(9_000);
+    let question = Question {
+        request,
+        text: "Which?".into(),
+        choices: vec!["This".into()],
+    };
+    report(&mut model, LIMITS, [Event::QuestionAsked(question)]);
+    let replied = threads(
+        &mut model,
+        ThreadMessage::Replied {
+            thread: LIMITS,
+            request,
+            text: "This".into(),
+        },
+    );
+    assert_eq!(orders(&replied).len(), 1);
+}
+
+#[test]
+fn a_finished_thread_is_news_until_it_is_looked_at() {
+    let mut model = model();
+    windows(&mut model, WindowMessage::Show(MAIN, Kind::Agents));
+    report(&mut model, LOGIN, [Event::TurnEnded(TurnOutcome::Finished)]);
+    assert_eq!(model.threads[&LOGIN].status, Status::Done);
+    windows(&mut model, WindowMessage::Show(MAIN, tab(LOGIN)));
+    assert_eq!(model.threads[&LOGIN].status, Status::Idle);
+    assert_eq!(model.recent[0], LOGIN);
+}
+
+#[test]
+fn a_tab_moves_to_a_window_of_its_own_and_back_as_that_closes() {
+    let mut model = model();
+    assert_eq!(layout(&model, MAIN), "h(t(thread-1*,thread-2,agents))");
+    let scroll = Scroll::At {
+        entry: EntryId(3),
+        offset: 12.0,
+    };
+    update(
+        &mut model,
+        0,
+        Message::Chat(ChatMessage::Scrolled(LOGIN, scroll)),
+    );
+
+    let moved = windows(&mut model, WindowMessage::Moved(tab(LOGIN), None));
+    let second = WindowId(1);
+    assert_eq!(layout(&model, MAIN), "h(t(thread-2*,agents))");
+    assert_eq!(layout(&model, second), "h(t(thread-1*))");
+    assert!(moved.effects.contains(&Effect::FocusWindow(second)));
+    let saves = moved
+        .effects
+        .iter()
+        .filter(|effect| **effect == Effect::SaveLayout);
+    assert_eq!(saves.count(), 1);
+    assert!(!model.windows.get(second).unwrap().sidebar.shown);
+    // It keeps its scroll place, and streams on.
+    assert_eq!(model.threads[&LOGIN].view.scroll, scroll);
+    let length = model.threads[&LOGIN].conversation.len();
+    let call = CallId(9_000);
+    let tool = command("make");
+    report(&mut model, LOGIN, [Event::ToolStarted { call, tool }]);
+    assert_eq!(model.threads[&LOGIN].conversation.len(), length + 1);
+
+    // Alone in its window it has one to itself already.
+    windows(&mut model, WindowMessage::Moved(tab(LOGIN), None));
+    assert_eq!(model.windows.iter().count(), 2);
+
+    // Into the other window, by command.
+    windows(&mut model, WindowMessage::Moved(tab(OPUS), Some(second)));
+    assert_eq!(layout(&model, MAIN), "h(t(agents*))");
+    assert_eq!(layout(&model, second), "h(t(thread-1,thread-2*))");
+
+    // Closed, it gives its tabs back behind those that show.
+    windows(&mut model, WindowMessage::Closed(second));
+    assert_eq!(layout(&model, MAIN), "h(t(agents*,thread-1,thread-2))");
+    assert_eq!(model.windows.iter().count(), 1);
+    // A window's number is not given twice.
+    windows(&mut model, WindowMessage::Moved(tab(LOGIN), None));
+    assert!(model.windows.get(WindowId(2)).is_some());
+}
+
+#[test]
+fn a_tab_is_open_once_across_the_windows() {
+    let mut model = model();
+    let second = WindowId(1);
+    windows(&mut model, WindowMessage::Moved(tab(LOGIN), None));
+
+    // Shown, it is brought up where it is.
+    let shown = windows(&mut model, WindowMessage::Show(MAIN, tab(LOGIN)));
+    assert_eq!(shown.effects, [Effect::FocusWindow(second)]);
+
+    // Opened in a place, it goes there; the window it was alone in goes.
+    windows(
+        &mut model,
+        WindowMessage::OpenAside {
+            window: MAIN,
+            kind: tab(LOGIN),
+            side: Placement::Right,
+            area: area(),
+        },
+    );
+    assert_eq!(
+        layout(&model, MAIN),
+        "h(t(thread-2*,agents):500,t(thread-1*):500)"
+    );
+    assert_eq!(model.windows.iter().count(), 1);
+
+    windows(&mut model, WindowMessage::Moved(Kind::Agents, None));
+    windows(
+        &mut model,
+        WindowMessage::OpenBeside {
+            window: MAIN,
+            kind: Kind::Agents,
+            beside: Some(tab(LOGIN)),
+        },
+    );
+    assert_eq!(model.windows.iter().count(), 1);
+    assert_eq!(model.windows.window_of(Kind::Agents), Some(MAIN));
+
+    // An extra window goes with its last tab; the main one stays empty.
+    windows(&mut model, WindowMessage::Moved(tab(LOGIN), None));
+    let third = model.windows.window_of(tab(LOGIN)).unwrap();
+    let close = |window| WindowMessage::Tabs(window, TabMessage::CloseActive);
+    windows(&mut model, close(third));
+    assert!(model.windows.get(third).is_none());
+    windows(&mut model, close(MAIN));
+    windows(&mut model, close(MAIN));
+    assert_eq!(layout(&model, MAIN), "h()");
+}
+
+#[test]
+fn an_unused_thread_goes_with_its_tab_and_a_begun_one_stays() {
+    let mut model = model();
+    let known = model.threads.len();
+    let start = ThreadMessage::Started {
+        window: MAIN,
+        profile: None,
+        project: None,
+    };
+    let close = WindowMessage::Tabs(MAIN, TabMessage::CloseActive);
+    threads(&mut model, start.clone());
+    let first = select::current(&model, MAIN);
+    windows(&mut model, close.clone());
+    assert_eq!(model.threads.len(), known);
+
+    threads(&mut model, start);
+    let second = select::current(&model, MAIN);
+    // What is still kept of the first is not this one's.
+    assert_ne!(second, first);
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(second.unwrap(), "Later".into()),
+    );
+    windows(&mut model, close);
+    assert_eq!(model.threads.len(), known + 1);
+}
+
+#[test]
+fn an_archived_thread_stops_and_leaves_every_list() {
+    let mut model = model();
+    let archived = threads(&mut model, ThreadMessage::Archived(LOGIN));
+    assert_eq!(orders(&archived), [&Command::Stop]);
+    assert_eq!(model.windows.window_of(tab(LOGIN)), None);
+    assert!(!model.recent.contains(&LOGIN));
+    let listed = select::by_project(&model);
+    assert!(!listed.iter().any(|(_, threads)| threads.contains(&LOGIN)));
+}
+
+#[test]
+fn the_windows_are_restored_as_they_were_saved() {
+    let mut model = model();
+    windows(&mut model, WindowMessage::Moved(tab(OPUS), None));
+    windows(&mut model, WindowMessage::Show(MAIN, Kind::Settings));
+    let sized = WindowMessage::SidebarSized {
+        window: MAIN,
+        width: 1_500.0,
+        of: 2_000.0,
+    };
+    windows(&mut model, sized);
+    let second = WindowId(1);
+    windows(&mut model, WindowMessage::SidebarToggled(second));
+    // One begun in this run is not there in the next.
+    threads(
+        &mut model,
+        ThreadMessage::Started {
+            window: second,
+            profile: None,
+            project: None,
+        },
+    );
+
+    let saved = serde_json::to_string(&model.windows.saved()).unwrap();
+    let saved: windows::SavedLayout = serde_json::from_str(&saved).unwrap();
+    let mut restored = Model::new(0, Settings::default(), Some(&saved));
+    assert_eq!(layout(&restored, MAIN), "h(t(thread-1,agents,settings*))");
+    assert_eq!(select::focused(&restored, MAIN), Some(Kind::Settings));
+    let sidebar = restored.windows.get(MAIN).unwrap().sidebar;
+    assert_eq!(sidebar.width(1_000.0), 330.0);
+    assert_eq!(layout(&restored, second), "h(t(thread-2*))");
+    assert!(restored.windows.get(second).unwrap().sidebar.shown);
+    // The next window gets a number of its own.
+    windows(&mut restored, WindowMessage::Moved(Kind::Agents, None));
+    assert!(restored.windows.get(WindowId(2)).is_some());
+
+    // What cannot be read is passed over.
+    let broken = r#"{"windows":[{"id":0,"layout":"nonsense","focus":null,
+        "sidebar":{"shown":true,"share":0.2}}]}"#;
+    let broken: windows::SavedLayout = serde_json::from_str(broken).unwrap();
+    let model = Model::new(0, Settings::default(), Some(&broken));
+    assert_eq!(layout(&model, MAIN), "h()");
+}
+
+#[test]
+fn a_split_asks_which_tab_goes_in_it() {
+    let mut model = model();
+    assert!(key(&mut model, MAIN, Action::SplitRight).is_empty());
+    assert!(model.opening.is_some());
+    let picked = Message::Picked {
+        pick: Some(input::Pick::Tab(Kind::Agents)),
+        area: area(),
+    };
+    let effects = update(&mut model, 0, picked).effects;
+    assert_eq!(model.opening, None);
+    assert_eq!(
+        layout(&model, MAIN),
+        "h(t(thread-1*,thread-2):500,t(agents*):500)"
+    );
+    assert!(effects.contains(&Effect::FocusPane(MAIN, Kind::Agents)));
+
+    // A thread that is yet to begin gets the pane and its composer the
+    // keyboard.
+    key(&mut model, MAIN, Action::SplitDown);
+    let picked = Message::Picked {
+        pick: Some(input::Pick::NewThread(ProfileId(1))),
+        area: area(),
+    };
+    let effects = update(&mut model, 0, picked).effects;
+    let Some(Kind::Thread(new)) = select::focused(&model, MAIN) else {
+        panic!("the new thread is in front");
+    };
+    assert!(layout(&model, MAIN).contains(&format!("v(t(agents*),t(thread-{}*))", new.0)));
+    assert!(effects.contains(&Effect::FocusComposer(new)));
+}
+
+#[test]
+fn the_waiting_key_goes_through_all_that_wait() {
+    let mut model = model();
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        key(&mut model, MAIN, Action::NextWaiting);
+        seen.push(select::focused(&model, MAIN));
+    }
+    // The one that has waited longest first, then round.
+    assert_eq!(
+        seen,
+        [Some(tab(LIMITS)), Some(tab(OPUS)), Some(tab(LIMITS))]
+    );
+}
+
+#[test]
+fn a_zoomed_pane_is_told_when_it_is_and_when_it_no_longer_is() {
+    let zooms = |effects: Vec<Effect>| {
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::ZoomPane(MAIN, pane) => Some(pane),
+            _ => None,
+        })
+    };
+    let mut model = model();
+    let aside = WindowMessage::OpenAside {
+        window: MAIN,
+        kind: Kind::Agents,
+        side: Placement::Right,
+        area: area(),
+    };
+    windows(&mut model, aside);
+    assert!(matches!(
+        zooms(key(&mut model, MAIN, Action::Zoom)),
+        Some(Some(_))
+    ));
+    assert_eq!(zooms(key(&mut model, MAIN, Action::FocusLeft)), Some(None));
+    assert_eq!(zooms(key(&mut model, MAIN, Action::FocusRight)), None);
+}
+
+#[test]
+fn a_scroll_is_kept_and_told_only_as_it_leaves_the_end() {
+    let mut model = model();
+    let mut scrolled = |scroll| {
+        let message = Message::Chat(ChatMessage::Scrolled(LOGIN, scroll));
+        update(&mut model, 0, message).reach
+    };
+    let at = |offset| Scroll::At {
+        entry: EntryId(2),
+        offset,
+    };
+    assert_eq!(scrolled(at(1.0)), Reach::Model);
+    assert_eq!(scrolled(at(20.0)), Reach::Nothing);
+    assert_eq!(scrolled(Scroll::End), Reach::Model);
+    assert_eq!(scrolled(Scroll::End), Reach::Nothing);
+}
+
+#[test]
+fn every_thread_streams_while_stressed_and_the_reset_ends_it() {
+    let mut model = model();
+    let settings = |model: &mut Model, message| update(model, 5_000, Message::Settings(message));
+    let on = settings(&mut model, SettingsMessage::StressChosen(true));
+    assert_eq!(orders(&on).len(), 7);
+    assert!(model.threads.values().all(|thread| thread.status.in_turn()));
+    // One that finishes goes on.
+    let ended = report(
+        &mut model,
+        RESTING,
+        [Event::TurnEnded(TurnOutcome::Finished)],
+    );
+    assert_eq!(orders(&ended).len(), 1);
+
+    // The tab of a thread begun since goes, and its window with it.
+    let start = ThreadMessage::Started {
+        window: MAIN,
+        profile: None,
+        project: None,
+    };
+    threads(&mut model, start);
+    let begun = select::focused(&model, MAIN).unwrap();
+    windows(&mut model, WindowMessage::Moved(begun, None));
+    settings(&mut model, SettingsMessage::DemoReset);
+    assert_eq!(layout(&model, MAIN), "h(t(thread-1,thread-2,agents*))");
+    assert_eq!(model.windows.iter().count(), 1);
+    assert!(!model.settings.stress);
+    assert_eq!(model.threads[&RESTING].status, Status::Idle);
+    assert_eq!(select::counts(&model).running, 3);
+    // Its times are counted from now.
+    let began = |model: &Model| model.threads[&LOGIN].turn_began.unwrap();
+    assert_eq!(began(&model), began(&self::model()) + 5_000);
+}

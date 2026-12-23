@@ -1,0 +1,129 @@
+//! A thread nothing was said in: whom it is with and where, to be chosen
+//! while it can be, and a few ways to begin.
+
+use nsh_base::{button, theme};
+use nsh_core::prelude::*;
+
+use super::row::{Loudness, Mark, mark_cell};
+use crate::model::thread::Draft;
+use crate::model::threads::Message as ThreadMessage;
+use crate::model::{Message, ThreadId, select};
+use crate::shell::{Here, here};
+use crate::theme::CHROME_BORDER_WIDTH;
+use crate::ui::{Icon, ROW_HEIGHT, cells, choice, label_column_row, pressable, section_title};
+
+const TEXT_SIZE: f32 = 11.0;
+const CELL_PADDING: f32 = 10.0;
+/// What a thread can begin with.
+const STARTS: [(Icon, &str); 4] = [
+    (Icon::File, "Explain how this project is organized"),
+    (Icon::Terminal, "Fix the failing tests"),
+    (Icon::Search, "Review my latest changes"),
+    (Icon::Edit, "Make a list of what is left to do"),
+];
+
+pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let send = move |message| store.dispatch(Message::Threads(message));
+
+    let profiles = store.select(select::profiles);
+    let profile = store.select(move |model| Some(model.threads.get(&thread)?.desk.setup.profile));
+    let project = store.select(move |model| Some(model.threads.get(&thread)?.desk.project));
+    // How the profile runs, and what of the project is worked on.
+    let runs = store.select(move |model| {
+        let Some(setup) = model.threads.get(&thread).map(|of| &of.desk.setup) else {
+            return SharedString::default();
+        };
+        format!(
+            "{} \u{b7} {} effort \u{b7} {}",
+            setup.model,
+            setup.effort.label(),
+            setup.permission.label()
+        )
+        .into()
+    });
+    let place = store.select(move |model| {
+        let Some(desk) = model.threads.get(&thread).map(|of| &of.desk) else {
+            return SharedString::default();
+        };
+        let folder = model
+            .project(desk.project)
+            .map_or("", |project| project.folder.as_str());
+        format!("{} \u{b7} {folder}", desk.branch).into()
+    });
+
+    let start = |(icon, says): (Icon, &'static str)| {
+        let row = button()
+            .w_full()
+            .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
+            .flex_shrink_0()
+            .flex_row()
+            .items_center()
+            .pr(px(CELL_PADDING))
+            .border_b_1()
+            .border_color(move || theme().border);
+        pressable!(row, card)
+            .accessibility_label(says)
+            .on_press(move || {
+                let draft = Draft {
+                    text: says.to_owned(),
+                    ..Draft::default()
+                };
+                send(ThreadMessage::Prompted(thread, draft));
+            })
+            .child(mark_cell(move || Mark::Of(icon, Loudness::Faint)))
+            .child(said(move || says.into()).flex_1().min_w(px(0.0)))
+    };
+
+    scroll()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(section_title("New thread"))
+        .child(label_column_row("Profile").child(dynamic(move || {
+            let profiles = profiles.get().into_iter();
+            untracked(|| {
+                cells(profiles.map(|(id, name)| {
+                    choice(
+                        name,
+                        move || profile.get() == Some(id),
+                        move || send(ThreadMessage::ProfileChosen(thread, id)),
+                    )
+                }))
+            })
+        })))
+        .child(label_column_row("Model").child(quiet(runs)))
+        .child(
+            label_column_row("Folder").children(store.peek(select::projects).into_iter().map(
+                |(id, name)| {
+                    choice(
+                        name,
+                        move || project.get() == Some(id),
+                        move || send(ThreadMessage::ProjectChosen(thread, id)),
+                    )
+                },
+            )),
+        )
+        .child(label_column_row("Branch").child(quiet(place)))
+        .child(section_title("Start with"))
+        .children(STARTS.map(start))
+}
+
+/// What the choice over it comes to.
+fn quiet(says: Memo<SharedString>) -> View {
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .justify_center()
+        .px(px(CELL_PADDING))
+        .border_l_1()
+        .border_color(move || theme().border)
+        .child(said(move || says.get()).text_color(move || theme().muted_foreground))
+}
+
+fn said(says: impl Fn() -> SharedString + 'static) -> Text {
+    text(says)
+        .text_size(px(TEXT_SIZE))
+        .number_of_lines(1)
+        .text_color(move || theme().foreground)
+}

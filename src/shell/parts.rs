@@ -1,0 +1,107 @@
+//! What several regions draw the same way.
+
+use nsh_base::theme;
+use nsh_core::prelude::*;
+
+use crate::model::Status;
+use crate::theme as tokens;
+use crate::ui::Icon;
+
+/// A bar, its line included.
+pub(super) const BAR_HEIGHT: f32 = 40.0;
+/// An icon cell of a bar, its edge included.
+pub(super) const BAR_CELL_WIDTH: f32 = 40.0;
+/// Icons in bars and headers.
+pub(super) const BAR_ICON_SIZE: f32 = 12.0;
+/// The header of a tab group or of the sidebar: its cells are this tall,
+/// with its bottom line under.
+pub(super) const STRIP_HEIGHT: f32 = 32.0;
+
+/// The room of a status mark, and the square in it of a thread that works.
+pub(super) const MARK_SIZE: f32 = 12.0;
+const SQUARE_SIZE: f32 = 6.0;
+
+/// The mark of a thread's status, as wide for each so that titles line up:
+/// a live square while it runs, a warning while it waits for the user, a
+/// tick while what it finished is news, a cross where it failed, and a
+/// quiet square at rest.
+pub(super) fn status_mark(status: impl Fn() -> Status + 'static) -> View {
+    let status = computed(status);
+    view()
+        .w(px(MARK_SIZE))
+        .h(px(MARK_SIZE))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .role(AccessibilityRole::Image)
+        .label(move || SharedString::from(status.get().label()))
+        .child(dynamic(move || match status.get() {
+            Status::Running => live_square().into_element(),
+            Status::AwaitsApproval | Status::AwaitsAnswer => Icon::Warning
+                .view(MARK_SIZE)
+                .text_color(tokens::warning)
+                .into_element(),
+            Status::Done => Icon::Check
+                .view(MARK_SIZE)
+                .text_color(tokens::success)
+                .into_element(),
+            Status::Failed => Icon::Close
+                .view(MARK_SIZE)
+                .text_color(move || theme().destructive)
+                .into_element(),
+            Status::Idle => square().bg(tokens::text_faint).into_element(),
+        }))
+}
+
+/// The mark of anything that goes on.
+pub(super) fn live_square() -> View {
+    square().bg(move || theme().primary).animate_pulse()
+}
+
+pub(super) fn square() -> View {
+    view().w(px(SQUARE_SIZE)).h(px(SQUARE_SIZE)).flex_shrink_0()
+}
+
+/// A cell that says two things of a thread, one over the other, its right
+/// edge included.
+pub(super) const INFO_WIDTH: f32 = 112.0;
+const INFO_PADDING: f32 = 10.0;
+const OVER_TEXT_SIZE: f32 = 11.0;
+const UNDER_TEXT_SIZE: f32 = 10.0;
+
+/// `cell`, a column, with the first thing over the second and quieter one.
+pub(super) fn info(cell: View, says: Memo<(SharedString, SharedString)>) -> View {
+    cell.px(px(INFO_PADDING))
+        .child(
+            text(move || says.with(|(over, _)| over.clone()))
+                .text_size(px(OVER_TEXT_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(move || says.with(|(_, under)| under.clone()))
+                .text_size(px(UNDER_TEXT_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
+/// The color of what a thread does now, by its status.
+pub(super) fn doing_color(status: Status) -> AdaptiveColor {
+    match status {
+        Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
+        Status::Failed => theme().destructive,
+        Status::Running => theme().foreground,
+        Status::Idle | Status::Done => theme().muted_foreground,
+    }
+}
+
+/// The color of a time or a status beside a title: the warning's while the
+/// thread waits for the user, else quiet.
+pub(super) fn quiet_color(status: Status) -> AdaptiveColor {
+    if status.awaits_user() {
+        tokens::warning()
+    } else {
+        theme().muted_foreground
+    }
+}

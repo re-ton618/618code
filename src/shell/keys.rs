@@ -1,0 +1,39 @@
+//! Binds the user's keys in a window. What they do is the model's to say
+//! ([`crate::model::input`]).
+
+use nsh_core::keymap::OverFocused;
+use nsh_core::prelude::*;
+
+use super::Here;
+use crate::model::input::when;
+use crate::model::keybinds::Action;
+use crate::model::select;
+use crate::model::tabs::Kind;
+
+/// Binds the keys for as long as the calling owner lives, again when they
+/// change.
+pub(super) fn bind(Here { store, window }: Here) {
+    let keybinds = store.select(|model| model.settings.keybinds);
+    let typed = store.select(move |model| {
+        let thread = select::focused(model, window).and_then(Kind::thread);
+        let desk = thread.and_then(|thread| model.desk(thread));
+        desk.is_some_and(|desk| !desk.draft.text.is_empty())
+    });
+    effect(move || {
+        let (keybinds, typed) = (keybinds.get(), typed.get());
+        for &action in Action::ALL {
+            let Some(keystroke) = keybinds.keystroke(action) else {
+                continue;
+            };
+            let options = KeyOptions {
+                when: when(keystroke, typed),
+                repeat: action.repeats(),
+                over_focused: OverFocused::Pointer,
+                ..KeyOptions::default()
+            };
+            on_key_with(&keystroke.to_string(), options, move |_| {
+                store.press(window, action);
+            });
+        }
+    });
+}

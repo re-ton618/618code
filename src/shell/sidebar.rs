@@ -1,0 +1,326 @@
+//! The thread sidebar: every thread, by project. What waits for the user is
+//! to be seen from across the room: its row is tinted and says what it asks
+//! or, while its project is folded away, is counted in the project's header.
+//! (Its frame, its width and whether it shows are [`super`]'s.)
+
+use nsh_base::{button, theme};
+use nsh_core::prelude::*;
+
+use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, quiet_color, status_mark};
+use super::{Here, here};
+use crate::model::chrome::{self, Message as ChromeMessage, Section};
+use crate::model::keybinds::Action;
+use crate::model::select::{self, ThreadLine};
+use crate::model::tabs::Kind;
+use crate::model::threads::Message as ThreadMessage;
+use crate::model::windows::Message as WindowMessage;
+use crate::model::{Message, ProjectId, Status, ThreadId};
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
+use crate::ui::{
+    Icon, Tone, caption, chrome_button, hint, menu_divider, menu_row, pressable, strip,
+    subject_menu, tag,
+};
+
+const PADDING: f32 = 10.0;
+/// Between a row's mark and its title, and a header's.
+const MARK_GAP: f32 = 8.0;
+/// A project's header, and a thread's row, their lines included.
+const HEADER_HEIGHT: f32 = 29.0;
+const ROW_HEIGHT: f32 = 41.0;
+const COUNT_TEXT_SIZE: f32 = 10.0;
+const CHEVRON_SIZE: f32 = 10.0;
+const ADD_ICON_SIZE: f32 = 10.0;
+const TITLE_SIZE: f32 = 11.0;
+const LINE_SIZE: f32 = 10.0;
+
+/// The threads of each project under its name.
+pub(super) fn sidebar() -> impl IntoElement {
+    let Here { store, window } = here();
+    let sections = store.select(move |model| chrome::sections(model, window));
+    let none = computed(move || sections.with(Vec::is_empty));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(header())
+        .child(when(none, || strip("No threads found.")))
+        .child(scroll().flex_1().min_h(px(0.0)).child(each(
+            sections,
+            |section: &Section| section.project,
+            |section, _| project(section),
+        )))
+}
+
+/// "2 waiting", as the headers say it.
+fn waiting_count(waiting: Memo<usize>) -> Text {
+    caption(
+        move || SharedString::from(format!("{} waiting", waiting.get())),
+        COUNT_TEXT_SIZE,
+    )
+    .flex_shrink_0()
+    .text_color(tokens::warning)
+}
+
+/// The sidebar's own header, in line with the tabs': how many threads wait,
+/// where a press shows the next of them, and the way to all agents at once.
+fn header() -> View {
+    let here = here();
+    let Here { store, window } = here;
+    let border = move || theme().border;
+    let waiting = store.select(|model| select::counts(model).waiting);
+    let next = when(
+        move || waiting.get() > 0,
+        move || {
+            let next = button()
+                .h_full()
+                .flex_shrink_0()
+                .justify_center()
+                .px(px(PADDING))
+                .border_l_1()
+                .border_color(border)
+                .bg(tokens::loud_warning_tint);
+            pressable!(next, background)
+                .accessibility_label("Show the next thread that needs you")
+                .tooltip(hint("Show the next thread that needs you"))
+                .on_press(move || store.press(window, Action::NextWaiting))
+                .child(waiting_count(waiting))
+        },
+    );
+    view()
+        .w_full()
+        .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+        .flex_shrink_0()
+        .flex_row()
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_color(border)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .px(px(PADDING))
+                .justify_center()
+                .child(tag("THREADS")),
+        )
+        .child(next)
+        .child(
+            chrome_button(
+                Icon::Agents,
+                BAR_ICON_SIZE,
+                "Show all agents",
+                Tone::Quiet,
+                move || here.show(Kind::Agents),
+            )
+            .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+            .border_l_1()
+            .border_color(border),
+        )
+}
+
+/// A project: its header, which folds its threads away, and their rows.
+fn project(section: ReadSignal<Section>) -> impl IntoElement {
+    let id = section.with_untracked(|section| section.project);
+    view()
+        .w_full()
+        .child(project_header(id, section))
+        .child(each(
+            move || section.with(|section| section.threads.clone()),
+            |thread| *thread,
+            move |thread, _| row(thread.get_untracked()),
+        ))
+}
+
+fn project_header(id: ProjectId, section: ReadSignal<Section>) -> View {
+    let Here { store, window } = here();
+    let border = move || theme().border;
+    let name = computed(move || section.with(|section| section.name.clone()));
+    let folded = computed(move || section.with(|section| section.folded));
+    let waiting = computed(move || section.with(|section| section.waiting));
+    let chevron = move |icon: Icon| {
+        icon.view(CHEVRON_SIZE)
+            .text_color(tokens::text_faint)
+            .group_hover(|s| s.text_color(move || theme().foreground))
+    };
+    let fold = button()
+        .group()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .flex_row()
+        .items_center()
+        .gap(px(MARK_GAP))
+        .px(px(PADDING));
+    let fold = pressable!(fold, background)
+        .accessibility_label(move || {
+            let what = if folded.get() { "Expand" } else { "Collapse" };
+            SharedString::from(format!("{what} {}", name.get()))
+        })
+        .on_press(move || store.dispatch(Message::Chrome(ChromeMessage::ProjectPressed(id))))
+        .child(
+            view()
+                .w(px(MARK_SIZE))
+                .flex_shrink_0()
+                .items_center()
+                .child(
+                    when(folded, move || chevron(Icon::ChevronRight))
+                        .otherwise(move || chevron(Icon::ChevronDown)),
+                ),
+        )
+        .child(
+            tag(move || SharedString::from(name.get().to_uppercase()))
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(when(
+            move || waiting.get() > 0,
+            move || waiting_count(waiting),
+        ));
+    view()
+        .w_full()
+        .h(px(HEADER_HEIGHT))
+        .flex_shrink_0()
+        .flex_row()
+        .bg(move || theme().card)
+        .border_b_1()
+        .border_color(border)
+        .child(fold)
+        .child(
+            chrome_button(
+                Icon::Add,
+                ADD_ICON_SIZE,
+                "New thread here",
+                Tone::Quiet,
+                move || {
+                    store.dispatch(Message::Threads(ThreadMessage::Started {
+                        window,
+                        profile: None,
+                        project: Some(id),
+                    }));
+                },
+            )
+            .w(px(HEADER_HEIGHT))
+            .border_l_1()
+            .border_color(border),
+        )
+}
+
+/// A thread: its mark, its title with how long it is at it, and under them
+/// what it does, or asks. What finished and was not looked at stands out
+/// from what is at rest.
+fn row(id: ThreadId) -> impl IntoElement {
+    let here = here();
+    let Here { store, .. } = here;
+    let kind = Kind::Thread(id);
+    let line = store.select(move |model| select::line(model, id));
+    let of = move |read: fn(&ThreadLine) -> SharedString| move || line.with(read);
+    let status = computed(move || line.with(|line| line.status));
+    let time = store.time_of(id);
+    let focused = here.focused();
+    let chosen = computed(move || focused.get() == Some(kind));
+    let waits = computed(move || status.get().awaits_user());
+
+    let title = text(of(|line| line.title.clone()))
+        .flex_1()
+        .min_w(px(0.0))
+        .text_size(px(TITLE_SIZE))
+        .number_of_lines(1)
+        .style_when(
+            move || waits.get() || status.get() == Status::Done,
+            |s| s.font_weight(FontWeight::SEMIBOLD),
+        )
+        .text_color(move || {
+            if chosen.get() {
+                theme().primary
+            } else if status.get() == Status::Idle {
+                theme().muted_foreground
+            } else {
+                theme().foreground
+            }
+        });
+    let said = text(of(|line| {
+        if line.status.in_turn() || line.status == Status::Failed {
+            line.doing.clone()
+        } else {
+            format!("{} \u{b7} {}", line.agent, line.doing).into()
+        }
+    }))
+    .text_size(px(LINE_SIZE))
+    .number_of_lines(1)
+    .text_color(move || match status.get() {
+        Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
+        Status::Failed => theme().destructive,
+        _ => theme().muted_foreground,
+    });
+
+    let row = button()
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap(px(MARK_GAP))
+        .px(px(PADDING))
+        .border_b_1()
+        .border_color(move || theme().border)
+        .style_when(chosen, |s| s.bg(tokens::chosen_tint))
+        // The one in front asks there already.
+        .style_when(
+            move || waits.get() && !chosen.get(),
+            |s| s.bg(tokens::loud_warning_tint),
+        );
+    let row = pressable!(row, card)
+        .selected(chosen)
+        .accessibility_label(of(|line| line.title.clone()))
+        .tooltip(hint(of(|line| {
+            format!("{}\n{} \u{b7} {}", line.title, line.agent, line.doing).into()
+        })))
+        .on_press(move || here.show(kind))
+        .child(status_mark(move || status.get()))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(MARK_GAP))
+                        .child(title)
+                        .child(
+                            text(move || time.get())
+                                .flex_shrink_0()
+                                .text_size(px(LINE_SIZE))
+                                .number_of_lines(1)
+                                .tabular_nums()
+                                .text_color(move || quiet_color(status.get())),
+                        ),
+                )
+                .child(said),
+        );
+    subject_menu(row, move |rows| {
+        let threads = move |message| here.dispatch(Message::Threads(message));
+        let runs = status.get_untracked().in_turn();
+        let rows = rows
+            .child(menu_row("Open", move || here.show(kind)))
+            .child(menu_row("Open beside", move || {
+                here.open_aside(kind, Placement::Right);
+            }))
+            .child(menu_row("Move to new window", move || {
+                // It is open somewhere first: only a tab moves.
+                here.show(kind);
+                here.dispatch(Message::Windows(WindowMessage::Moved(kind, None)));
+            }))
+            .child(menu_divider());
+        let rows = if runs {
+            rows.child(menu_row("Stop", move || {
+                threads(ThreadMessage::Stopped(id));
+            }))
+        } else {
+            rows
+        };
+        rows.child(menu_row("Archive", move || {
+            threads(ThreadMessage::Archived(id));
+        }))
+    })
+}

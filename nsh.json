@@ -1,0 +1,30 @@
+{
+  "name": "618code",
+  "id": "com.code618.app",
+  "version": "0.1.0",
+  "build": 1,
+  "icon": "assets/icon.png",
+  "rust": ".",
+  "root": "App",
+  "appearance": "dark",
+  "theme": "themes/dark-modern.json",
+  "window": {
+    "restoreBounds": true
+  },
+  "store": {
+    "locales": {
+      "en-US": {
+        "name": "618code",
+        "subtitle": "A prototype for driving several coding agents",
+        "shortDescription": "A prototype for driving several coding agents at once.",
+        "description": "618code is a prototype of an app for driving several coding agents at once. Its agents are simulated: it runs no agent, reads no files and reaches no network.",
+        "keywords": "agents,coding,prototype"
+      }
+    },
+    "linux": {
+      "license": "GPL-3.0-only",
+      "developer": "re-ton618",
+      "categories": ["Development"]
+    }
+  }
+}

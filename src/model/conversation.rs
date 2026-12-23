@@ -1,0 +1,195 @@
+//! What was said and done in a thread, entry by entry.
+
+use nsh_core::prelude::SharedString;
+
+use crate::agent::{
+    ApprovalRequest, CallId, Decision, FileDiff, Millis, PlanStep, Question, Tool, TurnOutcome,
+};
+
+/// The place of an entry in its conversation, from the start: entries are
+/// only ever added, at the end, so it names one for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct EntryId(pub(crate) u32);
+
+/// Something said or done in a conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Entry {
+    pub(crate) at: Millis,
+    pub(crate) kind: EntryKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum EntryKind {
+    User {
+        text: SharedString,
+        attachments: Vec<SharedString>,
+    },
+    /// What the agent thought, and how long; none while it does.
+    Thinking {
+        text: String,
+        took: Option<Millis>,
+    },
+    /// What the agent says, in Markdown.
+    Assistant {
+        text: String,
+        streaming: bool,
+    },
+    Tool(ToolCall),
+    /// The turn's plan. It changes in place.
+    Plan(Vec<PlanStep>),
+    Approval {
+        asked: ApprovalRequest,
+        answer: Answer<Decision>,
+    },
+    Question {
+        asked: Question,
+        answer: Answer<SharedString>,
+    },
+    /// The end of a turn, and how long it took.
+    TurnEnd {
+        outcome: TurnOutcome,
+        took: Millis,
+    },
+}
+
+impl EntryKind {
+    /// Whether the user is still to answer it.
+    pub(super) fn awaits_user(&self) -> bool {
+        matches!(
+            self,
+            Self::Approval {
+                answer: Answer::Awaited,
+                ..
+            } | Self::Question {
+                answer: Answer::Awaited,
+                ..
+            }
+        )
+    }
+
+    /// What it changed in a file. An edit that failed or was cut short
+    /// changed nothing.
+    pub(crate) fn changed(&self) -> Option<&FileDiff> {
+        match self {
+            Self::Tool(ToolCall {
+                tool: Tool::Edit(diff),
+                state: CallState::Ended {
+                    succeeded: true, ..
+                },
+                ..
+            }) => Some(diff),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ToolCall {
+    pub(crate) call: CallId,
+    pub(crate) tool: Tool,
+    /// What it printed or read.
+    pub(crate) output: String,
+    pub(crate) state: CallState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallState {
+    Running,
+    /// It ended by itself, after this long.
+    Ended {
+        succeeded: bool,
+        took: Millis,
+    },
+    /// The turn was stopped under it.
+    Stopped,
+}
+
+/// What came of asking the user.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Answer<T> {
+    Awaited,
+    Given(T),
+    /// The turn was stopped before there was one.
+    Withdrawn,
+}
+
+/// The entries of a thread, in their order. It remembers which of them were
+/// changed ([`crate::model`] tells why).
+#[derive(Debug, Default)]
+pub(crate) struct Conversation {
+    entries: Vec<Entry>,
+    touched: Vec<EntryId>,
+}
+
+impl Conversation {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn get(&self, id: EntryId) -> Option<&Entry> {
+        self.entries.get(id.0 as usize)
+    }
+
+    pub(crate) fn last(&self) -> Option<(EntryId, &Entry)> {
+        self.iter().next_back()
+    }
+
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = (EntryId, &Entry)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| (EntryId(at as u32), entry))
+    }
+
+    pub(super) fn push(&mut self, at: Millis, kind: EntryKind) {
+        self.entries.push(Entry { at, kind });
+    }
+
+    /// The last entry `finds` takes, to be changed.
+    pub(super) fn edit(&mut self, finds: impl Fn(&EntryKind) -> bool) -> Option<&mut Entry> {
+        let at = self.entries.iter().rposition(|entry| finds(&entry.kind))?;
+        self.touch(at);
+        Some(&mut self.entries[at])
+    }
+
+    /// The last entry, if `takes` does, to be changed.
+    pub(super) fn edit_last(&mut self, takes: impl Fn(&EntryKind) -> bool) -> Option<&mut Entry> {
+        let at = self.entries.len().checked_sub(1)?;
+        if !takes(&self.entries[at].kind) {
+            return None;
+        }
+        self.touch(at);
+        Some(&mut self.entries[at])
+    }
+
+    /// An entry of this turn that waits for something, to be changed.
+    pub(super) fn edit_open(&mut self) -> Option<&mut Entry> {
+        let from = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry.kind, EntryKind::User { .. }))
+            .unwrap_or(0);
+        let open = |entry: &Entry| match &entry.kind {
+            EntryKind::Tool(call) => call.state == CallState::Running,
+            kind => kind.awaits_user(),
+        };
+        let at = from + self.entries[from..].iter().position(open)?;
+        self.touch(at);
+        Some(&mut self.entries[at])
+    }
+
+    fn touch(&mut self, at: usize) {
+        let id = EntryId(at as u32);
+        if self.touched.last() != Some(&id) {
+            self.touched.push(id);
+        }
+    }
+
+    pub(super) fn take_touched(&mut self) -> impl Iterator<Item = EntryId> {
+        self.touched.drain(..)
+    }
+}

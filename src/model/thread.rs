@@ -1,0 +1,521 @@
+//! A thread: a conversation with one agent, what it does now, and what the
+//! user is about to tell it.
+
+use nsh_core::prelude::SharedString;
+
+use super::conversation::{Answer, CallState, Conversation, EntryId, EntryKind, ToolCall};
+use super::settings::{Profile, ProfileId, Settings};
+use super::{Project, ProjectId, Reach, chat};
+use crate::agent::{
+    CallId, Decision, Effort, Event, Millis, Permission, PlanStep, RequestId, ThreadId, Tool,
+    TurnOutcome,
+};
+use crate::simulator::world::{Past, Seed};
+
+/// The title of a thread nothing was said in.
+pub(crate) const UNTITLED: &str = "New thread";
+/// The longest a title made of a first message gets.
+const TITLE_LENGTH: usize = 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Status {
+    #[default]
+    Idle,
+    Running,
+    /// It waits for the user to allow something.
+    AwaitsApproval,
+    /// It waits for the user to answer a question.
+    AwaitsAnswer,
+    /// It finished, and the user has not looked since.
+    Done,
+    Failed,
+}
+
+impl Status {
+    /// A turn is under way, whether or not it waits for the user.
+    pub(crate) const fn in_turn(self) -> bool {
+        matches!(
+            self,
+            Self::Running | Self::AwaitsApproval | Self::AwaitsAnswer
+        )
+    }
+
+    pub(crate) const fn awaits_user(self) -> bool {
+        matches!(self, Self::AwaitsApproval | Self::AwaitsAnswer)
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Running => "Running",
+            Self::AwaitsApproval => "Needs approval",
+            Self::AwaitsAnswer => "Needs an answer",
+            Self::Done => "Finished",
+            Self::Failed => "Failed",
+        }
+    }
+}
+
+/// What a message is written with.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Desk {
+    pub(crate) draft: Draft,
+    pub(crate) setup: Setup,
+    pub(crate) project: ProjectId,
+    pub(crate) branch: SharedString,
+}
+
+impl Desk {
+    /// What a thread in `project` begins with: the default profile, on the
+    /// project's first branch.
+    pub(super) fn first(settings: &Settings, project: &Project) -> Self {
+        Self {
+            draft: Draft::default(),
+            setup: Setup::of(settings.default_profile()),
+            project: project.id,
+            branch: project.branches.first().cloned().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Draft {
+    pub(crate) text: String,
+    /// The names of the files that go with it.
+    pub(crate) attachments: Vec<SharedString>,
+}
+
+impl Draft {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.attachments.is_empty()
+    }
+}
+
+/// Which agent answers, and how.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Setup {
+    pub(crate) profile: ProfileId,
+    pub(crate) model: SharedString,
+    pub(crate) effort: Effort,
+    pub(crate) permission: Permission,
+}
+
+impl Setup {
+    /// As the profile has it.
+    pub(crate) fn of(profile: &Profile) -> Self {
+        Self {
+            profile: profile.id,
+            model: profile.model.clone(),
+            effort: profile.effort,
+            permission: profile.permission,
+        }
+    }
+}
+
+/// A message sent while a turn runs: it goes out as the turn ends.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Queued {
+    /// Its number, given once in a thread.
+    pub(crate) id: u32,
+    pub(crate) draft: Draft,
+}
+
+#[derive(Debug)]
+pub(crate) struct Thread {
+    pub(crate) id: ThreadId,
+    pub(crate) title: SharedString,
+    pub(crate) status: Status,
+    /// What it does now, or what came of what it did last.
+    pub(crate) doing: SharedString,
+    /// When the turn under way began.
+    pub(crate) turn_began: Option<Millis>,
+    /// When it last had something to show.
+    pub(crate) changed_at: Millis,
+    /// How much of the model's context it takes, in tokens.
+    pub(crate) context_used: u32,
+    pub(crate) archived: bool,
+    pub(crate) desk: Desk,
+    pub(crate) queue: Vec<Queued>,
+    next_queued: u32,
+    pub(crate) conversation: Conversation,
+    /// How its tab is looked at: kept here, it goes with the thread to
+    /// another pane or window, and stays while no tab shows it.
+    pub(crate) view: chat::View,
+}
+
+impl Thread {
+    pub(crate) fn new(id: ThreadId, desk: Desk, now: Millis) -> Self {
+        Self {
+            id,
+            title: UNTITLED.into(),
+            status: Status::Idle,
+            doing: "No messages yet".into(),
+            turn_began: None,
+            changed_at: now,
+            context_used: 0,
+            archived: false,
+            desk,
+            queue: Vec::new(),
+            next_queued: 0,
+            conversation: Conversation::default(),
+            view: chat::View::default(),
+        }
+    }
+
+    /// The thread of the demo world `seed` tells of, as if the app had
+    /// followed it all along.
+    pub(super) fn remembered(seed: Seed, profiles: &[Profile]) -> Self {
+        let profile = &profiles[seed.profile.min(profiles.len() - 1)];
+        let mut desk = Desk {
+            draft: Draft::default(),
+            setup: Setup::of(profile),
+            project: ProjectId(seed.project as u32),
+            branch: seed.branch.into(),
+        };
+        desk.draft.text = seed.draft.to_owned();
+        let mut thread = Self::new(seed.id, desk, 0);
+        thread.title = seed.title.into();
+        for past in seed.past {
+            match past {
+                Past::Prompt { at, text } => thread.prompted(at, text, Vec::new()),
+                Past::Event { at, event } => {
+                    thread.apply(at, event);
+                }
+                Past::Decided { request, decision } => {
+                    thread.decided(request, decision);
+                }
+            }
+        }
+        if seed.seen {
+            thread.seen();
+        }
+        thread
+    }
+
+    /// The user looks at it: what it finished is no news any more.
+    pub(super) fn seen(&mut self) {
+        if self.status == Status::Done {
+            self.status = Status::Idle;
+        }
+    }
+
+    /// The user's message begins a turn.
+    pub(super) fn prompted(
+        &mut self,
+        at: Millis,
+        text: SharedString,
+        attachments: Vec<SharedString>,
+    ) {
+        if self.title == UNTITLED {
+            self.title = title_of(&text);
+        }
+        self.conversation
+            .push(at, EntryKind::User { text, attachments });
+        self.status = Status::Running;
+        self.doing = "Starting".into();
+        self.turn_began = Some(at);
+        self.changed_at = at;
+    }
+
+    pub(super) fn enqueue(&mut self, draft: Draft) {
+        self.next_queued += 1;
+        self.queue.push(Queued {
+            id: self.next_queued,
+            draft,
+        });
+    }
+
+    /// What waited to be sent goes back to the composer, before what is
+    /// typed there.
+    pub(super) fn unqueue_all(&mut self) {
+        let typed = std::mem::take(&mut self.desk.draft);
+        let mut texts = Vec::new();
+        for draft in self
+            .queue
+            .drain(..)
+            .map(|queued| queued.draft)
+            .chain([typed])
+        {
+            if !draft.text.trim().is_empty() {
+                texts.push(draft.text);
+            }
+            self.desk.draft.attachments.extend(draft.attachments);
+        }
+        self.desk.draft.text = texts.join("\n\n");
+    }
+
+    /// What the user has not answered yet, the last asked first.
+    pub(crate) fn awaited(&self) -> Option<EntryId> {
+        self.conversation
+            .iter()
+            .rev()
+            .find(|(_, entry)| entry.kind.awaits_user())
+            .map(|(id, _)| id)
+    }
+
+    /// The user decided what was asked for; whether it was still open.
+    pub(super) fn decided(&mut self, request: RequestId, decision: Decision) -> bool {
+        let open = |kind: &EntryKind| {
+            matches!(kind, EntryKind::Approval { asked, answer: Answer::Awaited }
+                if asked.request == request)
+        };
+        let Some(entry) = self.conversation.edit(open) else {
+            return false;
+        };
+        if let EntryKind::Approval { answer, .. } = &mut entry.kind {
+            *answer = Answer::Given(decision);
+        }
+        self.go_on();
+        true
+    }
+
+    /// The user answered what was asked; whether it was still open.
+    pub(super) fn replied(&mut self, request: RequestId, text: SharedString) -> bool {
+        let open = |kind: &EntryKind| {
+            matches!(kind, EntryKind::Question { asked, answer: Answer::Awaited }
+                if asked.request == request)
+        };
+        let Some(entry) = self.conversation.edit(open) else {
+            return false;
+        };
+        if let EntryKind::Question { answer, .. } = &mut entry.kind {
+            *answer = Answer::Given(text);
+        }
+        self.go_on();
+        true
+    }
+
+    fn go_on(&mut self) {
+        self.status = Status::Running;
+        self.doing = "Working".into();
+    }
+
+    /// Takes what the agent told at `at`, and tells who is to hear of it.
+    pub(super) fn apply(&mut self, at: Millis, event: Event) -> Reach {
+        match event {
+            Event::ThinkingChunk(chunk) => return self.more_thought(at, chunk),
+            Event::TextChunk(chunk) => return self.more_text(at, chunk),
+            Event::ToolOutput { call, chunk } => {
+                if let Some(ToolCall { output, .. }) = self.call(call) {
+                    output.push_str(&chunk);
+                }
+                return Reach::Entries;
+            }
+            Event::ToolStarted { call, tool } => {
+                self.close_text(at);
+                self.doing = format!("{} {}", tool.doing(), tool.target()).into();
+                self.conversation.push(
+                    at,
+                    EntryKind::Tool(ToolCall {
+                        call,
+                        tool,
+                        output: String::new(),
+                        state: CallState::Running,
+                    }),
+                );
+            }
+            Event::ToolEnded { call, succeeded } => {
+                let of_call =
+                    |kind: &EntryKind| matches!(kind, EntryKind::Tool(tool) if tool.call == call);
+                if let Some(entry) = self.conversation.edit(of_call)
+                    && let EntryKind::Tool(tool) = &mut entry.kind
+                {
+                    tool.state = CallState::Ended {
+                        succeeded,
+                        took: at - entry.at,
+                    };
+                }
+                self.doing = "Working".into();
+            }
+            Event::PlanChanged(steps) => self.plan(at, steps),
+            Event::ApprovalAsked(asked) => {
+                self.close_text(at);
+                self.status = Status::AwaitsApproval;
+                self.doing = format!("Wants to {}", wish(&asked.tool)).into();
+                self.conversation.push(
+                    at,
+                    EntryKind::Approval {
+                        asked,
+                        answer: Answer::Awaited,
+                    },
+                );
+            }
+            Event::QuestionAsked(asked) => {
+                self.close_text(at);
+                self.status = Status::AwaitsAnswer;
+                self.doing = asked.text.clone();
+                self.conversation.push(
+                    at,
+                    EntryKind::Question {
+                        asked,
+                        answer: Answer::Awaited,
+                    },
+                );
+            }
+            Event::ContextChanged { used } => self.context_used = used,
+            // The model keeps the providers' limits.
+            Event::UsageChanged(_) => {}
+            Event::TurnEnded(outcome) => self.end(at, outcome),
+        }
+        self.changed_at = at;
+        Reach::Model
+    }
+
+    fn call(&mut self, call: CallId) -> Option<&mut ToolCall> {
+        let of_call = |kind: &EntryKind| matches!(kind, EntryKind::Tool(tool) if tool.call == call);
+        match &mut self.conversation.edit(of_call)?.kind {
+            EntryKind::Tool(tool) => Some(tool),
+            _ => None,
+        }
+    }
+
+    fn more_thought(&mut self, at: Millis, chunk: String) -> Reach {
+        let open = |kind: &EntryKind| matches!(kind, EntryKind::Thinking { took: None, .. });
+        if let Some(entry) = self.conversation.edit_last(open)
+            && let EntryKind::Thinking { text, .. } = &mut entry.kind
+        {
+            text.push_str(&chunk);
+            return Reach::Entries;
+        }
+        self.close_text(at);
+        self.doing = "Thinking".into();
+        self.changed_at = at;
+        self.conversation.push(
+            at,
+            EntryKind::Thinking {
+                text: chunk,
+                took: None,
+            },
+        );
+        Reach::Model
+    }
+
+    fn more_text(&mut self, at: Millis, chunk: String) -> Reach {
+        let open = |kind: &EntryKind| {
+            matches!(
+                kind,
+                EntryKind::Assistant {
+                    streaming: true,
+                    ..
+                }
+            )
+        };
+        if let Some(entry) = self.conversation.edit_last(open)
+            && let EntryKind::Assistant { text, .. } = &mut entry.kind
+        {
+            text.push_str(&chunk);
+            return Reach::Entries;
+        }
+        self.close_text(at);
+        self.doing = "Writing".into();
+        self.changed_at = at;
+        self.conversation.push(
+            at,
+            EntryKind::Assistant {
+                text: chunk,
+                streaming: true,
+            },
+        );
+        Reach::Model
+    }
+
+    /// Something else begins: the thought or the message before it is whole.
+    fn close_text(&mut self, at: Millis) {
+        let open = |kind: &EntryKind| {
+            matches!(
+                kind,
+                EntryKind::Thinking { took: None, .. }
+                    | EntryKind::Assistant {
+                        streaming: true,
+                        ..
+                    }
+            )
+        };
+        if let Some(entry) = self.conversation.edit_last(open) {
+            match &mut entry.kind {
+                EntryKind::Thinking { took, .. } => *took = Some(at - entry.at),
+                EntryKind::Assistant { streaming, .. } => *streaming = false,
+                _ => {}
+            }
+        }
+    }
+
+    /// The plan of this turn changes in place; the first one of a turn is
+    /// an entry of its own.
+    fn plan(&mut self, at: Millis, steps: Vec<PlanStep>) {
+        let this_turn = self
+            .conversation
+            .iter()
+            .rev()
+            .take_while(|(_, entry)| !matches!(entry.kind, EntryKind::User { .. }))
+            .any(|(_, entry)| matches!(entry.kind, EntryKind::Plan(_)));
+        if this_turn {
+            let is_plan = |kind: &EntryKind| matches!(kind, EntryKind::Plan(_));
+            if let Some(entry) = self.conversation.edit(is_plan) {
+                entry.kind = EntryKind::Plan(steps);
+            }
+        } else {
+            self.close_text(at);
+            self.conversation.push(at, EntryKind::Plan(steps));
+        }
+    }
+
+    fn end(&mut self, at: Millis, outcome: TurnOutcome) {
+        self.close_text(at);
+        // What the end came in the middle of.
+        while let Some(entry) = self.conversation.edit_open() {
+            match &mut entry.kind {
+                EntryKind::Tool(tool) => tool.state = CallState::Stopped,
+                EntryKind::Approval { answer, .. } => *answer = Answer::Withdrawn,
+                EntryKind::Question { answer, .. } => *answer = Answer::Withdrawn,
+                _ => {}
+            }
+        }
+        (self.status, self.doing) = match &outcome {
+            TurnOutcome::Finished => (Status::Done, "Finished".into()),
+            TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
+            TurnOutcome::Failed(why) => (Status::Failed, why.clone()),
+        };
+        let took = at - self.turn_began.take().unwrap_or(at);
+        self.conversation
+            .push(at, EntryKind::TurnEnd { outcome, took });
+    }
+}
+
+/// What an agent that asks for `tool` wants to do.
+fn wish(tool: &Tool) -> String {
+    let verb = match tool {
+        Tool::Command { .. } => "run",
+        Tool::Read { .. } => "read",
+        Tool::Search { .. } => "search for",
+        Tool::Edit(_) => "edit",
+    };
+    format!("{verb} {}", tool.target())
+}
+
+/// The first line of a first message, cut at a word where it is long.
+fn title_of(text: &str) -> SharedString {
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    if line.chars().count() <= TITLE_LENGTH {
+        return SharedString::from(line.to_owned());
+    }
+    let cut: String = line.chars().take(TITLE_LENGTH).collect();
+    let whole = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(words, _)| words);
+    SharedString::from(format!("{}\u{2026}", whole.trim_end()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title_of;
+
+    #[test]
+    fn a_title_is_the_first_line_cut_at_a_word() {
+        assert_eq!(title_of("  Fix login \nplease").as_str(), "Fix login");
+        assert_eq!(
+            title_of("The login form throws away the address when the password is wrong").as_str(),
+            "The login form throws away the address when the\u{2026}"
+        );
+    }
+}

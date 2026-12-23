@@ -1,0 +1,254 @@
+//! What is in a window: the bars over and under the workspace, and the
+//! thread sidebar beside it. Every window is the same, but that an extra
+//! one opens without the sidebar.
+//!
+//! ```text
+//! ┌──────┬───┬──────────────┬──────────────────────────────┬───┬───┐
+//! │ File │ ☰ │ New thread   │      Search threads          │ ⚙ │ × │  40  top_bar
+//! └──────┴───┴──────────────┴──────────────────────────────┴───┴───┘
+//!   8
+//! ┌─────────────┐ ┌──────────────┬──────────┬───┬──────────────────┐
+//! │ harbor      │ │ ■ Fix login  │ Agents   │ + │                  │  32  workspace
+//! │ ■ Fix login │ ├──────────────┴──────────┴───┴──────────────────┤
+//! │ ! Rate lim… │8│ chat, settings or agents                       │
+//! │   sidebar   │ │                                                │
+//! └─────────────┘ └────────────────────────────────────────────────┘
+//!   8
+//! ┌────────┬────────────┬─────────┬────────────────────────────┬───┐
+//! │ 3 run  │ Fix login  │ model   │ Editing session.ts     12s │ ◔ │  40  bottom_bar
+//! └────────┴────────────┴─────────┴────────────────────────────┴───┘
+//! ```
+//!
+//! A view is a function that finds the store and its window by [`here`] and
+//! reads what it shows through selects.
+
+mod add_tab_menu;
+mod agents;
+mod bottom_bar;
+mod chat;
+mod keys;
+mod open_tab;
+mod parts;
+mod settings;
+mod sidebar;
+mod tab_strip;
+#[cfg(test)]
+mod tests;
+mod top_bar;
+#[cfg(not(target_os = "macos"))]
+mod window_frame;
+mod workspace;
+
+use nsh_base::{h_resizable, resizable_panel, theme};
+use nsh_core::desktop::{WindowAttributes, WindowFrameStyle};
+use nsh_core::element::desktop::{current_window, window as app_window};
+use nsh_core::prelude::*;
+
+use crate::TITLE;
+use crate::model::select;
+use crate::model::tabs::Kind;
+use crate::model::windows::{Message as WindowMessage, Sidebar};
+use crate::model::{Message, ThreadId, WindowId};
+use crate::store::{Store, store};
+
+/// The main window's size on the first launch; an extra window's.
+pub(crate) const DEFAULT_SIZE: (i32, i32) = (1280, 800);
+const EXTRA_SIZE: (f32, f32) = (900.0, 680.0);
+/// Small enough for a half of a screen under a tiling window manager.
+const MIN_SIZE: (f32, f32) = (560.0, 360.0);
+
+/// The window's padding, and the room between regions: the bars, the
+/// sidebar and the workspace's tab groups.
+const WINDOW_PADDING: f32 = 8.0;
+pub(crate) const REGION_GAP: f32 = 8.0;
+/// The default text of the app.
+const TEXT_SIZE: f32 = 11.0;
+/// A window under this begins without the sidebar.
+const NARROW_WINDOW: f32 = 760.0;
+
+/// Where a view is: the store, and the window it is drawn in.
+#[derive(Clone, Copy)]
+pub(crate) struct Here {
+    pub(crate) store: Store,
+    pub(crate) window: WindowId,
+}
+
+/// Where the view is that is being made. Call it in the view's body, and
+/// keep what it returns for the closures.
+pub(crate) fn here() -> Here {
+    Here {
+        store: store(),
+        window: use_context().expect("every window tells its views which it is"),
+    }
+}
+
+impl Here {
+    pub(crate) fn dispatch(self, message: Message) {
+        self.store.dispatch(message);
+    }
+
+    /// Shows a tab where it is open, or opens it here.
+    pub(crate) fn show(self, kind: Kind) {
+        self.dispatch(Message::Windows(WindowMessage::Show(self.window, kind)));
+    }
+
+    /// Shows a tab in a pane of its own here, on that side of the focused
+    /// one.
+    pub(crate) fn open_aside(self, kind: Kind, side: Placement) {
+        self.dispatch(Message::Windows(WindowMessage::OpenAside {
+            window: self.window,
+            kind,
+            side,
+            area: self.store.area(self.window),
+        }));
+    }
+
+    /// The tab in front in this window.
+    pub(crate) fn focused(self) -> Memo<Option<Kind>> {
+        self.store
+            .select(move |model| select::focused(model, self.window))
+    }
+
+    /// The thread this window's bottom bar speaks of.
+    pub(crate) fn current(self) -> Memo<Option<ThreadId>> {
+        self.store
+            .select(move |model| select::current(model, self.window))
+    }
+}
+
+/// The window of `id`. The main one takes the app with it as it closes;
+/// another gives its tabs back.
+pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
+    let title = store.select(move |model| match select::focused(model, id) {
+        Some(kind) if !id.is_main() => format!("{} \u{b7} {TITLE}", select::tab_title(model, kind)),
+        _ => TITLE.to_owned(),
+    });
+    let (width, height) = if id.is_main() {
+        (DEFAULT_SIZE.0 as f32, DEFAULT_SIZE.1 as f32)
+    } else {
+        EXTRA_SIZE
+    };
+    let mut attributes = WindowAttributes::default();
+    #[cfg(target_os = "macos")]
+    {
+        attributes.title_bar = Some(top_bar::traffic_lights_title_bar());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        attributes.frame = Some(WindowFrameStyle::None);
+    }
+    attributes.min_size = Some(Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))));
+
+    app_window()
+        .id(id.name())
+        .title(move || title.get())
+        .default_size(size(px(width), px(height)))
+        // Opens where, as large as and in the mode (maximized or not) it
+        // was left; the default size only the first time.
+        .restore_bounds(true)
+        .attributes(attributes)
+        .on_close_press(move |_| {
+            if id.is_main() {
+                store.close();
+            }
+        })
+        .on_open_change(move |change| {
+            if !change.open && !id.is_main() {
+                store.closed(id);
+            }
+        })
+        .content(move || root(id))
+}
+
+/// A window's content, over the edges that resize the frameless window.
+fn root(id: WindowId) -> impl IntoElement {
+    provide_context(id);
+    let store = store();
+    let window = current_window();
+    store.opened(id, window.clone());
+    let focused = computed(move || window.state().is_some_and(|state| state.focused));
+    effect(move || {
+        let message = if focused.get() {
+            WindowMessage::Focused(id)
+        } else {
+            WindowMessage::Blurred(id)
+        };
+        untracked(|| store.dispatch(Message::Windows(message)));
+    });
+    keys::bind(here());
+
+    let width = signal(DEFAULT_SIZE.0 as f32);
+    let root = view()
+        .flex_1()
+        .bg(move || theme().background)
+        .text_color(move || theme().foreground)
+        .text_size(px(TEXT_SIZE))
+        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0))
+        .child(
+            view()
+                .flex_1()
+                .p(px(WINDOW_PADDING))
+                .gap(px(REGION_GAP))
+                .child(top_bar::top_bar())
+                .child(middle(width))
+                .child(bottom_bar::bottom_bar()),
+        )
+        .child(workspace::outlines());
+    #[cfg(not(target_os = "macos"))]
+    let root = root.child(window_frame::resize_edges());
+    root.child(open_tab::open_tab())
+}
+
+/// The sidebar, while it is shown, and the workspace. A drag in the gap
+/// between them moves what each takes, as in the gaps of the workspace; the
+/// sidebar keeps its share of a window (`width` wide) that is resized
+/// ([`Sidebar::width`]). A narrow window begins without it.
+fn middle(width: Signal<f32>) -> impl IntoElement {
+    let Here { store, window } = here();
+    let shown = store.select(move |model| select::shows_sidebar(model, window));
+    let sidebar = store.select(move |model| model.windows.get(window).map(|of| of.sidebar));
+    let part = move || sidebar.get().map(|sidebar| px(sidebar.width(width.get())));
+    // The window's own width: what is shown in it does not change it.
+    let narrow = computed(move || width.get() < NARROW_WINDOW);
+    effect(move || {
+        let message = WindowMessage::SidebarNarrowed(window, narrow.get());
+        untracked(|| store.dispatch(Message::Windows(message)));
+    });
+
+    h_resizable()
+        .handle_accessibility_label("Resize the sidebar")
+        .child(
+            resizable_panel()
+                .size(part)
+                .min_size(move || px(Sidebar::range(width.get()).0))
+                .max_size(move || Some(px(Sidebar::range(width.get()).1)))
+                .fixed(true)
+                .visible(shown)
+                .on_resize(move |size: &Points| {
+                    store.dispatch(Message::Windows(WindowMessage::SidebarSized {
+                        window,
+                        width: size.0,
+                        of: width.get_untracked(),
+                    }));
+                })
+                // Made as it is shown: a window that has none pays nothing.
+                .child(when(shown, || {
+                    view()
+                        .flex_1()
+                        .m(px(REGION_GAP / 2.0))
+                        .min_h(px(0.0))
+                        .bg(move || theme().background)
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .child(sidebar::sidebar())
+                })),
+        )
+        .child(resizable_panel().child(workspace::workspace()))
+        .flex_1()
+        .min_h(px(0.0))
+        // As wide as the bars and the margins, not as the bars alone.
+        .w(auto())
+        // Every region in it keeps half the gap clear around it: at the
+        // outside that half is taken back, so they end where the bars do.
+        .m(px(-REGION_GAP / 2.0))
+}
