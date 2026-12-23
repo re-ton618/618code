@@ -1,5 +1,6 @@
-//! The entries of a thread in a virtual list. It follows its end until the
-//! user scrolls up, and begins again where the thread was left.
+//! The rows of a thread in a virtual list ([`turns`] tells which). It follows
+//! its end until the user scrolls up, and begins again where the thread was
+//! left.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,9 +12,11 @@ use nsh_core::prelude::*;
 
 use super::entries::{self, Shape};
 use super::row::ROW_HEIGHT;
+use super::turn;
 use crate::model::chat::{self, Message as ChatMessage, Scroll as Place};
 use crate::model::settings::WhileWorking;
-use crate::model::{EntryId, Message, Status, ThreadId};
+use crate::model::turns::{self, Row};
+use crate::model::{Message, Status, ThreadId};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, pressable};
@@ -30,8 +33,9 @@ const JUMP_HEIGHT: f32 = 28.0;
 const JUMP_TEXT_SIZE: f32 = 11.0;
 const JUMP_ICON_SIZE: f32 = 12.0;
 const JUMP_GAP: f32 = 6.0;
-/// How long after a turn of the wheel the list is where the user put it.
-const WHEELED: Duration = Duration::from_millis(400);
+/// How long after a turn of the wheel, or after a turn was unfolded, the
+/// list is where the user put it.
+const PUT: Duration = Duration::from_millis(400);
 /// How long a list that is to be at its end may be on its way there.
 const SETTLED: Duration = Duration::from_millis(250);
 /// From farther than this many views off, a jump to the end does not glide.
@@ -73,46 +77,91 @@ impl Seen {
 /// The conversation of a thread that has one.
 pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
-    let count = store.select(move |model| {
-        model
-            .threads
-            .get(&thread)
-            .map_or(0, |thread| thread.conversation.len())
-    });
+    let rows = store.select(move |model| turns::rows(model, thread));
     let follows = store.select(move |model| chat::follows_end(model, thread));
-    let rows = element_ref();
+    let reach = element_ref();
     let owner = Owner::current();
     let scrolled = move |place| {
         store.dispatch(Message::Chat(ChatMessage::Scrolled(thread, place)));
     };
 
-    let left_at = store.peek(|model| model.threads.get(&thread).map(|of| of.view.scroll));
+    let place = move || store.peek(|model| model.threads.get(&thread).map(|of| of.view.scroll));
+    let left_at = place();
     // The list reports where it is while it is brought to where it was
     // left, and while it glides to its end; those are not the user's.
     let brought = Rc::new(Cell::new(false));
     let seen = Rc::new(Cell::new(Seen::default()));
-    let list = list(count, move |at| {
-        // A cell goes from one entry to another as the list scrolls: what
-        // it shows is made for the entry it is at.
-        dynamic(move || {
-            let entry = EntryId(at.index() as u32);
-            untracked(|| entries::entry(thread, entry).into_element())
-        })
-    })
+    let put = Rc::new(Cell::new(None::<Instant>));
+    let bring_to = move |row, offset: f32| {
+        let at = rows.with_untracked(|rows| turns::index_of(rows, row));
+        reach.scroll_to_index(at as u32, Percentage(0.0), px(-offset), false);
+    };
+    // A list at its end would follow it, away from the row that was pressed:
+    // that row stays where it is, and what it unfolds comes under it.
+    let flip = {
+        let put = put.clone();
+        move |first| {
+            let put = put.clone();
+            spawn(async move {
+                let top = reach.measure_scroll_position().await;
+                let row =
+                    |index: u32| rows.with_untracked(|rows| rows.get(index as usize).copied());
+                let row = top.and_then(|top| Some((row(top.index)?, top.offset)));
+                put.set(Some(nsh_core::time::now()));
+                store.dispatch(Message::Chat(ChatMessage::TurnFlipped(thread, first)));
+                if let Some((row, offset)) = row {
+                    bring_to(row, offset.0);
+                }
+            });
+        }
+    };
+    let list = list(
+        move || rows.with(Vec::len),
+        move |at| {
+            // A cell goes from one row to another as the list scrolls: what
+            // it shows is made for the row it is at.
+            let row_at = move |at: usize| rows.with(|rows| rows.get(at).copied());
+            let row = computed(move || row_at(at.index()));
+            let after_prose = computed(move || {
+                let over = at.index().checked_sub(1).and_then(row_at);
+                let Some(Row::Entry(over)) = over else {
+                    return false;
+                };
+                let shape = store.peek(|model| Shape::at(model, thread, over));
+                shape == Some(Shape::Prose)
+            });
+            let flip = flip.clone();
+            dynamic(move || {
+                let row = row.get();
+                let flip = flip.clone();
+                untracked(|| match row {
+                    Some(Row::Entry(entry)) => {
+                        entries::entry(thread, entry, after_prose).into_element()
+                    }
+                    Some(Row::Work(first)) => {
+                        turn::work(thread, first, move || flip(first)).into_element()
+                    }
+                    None => view().into_element(),
+                })
+            })
+        },
+    )
+    .key_at(move |at| rows.with(|rows| rows[at]))
     .estimated_item_size(px(ESTIMATED_HEIGHT))
     .follow_end(px(END_ROOM))
     .follow_end_animated(true)
     .content_padding_bottom(px(END_PADDING))
     .footer(footer(thread));
     let list = match left_at {
-        Some(Place::At { entry, offset }) => {
+        Some(Place::At { row, offset }) => {
+            let at = rows.with_untracked(|rows| turns::index_of(rows, row));
             brought.set(true);
             let brought = brought.clone();
             request_animation_frame(move |_| {
-                rows.scroll_to_index(entry.0, Percentage(0.0), px(-offset), false);
+                bring_to(row, offset);
                 request_animation_frame(move |_| brought.set(false));
             });
-            list.initial_scroll_index(entry.0 as usize)
+            list.initial_scroll_index(at)
         }
         _ => list.initial_scroll_at_end(),
     };
@@ -128,12 +177,29 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             }
             let glides = seen.left <= GLIDE_VIEWS * seen.height;
             brought.set(glides);
-            rows.scroll_to_end(glides);
+            reach.scroll_to_end(glides);
         }
     };
     effect(move || {
         if follows.get() {
             jump();
+        }
+    });
+
+    // A turn that ends folds, and may leave less than the view has room for:
+    // the list is told where to be, as it would stay past an edge of that.
+    let ended = store.select(move |model| {
+        let thread = model.threads.get(&thread);
+        thread.map_or(0, |thread| thread.conversation.turns().len())
+    });
+    let known = Cell::new(ended.get_untracked());
+    effect(move || {
+        let ended = ended.get();
+        if known.replace(ended) != ended {
+            match place() {
+                Some(Place::At { row, offset }) => bring_to(row, offset),
+                _ => reach.scroll_to_end(false),
+            }
         }
     });
 
@@ -149,22 +215,21 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             let (checks, seen) = (checks.clone(), seen.clone());
             set_timeout(SETTLED, move || {
                 if checks.get() == check && follows.get_untracked() && seen.get().left > END_ROOM {
-                    rows.scroll_to_end(false);
+                    reach.scroll_to_end(false);
                 }
             });
         }
     };
-    let wheeled = Rc::new(Cell::new(None::<Instant>));
     let wheel = {
-        let (wheeled, brought) = (wheeled.clone(), brought.clone());
+        let (put, brought) = (put.clone(), brought.clone());
         move |_: &WheelEvent| {
-            wheeled.set(Some(nsh_core::time::now()));
+            put.set(Some(nsh_core::time::now()));
             brought.set(false);
         }
     };
 
     let list = list
-        .element_ref(&rows)
+        .element_ref(&reach)
         .on_scroll(move |event: &ScrollEvent| {
             let now = Seen::of(event);
             let before = seen.replace(now);
@@ -176,20 +241,23 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             if brought.get() {
                 return;
             }
-            let by_wheel = wheeled
+            let by_user = put
                 .get()
-                .is_some_and(|at| nsh_core::time::now().saturating_duration_since(at) < WHEELED);
-            if follows.get_untracked() && !by_wheel && !now.moved_up_from(before) {
+                .is_some_and(|at| nsh_core::time::now().saturating_duration_since(at) < PUT);
+            if follows.get_untracked() && !by_user && !now.moved_up_from(before) {
                 owner.run(&settle);
                 return;
             }
             owner.run(|| {
                 spawn(async move {
-                    if let Some(position) = rows.measure_scroll_position().await {
-                        scrolled(Place::At {
-                            entry: EntryId(position.index),
-                            offset: position.offset.0,
-                        });
+                    let Some(position) = reach.measure_scroll_position().await else {
+                        return;
+                    };
+                    let row =
+                        rows.with_untracked(|rows| rows.get(position.index as usize).copied());
+                    if let Some(row) = row {
+                        let offset = position.offset.0;
+                        scrolled(Place::At { row, offset });
                     }
                 });
             });

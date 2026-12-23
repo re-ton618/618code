@@ -4,18 +4,17 @@
 //! this app's: a header with the language and Copy over the code. The rest
 //! is NSH's text view, its parts styled by [`parts`].
 
-use std::time::Duration;
-
 use nsh_base::text_view::{Block, CodeBlock, Document, TextViewPart as Part, TextViewParts};
-use nsh_base::{MarkdownOptions, TextViewElement, button, text_view, theme};
+use nsh_base::{MarkdownOptions, TextViewElement, text_view, theme};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
+use super::copy::copy_cell;
 use super::row::{END_PADDING, MARK_COLUMN, MONO};
 use crate::model::conversation::EntryKind;
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
-use crate::ui::{caption, pressable};
+use crate::ui::caption;
 
 /// The widest a line of prose gets: past it the eye loses the next line.
 const MEASURE: f32 = 760.0;
@@ -48,9 +47,6 @@ const CODE_PADDING_X: f32 = 10.0;
 const CODE_PADDING_Y: f32 = 8.0;
 const CODE_HEADER_HEIGHT: f32 = 26.0;
 const CODE_HEADER_TEXT_SIZE: f32 = 10.0;
-/// "Copied" fits: the cell stands still as it says so.
-const COPY_WIDTH: f32 = 60.0;
-const COPIED_SHOWN: Duration = Duration::from_millis(1600);
 
 /// The 618 look of a text view: square, its lines one point, its text the
 /// app's. Provided over the whole conversation.
@@ -308,23 +304,6 @@ pub(super) fn highlighted(
 
 /// A block of code under its language and a cell that copies it.
 fn code_block(code: Memo<Code>) -> View {
-    let copied = signal(0u32);
-    let copy = move || {
-        drop(set_clipboard_text(
-            code.with_untracked(|code| code.code.to_string()),
-        ));
-        copied.update(|times| *times += 1);
-        set_timeout(COPIED_SHOWN, move || copied.update(|times| *times -= 1));
-    };
-    let copy_cell = button()
-        .group()
-        .w(px(COPY_WIDTH))
-        .h_full()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .border_l_1()
-        .border_color(move || theme().border);
     view()
         .w_full()
         .border_1()
@@ -354,17 +333,9 @@ fn code_block(code: Memo<Code>) -> View {
                     .px(px(CODE_PADDING_X))
                     .text_color(move || theme().muted_foreground),
                 )
-                .child(
-                    pressable!(copy_cell, background)
-                        .accessibility_label("Copy")
-                        .on_press(copy)
-                        .child(
-                            text(move || if copied.get() > 0 { "Copied" } else { "Copy" })
-                                .text_size(px(CODE_HEADER_TEXT_SIZE))
-                                .text_color(move || theme().muted_foreground)
-                                .group_hover(|s| s.text_color(move || theme().foreground)),
-                        ),
-                ),
+                .child(copy_cell("Copy", move || {
+                    code.with_untracked(|code| code.code.to_string())
+                })),
         )
         .child(highlighted(
             move || code.with(|code| code.language.clone()),

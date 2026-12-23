@@ -6,6 +6,7 @@
 //! After a [`Command::Stop`] an agent reports nothing more of the turn it
 //! ended.
 
+use std::ops::AddAssign;
 use std::rc::Rc;
 
 use nsh_core::prelude::SharedString;
@@ -250,7 +251,35 @@ pub(crate) enum Event {
         name: SharedString,
         news: News,
     },
+    /// What one more request of the turn to its model took.
+    Spent(Spent),
     TurnEnded(TurnOutcome),
+}
+
+/// What requests to a model took. The one that was under way as the user
+/// stopped a turn is missing, as nothing more is told of that turn; a past
+/// may have it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Spent {
+    /// The tokens the model was given. Each request gives it the whole
+    /// conversation again, so what a turn of five was given has it five
+    /// times.
+    pub(crate) given: u64,
+    /// How many of those it had in its cache.
+    pub(crate) cached: u64,
+    /// The tokens it wrote, its thoughts among them.
+    pub(crate) written: u64,
+    /// In dollars; 0 where nobody says.
+    pub(crate) cost: f64,
+}
+
+impl AddAssign for Spent {
+    fn add_assign(&mut self, more: Self) {
+        self.given += more.given;
+        self.cached += more.cached;
+        self.written += more.written;
+        self.cost += more.cost;
+    }
 }
 
 /// What is told of an agent that another one handed work to.

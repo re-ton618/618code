@@ -42,14 +42,14 @@ pub(super) fn send(app: &mut Headless, fake: &Fake, title: &str, text: &str) -> 
     prompt.take().unwrap()
 }
 
-fn chunk(text: &str) -> Value {
+pub(super) fn chunk(text: &str) -> Value {
     json!({
         "type": "message_update",
         "assistantMessageEvent": { "type": "text_delta", "delta": text },
     })
 }
 
-fn result(id: &str) -> Value {
+pub(super) fn result(id: &str) -> Value {
     json!({ "type": "prompt_result", "id": id, "status": "completed", "sessionSettled": true })
 }
 
@@ -207,10 +207,10 @@ fn a_call_is_allowed_on_screen_and_goes_on() {
         "type": "tool_execution_end", "toolCallId": "c1", "toolName": "bash", "isError": false,
         "result": { "content": [{ "type": "text", "text": "built" }] },
     }));
-    fake.says(result(&prompt));
     app.wait_for("label:Ran make all").unwrap();
     app.press("label:Ran make all").unwrap();
     app.wait_for("text:built").unwrap();
+    fake.says(result(&prompt));
     gone(&mut app, "label:Stop");
 }
 
@@ -284,6 +284,7 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
         json!({
             "role": role, "timestamp": 1, "stopReason": "stop",
             "content": [{ "type": "text", "text": text }],
+            "usage": { "input": 40, "output": 12, "cacheRead": 0, "cacheWrite": 0 },
         })
     };
     fake.says(json!({
@@ -291,7 +292,7 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
         "data": { "messages": [message("user", "Hello there"), message("assistant", "Hi.")] },
     }));
     app.wait_for("text:Hi.").unwrap();
-    app.wait_for("label:Finished").unwrap();
+    app.wait_for("label:/^Turn: .*, 40 in, 12 out$/").unwrap();
 }
 
 #[test]

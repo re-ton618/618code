@@ -1,12 +1,12 @@
 //! How the chat is looked at: what is unfolded, and how far it is scrolled.
+//! Which of its entries are rows is in [`super::turns`].
 
 use std::collections::HashSet;
 
-use nsh_core::prelude::SharedString;
-
-use super::conversation::{Entry, EntryId, EntryKind};
+use super::conversation::{Conversation, Entry, EntryId, EntryKind};
 use super::settings::ToolDensity;
 use super::thread::Draft;
+use super::turns::Row;
 use super::{Model, Outcome, Reach, ThreadId};
 
 /// How a thread's tab is looked at. It is the thread's, so it outlives the
@@ -18,7 +18,26 @@ pub(crate) struct View {
     flipped: HashSet<EntryId>,
     /// The task of one that works for another is shown whole.
     pub(crate) task_unfolded: bool,
+    /// The turns that ended and show their work, by their first entries.
+    pub(super) unfolded_turns: HashSet<EntryId>,
     pub(crate) scroll: Scroll,
+}
+
+impl View {
+    /// The last turn ended, and folds: but not away from under a user who
+    /// scrolled up to read in it. That is so from the entry over its first
+    /// on, which is what the user began it with or the end of the one before.
+    pub(super) fn turn_ended(&mut self, conversation: &Conversation) {
+        if let Scroll::At {
+            row: Row::Entry(top),
+            ..
+        } = self.scroll
+            && let Some(turn) = conversation.turns().last()
+            && (turn.first.0.saturating_sub(1)..turn.answer.0).contains(&top.0)
+        {
+            self.unfolded_turns.insert(turn.first);
+        }
+    }
 }
 
 /// Where a conversation is scrolled to.
@@ -27,9 +46,9 @@ pub(crate) enum Scroll {
     /// At its end, which it follows.
     #[default]
     End,
-    /// The user scrolled up: the entry at the top of the view, and how far
-    /// the view begins past the entry's own top, in points.
-    At { entry: EntryId, offset: f32 },
+    /// The user scrolled up: the row at the top of the view, and how far
+    /// the view begins past the row's own top, in points.
+    At { row: Row, offset: f32 },
 }
 
 #[derive(Debug, Clone)]
@@ -38,16 +57,22 @@ pub(crate) enum Message {
     Flipped(ThreadId, EntryId),
     /// The task over the conversation was: it does the same.
     TaskFlipped(ThreadId),
+    /// The work of the turn that begins with this entry was: so does that.
+    TurnFlipped(ThreadId, EntryId),
     Scrolled(ThreadId, Scroll),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
     match message {
         Message::Flipped(id, entry) => {
-            if let Some(thread) = model.threads.get_mut(&id)
-                && !thread.view.flipped.remove(&entry)
-            {
-                thread.view.flipped.insert(entry);
+            if let Some(thread) = model.threads.get_mut(&id) {
+                flip(&mut thread.view.flipped, entry);
+            }
+            Reach::Model.into()
+        }
+        Message::TurnFlipped(id, first) => {
+            if let Some(thread) = model.threads.get_mut(&id) {
+                flip(&mut thread.view.unfolded_turns, first);
             }
             Reach::Model.into()
         }
@@ -71,6 +96,12 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
                 Reach::Model.into()
             }
         }
+    }
+}
+
+fn flip(entries: &mut HashSet<EntryId>, entry: EntryId) {
+    if !entries.remove(&entry) {
+        entries.insert(entry);
     }
 }
 
@@ -100,44 +131,6 @@ pub(crate) fn follows_end(model: &Model, thread: ThreadId) -> bool {
         .threads
         .get(&thread)
         .is_none_or(|thread| thread.view.scroll == Scroll::End)
-}
-
-/// A file a turn changed, over all of its edits.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChangedFile {
-    pub(crate) path: SharedString,
-    pub(crate) added: u32,
-    pub(crate) removed: u32,
-}
-
-/// What the turn that ends with `end` changed, the file it came to first
-/// first.
-pub(crate) fn changed_in_turn(model: &Model, thread: ThreadId, end: EntryId) -> Vec<ChangedFile> {
-    let mut files: Vec<ChangedFile> = Vec::new();
-    let Some(thread) = model.threads.get(&thread) else {
-        return files;
-    };
-    let turn = (0..end.0)
-        .rev()
-        .map_while(|at| thread.conversation.get(EntryId(at)))
-        .take_while(|entry| !matches!(entry.kind, EntryKind::TurnEnd { .. }));
-    for diff in turn.flat_map(|entry| entry.kind.changed()) {
-        // From the end of the turn on: an earlier edit of a file moves it
-        // to where it was come to first.
-        let (mut added, mut removed) = (diff.added, diff.removed);
-        if let Some(at) = files.iter().position(|file| file.path == diff.path) {
-            let known = files.remove(at);
-            added += known.added;
-            removed += known.removed;
-        }
-        files.push(ChangedFile {
-            path: diff.path.clone(),
-            added,
-            removed,
-        });
-    }
-    files.reverse();
-    files
 }
 
 /// What the user said to begin the turn that failed at `end`, to be said

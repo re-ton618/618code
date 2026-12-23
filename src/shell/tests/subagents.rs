@@ -41,7 +41,7 @@ fn open(app: &mut Headless, fake: &Fake, name: &str) {
     fake.told();
     fake.says(json!({
         "type": "response", "id": format!("subagent-past {name}"), "success": true,
-        "data": { "messages": [] },
+        "data": { "entries": [] },
     }));
     app.wait_for("text:Nothing said yet.").unwrap();
 }

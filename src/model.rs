@@ -45,6 +45,7 @@ pub(crate) mod tabs;
 mod tests;
 pub(crate) mod thread;
 pub(crate) mod threads;
+pub(crate) mod turns;
 pub(crate) mod windows;
 
 use std::collections::BTreeMap;

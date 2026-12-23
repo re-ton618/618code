@@ -10,7 +10,7 @@ use super::{SOON, bounds, count, gone, seconds, start, tear_off};
 use crate::storage::{LAYOUT_KEY, SETTINGS_KEY};
 
 /// The app with the tabs of these threads open, the first in front.
-fn open(threads: &[u32]) -> Headless {
+pub(super) fn open(threads: &[u32]) -> Headless {
     open_with(threads, "compact")
 }
 
@@ -70,9 +70,7 @@ fn copy_puts_the_code_on_the_clipboard_and_says_so() {
 fn a_chat_goes_on_in_a_window_of_its_own() {
     let mut app = open(&[3, 7]);
     let file = "label:/^ src\\/axis\\/linear.rs$/";
-    app.wait_for("text:2 files changed").unwrap();
-    let last = count(&app, "label:Finished") - 1;
-    app.press(&format!("label:Finished >> nth={last}")).unwrap();
+    app.press("label:/^Turn: .*2 files$/").unwrap();
     app.wait_for(file).unwrap();
     app.type_text("label:Message", "And the time").unwrap();
     tear_off(&mut app, "Chart axis");
@@ -92,10 +90,10 @@ fn a_chat_goes_on_in_a_window_of_its_own() {
     app.submit(&field).unwrap();
     app.wait_for("label:Working").unwrap();
     app.press("label:Stop").unwrap();
-    app.wait_for("label:Stopped").unwrap();
+    app.wait_for("text:Stopped").unwrap();
     app.press_window_close("window-1").unwrap();
     app.press("role:tab >> text:Chart axis").unwrap();
-    app.wait_for("label:Stopped").unwrap();
+    app.wait_for("text:Stopped").unwrap();
 }
 
 #[test]
@@ -117,7 +115,7 @@ fn messages_queue_in_either_composer_and_can_be_taken_out() {
 
         // What waits goes back to the field as the turn is stopped.
         app.press("label:Stop >> nth=0").unwrap();
-        app.wait_for("label:Stopped").unwrap();
+        app.wait_for("text:Stopped").unwrap();
         assert_eq!(count(&app, "label:Remove"), 0, "{composer}");
         assert_eq!(
             app.screen().input_text("label:Message").unwrap(),
@@ -287,11 +285,11 @@ fn a_turn_that_failed_is_tried_again() {
 #[test]
 fn the_end_of_a_turn_unfolds_the_files_it_changed() {
     let mut app = open(&[3]);
-    app.wait_for("text:2 files changed").unwrap();
+    let end = "label:/^Turn: .*2 files$/";
+    app.wait_for(end).unwrap();
     let file = "label:/^ src\\/axis\\/linear.rs$/";
     assert_eq!(count(&app, file), 0);
-    let last = count(&app, "label:Finished") - 1;
-    app.press(&format!("label:Finished >> nth={last}")).unwrap();
+    app.press(end).unwrap();
     app.wait_for(file).unwrap();
 }
 
@@ -311,7 +309,7 @@ fn an_empty_thread_begins_with_a_starting_point() {
 #[test]
 fn a_thread_left_scrolled_up_offers_the_way_to_its_end() {
     let mut app = open(&[8, 7]);
-    app.wait_for("label:/^Finished/").unwrap();
+    app.wait_for("label:/^Worked for/").unwrap();
     assert!(!app.shows("Jump to latest"));
     app.scroll("text:/^5h$/ >> nth=0", px(-900.0)).unwrap();
     app.wait_for("label:Jump to latest").unwrap();

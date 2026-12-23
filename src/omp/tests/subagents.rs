@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::agent::{CallId, News, SubagentOrder, Task};
+use crate::agent::{CallId, News, Spent, SubagentOrder, Task};
 
 const READER: &str = "Reader";
 
@@ -46,22 +46,32 @@ fn writes_at(at: i64, content: Value) -> Value {
     }))
 }
 
+/// The answer that has its transcript, of these messages.
+fn transcript(messages: Value) -> Value {
+    let entry = |message: &Value| json!({ "type": "message", "message": message });
+    let messages = messages.as_array().unwrap().iter().map(entry);
+    let head = json!({ "type": "session", "timestamp": "2026-12-23T17:06:38.665Z" });
+    let entries: Vec<Value> = [head].into_iter().chain(messages).collect();
+    json!({
+        "id": "subagent-past Reader", "type": "response", "command": "get_subagent_messages",
+        "success": true,
+        "data": { "fromByte": 0, "nextByte": 70171, "reset": false, "entries": entries },
+    })
+}
+
 /// What it did so far: it read a file, and runs something.
 fn past() -> Value {
     let call = |id: &str, name: &str, arguments: Value| json!({ "type": "toolCall", "id": id, "name": name, "arguments": arguments });
-    json!({
-        "id": "subagent-past Reader", "type": "response", "command": "get_subagent_messages",
-        "success": true, "data": { "fromByte": 0, "nextByte": 70171, "reset": false, "messages": [
-            { "role": "user", "attribution": "agent", "timestamp": 10,
-              "content": [{ "type": "text", "text": "Complete assignment thoroughly:" }] },
-            { "role": "assistant", "timestamp": 20, "stopReason": "toolUse", "content": [
-                call("call_93cf", "read", json!({ "path": "a.txt" })),
-                call("call_b165", "bash", json!({ "command": "sleep 8; date" })),
-            ] },
-            { "role": "toolResult", "toolCallId": "call_93cf", "toolName": "read", "isError": false,
-              "timestamp": 21, "content": [{ "type": "text", "text": "alpha" }] },
+    transcript(json!([
+        { "role": "user", "attribution": "agent", "timestamp": 10,
+          "content": [{ "type": "text", "text": "Complete assignment thoroughly:" }] },
+        { "role": "assistant", "timestamp": 20, "stopReason": "toolUse", "content": [
+            call("call_93cf", "read", json!({ "path": "a.txt" })),
+            call("call_b165", "bash", json!({ "command": "sleep 8; date" })),
         ] },
-    })
+        { "role": "toolResult", "toolCallId": "call_93cf", "toolName": "read", "isError": false,
+          "timestamp": 21, "content": [{ "type": "text", "text": "alpha" }] },
+    ]))
 }
 
 /// A thread whose agent handed work to one, which is at it.
@@ -308,8 +318,8 @@ fn another_permission_says_that_it_ended_one() {
 /// Two calls at once, of which nothing is written down yet.
 fn two_calls() -> Value {
     let mut past = past();
-    let messages = past["data"]["messages"].as_array_mut().unwrap();
-    messages.truncate(2);
+    let entries = past["data"]["entries"].as_array_mut().unwrap();
+    entries.truncate(3);
     past
 }
 
@@ -393,4 +403,92 @@ fn a_message_of_the_users_ends_nothing_of_what_it_did() {
             }
     };
     assert!(at_30(&told.past[0]), "{:?}", told.past);
+}
+
+/// A message it wrote is whole.
+fn wrote(at: i64, given: u64) -> Value {
+    json!({
+        "role": "assistant", "timestamp": at, "stopReason": "toolUse", "content": [],
+        "usage": { "input": given, "output": 1 },
+    })
+}
+
+fn given(events: &[Event]) -> u64 {
+    let spent = events.iter().filter_map(|event| match event {
+        Event::Spent(Spent { given, .. }) => Some(given),
+        _ => None,
+    });
+    spent.sum()
+}
+
+#[test]
+fn what_its_requests_took_is_told_once_whenever_it_is_followed() {
+    let ends = |message: &Value| of_it(json!({ "type": "message_end", "message": message }));
+    let task =
+        json!({ "role": "user", "attribution": "agent", "timestamp": 10, "content": "Look" });
+    let [first, second, third] = [wrote(20, 1), wrote(30, 10), wrote(40, 100)];
+    let mut bench = handed();
+    order(&mut bench, SubagentOrder::Follow);
+    // The second is in what it answers, too, and the third is not.
+    bench.says(ends(&second));
+    bench.says(ends(&third));
+    let mut told = news(bench.says(transcript(json!([task, first, second]))));
+    let did = |news: Vec<News>| {
+        let events = news.into_iter().filter_map(|news| match news {
+            News::Did(event) => Some(*event),
+            _ => None,
+        });
+        events.collect::<Vec<_>>()
+    };
+    let since = did(told.split_off(1));
+    assert_eq!(given(&remembered(&told)), 11);
+    assert_eq!(given(&since), 100);
+    let last = wrote(50, 1_000);
+    assert_eq!(given(&did(news(bench.says(ends(&last))))), 1_000);
+
+    // Followed anew once it ended.
+    order(&mut bench, SubagentOrder::Leave);
+    bench.says(lifecycle("completed"));
+    bench.says(transcript(json!([task, first, second, third, last])));
+    let told = order(&mut bench, SubagentOrder::Follow);
+    assert_eq!(given(&remembered(&told)), 1_111);
+}
+
+#[test]
+fn one_that_is_woken_begins_a_turn_of_its_own_though_it_says_nothing_yet() {
+    let task =
+        json!({ "role": "user", "attribution": "agent", "timestamp": 10, "content": "Look" });
+    let mut past = transcript(json!([task, answer(40, "Read.")]));
+    let entries = past["data"]["entries"].as_array_mut().unwrap();
+    entries.push(json!({
+        "type": "custom_message", "customType": "irc:incoming", "attribution": "agent",
+        "timestamp": "1970-01-01T00:00:00.090Z", "content": "Once more", "display": true,
+    }));
+    let mut later = past.clone();
+    let entries = later["data"]["entries"].as_array_mut().unwrap();
+    entries.push(json!({ "type": "message", "message": answer(95, "Again.") }));
+
+    let finished = || Event::TurnEnded(TurnOutcome::Finished);
+    let turns = |past| {
+        let mut bench = handed();
+        order(&mut bench, SubagentOrder::Follow);
+        let told = news(bench.says(past));
+        let [News::Did(event)] = &told[..] else {
+            panic!("its past, not {told:?}");
+        };
+        let Event::Remembered(Ok(past)) = &**event else {
+            panic!("its past, not {event:?}");
+        };
+        let bounds = past.iter().filter_map(|past| match past {
+            Past::Event { at, event } if *event == Event::Woke || *event == finished() => {
+                Some((*at, event.clone()))
+            }
+            _ => None,
+        });
+        bounds.collect::<Vec<_>>()
+    };
+    let told = |woke| [(10, Event::Woke), (40, finished()), (woke, Event::Woke)];
+    assert_eq!(turns(past), told(90));
+    // It works still, whatever it said last.
+    assert_eq!(turns(later), told(95));
 }

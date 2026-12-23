@@ -1,0 +1,357 @@
+//! What is told of a turn that ended: over its answer a row for all that was
+//! done in it, which unfolds that, and under it what came of it and what it
+//! took.
+
+use nsh_base::{button, theme};
+use nsh_core::prelude::*;
+
+use super::copy::copy_cell;
+use super::row::{
+    self, COLUMN_GAP, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, Outcome, ROW_HEIGHT,
+    ROW_TEXT_SIZE, TIME_WIDTH, mark_cell, outcome_cell, took,
+};
+use crate::agent::{Spent, TurnOutcome};
+use crate::model::chat::{self, Message as ChatMessage};
+use crate::model::conversation::EntryKind;
+use crate::model::thread::Draft;
+use crate::model::threads::Message as ThreadMessage;
+use crate::model::turns::{self, ChangedFile, Work};
+use crate::model::{EntryId, Message, ThreadId};
+use crate::shell::{Here, here};
+use crate::ui::{Icon, accent_button, hint, pressable};
+use crate::{format, theme as tokens};
+
+const FAILED_LINE_HEIGHT: f32 = 16.0;
+const CELLS_HEIGHT: f32 = 32.0;
+
+/// Lines added and removed in all of `files`.
+fn lines(files: &[ChangedFile]) -> Outcome {
+    let sum = |figure: fn(&ChangedFile) -> u32| files.iter().map(figure).sum();
+    Outcome::Changed(sum(|file| file.added), sum(|file| file.removed))
+}
+
+fn counted(count: usize, one: &str, more: &str) -> SharedString {
+    let what = if count == 1 { one } else { more };
+    format!("{count} {what}").into()
+}
+
+fn chevron(unfolded: bool) -> Mark {
+    let icon = if unfolded {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    Mark::Of(icon, Loudness::Quiet)
+}
+
+/// What was done in the turn that begins with `first`, in short. Pressed, it
+/// calls `flip`, which unfolds the entries of it under this row.
+pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) -> View {
+    let Here { store, .. } = here();
+    let Some(work) = store.peek(|model| turns::work(model, thread, first)) else {
+        return view();
+    };
+    let Work {
+        took: time,
+        steps,
+        changed,
+    } = work;
+    let unfolded = store.select(move |model| turns::unfolded(model, thread, first));
+    let says = SharedString::from(format!("Worked for {}", took(time)));
+    let quiet = |says: SharedString| {
+        text(says)
+            .text_size(px(ROW_TEXT_SIZE))
+            .number_of_lines(1)
+            .text_color(tokens::text_faint)
+    };
+    let row = button()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .h(px(ROW_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+        .border_b_1()
+        .border_color(move || theme().border)
+        .style_when(unfolded, |s| s.bg(move || theme().card));
+    view().w_full().child(
+        pressable!(row, card)
+            .accessibility_label(says.clone())
+            .on_press(flip)
+            .child(mark_cell(move || chevron(unfolded.get())))
+            .child(
+                text(says)
+                    .flex_shrink_0()
+                    .text_size(px(ROW_TEXT_SIZE))
+                    .number_of_lines(1)
+                    .text_color(move || theme().muted_foreground),
+            )
+            .child(
+                quiet(counted(steps, "step", "steps"))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .ml(px(COLUMN_GAP)),
+            )
+            .when(!changed.is_empty(), |row| {
+                row.child(quiet(counted(changed.len(), "file", "files")).ml(px(COLUMN_GAP)))
+                    // In the column the other rows have theirs in.
+                    .child(outcome_cell(lines(&changed)).mr(px(END_PADDING + TIME_WIDTH)))
+            }),
+    )
+}
+
+/// The end of a turn: what came of it where that is not its answer, and its
+/// figures.
+pub(super) fn end(thread: ThreadId, id: EntryId) -> View {
+    let Here { store, .. } = here();
+    let failed = store.peek(|model| {
+        let entry = model.threads.get(&thread)?.conversation.get(id)?;
+        match &entry.kind {
+            EntryKind::TurnEnd {
+                outcome: TurnOutcome::Failed(why),
+                ..
+            } => Some(why.clone()),
+            _ => None,
+        }
+    });
+    let end = view().w_full();
+    let end = match failed {
+        Some(why) => end.child(failure(thread, id, why)),
+        None => end,
+    };
+    end.child(figures(thread, id))
+}
+
+/// What the turn took, the first figure the one that is missed most: those
+/// a narrow pane has no room for are left out from the end. With what it
+/// changed it unfolds the files. At its end the answer can be copied.
+fn figures(thread: ThreadId, id: EntryId) -> View {
+    let Here { store, .. } = here();
+    let ended = store.peek(|model| {
+        let entry = model.threads.get(&thread)?.conversation.get(id)?;
+        let EntryKind::TurnEnd {
+            outcome,
+            took,
+            spent,
+        } = &entry.kind
+        else {
+            return None;
+        };
+        let stopped = *outcome == TurnOutcome::Stopped;
+        Some((entry.at, stopped, *took, *spent))
+    });
+    let turn = store.peek(|model| model.threads.get(&thread)?.conversation.turn_of(id));
+    let Some(((at, stopped, time, spent), turn)) = ended.zip(turn) else {
+        return view();
+    };
+    let work = store.peek(|model| turns::work(model, thread, turn.first));
+    // The row of its work has the time, where there is one.
+    let timed = work.is_some();
+    let changed = work.map(|work| work.changed).unwrap_or_default();
+    let changes = !changed.is_empty();
+    let mut says = Vec::new();
+    if stopped {
+        says.push("Stopped".into());
+    }
+    if !timed {
+        says.push(took(time));
+    }
+    says.extend(told(spent));
+    if changes {
+        says.push(counted(changed.len(), "file", "files"));
+    }
+    // With nothing else to say, it says the time all the same.
+    if says.is_empty() {
+        says.push(took(time));
+    }
+
+    let label = SharedString::from(format!("Turn: {}", says.join(", ")));
+    let ended = hint(format!("Ended {}", store.date(at)));
+    let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
+    let mark = view()
+        .w(px(MARK_COLUMN))
+        .flex_shrink_0()
+        .when(changes, |cell| {
+            cell.child(mark_cell(move || chevron(unfolded.get())))
+        });
+    // What does not fit goes to a second line, which is out of sight.
+    let figures = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(ROW_HEIGHT))
+        .flex_row()
+        .flex_wrap()
+        .overflow_hidden()
+        .children(
+            says.into_iter()
+                .enumerate()
+                .map(|(at, says)| {
+                    // That it was stopped is more than a figure.
+                    let loudness = if stopped && at == 0 {
+                        Loudness::Quiet
+                    } else {
+                        Loudness::Faint
+                    };
+                    figure(says, at == 0).text_color(move || loudness.color())
+                })
+                .collect::<Vec<_>>(),
+        );
+    let row = view()
+        .w_full()
+        .h(px(ROW_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+        .flex_row()
+        .border_b_1()
+        .border_color(move || theme().border);
+    let row = if changes {
+        let cell = button().flex_1().min_w(px(0.0)).h_full().flex_row();
+        row.child(
+            pressable!(cell, card)
+                .accessibility_label(label)
+                .tooltip(ended)
+                .on_press(move || store.dispatch(Message::Chat(ChatMessage::Flipped(thread, id))))
+                .child(mark)
+                .child(figures),
+        )
+    } else {
+        row.child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .role(AccessibilityRole::Text)
+                .label(label)
+                .tooltip(ended)
+                .child(mark)
+                .child(figures),
+        )
+    };
+    let copy = copy_cell("Copy answer", move || {
+        store.peek(|model| turns::answer(model, thread, id))
+    });
+    view()
+        .w_full()
+        .child(row.children((turn.answer < turn.end).then_some(copy)))
+        .child(when(
+            move || changes && unfolded.get(),
+            move || files_changed(&changed),
+        ))
+}
+
+/// What is told of `spent`: nothing where nothing is known.
+fn told(spent: Spent) -> Vec<SharedString> {
+    let Spent {
+        given,
+        cached,
+        written,
+        cost,
+    } = spent;
+    let mut says = Vec::new();
+    if given + written > 0 {
+        says.push(format!("{} in", format::count(given)).into());
+        says.push(format!("{} out", format::count(written)).into());
+    }
+    if cost > 0.0 {
+        says.push(format::dollars(cost));
+    }
+    if cached > 0 {
+        says.push(format!("{}% cached", cached * 100 / given).into());
+    }
+    says
+}
+
+/// A figure, after a dot but for the first: it goes with its dot.
+fn figure(says: SharedString, first: bool) -> Text {
+    let says = if first {
+        says
+    } else {
+        format!(" \u{b7} {says}").into()
+    };
+    text(says)
+        .text_size(px(ROW_TEXT_SIZE))
+        .line_height(px(ROW_HEIGHT))
+        .number_of_lines(1)
+        .flex_shrink_0()
+        .tabular_nums()
+}
+
+/// The files a turn changed, under its last row and in its columns.
+fn files_changed(files: &[ChangedFile]) -> AnyElement {
+    let file = |file: &ChangedFile| {
+        let line = Line {
+            mark: Mark::Of(Icon::File, Loudness::Faint),
+            target: file.path.clone(),
+            code: true,
+            outcome: Outcome::Changed(file.added, file.removed),
+            ..Line::default()
+        };
+        row::plain(computed(move || line.clone())).bg(move || theme().card)
+    };
+    view()
+        .w_full()
+        .children(files.iter().map(file).collect::<Vec<_>>())
+        .into_element()
+}
+
+/// That a turn failed, and why; while nothing came after it, once more too.
+fn failure(thread: ThreadId, id: EntryId, why: SharedString) -> View {
+    let Here { store, .. } = here();
+    let retry = store.select(move |model| chat::retry(model, thread, id));
+    view().w_full().child(dynamic(move || {
+        let prompt = retry.get();
+        let why = why.clone();
+        untracked(|| match prompt {
+            Some(prompt) => can_retry(thread, why, prompt),
+            None => {
+                let line = Line {
+                    mark: Mark::Of(Icon::Close, Loudness::Bad),
+                    verb: "Failed".into(),
+                    note: why,
+                    ..Line::default()
+                };
+                row::plain(computed(move || line.clone()))
+            }
+        })
+    }))
+}
+
+fn can_retry(thread: ThreadId, why: SharedString, prompt: Draft) -> View {
+    let Here { store, .. } = here();
+    let again = move || {
+        let prompted = ThreadMessage::Prompted(thread, prompt.clone());
+        store.dispatch(Message::Threads(prompted));
+    };
+    view()
+        .w_full()
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .pr(px(END_PADDING))
+                .bg(tokens::failed_tint)
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))
+                .child(
+                    text(why)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .py(px((ROW_HEIGHT - FAILED_LINE_HEIGHT) / 2.0))
+                        .text_size(px(ROW_TEXT_SIZE))
+                        .line_height(px(FAILED_LINE_HEIGHT))
+                        .select_text()
+                        .text_color(move || theme().destructive),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .h(px(CELLS_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+                .flex_row()
+                .bg(move || theme().card)
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(
+                    accent_button("Retry", again)
+                        .border_r_1()
+                        .border_color(move || theme().border),
+                ),
+        )
+}

@@ -17,7 +17,7 @@ use super::tabs::Kind;
 use super::thread::{Desk, Draft, Known, Thread};
 use super::threads::order;
 use super::{Effect, Millis, Model, Reach, Status, ThreadId};
-use crate::agent::{Command, Event, News, SubagentOrder, Task};
+use crate::agent::{Command, Event, News, Spent, SubagentOrder, Task};
 use crate::plain;
 
 /// Whom one works for, and at what.
@@ -149,6 +149,7 @@ impl Model {
                 effects.push(parent.order(SubagentOrder::Leave));
                 thread.known = Known::Unread;
                 thread.conversation = Conversation::default();
+                thread.spent = Spent::default();
                 thread.view = chat::View::default();
             }
         }

@@ -9,7 +9,7 @@ use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
     CallId, Decision, Effort, Event, Millis, Past, Permission, PlanStep, Question, RequestId,
-    StepState, ThreadId, Tool, TurnOutcome,
+    Spent, StepState, ThreadId, Tool, TurnOutcome,
 };
 
 /// The title of a thread nothing was said in.
@@ -152,6 +152,8 @@ pub(crate) struct Thread {
     pub(crate) doing: SharedString,
     /// When the turn under way began.
     pub(crate) turn_began: Option<Millis>,
+    /// What that turn took so far, of what is told in the conversation.
+    pub(super) spent: Spent,
     /// When it last had something to show.
     pub(crate) changed_at: Millis,
     /// How much of the model's context it takes, in tokens.
@@ -177,6 +179,7 @@ impl Thread {
             status: Status::Idle,
             doing: "No messages yet".into(),
             turn_began: None,
+            spent: Spent::default(),
             changed_at: now,
             context_used: 0,
             archived: false,
@@ -453,6 +456,11 @@ impl Thread {
             Event::Withdrawn(request) => self.withdrawn(request),
             Event::Doing(what) => self.go_on(what),
             Event::ContextChanged { used } => self.context_used = used,
+            Event::Spent(more) => {
+                // Told once the turn ends.
+                self.spent += more;
+                return Reach::Nothing;
+            }
             // These are of the thread, not of a turn of it.
             Event::SessionNamed(_)
             | Event::ModelNamed(_)
@@ -583,6 +591,7 @@ impl Thread {
             TurnOutcome::Failed(why) => (Status::Failed { seen: false }, why.clone()),
         };
         let took = at - self.turn_began.take().unwrap_or(at);
+        let spent = std::mem::take(&mut self.spent);
         // One that works for another is told of though nobody reads it: what
         // was said in it has its end too, once that is asked for.
         if self.parent.is_some() && self.known != Known::Whole {
@@ -607,8 +616,13 @@ impl Thread {
                 step.state = StepState::Waiting;
             }
         }
-        self.conversation
-            .push(at, EntryKind::TurnEnd { outcome, took });
+        let end = EntryKind::TurnEnd {
+            outcome,
+            took,
+            spent,
+        };
+        self.conversation.push(at, end);
+        self.view.turn_ended(&self.conversation);
     }
 }
 

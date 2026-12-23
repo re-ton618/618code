@@ -3,7 +3,8 @@
 use nsh_core::prelude::SharedString;
 
 use crate::agent::{
-    ApprovalRequest, CallId, Decision, FileDiff, Millis, PlanStep, Question, Tool, TurnOutcome,
+    ApprovalRequest, CallId, Decision, FileDiff, Millis, PlanStep, Question, Spent, Tool,
+    TurnOutcome,
 };
 
 /// The place of an entry in its conversation, from the start: entries are
@@ -46,14 +47,19 @@ pub(crate) enum EntryKind {
         asked: Question,
         answer: Answer<SharedString>,
     },
-    /// The end of a turn, and how long it took.
+    /// The end of a turn, and what it took.
     TurnEnd {
         outcome: TurnOutcome,
         took: Millis,
+        spent: Spent,
     },
 }
 
 impl EntryKind {
+    pub(super) fn is_users(&self) -> bool {
+        matches!(self, Self::User { .. })
+    }
+
     /// Whether the user is still to answer it.
     pub(super) fn awaits_user(&self) -> bool {
         matches!(
@@ -123,11 +129,26 @@ pub(crate) enum Answer<T> {
     Withdrawn,
 }
 
+/// A turn that ended, by its entries: what was done in it, its answer, its
+/// end. The user's message that began it is before it, where there is one:
+/// an agent can begin a turn by itself. What the user said while it went on
+/// is in it. Nothing is added to it any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Turn {
+    pub(crate) first: EntryId,
+    /// Where its answer begins, the prose after its last step; where it
+    /// ends, if it has none.
+    pub(crate) answer: EntryId,
+    pub(crate) end: EntryId,
+}
+
 /// The entries of a thread, in their order. It remembers which of them were
 /// changed ([`crate::model`] tells why).
 #[derive(Debug, Default)]
 pub(crate) struct Conversation {
     entries: Vec<Entry>,
+    /// Those that ended, in their order.
+    turns: Vec<Turn>,
     touched: Vec<EntryId>,
 }
 
@@ -155,8 +176,43 @@ impl Conversation {
             .map(|(at, entry)| (EntryId(at as u32), entry))
     }
 
+    pub(crate) fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    /// The turn that ended with the entry in it.
+    pub(crate) fn turn_of(&self, id: EntryId) -> Option<Turn> {
+        let at = self.turns.partition_point(|turn| turn.end < id);
+        self.turns.get(at).copied().filter(|turn| turn.first <= id)
+    }
+
+    /// The entries from `from` on, before `to`.
+    pub(crate) fn between(&self, from: EntryId, to: EntryId) -> &[Entry] {
+        &self.entries[from.0 as usize..to.0 as usize]
+    }
+
     pub(super) fn push(&mut self, at: Millis, kind: EntryKind) {
+        if matches!(kind, EntryKind::TurnEnd { .. }) {
+            self.end_turn();
+        }
         self.entries.push(Entry { at, kind });
+    }
+
+    /// The entries since the last turn's end are a turn: its end comes next.
+    fn end_turn(&mut self) {
+        let from = self.turns.last().map_or(0, |turn| turn.end.0 as usize + 1);
+        let entries = &self.entries[from..];
+        let begun = entries.first().is_some_and(|entry| entry.kind.is_users());
+        let first = from + usize::from(begun);
+        let says = |entry: &&Entry| matches!(entry.kind, EntryKind::Assistant { .. });
+        let said = self.entries[first..].iter().rev().take_while(says).count();
+        let end = self.entries.len();
+        let turn = Turn {
+            first: EntryId(first as u32),
+            answer: EntryId((end - said) as u32),
+            end: EntryId(end as u32),
+        };
+        self.turns.push(turn);
     }
 
     /// The last entry `finds` takes, to be changed.

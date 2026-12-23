@@ -284,6 +284,11 @@ impl Store {
         computed(move || format::ago(clock.get() - at()))
     }
 
+    /// The day and the time of day it was at `at`.
+    pub(crate) fn date(&self, at: Millis) -> SharedString {
+        format::date(self.epoch + at)
+    }
+
     /// How long the thread runs, to the second, or roughly how long ago it
     /// last had something to show.
     pub(crate) fn time_of(&self, thread: ThreadId) -> Memo<SharedString> {

@@ -34,7 +34,7 @@ use self::process::{Frame, Line, Pipe, Programs};
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
     ApprovalRequest, Command, Decision, Event, Millis, Order, Permission, Question, Report,
-    RequestId, ThreadId, Tool, TurnOutcome, TurnSetup,
+    RequestId, Spent, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 
 /// How long a call that may have to be asked for is held back, for the
@@ -471,6 +471,22 @@ fn outcome(message: &Value) -> TurnOutcome {
     }
 }
 
+/// What the request took that an agent's `message` answers, where it says.
+/// OMP's `input` is only what was neither read from the cache nor written to
+/// it: what the model was given is the three together.
+fn spent(message: &Value) -> Option<Spent> {
+    let usage = &message["usage"];
+    let tokens = |of: &str| usage[of].as_u64().unwrap_or_default();
+    let cached = tokens("cacheRead");
+    let spent = Spent {
+        given: tokens("input") + cached + tokens("cacheWrite"),
+        cached,
+        written: tokens("output"),
+        cost: usage["cost"]["total"].as_f64().unwrap_or_default(),
+    };
+    (spent != Spent::default()).then_some(spent)
+}
+
 impl Link {
     fn send(&self, line: Value) {
         if let Some(pipe) = &self.pipe {
@@ -669,6 +685,9 @@ impl Link {
                 let used = said["message"]["usage"]["totalTokens"].as_u64();
                 if let Some(used @ 1..) = used {
                     tell(Event::ContextChanged { used: used as u32 });
+                }
+                if let Some(spent) = spent(&said["message"]) {
+                    tell(Event::Spent(spent));
                 }
             }
             "command_output" => {

@@ -10,19 +10,15 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::row::{
-    self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, Outcome, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
-    mark_cell,
+    self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
 };
-use super::{approval, prose, tools};
-use crate::agent::{PlanStep, StepState, TurnOutcome};
-use crate::model::chat::{self, ChangedFile};
+use super::{approval, prose, tools, turn};
+use crate::agent::{PlanStep, StepState};
 use crate::model::conversation::{Entry, EntryKind};
-use crate::model::thread::Draft;
-use crate::model::threads::Message as ThreadMessage;
-use crate::model::{EntryId, Message, ThreadId};
+use crate::model::{EntryId, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here};
-use crate::ui::{Icon, accent_button, caption, hint, tag};
+use crate::ui::{Icon, caption, hint, tag};
 use crate::{format, plain, theme as tokens};
 
 /// A message of the user's.
@@ -39,8 +35,6 @@ const THOUGHT_MEASURE: f32 = 700.0;
 const STEP_HEIGHT: f32 = 22.0;
 const STEPS_PADDING_Y: f32 = 5.0;
 const DONE_SIZE: f32 = 10.0;
-const FAILED_LINE_HEIGHT: f32 = 16.0;
-const CELLS_HEIGHT: f32 = 32.0;
 
 /// The kinds of entry, as they are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +50,11 @@ pub(super) enum Shape {
 }
 
 impl Shape {
+    pub(super) fn at(model: &Model, thread: ThreadId, id: EntryId) -> Option<Self> {
+        let entry = model.threads.get(&thread)?.conversation.get(id);
+        entry.map(Self::of)
+    }
+
     pub(super) fn of(entry: &Entry) -> Self {
         match &entry.kind {
             EntryKind::User { .. } => Self::Said,
@@ -70,20 +69,13 @@ impl Shape {
     }
 }
 
-/// The entry of `thread` at `id`. What kind it is of, and what is before
-/// it, does not change.
-pub(super) fn entry(thread: ThreadId, id: EntryId) -> View {
+/// The entry of `thread` at `id`, whose kind does not change. What is over
+/// it may, as turns fold: `after_prose` tells whether that is prose.
+pub(super) fn entry(thread: ThreadId, id: EntryId, after_prose: Memo<bool>) -> View {
     let Here { store, .. } = here();
-    let shape_at = |at: u32| {
-        store.peek(|model| {
-            let entry = model.threads.get(&thread)?.conversation.get(EntryId(at));
-            entry.map(Shape::of)
-        })
-    };
-    let Some(shape) = shape_at(id.0) else {
+    let Some(shape) = store.peek(|model| Shape::at(model, thread, id)) else {
         return view();
     };
-    let before = id.0.checked_sub(1).and_then(shape_at);
     let drawn = match shape {
         Shape::Said => said(thread, id).into_element(),
         Shape::Thought => thought(thread, id).into_element(),
@@ -92,13 +84,13 @@ pub(super) fn entry(thread: ThreadId, id: EntryId) -> View {
         Shape::Plan => plan(thread, id).into_element(),
         Shape::Approval => approval::approval(thread, id).into_element(),
         Shape::Question => approval::question(thread, id).into_element(),
-        Shape::End => end(thread, id).into_element(),
+        Shape::End => turn::end(thread, id).into_element(),
     };
     view()
         .w_full()
-        .when(
-            before == Some(Shape::Prose) && shape != Shape::Prose,
-            |entry| entry.border_t_1().border_color(move || theme().border),
+        .style_when(
+            move || after_prose.get() && shape != Shape::Prose,
+            |s| s.border_t_1().border_color(move || theme().border),
         )
         .child(drawn)
 }
@@ -333,126 +325,6 @@ fn plan_step(step: Memo<PlanStep>) -> View {
                     StepState::Doing => theme().foreground,
                     StepState::Waiting | StepState::Done => theme().muted_foreground,
                 }),
-        )
-}
-
-/// The end of a turn: how it ended, what it changed and how long it took.
-fn end(thread: ThreadId, id: EntryId) -> View {
-    let Here { store, .. } = here();
-    // Nothing is added to a turn that ended.
-    let changed = store.peek(|model| chat::changed_in_turn(model, thread, id));
-    let retry = store.select(move |model| chat::retry(model, thread, id));
-    let failed = store.entry(thread, id, |entry| match &entry.kind {
-        EntryKind::TurnEnd {
-            outcome: TurnOutcome::Failed(why),
-            ..
-        } => Some(why.clone()),
-        _ => None,
-    });
-
-    let sum = |figure: fn(&ChangedFile) -> u32| changed.iter().map(figure).sum::<u32>();
-    let (added, removed) = (sum(|file| file.added), sum(|file| file.removed));
-    let files = match changed.len() {
-        0 => SharedString::default(),
-        1 => "1 file changed".into(),
-        count => format!("{count} files changed").into(),
-    };
-    let some = !changed.is_empty();
-    let line = store.entry(thread, id, move |entry| {
-        let EntryKind::TurnEnd { outcome, took } = &entry.kind else {
-            return Line::default();
-        };
-        let (icon, loudness, verb, note) = match outcome {
-            TurnOutcome::Finished => (Icon::Check, Loudness::Good, "Finished", files.clone()),
-            TurnOutcome::Stopped => (Icon::Stop, Loudness::Faint, "Stopped", files.clone()),
-            TurnOutcome::Failed(why) => (Icon::Close, Loudness::Bad, "Failed", why.clone()),
-        };
-        Line {
-            mark: Mark::Of(icon, loudness),
-            verb: verb.into(),
-            note,
-            outcome: if some {
-                Outcome::Changed(added, removed)
-            } else {
-                Outcome::None
-            },
-            time: Time::Took(*took),
-            ..Line::default()
-        }
-    });
-    view().w_full().child(dynamic(move || {
-        let again = retry.get().zip(failed.get());
-        untracked(|| match again {
-            Some((prompt, why)) => failure(thread, why, prompt),
-            None if some => {
-                let changed = changed.clone();
-                row::unfolding(thread, id, line, move || files_changed(&changed))
-            }
-            None => row::plain(line),
-        })
-    }))
-}
-
-/// The files a turn changed, under its last row and in its columns.
-fn files_changed(files: &[ChangedFile]) -> AnyElement {
-    let file = |file: &ChangedFile| {
-        let line = Line {
-            mark: Mark::Of(Icon::File, Loudness::Faint),
-            target: file.path.clone(),
-            code: true,
-            outcome: Outcome::Changed(file.added, file.removed),
-            ..Line::default()
-        };
-        row::plain(computed(move || line.clone())).bg(move || theme().card)
-    };
-    view()
-        .w_full()
-        .children(files.iter().map(file).collect::<Vec<_>>())
-        .into_element()
-}
-
-/// A turn that failed, while nothing came after it: why, and once more.
-fn failure(thread: ThreadId, why: SharedString, prompt: Draft) -> View {
-    let Here { store, .. } = here();
-    let again = move || {
-        let prompted = ThreadMessage::Prompted(thread, prompt.clone());
-        store.dispatch(Message::Threads(prompted));
-    };
-    view()
-        .w_full()
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .pr(px(END_PADDING))
-                .bg(tokens::failed_tint)
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))
-                .child(
-                    text(why)
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .py(px((ROW_HEIGHT - FAILED_LINE_HEIGHT) / 2.0))
-                        .text_size(px(ROW_TEXT_SIZE))
-                        .line_height(px(FAILED_LINE_HEIGHT))
-                        .select_text()
-                        .text_color(move || theme().destructive),
-                ),
-        )
-        .child(
-            view()
-                .w_full()
-                .h(px(CELLS_HEIGHT + tokens::CHROME_BORDER_WIDTH))
-                .flex_row()
-                .bg(move || theme().card)
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(
-                    accent_button("Retry", again)
-                        .border_r_1()
-                        .border_color(move || theme().border),
-                ),
         )
 }
 

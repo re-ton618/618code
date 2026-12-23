@@ -14,6 +14,7 @@ use super::settings::ProfileId;
 use super::tabs::Message as TabMessage;
 use super::thread::{Draft, Known, UNTITLED};
 use super::threads::Message as ThreadMessage;
+use super::turns::Row;
 use super::windows::{Message as WindowMessage, Page, Region};
 use super::*;
 use crate::agent::{
@@ -388,7 +389,7 @@ fn a_tab_moves_to_a_window_of_its_own_and_back_as_that_closes() {
     let mut model = model();
     assert_eq!(layout(&model, MAIN), "h(t(thread-1*,thread-2,agents))");
     let scroll = Scroll::At {
-        entry: EntryId(3),
+        row: Row::Entry(EntryId(3)),
         offset: 12.0,
     };
     update(
@@ -669,7 +670,7 @@ fn a_scroll_is_kept_and_told_only_as_it_leaves_the_end() {
         update(&mut model, 0, message).reach
     };
     let at = |offset| Scroll::At {
-        entry: EntryId(2),
+        row: Row::Entry(EntryId(2)),
         offset,
     };
     assert_eq!(scrolled(at(1.0)), Reach::Model);

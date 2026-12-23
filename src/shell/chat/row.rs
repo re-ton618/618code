@@ -28,9 +28,9 @@ pub(super) const ROW_TEXT_SIZE: f32 = 11.0;
 pub(in crate::shell) const MONO: &str = "monospace";
 const VERB_WIDTH: f32 = 60.0;
 /// "1m 04s" stands still as it counts.
-const TIME_WIDTH: f32 = 44.0;
+pub(super) const TIME_WIDTH: f32 = 44.0;
 const TIME_TEXT_SIZE: f32 = 10.0;
-const COLUMN_GAP: f32 = 10.0;
+pub(super) const COLUMN_GAP: f32 = 10.0;
 const ICON_SIZE: f32 = 12.0;
 /// Under this, a time is told in tenths of a second.
 const SHORT: Millis = 10_000;
@@ -113,7 +113,7 @@ impl Line {
 }
 
 /// How long something took: "0.3s", then as [`format::elapsed`].
-fn took(time: Millis) -> SharedString {
+pub(super) fn took(time: Millis) -> SharedString {
     if time < SHORT {
         format!("{}.{}s", time.max(0) / 1_000, time.max(0) % 1_000 / 100).into()
     } else {
@@ -202,7 +202,7 @@ pub(super) fn mark_cell(mark: impl Fn() -> Mark + 'static) -> View {
         }))
 }
 
-fn outcome_cell(outcome: Outcome) -> View {
+pub(super) fn outcome_cell(outcome: Outcome) -> View {
     let figure = |says: SharedString, loudness: Loudness| {
         text(says)
             .text_size(px(ROW_TEXT_SIZE))

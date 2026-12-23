@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::process::Line;
-use super::{HELD, Heard, Omp, RESTS};
+use super::{HELD, Heard, Omp, RESTS, history};
 use crate::agent::{
-    Command, Decision, Effort, Event, Order, Past, Permission, Report, RequestId, StepState,
+    Command, Decision, Effort, Event, Order, Past, Permission, Report, RequestId, Spent, StepState,
     ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 use crate::testing::{Fake, words};
@@ -180,7 +180,10 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
         json!({ "type": "agent_start" }),
         self::text("Do"),
         self::text("ne."),
-        json!({ "type": "message_end", "message": { "usage": { "totalTokens": 70 } } }),
+        json!({ "type": "message_end", "message": { "role": "assistant", "usage": {
+            "input": 191, "output": 52, "cacheRead": 12500, "cacheWrite": 100,
+            "totalTokens": 12843, "reasoningTokens": 7, "cost": { "total": 0.25 },
+        } } }),
         // Neither ends it.
         json!({ "type": "agent_end", "yielded": true, "messages": [] }),
         result("another", "completed"),
@@ -191,7 +194,13 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
         [
             Event::TextChunk("Do".into()),
             Event::TextChunk("ne.".into()),
-            Event::ContextChanged { used: 70 },
+            Event::ContextChanged { used: 12843 },
+            Event::Spent(Spent {
+                given: 12791,
+                cached: 12500,
+                written: 52,
+                cost: 0.25,
+            }),
         ]
     );
     let finished = [Event::TurnEnded(TurnOutcome::Finished)];
@@ -530,7 +539,8 @@ fn the_past_is_told_page_by_page_as_it_happened() {
     let first = json!([
         { "role": "user", "timestamp": 10, "content": [{ "type": "text", "text": "Fix it" }] },
         { "role": "user", "attribution": "agent", "timestamp": 11, "content": "Hidden" },
-        { "role": "assistant", "timestamp": 20, "stopReason": "toolUse", "content": [
+        { "role": "assistant", "timestamp": 20, "stopReason": "toolUse",
+          "usage": { "input": 5, "output": 2, "cacheRead": 3, "cost": { "total": 0 } }, "content": [
             { "type": "thinking", "thinking": "Hm.", "duration": 5 },
             { "type": "toolCall", "id": "c1", "name": "bash", "arguments": { "command": "make" } },
         ] },
@@ -571,6 +581,7 @@ fn the_past_is_told_page_by_page_as_it_happened() {
                     }
                     Event::ToolOutput { output, .. } => format!("printed {output}"),
                     Event::ToolEnded { succeeded, .. } => format!("ended {succeeded}"),
+                    Event::Spent(spent) => format!("spent {} {}", spent.given, spent.written),
                     Event::TurnEnded(outcome) => format!("{outcome:?}"),
                     other => format!("{other:?}"),
                 };
@@ -586,6 +597,7 @@ fn the_past_is_told_page_by_page_as_it_happened() {
             "20 thought Hm.".to_owned(),
             "25 whole".to_owned(),
             "20 Running make".to_owned(),
+            "20 spent 8 2".to_owned(),
             "30 printed No rule".to_owned(),
             "24 ended false".to_owned(),
             "35 Color? Red".to_owned(),
@@ -594,4 +606,87 @@ fn the_past_is_told_page_by_page_as_it_happened() {
             "50 Stopped".to_owned(),
         ]
     );
+}
+
+#[test]
+fn a_turn_that_was_cut_off_did_not_go_on_until_it_was_read_again() {
+    let messages = json!([
+        { "role": "user", "timestamp": 10, "content": "Go" },
+        { "role": "assistant", "timestamp": 20, "duration": 5, "stopReason": "toolUse", "content": [
+            { "type": "toolCall", "id": "c1", "name": "bash", "arguments": { "command": "make" } },
+        ] },
+        { "role": "toolResult", "toolCallId": "c1", "timestamp": 90_000, "isError": true,
+          "content": [{ "type": "text", "text": "Previous OMP process exited" }] },
+    ]);
+    let past = history::past(messages.as_array().unwrap(), FOLDER, 0, || 1).past;
+    let end = Past::Event {
+        at: 25,
+        event: Event::TurnEnded(TurnOutcome::Stopped),
+    };
+    assert_eq!(past.last(), Some(&end));
+}
+
+/// A message of the agent's, as it ends and as it is kept.
+fn answer(at: i64, text: &str) -> Value {
+    json!({
+        "role": "assistant", "timestamp": at, "stopReason": "stop",
+        "content": [{ "type": "text", "text": text }],
+        "usage": { "input": at, "output": 1 },
+    })
+}
+
+#[test]
+fn a_turn_it_was_woken_to_is_one_of_its_own_in_its_past_too() {
+    let prompt = json!({ "role": "user", "attribution": "user", "timestamp": 10, "content": "Go" });
+    let woken = json!({
+        "role": "custom", "customType": "async-result", "attribution": "agent",
+        "timestamp": 90, "content": "<system-notice>Background job Reader has completed.",
+    });
+    let reminder = json!({
+        "role": "developer", "attribution": "agent", "timestamp": 95, "content": "Go on.",
+    });
+    let [first, second, third] = [
+        answer(20, "Handed on."),
+        answer(91, "It"),
+        answer(96, "adds."),
+    ];
+
+    let (mut bench, id) = Bench::prompted(setup());
+    let mut live = Vec::new();
+    let ends = |message: &Value| json!({ "type": "message_end", "message": message });
+    let end = json!({ "type": "agent_end", "messages": [third] });
+    for said in [
+        json!({ "type": "agent_start" }),
+        text("Handed on."),
+        json!({ "type": "message_update", "assistantMessageEvent": { "type": "text_end" } }),
+        ends(&first),
+        result(&id, "completed"),
+        json!({ "type": "agent_start" }),
+        ends(&woken),
+        text("It"),
+        json!({ "type": "message_update", "assistantMessageEvent": { "type": "text_end" } }),
+        ends(&second),
+        ends(&reminder),
+        text("adds."),
+        json!({ "type": "message_update", "assistantMessageEvent": { "type": "text_end" } }),
+        ends(&third),
+        end,
+    ] {
+        live.extend(bench.says(said));
+    }
+
+    let messages = [prompt, first, woken, second, reminder, third];
+    let past = history::past(&messages, FOLDER, 0, || 1).past;
+    let told = past.iter().filter_map(|past| match past {
+        Past::Event { event, .. } => Some(event.clone()),
+        _ => None,
+    });
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, live);
+    // The time it rested is no part of either.
+    let woke = Past::Event {
+        at: 91,
+        event: Event::Woke,
+    };
+    assert!(past.contains(&woke), "{past:?}");
 }

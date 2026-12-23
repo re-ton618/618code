@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::calls::{Called, called};
 use super::process::{Line, Pipe};
-use super::{Numbers, history};
+use super::{Numbers, history, spent};
 use crate::agent::{Event, Millis, News, Past, SubagentOrder, Task, TurnOutcome};
 
 /// What the ids of the commands begin with whose answers matter, before the
@@ -308,10 +308,11 @@ impl Subagents {
             }
             return true;
         }
-        let messages = said["data"]["messages"].as_array();
-        let messages = messages.map(Vec::as_slice).unwrap_or_default();
         if awaited || of.ended.is_some() {
-            of.remember(name, messages, &self.folder, moment, tell);
+            // The `messages` beside them lack what woke it.
+            let entries = said["data"]["entries"].as_array().into_iter().flatten();
+            let messages: Vec<&Value> = entries.filter_map(history::message).collect();
+            of.remember(name, &messages, &self.folder, moment, tell);
         }
         true
     }
@@ -368,13 +369,19 @@ impl Subagent {
     fn remember(
         &mut self,
         name: &str,
-        messages: &[Value],
+        messages: &[&Value],
         folder: &str,
         moment: &mut Moment,
         tell: &mut impl FnMut(Event),
     ) {
-        let history::Told { mut past, open } =
-            history::past(messages, folder, moment.epoch, || moment.numbers.next());
+        let numbers = &mut *moment.numbers;
+        let of_all = messages.iter().copied();
+        let told = history::past(of_all, folder, moment.epoch, || numbers.next());
+        let history::Told {
+            mut past,
+            open,
+            woken,
+        } = told;
         // Whether it ended is not for its messages to say, but when, and
         // why it failed.
         let last = past.pop_if(|past| {
@@ -399,9 +406,14 @@ impl Subagent {
                 _ => (moment.now, Event::TurnEnded(ended.clone())),
             };
             past.push(Past::Event { at, event });
+        } else if let Some(at) = woken {
+            // It ended before, and has not said anything since.
+            past.extend(last);
+            let event = Event::Woke;
+            past.push(Past::Event { at, event });
         }
         // The first message is its task: it began with that.
-        let first = messages.first().and_then(|of| of["timestamp"].as_i64());
+        let first = messages.first().and_then(|of| history::time(of));
         let began = first.map(|time| Past::Event {
             at: time - moment.epoch,
             event: Event::Woke,
@@ -430,7 +442,7 @@ impl Subagent {
 
 /// Whether `messages` have what `event` tells of: the message it is a part
 /// of, or what came of the call it is of.
-fn tells(messages: &[Value], event: &Value) -> bool {
+fn tells(messages: &[&Value], event: &Value) -> bool {
     let (at, call) = (&event["message"]["timestamp"], &event["toolCallId"]);
     messages.iter().any(|message| {
         let same = !at.is_null() && message["role"] == event["message"]["role"];
@@ -459,6 +471,9 @@ impl Live {
                     tell(Event::TextEnded);
                 }
                 self.complaint = message["errorMessage"].as_str().map(str::to_owned);
+                if let Some(spent) = spent(message) {
+                    tell(Event::Spent(spent));
+                }
             }
             // Results are written down in the order of their calls, so that of
             // a quick one may be told of before it was followed and not be in

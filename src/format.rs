@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use chrono::{DateTime, Local};
 use nsh_core::prelude::SharedString;
 
 use crate::agent::Millis;
@@ -59,6 +60,40 @@ pub(crate) fn left(time: Millis) -> SharedString {
     }
 }
 
+/// A time of the system's clock, in milliseconds, as the user's clock and
+/// calendar have it: "22 Dec 2026, 14:32".
+pub(crate) fn date(time: Millis) -> SharedString {
+    DateTime::from_timestamp_millis(time)
+        .map(|time| time.with_timezone(&Local))
+        .map(|time| time.format("%-d %b %Y, %H:%M").to_string())
+        .unwrap_or_default()
+        .into()
+}
+
+/// How many there are of something, roughly: "840", "1.2k", "42k", "1.3M".
+pub(crate) fn count(number: u64) -> SharedString {
+    let tenths = |unit: u64| (number + unit / 20) / (unit / 10);
+    let short = |unit: u64, name: char| match tenths(unit) {
+        tenths @ ..100 if tenths % 10 > 0 => format!("{}.{}{name}", tenths / 10, tenths % 10),
+        _ => format!("{}{name}", (number + unit / 2) / unit),
+    };
+    match number {
+        0..1_000 => number.to_string(),
+        1_000..999_500 => short(1_000, 'k'),
+        _ => short(1_000_000, 'M'),
+    }
+    .into()
+}
+
+/// An amount of dollars, to the cent.
+pub(crate) fn dollars(amount: f64) -> SharedString {
+    if amount < 0.01 {
+        "<$0.01".into()
+    } else {
+        format!("${amount:.2}").into()
+    }
+}
+
 /// Where something is, from the user's own folder on: `~/Work/harbor`.
 pub(crate) fn path(path: &str) -> SharedString {
     let home = std::env::home_dir();
@@ -92,5 +127,25 @@ mod tests {
             assert_eq!(until(time).as_str(), until_text);
         }
         assert_eq!(elapsed(-5).as_str(), "0s");
+    }
+
+    #[test]
+    fn counts_are_short_and_round_up_into_the_next_unit() {
+        for (number, says) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1k"),
+            (1_249, "1.2k"),
+            (9_949, "9.9k"),
+            (9_960, "10k"),
+            (41_700, "42k"),
+            (999_499, "999k"),
+            (999_500, "1M"),
+            (1_260_000, "1.3M"),
+        ] {
+            assert_eq!(count(number).as_str(), says);
+        }
+        assert_eq!(dollars(0.0017).as_str(), "<$0.01");
+        assert_eq!(dollars(0.084).as_str(), "$0.08");
     }
 }

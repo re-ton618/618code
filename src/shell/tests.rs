@@ -7,6 +7,7 @@ mod chat;
 mod chrome;
 mod folder;
 mod subagents;
+mod turns;
 
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};

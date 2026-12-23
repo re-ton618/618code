@@ -1,11 +1,12 @@
 //! The agents a thread's own hands work to.
 
 use super::*;
-use crate::agent::{News, SubagentOrder, Task};
+use crate::agent::{News, Spent, SubagentOrder, Task};
 use crate::files::Found;
 use crate::model::chrome::{self, Group};
 use crate::model::folders::Message as FolderMessage;
 use crate::model::subagents;
+use crate::model::turns;
 use crate::model::windows::Region;
 
 fn told(model: &mut Model, name: &'static str, news: News) -> Outcome {
@@ -200,8 +201,9 @@ fn a_message_to_one_that_works_is_a_part_of_its_turn() {
     let plans = kinds().filter(|kind| matches!(kind, EntryKind::Plan(_)));
     assert_eq!(plans.count(), 1);
     let (end, _) = conversation.last().unwrap();
-    let changed = crate::model::chat::changed_in_turn(&model, id, end);
-    assert_eq!(changed.len(), 1);
+    let turn = conversation.turn_of(end).unwrap();
+    let work = turns::work(&model, id, turn.first).unwrap();
+    assert_eq!((work.steps, work.changed.len()), (3, 1));
 }
 
 #[test]
@@ -297,4 +299,54 @@ fn a_folder_in_sight_is_looked_at_as_one_uses_its_tools() {
         Message::Folders(FolderMessage::Looked(project, found)),
     );
     assert_eq!(used(&mut model), [Effect::LookAtFolder(project)]);
+}
+
+#[test]
+fn what_one_took_is_the_same_each_time_its_tab_opens() {
+    let request = || {
+        Event::Spent(Spent {
+            given: 100,
+            ..Spent::default()
+        })
+    };
+    let ended = || Event::TurnEnded(TurnOutcome::Finished);
+    let given = |model: &Model, id| match last(model, id) {
+        EntryKind::TurnEnd { spent, .. } => spent.given,
+        other => panic!("it ended, not {other:?}"),
+    };
+    let past = |events: Vec<Event>| {
+        let events = [Event::Woke].into_iter().chain(events);
+        let past = events.map(|event| Past::Event { at: 1_500, event });
+        Event::Remembered(Ok(past.collect()))
+    };
+    let close = |model: &mut Model, id| {
+        windows(model, WindowMessage::Tabs(MAIN, TabMessage::Close(tab(id))));
+    };
+    let show = |model: &mut Model, id, past| {
+        windows(model, WindowMessage::Show(MAIN, tab(id)));
+        threads(model, ThreadMessage::Shown(id));
+        did(model, "Reader", past);
+    };
+    let mut model = model();
+    let id = open(&mut model, "Reader");
+    did(&mut model, "Reader", request());
+    // Closed while it works, and opened again as it still does.
+    close(&mut model, id);
+    show(&mut model, id, past(vec![request(), request()]));
+    did(&mut model, "Reader", request());
+    did(&mut model, "Reader", ended());
+    assert_eq!(given(&model, id), 300);
+    close(&mut model, id);
+    let all = || past(vec![request(), request(), request(), ended()]);
+    show(&mut model, id, all());
+    assert_eq!(given(&model, id), 300);
+
+    // It ends while its tab is closed, and is heard of a little longer.
+    told(&mut model, "Reader", News::Began);
+    did(&mut model, "Reader", request());
+    close(&mut model, id);
+    did(&mut model, "Reader", request());
+    did(&mut model, "Reader", ended());
+    show(&mut model, id, all());
+    assert_eq!(given(&model, id), 300);
 }

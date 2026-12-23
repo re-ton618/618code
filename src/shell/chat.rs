@@ -9,6 +9,7 @@ pub(super) mod approval;
 mod compact;
 mod composer;
 mod conversation;
+mod copy;
 mod empty;
 mod entries;
 mod menus;
@@ -16,6 +17,7 @@ mod prose;
 mod row;
 mod subagent;
 mod tools;
+mod turn;
 
 pub(super) use prose::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE};
 pub(super) use row::MONO;

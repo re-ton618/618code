@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
+use chrono::DateTime;
 use serde_json::Value;
 
 use super::calls::Called;
-use super::{outcome, tools};
+use super::{outcome, spent, tools};
 use crate::agent::{CallId, Event, Millis, Past, TurnOutcome};
 
 /// What a conversation tells.
@@ -13,12 +14,15 @@ pub(super) struct Told {
     pub(super) past: Vec<Past>,
     /// The calls nothing came of so far, by the ids OMP gave them.
     pub(super) open: HashMap<String, Called>,
+    /// When it was woken since the turn that is told of last ended, where it
+    /// said nothing yet.
+    pub(super) woken: Option<Millis>,
 }
 
 /// What `messages` tell of, in their order. `number` numbers the calls;
 /// `epoch` is when the app started, in milliseconds of the system's clock.
-pub(super) fn past(
-    messages: &[Value],
+pub(super) fn past<'a>(
+    messages: impl IntoIterator<Item = &'a Value>,
     folder: &str,
     epoch: Millis,
     mut number: impl FnMut() -> u32,
@@ -26,14 +30,20 @@ pub(super) fn past(
     let mut past = Vec::new();
     // How the turn that is told of ended, as far as it is told, and when.
     let mut ending: Option<(Millis, TurnOutcome)> = None;
+    // Its last message called no tool: it was done, unless it was told of
+    // something since that woke it.
+    let mut rested = false;
+    let mut woken = None;
     let mut calls = Vec::new();
     let mut at = 0;
     for message in messages {
-        at = message["timestamp"]
-            .as_i64()
-            .map_or(at, |time| time - epoch);
+        at = time(message).map_or(at, |time| time - epoch);
         let mut event = |at, event| past.push(Past::Event { at, event });
-        match message["role"].as_str() {
+        let role = match message["type"].as_str() {
+            Some("custom_message") => Some("custom"),
+            _ => message["role"].as_str(),
+        };
+        match role {
             // What an agent says in the user's place is not the user's.
             Some("user") if message["attribution"] != "agent" => {
                 // What is said while it works ends nothing.
@@ -51,8 +61,22 @@ pub(super) fn past(
                     text: text.into(),
                 });
                 ending = Some((at, TurnOutcome::Stopped));
+                (rested, woken) = (false, None);
+            }
+            // What something it left running came to, or another agent's
+            // word. OMP's own reminders are of the role `developer`: they
+            // come before it is done.
+            Some("custom" | "user") if rested && message["steering"] != true => {
+                woken.get_or_insert(at);
             }
             Some("assistant") => {
+                // What woke it may have waited a while for it to begin.
+                if woken.take().is_some()
+                    && let Some((ended, outcome)) = ending.take()
+                {
+                    event(ended, Event::TurnEnded(outcome));
+                    event(at, Event::Woke);
+                }
                 for block in message["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("thinking") => {
@@ -82,8 +106,12 @@ pub(super) fn past(
                         _ => {}
                     }
                 }
+                if let Some(spent) = spent(message) {
+                    event(at, Event::Spent(spent));
+                }
                 let took = message["duration"].as_f64().unwrap_or_default();
                 ending = Some((at + took as Millis, outcome(message)));
+                rested = message["stopReason"] != "toolUse";
             }
             Some("toolResult") => {
                 if let Some(plan) = tools::plan(&message["details"]["phases"]) {
@@ -113,7 +141,13 @@ pub(super) fn past(
                 let ran = message["details"]["wallTimeMs"].as_f64();
                 let until = ran.map_or(at, |ran| began + ran as Millis);
                 event(until, Event::ToolEnded { call, succeeded });
-                if let Some((ended, _)) = &mut ending {
+                // OMP adds what lacks after it was cut off, once it is
+                // back: a call that failed with nothing more to tell. That
+                // may be days later, and no time the turn took.
+                let added = message["isError"] == true && message["details"].is_null();
+                if let Some((ended, _)) = &mut ending
+                    && !added
+                {
                     *ended = at.max(*ended);
                 }
             }
@@ -138,7 +172,26 @@ pub(super) fn past(
     Told {
         past,
         open: open.collect(),
+        woken,
     }
+}
+
+/// What an entry of a transcript is to [`past`], if anything: the message in
+/// it, or itself where it is what woke the agent.
+pub(super) fn message(entry: &Value) -> Option<&Value> {
+    match entry["type"].as_str() {
+        Some("message") => Some(&entry["message"]),
+        Some("custom_message") => Some(entry),
+        _ => None,
+    }
+}
+
+/// When a message was, by the system's clock: an entry has that in words.
+pub(super) fn time(message: &Value) -> Option<Millis> {
+    let time = &message["timestamp"];
+    let told = |time| DateTime::parse_from_rfc3339(time).ok();
+    time.as_i64()
+        .or_else(|| Some(told(time.as_str()?)?.timestamp_millis()))
 }
 
 /// The text of a message's `content`.
