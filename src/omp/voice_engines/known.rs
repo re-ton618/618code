@@ -5,10 +5,11 @@
 //! OMP gives a file its name once the whole of it is there: until then it is
 //! beside that, with an ending.
 
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 use crate::model::voice::engines::{Hears, Ready};
+use crate::omp::home;
 
 pub(super) struct Known {
     /// Its id in OMP's catalog.
@@ -202,49 +203,11 @@ fn parts(file: &Path) -> impl Iterator<Item = PathBuf> + use<> {
 
 /// Where OMP keeps its models.
 pub(super) fn cache() -> PathBuf {
-    cache_in(&env::home_dir().unwrap_or_default(), |name| {
-        env::var_os(name).map(|value| value.to_string_lossy().into_owned())
-    })
+    home::folder(CACHES).join(MODELS)
 }
 
-/// The same, by OMP's own rule: in its folder in the user's, with a folder
-/// in that for each profile but the default one. The default one's may be
-/// anywhere. Where it is not, it is under what the system has for caches, if
-/// OMP was given a folder there.
-fn cache_in(home: &Path, set: impl Fn(&str) -> Option<String>) -> PathBuf {
-    let set_to = |name: &str| set(name).filter(|value| !value.is_empty());
-    let profile = |named: Option<String>| {
-        let name = named?.trim().to_owned();
-        (!name.is_empty() && name != "default").then_some(name)
-    };
-    let root = home.join(set_to("PI_CONFIG_DIR").unwrap_or_else(|| ".omp".to_owned()));
-    let of = |profile: &Option<String>| match profile {
-        Some(name) => root.join("profiles").join(name),
-        None => root.clone(),
-    };
-    // The first one that is set holds, be it to nothing.
-    let used = profile(set("OMP_PROFILE").or_else(|| set("PI_PROFILE")));
-    if used.is_none()
-        && let Some(agent) = set_to("PI_CODING_AGENT_DIR")
-    {
-        // An OMP in a profile tells this to what it starts, with the profile.
-        let agent = std::path::absolute(&agent).unwrap_or_else(|_| agent.into());
-        let told = profile(set("PI_PROFILE")).map(|name| of(&Some(name)).join("agent"));
-        if Some(&agent) != told.as_ref() && agent != root.join("agent") {
-            return agent.join(MODELS);
-        }
-    }
-    let caches = set_to("XDG_CACHE_HOME").map(|caches| Path::new(&caches).join("omp"));
-    let caches = caches.map(|caches| match &used {
-        Some(name) => caches.join("profiles").join(name),
-        None => caches,
-    });
-    let caches = caches.filter(|folder| folder.exists());
-    caches
-        .unwrap_or_else(|| of(&used).join("agent"))
-        .join(MODELS)
-}
-
+/// What gives OMP's caches another place.
+const CACHES: &str = "XDG_CACHE_HOME";
 const MODELS: &str = "cache/tiny-models";
 
 #[cfg(test)]
@@ -260,12 +223,11 @@ mod tests {
                 let found = set.iter().find(|(of, _)| *of == name);
                 found.map(|(_, value)| (*value).to_owned())
             };
-            let cache = cache_in(&home, value);
-            let cache = cache.strip_prefix(&*home).unwrap_or(&cache);
-            cache.parent().unwrap().parent().unwrap().to_path_buf()
+            let cache = home::folder_in(&home, CACHES, value);
+            cache.strip_prefix(&*home).unwrap_or(&cache).to_path_buf()
         };
         let caches = home.join("caches");
-        let caches = ("XDG_CACHE_HOME", caches.to_str().unwrap());
+        let caches = (CACHES, caches.to_str().unwrap());
         let work = ("OMP_PROFILE", "work");
         let agent = ("PI_CODING_AGENT_DIR", "/elsewhere");
         for (set, expected) in [

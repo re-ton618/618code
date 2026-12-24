@@ -17,6 +17,7 @@ pub(crate) mod capri;
 pub(crate) mod commands;
 mod form;
 pub(crate) mod history;
+mod home;
 mod local;
 pub(crate) mod offers;
 pub(crate) mod power;
