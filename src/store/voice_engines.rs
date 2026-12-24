@@ -23,7 +23,7 @@ impl Store {
         if let Some(folder) = data_dir() {
             voice_engines::keep_files_in(&folder);
         }
-        if self.peek(|model| model.settings.voice.on) {
+        if self.peek(|model| model.settings.voice.on || model.settings.capri.on) {
             self.tell_engines(EngineMessage::Wanted);
         }
     }

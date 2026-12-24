@@ -4,6 +4,7 @@
 
 mod about;
 mod appearance;
+mod capri;
 mod keybinds;
 mod layout;
 mod picker;
@@ -54,6 +55,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Profiles => profiles::page(),
                 Category::Subagents => subagents::page(),
                 Category::Voice => voice::page(),
+                Category::Capri => capri::page(),
                 Category::Keybinds => keybinds::page(),
                 Category::About => about::page(),
             });

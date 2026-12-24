@@ -434,7 +434,7 @@ impl Model {
     }
 
     /// Asks the agent for what was said in the thread before.
-    fn read(&mut self, id: ThreadId) -> Option<Effect> {
+    pub(super) fn read(&mut self, id: ThreadId) -> Option<Effect> {
         let mut setup = self.setup(id)?;
         let thread = self.threads.get_mut(&id)?;
         thread.known = Known::Reading;

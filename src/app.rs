@@ -5,8 +5,7 @@
 //! the app too.
 
 /// The app's id (`nsh.json`'s too).
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-const APP_ID: &str = "com.code618.app";
+pub(crate) const APP_ID: &str = "com.code618.app";
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn run() -> impl std::process::Termination {

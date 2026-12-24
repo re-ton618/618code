@@ -11,6 +11,7 @@ mod panel;
 mod popup;
 mod rows;
 mod scrollbar;
+mod slider;
 
 use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
@@ -25,6 +26,7 @@ pub(crate) use rows::{
     ROW_HEIGHT, accent_button, button, cells, choice, edged, label_column_row, section_title,
 };
 pub(crate) use scrollbar::use_app_scrollbars;
+pub(crate) use slider::percent_slider;
 
 use crate::theme as tokens;
 

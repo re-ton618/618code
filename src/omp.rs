@@ -13,6 +13,7 @@
 
 mod asking;
 mod calls;
+pub(crate) mod capri;
 pub(crate) mod commands;
 mod form;
 mod history;
@@ -20,6 +21,7 @@ mod local;
 pub(crate) mod offers;
 pub(crate) mod process;
 mod reading;
+pub(crate) mod sound;
 mod subagents;
 #[cfg(test)]
 mod tests;

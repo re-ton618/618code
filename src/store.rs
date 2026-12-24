@@ -18,6 +18,7 @@
 //! app at rest only tells the time, once a second, and asks for the limits
 //! again as one of them starts over.
 
+mod capri;
 mod commands;
 mod editors;
 mod field;
@@ -80,6 +81,7 @@ pub(crate) struct Store {
     entries: Stored<HashMap<(ThreadId, EntryId), Signal<u32>>>,
     agents: Stored<Omp>,
     voice: voice::Voice,
+    capri: Stored<crate::omp::capri::Capri>,
     programs: Stored<Arc<dyn Programs>>,
     editors: Stored<Arc<dyn Editors>>,
     /// When the providers' limits were last asked for.
@@ -174,6 +176,7 @@ impl Store {
         model.commands.refuse(crate::omp::commands::REFUSED);
         let (heard, hears) = unbounded_channel();
         let (voice, hears_voice) = voice::Voice::new(programs.clone());
+        let (capri, hears_capri) = capri::new(programs.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
         let epoch = Self::epoch();
         let store = Self {
@@ -182,6 +185,7 @@ impl Store {
             entries: stored(HashMap::new()),
             agents: stored(Omp::new(programs.clone(), heard, epoch)),
             voice,
+            capri,
             programs: stored(programs),
             editors: stored(editors),
             usage_asked: stored(None),
@@ -204,10 +208,12 @@ impl Store {
             store.report(|agents, now, reports| agents.tidy(now, reports));
             store.renew_usage();
             store.tidy_voice();
+            store.tidy_capri();
             store.look_at_terminals();
         });
         spawn(store.hear(hears));
         store.run_voice(hears_voice);
+        store.run_capri(hears_capri);
         store.run_terminals(wrote);
         store.ask_offers();
         store.ask_usage();
@@ -408,6 +414,7 @@ impl Store {
                 Effect::FocusComposer(thread) => self.focus_composer(thread),
                 Effect::SendSoon(thread) => self.send_soon(thread),
                 Effect::Voice(order) => self.order_voice(order),
+                Effect::Capri(order) => self.order_capri(order),
                 Effect::OpenSetup(thread) => {
                     let composer = self.composer(thread);
                     composer.commanded.replace(true);

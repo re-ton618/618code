@@ -284,6 +284,12 @@ impl State {
         self.captures.is_empty() && self.notices.is_empty() && self.key.is_none()
     }
 
+    /// The number of the next capture.
+    pub(super) fn number(&mut self) -> u32 {
+        self.last += 1;
+        self.last
+    }
+
     /// Whether the key that began to listen is still down.
     pub(crate) fn key_is_down(&self) -> bool {
         self.key.is_some()
@@ -294,7 +300,7 @@ impl State {
     }
 
     /// The thread the microphone is open for, or about to be.
-    fn listens(&self) -> Option<ThreadId> {
+    pub(super) fn listens(&self) -> Option<ThreadId> {
         let open = self.captures.iter().find(|of| of.stage != Stage::Finishing);
         open.map(|of| of.thread)
     }
@@ -357,12 +363,9 @@ impl Model {
             return Vec::new();
         }
         self.voice.notices.remove(&thread);
-        let mut effects = match self.voice.listens() {
-            Some(other) => self.finish(other),
-            None => Vec::new(),
-        };
-        self.voice.last += 1;
-        let number = self.voice.last;
+        let mut effects = self.end_dictation();
+        effects.extend(self.capri.give_way());
+        let number = self.voice.number();
         self.voice.captures.push(Capture {
             number,
             thread,
@@ -377,6 +380,14 @@ impl Model {
         let start = Order::Start(number, self.settings.voice.clone());
         effects.push(Effect::Voice(start));
         effects
+    }
+
+    /// Closes the microphone of the thread that has it, if one does.
+    pub(super) fn end_dictation(&mut self) -> Vec<Effect> {
+        match self.voice.listens() {
+            Some(thread) => self.finish(thread),
+            None => Vec::new(),
+        }
     }
 
     /// Closes the thread's microphone and has what was said written down.
@@ -405,6 +416,9 @@ impl Model {
     }
 
     fn heard(&mut self, now: Millis, number: u32, news: News) -> Outcome {
+        if self.capri.hears(number) {
+            return self.capri_heard(now, news);
+        }
         let mut captures = self.voice.captures.iter_mut();
         // Late: it was given up.
         let Some(capture) = captures.find(|of| of.number == number) else {

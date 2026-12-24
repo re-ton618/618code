@@ -50,6 +50,8 @@ pub(crate) enum Icon {
     Code,
     /// Filled, as its outline has no room inside.
     Microphone,
+    /// A loudspeaker with a wave before it.
+    Speaker,
 }
 
 impl Icon {
@@ -93,6 +95,7 @@ impl Icon {
             Self::Microphone => {
                 r#"<path d="M9.500 3h5v9h-5z" fill="currentColor"/><path d="M4 11v6h16v-6M12 17v5"/>"#
             }
+            Self::Speaker => r#"<path d="M3 9v6h4l6 5V4L7 9zM19 8v8"/>"#,
         }
     }
 

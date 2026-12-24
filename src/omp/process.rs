@@ -8,6 +8,7 @@
 //! OMP leaves once nothing can write to it any more, whatever it was doing.
 //! One that hangs does not, and is killed where it may not stay ([`Ends`]).
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
+use super::sound;
 use crate::programs;
 
 /// Where OMP is looked for after the `PATH`, in the user's folder: an app
@@ -74,6 +76,14 @@ pub(crate) trait Programs: Send + Sync {
         }
     }
 
+    /// Runs OMP with `args` and gives it `input`, without waiting: `ended` is
+    /// told what came of it, from another thread. It is killed, with all it
+    /// started, as what this returns is dropped.
+    fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String>;
+
+    /// The same of what plays `samples` ([`super::sound`]).
+    fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String>;
+
     /// What the sound server tells of the microphones, as `pactl` prints it.
     /// It waits for that.
     fn microphones(&self) -> Result<String, String>;
@@ -88,6 +98,8 @@ pub(crate) struct Ran {
 }
 
 pub(crate) type Heard = Box<dyn Fn(Frame) + Send>;
+/// Is told whether a run did what it was to, or what it complained of last.
+pub(crate) type Ended = Box<dyn FnOnce(Result<(), String>) + Send>;
 
 /// How a process ends once its pipe is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +186,16 @@ impl Programs for Installed {
         })
     }
 
+    fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {
+        let mut command = Command::new(program()?);
+        command.args(args);
+        Ok(Box::new(begin(command, "OMP", input.into(), ended)?))
+    }
+
+    fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String> {
+        Ok(Box::new(begin(sound::player(), "paplay", samples, ended)?))
+    }
+
     fn microphones(&self) -> Result<String, String> {
         let output = Command::new("pactl")
             .args(["-f", "json", "list", "sources"])
@@ -184,19 +206,71 @@ impl Programs for Installed {
     }
 }
 
-fn open(mut command: Command, ends: Ends, heard: Heard) -> Result<Lines, String> {
+/// Starts what is `called` so with pipes; `apart`, it can be killed with all
+/// it started.
+fn spawn(mut command: Command, called: &str, apart: bool) -> Result<Child, String> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // To be killed with all it started.
     #[cfg(unix)]
-    if ends == Ends::Soon {
+    if apart {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
-    let mut child = command
+    #[cfg(not(unix))]
+    let _ = apart;
+    command
         .spawn()
-        .map_err(|error| format!("OMP did not start: {error}"))?;
+        .map_err(|error| format!("{called} did not start: {error}"))
+}
+
+/// A run that is killed as this is dropped.
+struct Run(Running);
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.0.kill();
+    }
+}
+
+fn begin(command: Command, called: &str, input: Vec<u8>, ended: Ended) -> Result<Run, String> {
+    let mut child = spawn(command, called, true)?;
+    let stdin = child.stdin.take();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let running = Running(Arc::new(Mutex::new(child)));
+    let run = Run(running.clone());
+    thread::spawn(move || {
+        let complaints = thread::spawn(move || text(stderr));
+        // It is no matter what it prints, but that it can.
+        let printed = thread::spawn(move || text(stdout));
+        // One that does not read it says itself what it is about.
+        drop(stdin.map(|mut to| to.write_all(&input)));
+        let complaint = complaints.join().unwrap_or_default();
+        let _ = printed.join();
+        while !running.is_gone() {
+            thread::sleep(LOOKS);
+        }
+        ended(if running.succeeded() {
+            Ok(())
+        } else {
+            Err(last_words(&complaint))
+        });
+    });
+    Ok(run)
+}
+
+/// All that comes out of `from`, until its end.
+fn text(from: Option<impl Read>) -> String {
+    let mut bytes = Vec::new();
+    if let Some(mut from) = from {
+        // What came before it broke is told.
+        let _ = from.read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn open(command: Command, ends: Ends, heard: Heard) -> Result<Lines, String> {
+    let mut child = spawn(command, "OMP", ends == Ends::Soon)?;
     let stdin = child.stdin.take().ok_or("OMP has no input")?;
     let (lines, to_write) = channel();
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
@@ -216,6 +290,12 @@ impl Running {
         let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // One that cannot be asked is not there.
         !matches!(child.try_wait(), Ok(None))
+    }
+
+    /// Whether it is gone, and did what it was to.
+    fn succeeded(&self) -> bool {
+        let mut child = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        matches!(child.try_wait(), Ok(Some(status)) if status.success())
     }
 
     /// Whether it left by itself within `patience`.
@@ -468,6 +548,28 @@ mod tests {
         let said = "\nModel \"nope\" not found\n\nRun `omp models` to list all.\n";
         assert_eq!(last_words(said), "Model \"nope\" not found");
         assert_eq!(last_words(""), "OMP stopped.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_tells_its_end_and_is_killed_as_it_is_dropped() {
+        let (says, ended) = channel();
+        let start = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            let says = says.clone();
+            let says = Box::new(move |how| drop(says.send(how)));
+            begin(command, "sh", b"hello".to_vec(), says).unwrap()
+        };
+        let soon = Duration::from_secs(2);
+        let run = start("test \"$(cat)\" = hello");
+        assert_eq!(ended.recv_timeout(soon), Ok(Ok(())));
+        drop(run);
+        let run = start("echo; echo why >&2; exit 1");
+        assert_eq!(ended.recv_timeout(soon), Ok(Err("why".to_owned())));
+        drop(run);
+        drop(start("sleep 60; sleep 60"));
+        assert!(matches!(ended.recv_timeout(soon), Ok(Err(_))));
     }
 
     /// One that does not care that its input ended, and has started another.

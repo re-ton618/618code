@@ -98,7 +98,7 @@ impl Store {
     /// Time went on: what listened long enough ends, and what rested is
     /// given up.
     pub(super) fn tidy_voice(&self) {
-        if !self.peek(|model| model.voice.rests()) {
+        if !self.peek(|model| model.voice.rests() && model.capri.rests()) {
             self.dispatch(Message::Voice(VoiceMessage::Ticked));
         }
         let voice = self.peek(|model| model.settings.voice.clone());

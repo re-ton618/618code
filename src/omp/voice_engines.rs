@@ -190,6 +190,14 @@ fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
     Ok(at.to_string_lossy().into_owned())
 }
 
+/// Where a file of this name goes that only the app is to read.
+pub(super) fn file(name: &str) -> Result<PathBuf, String> {
+    let folder = folder();
+    private_folder(&folder)
+        .map_err(|error| format!("{} cannot be made: {error}", folder.display()))?;
+    Ok(folder.join(name))
+}
+
 #[cfg(unix)]
 fn private_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;

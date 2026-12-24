@@ -2,11 +2,12 @@
 //! threads run, then of the one used last in this window what it is, where
 //! it works, with the way to an editor and to the terminals, and whom it
 //! handed work to, then what every thread at work does, whether the
-//! microphone is open out of sight, what the one used last took so far, and
-//! at the end the usage limits. What a message is written with is in the
-//! thread's own tab.
+//! microphone is open out of sight or what Capri does, what the one used
+//! last took so far, and at the end the usage limits. What a message is
+//! written with is in the thread's own tab.
 
 mod at_work;
+mod capri;
 mod current_thread;
 mod editor;
 mod figures;
@@ -65,7 +66,7 @@ struct There {
     editor: bool,
     terminal: bool,
     subagents: bool,
-    /// The microphone is open out of sight.
+    /// The microphone is open out of sight, or Capri does something.
     microphone: bool,
 }
 
@@ -146,6 +147,9 @@ pub(super) fn bottom_bar() -> impl IntoElement {
     let running = store.select(move |model| open::overview(model, window));
     let offered = computed(move || running.with(Option::is_some));
     let listens = voice::unseen();
+    // In the same place: a thread's open microphone comes first.
+    let phase = store.select(model::capri::phase);
+    let capri = computed(move || phase.get().filter(|_| listens.get().is_none()));
     let cells = computed(move || {
         let width = width.get();
         // Where the sidebar ends, from the bar's own start: it begins where
@@ -157,7 +161,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
             editor: can_edit.get(),
             terminal: offered.get(),
             subagents: hands_on.get(),
-            microphone: listens.get().is_some(),
+            microphone: listens.get().is_some() || capri.get().is_some(),
         };
         Cells::of(width, sidebar, there)
     });
@@ -193,6 +197,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                 }))
                 .child(at_work::at_work(current))
                 .child(voice::listens(listens))
+                .child(capri::capri(capri))
                 .child(figures::figures(current, changes_fit))
                 .child(usage::usage_cell(current, usage_fits)),
         )

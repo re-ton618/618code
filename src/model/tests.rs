@@ -1,3 +1,4 @@
+mod capri;
 mod commands;
 mod subagents;
 mod voice;

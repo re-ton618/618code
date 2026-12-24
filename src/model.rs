@@ -26,6 +26,7 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
+pub(crate) mod capri;
 pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
@@ -87,6 +88,7 @@ pub(crate) struct Model {
     pub(crate) chrome: chrome::State,
     pub(crate) folders: folders::State,
     pub(crate) voice: voice::State,
+    pub(crate) capri: capri::State,
     pub(crate) commands: commands::State,
     pub(crate) field: field::State,
     pub(crate) hints: hints::State,
@@ -110,6 +112,7 @@ pub(crate) enum Message {
     Chrome(chrome::Message),
     Folders(folders::Message),
     Voice(voice::Message),
+    Capri(capri::Message),
     Commands(commands::Message),
     Field(field::Message),
     Hints(hints::Message),
@@ -180,6 +183,8 @@ pub(crate) enum Effect {
     SendSoon(ThreadId),
     /// Tells what hears the microphone.
     Voice(voice::Order),
+    /// Tells what thinks and speaks for Capri.
+    Capri(capri::Order),
     /// Opens the panel of the model in that composer.
     OpenSetup(ThreadId),
     /// Lets the user choose files to go with the thread's next message.
@@ -253,6 +258,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Chrome(message) => chrome::update(model, message),
         Message::Folders(message) => folders::update(model, message),
         Message::Voice(message) => voice::update(model, now, message),
+        Message::Capri(message) => capri::update(model, now, message),
         Message::Commands(message) => commands::update(model, now, message),
         Message::Field(message) => field::update(model, now, message),
         Message::Hints(message) => hints::update(model, now, message),
@@ -264,9 +270,11 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         } => model.key_pressed(now, window, action, area).into(),
         Message::Picked { pick, area } => model.picked(now, pick, area).into(),
     };
-    if let Some(effects) = voice::mind(model, now) {
-        outcome.reach = Reach::Model;
-        outcome.effects.extend(effects);
+    for mind in [voice::mind, capri::mind] {
+        if let Some(effects) = mind(model, now) {
+            outcome.reach = Reach::Model;
+            outcome.effects.extend(effects);
+        }
     }
     if outcome.reach == Reach::Model {
         model.look_at_focused();
@@ -311,6 +319,7 @@ impl Model {
             chrome: chrome::State::default(),
             folders: folders::State::default(),
             voice: voice::State::default(),
+            capri: capri::State::default(),
             commands: commands::State::default(),
             field: field::State::default(),
             hints: hints::State::default(),

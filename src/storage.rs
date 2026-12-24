@@ -11,7 +11,8 @@ use crate::agent::{Effort, Permission};
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Profile, ProfileId, RunningSubagents, Server, Settings, ToolDensity, Voice, WhileWorking,
+    Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Server, Settings, ToolDensity,
+    Voice, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
 use crate::theme;
@@ -27,6 +28,8 @@ pub(crate) const WORK_KEY: &str = "618code.work.v1";
 struct SavedSettings {
     /// The slug of the theme.
     theme: String,
+    #[serde(default = "first_volume")]
+    volume: u8,
     working_composer: WhileWorking,
     tools: ToolDensity,
     subagents: RunningSubagents,
@@ -38,6 +41,15 @@ struct SavedSettings {
     /// The slug of the editor.
     editor: Option<String>,
     voice: SavedVoice,
+    capri: SavedCapri,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedCapri {
+    on: bool,
+    /// The selector of her model.
+    model: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -111,6 +123,7 @@ pub(crate) fn load_settings() -> Settings {
     }
     Settings {
         theme: theme::Id::from_slug(&saved.theme).unwrap_or_default(),
+        volume: saved.volume.min(100),
         composer: saved.working_composer,
         tools: saved.tools,
         subagents: saved.subagents,
@@ -137,7 +150,16 @@ pub(crate) fn load_settings() -> Settings {
                 keyed: of.keyed,
             }),
         },
+        capri: Capri {
+            on: saved.capri.on,
+            model: saved.capri.model.into(),
+        },
     }
+}
+
+/// How loud the app is where no volume was kept.
+const fn first_volume() -> u8 {
+    FIRST_VOLUME
 }
 
 pub(crate) fn save_settings(settings: &Settings) {
@@ -146,6 +168,7 @@ pub(crate) fn save_settings(settings: &Settings) {
         SETTINGS_KEY,
         &SavedSettings {
             theme: settings.theme.slug().to_owned(),
+            volume: settings.volume,
             working_composer: settings.composer,
             tools: settings.tools,
             subagents: settings.subagents,
@@ -166,6 +189,10 @@ pub(crate) fn save_settings(settings: &Settings) {
             default_profile: settings.default_profile.0,
             editor: settings.editor.as_ref().map(ToString::to_string),
             voice: SavedVoice::from(&settings.voice),
+            capri: SavedCapri {
+                on: settings.capri.on,
+                model: settings.capri.model.to_string(),
+            },
         },
     );
 }
@@ -216,5 +243,13 @@ mod tests {
         assert!(saved.voice.on);
         assert_eq!(saved.voice.language, "en");
         assert!(saved.voice.server.is_none());
+    }
+
+    #[test]
+    fn a_save_from_before_the_volume_is_as_loud_as_a_new_one() {
+        for (saved, volume) in [(r#"{"theme":"dark-modern"}"#, 20), (r#"{"volume":0}"#, 0)] {
+            let saved: SavedSettings = serde_json::from_str(saved).unwrap();
+            assert_eq!(saved.volume, volume);
+        }
     }
 }

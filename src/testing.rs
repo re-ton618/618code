@@ -2,13 +2,14 @@
 //! state one can be in, and a stand-in for OMP that says what a test has it
 //! say.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
@@ -27,7 +28,8 @@ use crate::model::settings::{Profile, ProfileId, Settings};
 use crate::model::thread::{Desk, Draft, Setup, Thread};
 use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
-use crate::omp::process::{Ends, Frame, Heard, Line, Pipe, Programs, Ran};
+use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
+use crate::omp::sound;
 use crate::storage;
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
@@ -323,11 +325,44 @@ pub(crate) struct Fake {
     pub(crate) ran: Mutex<Vec<Run>>,
     /// Each path an editor was started with, after the editor's name.
     pub(crate) opened: Mutex<Vec<String>>,
+    /// What makes the sound of a speech, and what plays one, in their order.
+    begun: Mutex<Vec<Begun>>,
+    players: Mutex<Vec<Begun>>,
     /// The shells that were started, in their order.
     pub(crate) shells: Mutex<Vec<Arc<FakeShell>>>,
 }
 
 type Run = (String, Vec<(String, String)>);
+
+/// Something that runs on its own.
+struct Begun {
+    /// What it was given to read.
+    input: Vec<u8>,
+    /// The file it is to write, if one.
+    out: Option<String>,
+    /// Whom its end is told.
+    ended: Mutex<Option<Ended>>,
+    /// Gone as it is to end.
+    held: Weak<()>,
+}
+
+impl Begun {
+    fn new(input: &[u8], out: Option<&str>, ended: Ended) -> (Self, Box<dyn Any>) {
+        let held = Arc::new(());
+        let begun = Self {
+            input: input.to_vec(),
+            out: out.map(str::to_owned),
+            ended: Mutex::new(Some(ended)),
+            held: Arc::downgrade(&held),
+        };
+        (begun, Box::new(held))
+    }
+
+    fn end(&self, complaint: Option<&str>) {
+        let ended = self.ended.lock().unwrap().take().expect("it goes on");
+        ended(complaint.map_or(Ok(()), |why| Err(why.to_owned())));
+    }
+}
 
 struct Process {
     args: Vec<String>,
@@ -394,6 +429,20 @@ impl Programs for Fake {
             printed: printed.unwrap_or_default(),
             complaint: "It is not there.".to_owned(),
         })
+    }
+
+    fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {
+        let mut args = args.iter().skip_while(|of| **of != "--out");
+        let out = args.nth(1).copied();
+        let (begun, held) = Begun::new(input.as_bytes(), out, ended);
+        self.begun.lock().unwrap().push(begun);
+        Ok(held)
+    }
+
+    fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String> {
+        let (begun, held) = Begun::new(&samples, None, ended);
+        self.players.lock().unwrap().push(begun);
+        Ok(held)
     }
 
     fn microphones(&self) -> Result<String, String> {
@@ -502,6 +551,51 @@ impl Fake {
     /// The shell of this number, from 0.
     pub(crate) fn shell(&self, number: usize) -> Arc<FakeShell> {
         self.shells.lock().unwrap()[number].clone()
+    }
+
+    /// All that was to be spoken.
+    pub(crate) fn spoken(&self) -> Vec<String> {
+        let begun = self.begun.lock().unwrap();
+        let said = begun.iter().map(|of| String::from_utf8(of.input.clone()));
+        said.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// The sound of the speech of this number, from 0, is there, and `loud`.
+    pub(crate) fn has_made(&self, number: usize, loud: i16) {
+        let begun = self.begun.lock().unwrap();
+        fs::write(begun[number].out.as_ref().unwrap(), sound::wav(&[loud])).unwrap();
+        begun[number].end(None);
+    }
+
+    /// It could not be made, and why.
+    pub(crate) fn has_not_made(&self, number: usize, why: &str) {
+        self.begun.lock().unwrap()[number].end(Some(why));
+    }
+
+    /// The files of the sounds that were made and are still there.
+    pub(crate) fn sound_files(&self) -> Vec<String> {
+        let begun = self.begun.lock().unwrap();
+        let files = begun.iter().filter_map(|of| of.out.clone());
+        files.filter(|file| Path::new(file).exists()).collect()
+    }
+
+    /// How loud each sound is that was played.
+    pub(crate) fn played(&self) -> Vec<i16> {
+        let players = self.players.lock().unwrap();
+        players.iter().map(|of| sound::peak(&of.input)).collect()
+    }
+
+    /// How many sounds play.
+    pub(crate) fn plays(&self) -> usize {
+        let players = self.players.lock().unwrap();
+        let goes_on =
+            |of: &&Begun| of.held.strong_count() > 0 && of.ended.lock().unwrap().is_some();
+        players.iter().filter(goes_on).count()
+    }
+
+    /// The sound of this number, from 0, is over, or failed with this.
+    pub(crate) fn has_played(&self, number: usize, complaint: Option<&str>) {
+        self.players.lock().unwrap()[number].end(complaint);
     }
 
     /// How many processes were started.

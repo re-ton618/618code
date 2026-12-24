@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
 use super::keybinds::{self, Keybinds};
+use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Effort, Permission};
 use crate::theme;
@@ -130,9 +131,24 @@ impl Default for Voice {
     }
 }
 
+/// Whom the user asks what the threads are up to ([`super::capri`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Capri {
+    pub(crate) on: bool,
+    /// The selector of the model she thinks with; empty for the default
+    /// profile's.
+    pub(crate) model: SharedString,
+}
+
+/// [`Settings::volume`] until another is chosen.
+pub(crate) const FIRST_VOLUME: u8 = 20;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) theme: theme::Id,
+    /// How loud all the app plays is, in percent. The system's volume and
+    /// other apps' are not the app's to change.
+    pub(crate) volume: u8,
     pub(crate) composer: WhileWorking,
     pub(crate) tools: ToolDensity,
     pub(crate) subagents: RunningSubagents,
@@ -144,12 +160,14 @@ pub(crate) struct Settings {
     /// The slug of the editor that was chosen; none for the preferred one.
     pub(crate) editor: Option<SharedString>,
     pub(crate) voice: Voice,
+    pub(crate) capri: Capri,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: theme::Id::default(),
+            volume: FIRST_VOLUME,
             composer: WhileWorking::default(),
             tools: ToolDensity::default(),
             subagents: RunningSubagents::default(),
@@ -164,6 +182,7 @@ impl Default for Settings {
             default_profile: ProfileId(0),
             editor: None,
             voice: Voice::default(),
+            capri: Capri::default(),
         }
     }
 }
@@ -182,6 +201,7 @@ impl Settings {
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     ThemeChosen(theme::Id),
+    VolumeChosen(u8),
     ComposerChosen(WhileWorking),
     ToolsChosen(ToolDensity),
     SubagentsChosen(RunningSubagents),
@@ -198,6 +218,10 @@ pub(crate) enum Message {
     LanguageChosen(SharedString),
     /// The microphone of this name, or the default for none.
     MicrophoneChosen(SharedString),
+    /// Capri is to be there, or not.
+    CapriTurned(bool),
+    /// The model she thinks with.
+    CapriModelChosen(SharedString),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -207,6 +231,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::ThemeChosen(id) => {
             settings.theme = id;
             vec![Effect::ApplyTheme(id), Effect::SaveSettings]
+        }
+        Message::VolumeChosen(volume) => {
+            settings.volume = volume.min(100);
+            vec![Effect::SaveSettings]
         }
         Message::ComposerChosen(composer) => {
             settings.composer = composer;
@@ -273,6 +301,19 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::MicrophoneChosen(microphone) => {
             settings.voice.microphone = microphone;
+            vec![Effect::SaveSettings]
+        }
+        Message::CapriTurned(on) => {
+            settings.capri.on = on;
+            let mut effects = vec![Effect::SaveSettings];
+            // Without a microphone in the message box nobody asked yet.
+            if on {
+                effects.extend([Task::List, Task::ListMicrophones].map(Effect::from));
+            }
+            effects
+        }
+        Message::CapriModelChosen(model) => {
+            settings.capri.model = model;
             vec![Effect::SaveSettings]
         }
     };

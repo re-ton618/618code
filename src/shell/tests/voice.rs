@@ -16,7 +16,7 @@ use crate::storage::LAYOUT_KEY;
 use crate::testing::Fake;
 
 /// Until the last process is told `kind`: all of that.
-fn until_told(app: &mut Headless, fake: &Fake, kind: &str) -> Value {
+pub(super) fn until_told(app: &mut Headless, fake: &Fake, kind: &str) -> Value {
     let found = RefCell::new(None);
     app.wait_until(kind, Duration::from_secs(5), |_| {
         if fake.started() == 0 {
