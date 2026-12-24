@@ -103,12 +103,11 @@ fn on_row() -> View {
 fn model_rows() -> View {
     let Here { store, .. } = here();
     let called = store.select(|model| -> SharedString {
-        let own = &model.settings.capri.model;
-        if own.is_empty() {
-            let of = &model.settings.default_profile().model;
-            format!("{}, as in the default profile", catalog::name(model, of)).into()
+        let name = catalog::name(model, &capri::model_of(&model.settings));
+        if model.settings.capri.model.is_empty() {
+            format!("{name}, as in the default profile").into()
         } else {
-            catalog::name(model, own)
+            name
         }
     });
     let chosen = store.select(|model| model.settings.capri.model.clone());
@@ -172,7 +171,7 @@ fn key() -> View {
         .children(on_hyprland().then(|| {
             lined(strip(format!(
                 "Hyprland gives a key to an app only in its own settings. Add this to yours: \
-                 hl.bind(\"ALT + grave\", hl.dsp.global(\"{APP_ID}:{KEY}\"))"
+                 hl.bind(\"ALT + code:49\", hl.dsp.global(\"{APP_ID}:{KEY}\"))"
             )))
         }))
 }

@@ -13,10 +13,11 @@ use crate::model::capri::Cue;
 /// The samples a second, each of 16 bits and all of one channel: as OMP's
 /// voices are.
 const RATE: u32 = 24_000;
-/// How long each of the two notes of a cue is, and how loud at most: about
-/// as a voice is.
-const NOTE_SECONDS: f32 = 0.07;
-const LOUDNESS: f32 = 0.3;
+/// How long each of the two notes of a cue is, and how loud at most: as the
+/// loudest of her voice is. It has to be heard over a game, and is all that
+/// tells who does not look that she listens.
+const NOTE_SECONDS: f32 = 0.13;
+const LOUDNESS: f32 = 0.85;
 /// Up as she begins to listen, down as she has heard.
 const LOW: f32 = 587.33;
 const HIGH: f32 = 880.0;

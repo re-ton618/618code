@@ -492,10 +492,34 @@ fn one_that_waits_is_never_left_out_for_what_is_newer() {
         model.threads.insert(id, thread);
     }
     let prompt = ask(&mut model, HOUR, 1, "Anybody need me?");
-    assert!(prompt.starts_with("<thread title=\"Gapless playback of Opus\""));
+    let (_, first) = prompt.split_once("</you>\n").unwrap();
+    assert!(first.starts_with("<thread title=\"Gapless playback of Opus\""));
     told_of(&prompt, "Rate limit the token endpoint");
     assert!(
         prompt.contains("(20 other threads are not listed here.)"),
         "{prompt}"
     );
+}
+
+#[test]
+fn she_knows_how_she_is_set_now() {
+    let mut model = with_capri();
+    let prompt = ask(&mut model, 0, 1, "How do I wake you?");
+    let about = |prompt: &str| prompt.split_once("</you>").unwrap().0.to_owned();
+    let you = about(&prompt);
+    assert!(you.contains("Alt and the backtick") && !you.contains("it does nothing now"));
+    assert!(you.contains("volume is at 20 percent now"), "{you}");
+    assert!(you.contains("You think with Opus,") && you.contains("into text is Whisper Base,"));
+    assert!(
+        you.contains("for 60 seconds at most. You remember the last 10 exchanges. After 3 hours")
+    );
+
+    let volume = Message::Settings(SettingsMessage::VolumeChosen(65));
+    update(&mut model, 0, volume);
+    let chosen = SettingsMessage::CapriModelChosen("google/flash".into());
+    update(&mut model, 0, Message::Settings(chosen));
+    capri(&mut model, 0, CapriMessage::KeyTold(false));
+    let you = about(&ask(&mut model, 0, 2, "And now?"));
+    assert!(you.contains("at 65 percent now") && you.contains("You think with Gemini Flash,"));
+    assert!(you.contains("The system did not give the app that key"));
 }

@@ -21,6 +21,7 @@ pub(crate) mod brief;
 use nsh_core::prelude::SharedString;
 
 use super::catalog::{self, Asked};
+use super::settings::Settings;
 use super::voice::engines::{self, Ready};
 use super::voice::{self, News, Stage};
 use super::{Effect, Millis, Model, Outcome, Reach};
@@ -371,15 +372,12 @@ impl Model {
             capri.earlier.drain(..many);
         }
         let number = capri.number();
-        let model = match &self.settings.capri.model {
-            model if model.is_empty() => &self.settings.default_profile().model,
-            model => model,
-        };
+        let model = model_of(&self.settings);
         let question = Question {
             number,
-            model: model.clone(),
             // She is to be quick, and has nothing to work out.
-            effort: catalog::effort_for(self, model, Effort::Off),
+            effort: catalog::effort_for(self, &model, Effort::Off),
+            model,
             prompt: brief::prompt(self, now, &said),
         };
         self.capri.ask = Some(Ask {
@@ -427,6 +425,16 @@ impl Model {
 }
 
 // Selects.
+
+/// The selector of the model she thinks with.
+pub(crate) fn model_of(settings: &Settings) -> SharedString {
+    let own = &settings.capri.model;
+    if own.is_empty() {
+        settings.default_profile().model.clone()
+    } else {
+        own.clone()
+    }
+}
 
 pub(crate) fn phase(model: &Model) -> Option<Phase> {
     let capri = &model.capri;
