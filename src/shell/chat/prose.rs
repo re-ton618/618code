@@ -4,18 +4,25 @@
 //! this app's: a header with the language and Copy over the code. The rest
 //! is NSH's text view, its parts styled by [`parts`].
 
-use nsh_base::text_view::{Block, CodeBlock, Document, TextViewPart as Part, TextViewParts};
-use nsh_base::{MarkdownOptions, TextViewElement, text_view, theme};
+use nsh_base::text_view::{
+    Block, CodeBlock, CustomNode, Document, Inline, TextViewPart as Part, TextViewParts,
+};
+use nsh_base::{TextViewElement, text_view, theme};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::copy::copy_cell;
+use super::find::{self, Place};
 use super::links;
 use super::row::{END_PADDING, MARK_COLUMN, MONO};
+use crate::markdown::{self, Code, HERE, Stretch, stretches};
 use crate::model::conversation::EntryKind;
+use crate::model::find::Part as Within;
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
+use crate::theme as tokens;
 use crate::ui::caption;
+use crate::words::Marks;
 
 /// The widest a line of prose gets: past it the eye loses the next line.
 const MEASURE: f32 = 760.0;
@@ -80,6 +87,12 @@ pub(super) fn parts() -> TextViewParts {
         })
         .part(Part::Keyboard, |s| s.rounded(px(0.0)))
         .part(Part::Highlight, |s| s.rounded(px(0.0)))
+        .part(Part::SearchMatch, |s| {
+            s.rounded(px(0.0)).bg(tokens::found_tint)
+        })
+        .part(Part::CurrentSearchMatch, |s| {
+            s.rounded(px(0.0)).bg(tokens::found_now_tint)
+        })
         .part(Part::Image, |s| s.rounded(px(0.0)))
         .part(Part::Table, |s| {
             s.text_size(px(TABLE_TEXT_SIZE))
@@ -108,109 +121,6 @@ pub(super) fn parts() -> TextViewParts {
                 s.text_size(px(size)).line_height(px(LINE_HEIGHT))
             })
         })
-}
-
-/// A stretch of what the agent wrote.
-#[derive(Debug, Clone, PartialEq)]
-enum Stretch {
-    Prose(SharedString),
-    Code(Code),
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-struct Code {
-    language: SharedString,
-    code: SharedString,
-}
-
-/// The fence `line` opens or closes: its character, how many of them, and
-/// what comes after.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
-    let mark = line
-        .chars()
-        .next()
-        .filter(|mark| matches!(mark, '`' | '~'))?;
-    let rest = line.trim_start_matches(mark);
-    let length = line.len() - rest.len();
-    let info = rest.trim();
-    (length >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, length, info))
-}
-
-/// `written` cut at the code blocks that begin at the start of a line;
-/// those within a list or a quote are the text view's. While it is still
-/// being written, the end of it that may yet become a fence is held back:
-/// it would show as text for a moment.
-fn stretches(written: &str, streaming: bool) -> Vec<Stretch> {
-    let mut stretches = Vec::new();
-    let prose = |from: usize, to: usize, stretches: &mut Vec<Stretch>| {
-        let text = written[from..to].trim_matches('\n');
-        if !text.trim().is_empty() {
-            stretches.push(Stretch::Prose(text.to_owned().into()));
-        }
-    };
-    let code = |language: &str, from: usize, to: usize| {
-        Stretch::Code(Code {
-            language: language
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-                .into(),
-            code: written[from..to].trim_end_matches('\n').to_owned().into(),
-        })
-    };
-    let mut open: Option<(char, usize, &str)> = None;
-    let (mut from, mut at) = (0, 0);
-    for line in written.split_inclusive('\n') {
-        let (start, end) = (at, at + line.len());
-        at = end;
-        let whole = line.ends_with('\n');
-        match (open, fence(line)) {
-            (None, Some(fence)) => {
-                if streaming && !whole {
-                    prose(from, start, &mut stretches);
-                    return stretches;
-                }
-                prose(from, start, &mut stretches);
-                open = Some(fence);
-                from = end;
-            }
-            (Some((mark, length, language)), Some((closes, by, "")))
-                if closes == mark && by >= length =>
-            {
-                stretches.push(code(language, from, start));
-                open = None;
-                from = end;
-            }
-            _ if streaming && !whole && matches!(line, "`" | "``" | "~" | "~~") => {
-                at = start;
-                break;
-            }
-            _ => {}
-        }
-    }
-    let at = at.max(from);
-    match open {
-        Some((.., language)) => stretches.push(code(language, from, at)),
-        None if streaming => prose(from, from + certain(&written[from..at]), &mut stretches),
-        None => prose(from, at, &mut stretches),
-    }
-    stretches
-}
-
-/// How much of the end of a text can be shown while more of it comes: not
-/// the head of a table before the line under it makes it one.
-fn certain(text: &str) -> usize {
-    let mut head = text.len();
-    let mut whole = 0;
-    for line in text.split_inclusive('\n').rev() {
-        if !line.starts_with('|') {
-            break;
-        }
-        head -= line.len();
-        whole += usize::from(line.ends_with('\n'));
-    }
-    if whole < 2 { head } else { text.len() }
 }
 
 /// What the agent says, or goes on with once it made room, as Markdown.
@@ -242,17 +152,25 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                     stretches,
                     |(at, stretch): &(usize, Stretch)| (*at, matches!(stretch, Stretch::Code(_))),
                     move |stretch, _| {
-                        if matches!(stretch.get_untracked().1, Stretch::Code(_)) {
-                            let code = computed(move || match stretch.get().1 {
-                                Stretch::Code(code) => code,
-                                Stretch::Prose(_) => Code::default(),
-                            });
-                            code_block(code).into_element()
+                        let (at, code) = stretch
+                            .with_untracked(|(at, of)| (*at, matches!(of, Stretch::Code(_))));
+                        let marks = find::marks(thread, id, Within::Text(at as u32));
+                        if code {
+                            code_block(computed(move || match stretch.get().1 {
+                                Stretch::Code(code) => Shown::of(code, &marks.get()),
+                                Stretch::Prose(_) => Shown::default(),
+                            }))
+                            .into_element()
                         } else {
-                            markdown(move || match stretch.get().1 {
+                            let text = computed(move || match stretch.get().1 {
                                 Stretch::Prose(text) => text,
                                 Stretch::Code(_) => SharedString::default(),
-                            })
+                            });
+                            when(
+                                move || marks.with(Marks::is_empty),
+                                move || markdown(move || text.get()),
+                            )
+                            .otherwise(move || marked(text, marks))
                             .into_element()
                         }
                     },
@@ -278,34 +196,66 @@ pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
 }
 
 fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
-    // A line that ends is meant to, as in any chat.
-    let options = MarkdownOptions {
-        preserve_line_breaks: true,
-        ..streamed()
-    };
-    let read = links::reader(options);
-    text_view()
-        .document(move || read(text()))
-        .options(options)
+    let read = links::reader(markdown::options());
+    dressed(text_view().document(move || read(text())))
+}
+
+/// The same with what is looked for marked.
+fn marked(text: Memo<SharedString>, marks: Memo<Marks>) -> TextViewElement {
+    let place = use_context::<Place>();
+    let read = links::reader(markdown::options());
+    let marked = text_view()
+        .document(move || {
+            let document = read(text.get());
+            marks.with(|marks| markdown::mark(document, marks))
+        })
+        .render_custom(move |node: &CustomNode| in_marks(node, place));
+    dressed(marked)
+}
+
+fn dressed(view: TextViewElement) -> TextViewElement {
+    view.options(markdown::options())
         .on_link_press(links::follow())
         // A link has the menu of the text around it, to copy what is selected.
         .context_menu(Vec::new())
         .selectable(true)
         .render_code_block(|block: &CodeBlock| {
-            let code = Code {
-                language: block.language.clone().unwrap_or_default().into(),
-                code: block.code.clone().into(),
+            let shown = Shown {
+                code: Code {
+                    language: block.language.clone().unwrap_or_default().into(),
+                    code: block.code.clone().into(),
+                },
+                marked: block.content.clone(),
             };
-            code_block(computed(move || code.clone()))
+            code_block(computed(move || shown.clone()))
         })
 }
 
-/// A text view keeps what did not change only while it is told that its
-/// text grows. Text that does not is none the worse for it.
-fn streamed() -> MarkdownOptions {
-    MarkdownOptions {
-        streaming: true,
-        ..MarkdownOptions::default()
+/// What [`crate::markdown`] put in a text for its marks.
+fn in_marks(node: &CustomNode, place: Option<Place>) -> AnyElement {
+    match (node.name.as_str(), place) {
+        (HERE, Some(place)) => place.mark().into_element(),
+        // The only other one, code.
+        _ => text(node.text.clone())
+            .font_family(MONO)
+            .text_size(px(INLINE_CODE_SIZE))
+            .into_element(),
+    }
+}
+
+/// Code as it is shown: with marks it is all in one color, as a text view
+/// shows either.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Shown {
+    code: Code,
+    /// None of it without marks.
+    marked: Vec<Inline>,
+}
+
+impl Shown {
+    fn of(code: Code, marks: &Marks) -> Self {
+        let marked = markdown::mark_code(&code.code, marks);
+        Self { code, marked }
     }
 }
 
@@ -315,20 +265,32 @@ pub(super) fn highlighted(
     language: impl Fn() -> SharedString + 'static,
     code: impl Fn() -> SharedString + 'static,
 ) -> TextViewElement {
+    colored(move || Shown {
+        code: Code {
+            language: language(),
+            code: code(),
+        },
+        marked: Vec::new(),
+    })
+}
+
+fn colored(shown: impl Fn() -> Shown + 'static) -> TextViewElement {
+    let place = use_context::<Place>();
     text_view()
         .document(move || {
-            let language = Some(language().to_string()).filter(|name| !name.is_empty());
-            Document::new(vec![Block::CodeBlock(CodeBlock::new(
-                language,
-                code().to_string(),
-            ))])
+            let Shown { code, marked } = shown();
+            let language = Some(code.language.to_string()).filter(|name| !name.is_empty());
+            let mut block = CodeBlock::new(language, code.code.to_string());
+            block.content = marked;
+            Document::new(vec![Block::CodeBlock(block)])
         })
-        .options(streamed())
+        .options(markdown::options())
+        .render_custom(move |node: &CustomNode| in_marks(node, place))
         .selectable(true)
 }
 
 /// A block of code under its language and a cell that copies it.
-fn code_block(code: Memo<Code>) -> View {
+fn code_block(shown: Memo<Shown>) -> View {
     view()
         .w_full()
         .border_1()
@@ -346,9 +308,9 @@ fn code_block(code: Memo<Code>) -> View {
                 .child(
                     caption(
                         move || {
-                            code.with(|code| match code.language.as_str() {
+                            shown.with(|shown| match shown.code.language.as_str() {
                                 "" => "text".into(),
-                                _ => code.language.clone(),
+                                _ => shown.code.language.clone(),
                             })
                         },
                         CODE_HEADER_TEXT_SIZE,
@@ -359,85 +321,22 @@ fn code_block(code: Memo<Code>) -> View {
                     .text_color(move || theme().muted_foreground),
                 )
                 .child(copy_cell("Copy", move || {
-                    code.with_untracked(|code| code.code.to_string())
+                    shown.with_untracked(|shown| shown.code.code.to_string())
                 })),
         )
-        .child(highlighted(
-            move || code.with(|code| code.language.clone()),
-            move || code.with(|code| code.code.clone()),
-        ))
+        .child(colored(move || shown.get()))
 }
 
 /// Plain monospaced text, as it was printed, its long lines wrapped.
 pub(super) fn printed(output: impl Fn() -> SharedString + 'static) -> Text {
-    text(output)
-        .font_family(MONO)
+    as_printed(text(output))
+}
+
+/// `text` in the look of that.
+pub(super) fn as_printed(text: Text) -> Text {
+    text.font_family(MONO)
         .text_size(px(CODE_TEXT_SIZE))
         .line_height(LineHeight::from(px(CODE_LINE_HEIGHT)))
         .select_text()
         .text_color(move || theme().muted_foreground)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cut(written: &str, streaming: bool) -> Vec<String> {
-        stretches(written, streaming)
-            .into_iter()
-            .map(|stretch| match stretch {
-                Stretch::Prose(text) => text.to_string(),
-                Stretch::Code(code) => format!("[{}] {}", code.language, code.code),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn code_is_cut_out_of_the_prose_around_it() {
-        let written = "One:\n\n```ts title=\"a.ts\"\na();\n\nb();\n```\n\nTwo.\n";
-        assert_eq!(cut(written, false), ["One:", "[ts] a();\n\nb();", "Two."]);
-        // Within a list it stays with its item.
-        let nested = "- a\n  ```\n  x\n  ```\n- b";
-        assert_eq!(cut(nested, false), [nested]);
-        // A longer fence holds a shorter one.
-        assert_eq!(
-            cut("````md\n```\nx\n```\n````", false),
-            ["[md] ```\nx\n```"]
-        );
-    }
-
-    #[test]
-    fn a_fence_shows_only_once_it_is_one() {
-        let written = "Look:\n\n```rust\nlet a = 1;\n```\nDone `x`.";
-        let mut shown = 0;
-        for end in 0..=written.len() {
-            let cut = cut(&written[..end], true);
-            assert!(!cut.concat().contains("``"), "{cut:?}");
-            // Nothing that is shown goes away again.
-            assert!(cut.len() >= shown, "{cut:?}");
-            shown = cut.len();
-        }
-        assert_eq!(
-            cut(written, true),
-            ["Look:", "[rust] let a = 1;", "Done `x`."]
-        );
-    }
-
-    #[test]
-    fn a_table_shows_only_once_it_is_one() {
-        let table = "So:\n\n| A | B |\n| - | - |\n| 1 | 2";
-        for end in 5..=table.len() {
-            let cut = cut(&table[..end], true).concat();
-            assert!(!cut.contains('|') || cut.contains("| - | - |"), "{cut}");
-        }
-        assert_eq!(cut(table, true), [table]);
-        // What ended before it was one is shown as it was written.
-        assert_eq!(cut("| A", false), ["| A"]);
-    }
-
-    #[test]
-    fn code_whose_end_never_came_is_still_code() {
-        assert_eq!(cut("```\nx", false), ["[] x"]);
-        assert_eq!(cut("", false), [""; 0]);
-    }
 }

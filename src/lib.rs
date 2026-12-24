@@ -13,11 +13,13 @@ mod format;
 mod git;
 mod instance;
 mod ledger;
+mod markdown;
 mod model;
 mod omp;
 mod pi;
 mod plain;
 mod programs;
+mod search;
 mod shell;
 mod storage;
 mod store;
@@ -26,6 +28,7 @@ mod terminals;
 mod testing;
 mod theme;
 mod ui;
+mod words;
 
 use std::sync::Arc;
 

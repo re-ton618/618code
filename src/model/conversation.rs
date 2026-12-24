@@ -277,6 +277,11 @@ impl Conversation {
         }
     }
 
+    /// Those that were changed since they were last taken.
+    pub(super) fn touched(&self) -> &[EntryId] {
+        &self.touched
+    }
+
     pub(super) fn take_touched(&mut self) -> impl Iterator<Item = EntryId> {
         self.touched.drain(..)
     }

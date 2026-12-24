@@ -88,6 +88,7 @@ impl Model {
                     None => Vec::new(),
                 };
             }
+            Action::Find => return self.find_here(window, focus),
             Action::Search => return vec![Effect::FocusSearch(window)],
             Action::ToggleSidebar => {
                 let toggled = WindowMessage::SidebarToggled(window, Region::Threads);

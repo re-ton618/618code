@@ -87,7 +87,8 @@ actions! {
     // i3 opens a tab with the other's.
     Dictate "Speak a message" Threads ["mod+shift+d", "mod+d", "mod+shift+d"];
     Stop "Stop the turn" Threads ["mod+.", "mod+.", "mod+."];
-    Search "Search threads" Threads ["mod+f", "mod+f", "mod+f"];
+    Find "Find in the thread" Threads ["mod+f", "mod+f", "mod+f"];
+    Search "Search all threads" Threads ["mod+k", "mod+k", "mod+k"];
     ToggleSidebar "Show or hide the sidebar" Threads
         ["mod+b", "mod+b", "mod+b"];
     ToggleFolder "Show or hide files and changes" Threads

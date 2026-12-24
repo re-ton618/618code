@@ -2,6 +2,7 @@ mod agents;
 mod background;
 mod capri;
 mod commands;
+mod find;
 mod subagents;
 mod voice;
 

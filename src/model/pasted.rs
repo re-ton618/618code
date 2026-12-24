@@ -276,8 +276,13 @@ pub(crate) struct Shortened {
     /// How much is not shown: "76 more lines".
     pub(crate) more: SharedString,
     pub(crate) ends: SharedString,
+    /// That begins within a line.
+    pub(crate) ends_cut: bool,
     /// All that comes after how it begins.
     pub(crate) rest: SharedString,
+    /// How long all of it is, in bytes: the message without the white space
+    /// after it.
+    pub(crate) length: usize,
 }
 
 /// The message in short; none for one that is not long. Its end shows too:
@@ -306,17 +311,14 @@ pub(crate) fn shortened(said: &str) -> Option<Shortened> {
         1 => format!("{} more characters", hidden.chars().count()),
         lines => format!("{lines} more lines"),
     };
-    let dots = if rest[..tail].ends_with('\n') {
-        ""
-    } else {
-        "\u{2026}"
-    };
     Some(Shortened {
         begins: said[..head].to_owned().into(),
         is_cut: !rest.starts_with('\n'),
         more: more.into(),
-        ends: format!("{dots}{}", &rest[tail..]).into(),
+        ends: rest[tail..].to_owned().into(),
+        ends_cut: !rest[..tail].ends_with('\n'),
         rest: rest.strip_prefix('\n').unwrap_or(rest).to_owned().into(),
+        length: said.len(),
     })
 }
 

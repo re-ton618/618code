@@ -4,6 +4,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::find::marked;
 use super::prose::{self, CODE_LINE_HEIGHT, CODE_TEXT_SIZE};
 use super::row::{self, END_PADDING, Line, Loudness, MARK_COLUMN, MONO, Mark, Outcome, Time};
 use crate::agent::{Change, FileDiff, Tool};
@@ -12,6 +13,7 @@ use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, caption};
+use crate::words::Marks;
 
 /// The most of an output that shows at once; the rest scrolls.
 pub(super) const MOST_HEIGHT: f32 = 240.0;
@@ -94,6 +96,7 @@ fn line(entry: &Entry) -> Line {
         note,
         outcome,
         time,
+        ..Line::default()
     }
 }
 
@@ -158,7 +161,7 @@ fn body(thread: ThreadId, id: EntryId) -> AnyElement {
         let running = store.entry(thread, id, |entry| {
             call(entry).is_some_and(|call| call.state == CallState::Running)
         });
-        command(output, running).into_element()
+        command(output, running, computed(Marks::default)).into_element()
     };
     let body = move || {
         // Why it failed is what it printed.
@@ -193,7 +196,19 @@ fn capped() -> Scroll {
 }
 
 /// What a command prints, its end in view while it runs.
-pub(super) fn command(output: Memo<SharedString>, running: Memo<bool>) -> impl IntoElement {
+pub(super) fn command(
+    output: Memo<SharedString>,
+    running: Memo<bool>,
+    marks: Memo<Marks>,
+) -> impl IntoElement {
+    let says = computed(move || {
+        let printed = output.get();
+        match (printed.is_empty(), running.get()) {
+            (true, true) => "No output yet".into(),
+            (true, false) => "No output".into(),
+            _ => printed,
+        }
+    });
     let printed = element_ref();
     effect(move || {
         output.with(|_| {});
@@ -207,14 +222,7 @@ pub(super) fn command(output: Memo<SharedString>, running: Memo<bool>) -> impl I
             .pl(px(MARK_COLUMN))
             .pr(px(END_PADDING))
             .py(px(PADDING_Y))
-            .child(prose::printed(move || {
-                let printed = output.get();
-                match (printed.is_empty(), running.get()) {
-                    (true, true) => "No output yet".into(),
-                    (true, false) => "No output".into(),
-                    _ => printed,
-                }
-            })),
+            .child(prose::as_printed(marked(says, marks))),
     )
 }
 

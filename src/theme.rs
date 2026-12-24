@@ -22,6 +22,10 @@ pub(crate) const CHROME_BORDER_WIDTH: f32 = 1.0;
 /// cannot be missed.
 const TINT: f32 = 0.1;
 const LOUD_TINT: f32 = 0.18;
+/// How much of the accent is in the fill of words that were found: they are
+/// to be read through it.
+const FOUND_TINT: f32 = 0.22;
+const FOUND_NOW_TINT: f32 = 0.55;
 
 /// Declares [`Id`] from one line per theme: its variant, its name, the
 /// slug it is saved as, its file and whether it is light. The first is
@@ -241,6 +245,15 @@ pub(crate) fn success() -> AdaptiveColor {
 /// The fill of what is chosen, and of what is being used.
 pub(crate) fn chosen_tint() -> AdaptiveColor {
     theme().primary.opacity(TINT)
+}
+
+/// The fill of words that were looked for, and of those that were gone to.
+pub(crate) fn found_tint() -> AdaptiveColor {
+    theme().primary.opacity(FOUND_TINT)
+}
+
+pub(crate) fn found_now_tint() -> AdaptiveColor {
+    theme().primary.opacity(FOUND_NOW_TINT)
 }
 
 /// The fill of what waits for the user.

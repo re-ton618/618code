@@ -9,12 +9,14 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use super::find::{in_line, marked};
 use crate::agent::Millis;
 use crate::model::chat::{self, Message as ChatMessage};
 use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::parts::live_square;
 use crate::shell::{Here, here};
 use crate::ui::{Icon, hint, pressable};
+use crate::words::Marks;
 use crate::{format, theme as tokens};
 
 /// The column of the marks, at the left of everything in a conversation:
@@ -100,9 +102,16 @@ pub(super) struct Line {
     pub(super) note: SharedString,
     pub(super) outcome: Outcome,
     pub(super) time: Time,
+    /// What is looked for in the target and in the note.
+    pub(super) marks: [Marks; 2],
 }
 
 impl Line {
+    /// The user went to something in it. That may be past what shows of it.
+    fn is_found(&self) -> bool {
+        self.marks.iter().any(|marks| marks.now.is_some())
+    }
+
     fn label(&self) -> SharedString {
         if self.target.is_empty() {
             self.verb.clone()
@@ -128,6 +137,9 @@ pub(super) fn columns(line: Memo<Line>) -> View {
     let outcome = computed(move || line.with(|line| line.outcome.clone()));
     let code = computed(move || line.with(|line| line.code));
     let time = computed(move || line.with(|line| line.time));
+    let target = computed(move || line.with(|line| line.target.clone()));
+    let note = computed(move || line.with(|line| line.note.clone()));
+    let marks = |at: usize| computed(move || line.with(|line| line.marks[at].clone()));
     let live = store.elapsed(move || match time.get() {
         Time::Since(since) => Some(since),
         _ => None,
@@ -148,7 +160,7 @@ pub(super) fn columns(line: Memo<Line>) -> View {
                 .text_color(move || theme().muted_foreground),
         )
         .child(
-            text(move || line.with(|line| line.target.clone()))
+            marked(target, marks(0))
                 .min_w(px(0.0))
                 .text_size(px(ROW_TEXT_SIZE))
                 .number_of_lines(1)
@@ -157,7 +169,7 @@ pub(super) fn columns(line: Memo<Line>) -> View {
                 .tooltip(hint(move || line.with(|line| line.target.clone()))),
         )
         .child(
-            text(move || line.with(|line| line.note.clone()))
+            marked(note, marks(1))
                 .flex_1()
                 .min_w(px(0.0))
                 .ml(move || {
@@ -232,7 +244,12 @@ pub(super) fn plain(line: Memo<Line>) -> View {
         .label(move || line.with(Line::label))
         .border_b_1()
         .border_color(move || theme().border)
+        .style_when(is_found(line), |s| s.bg(tokens::chosen_tint))
         .child(columns(line))
+}
+
+fn is_found(line: Memo<Line>) -> impl Fn() -> bool + Copy + 'static {
+    move || line.with(Line::is_found)
 }
 
 /// A row that shows `body` under it once it is pressed. The body gives
@@ -244,12 +261,14 @@ pub(super) fn unfolding(
     body: impl Fn() -> AnyElement + 'static,
 ) -> View {
     let Here { store, .. } = here();
+    let line = in_line(thread, id, line);
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let row = button()
         .w_full()
         .border_b_1()
         .border_color(move || theme().border)
-        .style_when(unfolded, |s| s.bg(move || theme().card));
+        .style_when(unfolded, |s| s.bg(move || theme().card))
+        .style_when(is_found(line), |s| s.bg(tokens::chosen_tint));
     view()
         .w_full()
         .child(

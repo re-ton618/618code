@@ -9,6 +9,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use super::find::{self, Piece, marked};
 use super::row::{
     self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
 };
@@ -16,11 +17,13 @@ use super::{approval, local, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
 use crate::model::chat;
 use crate::model::conversation::{Entry, EntryKind};
+use crate::model::find::Part;
 use crate::model::pasted::{self, Shortened};
 use crate::model::{EntryId, Millis, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here};
 use crate::ui::{Icon, caption, hint, pressable, tag};
+use crate::words::Marks;
 use crate::{format, plain, theme as tokens};
 
 /// A message of the user's.
@@ -120,6 +123,7 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         EntryKind::User { text, .. } => text.clone(),
         _ => SharedString::default(),
     });
+    let marks = find::marks(thread, id, Part::Text(0));
     let short = store.entry(thread, id, |entry| match &entry.kind {
         EntryKind::User { text, .. } => pasted::shortened(text),
         _ => None,
@@ -133,7 +137,7 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         Some(short) => shortened(thread, id, short, flip.clone()).into_element(),
         None => when(
             move || words.with(|words| !words.is_empty()),
-            move || spoken(move || words.get()),
+            move || as_spoken(marked(words, marks)),
         )
         .into_element(),
     });
@@ -235,7 +239,11 @@ pub(in crate::shell) fn users_words(
 }
 
 pub(in crate::shell) fn spoken(words: impl IntoReactive<SharedString>) -> Text {
-    text(words)
+    as_spoken(text(words))
+}
+
+fn as_spoken(words: Text) -> Text {
+    words
         .text_size(px(prose::TEXT_SIZE))
         .line_height(px(prose::LINE_HEIGHT))
         .select_text()
@@ -252,8 +260,12 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
         is_cut,
         more,
         ends,
+        ends_cut,
         rest,
+        length,
     } = short;
+    let marks = find::marks(thread, id, Part::Text(0));
+    let piece = move |piece: Memo<Piece>| as_spoken(find::marked_piece(piece, marks));
     let row = button()
         .h(px(ROW_HEIGHT))
         .flex_row()
@@ -282,21 +294,30 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
         );
     view()
         .w_full()
-        .child(spoken(move || {
-            if is_cut && !unfolded.get() {
-                format!("{begins}\u{2026}").into()
+        .child(piece(computed(move || Piece {
+            text: begins.clone(),
+            after: if is_cut && !unfolded.get() {
+                "\u{2026}"
             } else {
-                begins.clone()
-            }
-        }))
+                ""
+            },
+            ..Piece::default()
+        })))
         .child(row)
-        .child(spoken(move || {
-            if unfolded.get() {
-                rest.clone()
+        .child(piece(computed(move || {
+            let (text, cut) = if unfolded.get() {
+                (&rest, false)
             } else {
-                ends.clone()
+                (&ends, ends_cut)
+            };
+            Piece {
+                before: if cut { "\u{2026}" } else { "" },
+                text: text.clone(),
+                // Both are how the message ends.
+                at: length - text.len(),
+                after: "",
             }
-        }))
+        })))
 }
 
 fn when_said(says: Memo<SharedString>) -> Text {
@@ -355,7 +376,7 @@ fn thought(thread: ThreadId, id: EntryId) -> View {
             .border_b_1()
             .border_color(move || theme().border)
             .child(
-                text(move || words.get())
+                marked(words, find::marks(thread, id, Part::Text(0)))
                     .max_w(px(THOUGHT_MEASURE))
                     .text_size(px(THOUGHT_SIZE))
                     .line_height(px(THOUGHT_LINE_HEIGHT))
@@ -407,11 +428,16 @@ fn plan(thread: ThreadId, id: EntryId) -> View {
         .child(view().w_full().py(px(STEPS_PADDING_Y)).child(each(
             steps,
             |(at, _): &(usize, PlanStep)| *at,
-            |step, _| plan_step(computed(move || step.get().1)),
+            move |step, _| {
+                let at = step.with_untracked(|(at, _)| *at as u32);
+                let marks = find::marks(thread, id, Part::Step(at));
+                plan_step(computed(move || step.get().1), marks)
+            },
         )))
 }
 
-fn plan_step(step: Memo<PlanStep>) -> View {
+fn plan_step(step: Memo<PlanStep>, marks: Memo<Marks>) -> View {
+    let says = computed(move || step.with(|step| step.text.clone()));
     let state = computed(move || step.with(|step| step.state));
     view()
         .w_full()
@@ -437,7 +463,7 @@ fn plan_step(step: Memo<PlanStep>) -> View {
                 })),
         )
         .child(
-            text(move || step.with(|step| step.text.clone()))
+            marked(says, marks)
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(ROW_TEXT_SIZE))

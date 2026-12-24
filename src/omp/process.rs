@@ -24,7 +24,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
-use super::sound;
+use super::{sessions, sound};
 use crate::programs;
 
 /// A program an agent is, on whichever computer: the first of its name on the
@@ -138,6 +138,9 @@ pub(crate) trait Programs: Send + Sync {
     /// What the sound server tells of the microphones, as `pactl` prints it.
     /// It waits for that.
     fn microphones(&self) -> Result<String, String>;
+
+    /// The folder OMP keeps its conversations in.
+    fn sessions(&self) -> PathBuf;
 }
 
 /// What came of a run.
@@ -264,6 +267,10 @@ impl Programs for Installed {
             .output()
             .map_err(|error| format!("pactl did not start: {error}"))?;
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn sessions(&self) -> PathBuf {
+        sessions::folder()
     }
 }
 

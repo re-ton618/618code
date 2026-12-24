@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::conversation::{Conversation, Entry, EntryId, EntryKind};
+use super::find::Find;
 use super::settings::ToolDensity;
 use super::thread::Draft;
 use super::turns::Row;
@@ -21,6 +22,8 @@ pub(crate) struct View {
     /// The turns that ended and show their work, by their first entries.
     pub(super) unfolded_turns: HashSet<EntryId>,
     pub(crate) scroll: Scroll,
+    /// The strip that finds words in it, while it is open.
+    pub(super) find: Option<Find>,
 }
 
 impl View {
@@ -37,6 +40,21 @@ impl View {
         {
             self.unfolded_turns.insert(turn.first);
         }
+    }
+
+    /// Unfolds an entry, or folds it; whether it was the other way round.
+    pub(super) fn unfold(
+        &mut self,
+        id: EntryId,
+        entry: &Entry,
+        unfolded: bool,
+        tools: ToolDensity,
+    ) -> bool {
+        let is = unfolded_at_first(entry, tools) != self.flipped.contains(&id);
+        if is != unfolded {
+            flip(&mut self.flipped, id);
+        }
+        is != unfolded
     }
 }
 

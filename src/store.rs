@@ -28,6 +28,7 @@ mod folders;
 mod hints;
 mod last_turn;
 mod offers;
+mod search;
 mod terminals;
 mod usage;
 mod voice;
@@ -59,6 +60,7 @@ use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
+use crate::search::Library;
 use crate::ui::Popup;
 use crate::{Computer, format, model, storage, theme};
 
@@ -120,6 +122,12 @@ pub(crate) struct Store {
     written: terminals::Written,
     /// What is to be saved once the changes settle, and when.
     unsaved: Stored<Unsaved>,
+    /// The conversations of all threads, for what is looked for in them, and
+    /// for each window what gives up what it looks for now.
+    library: Stored<Arc<Library>>,
+    looks: Stored<HashMap<WindowId, Arc<AtomicBool>>>,
+    /// The fields of the strips that find words in a thread.
+    finds: Stored<HashMap<ThreadId, ElementRef>>,
     /// The app is closing: what its windows still tell changes nothing.
     closing: Stored<bool>,
     /// Where the folders are noted for what the threads' last turns change;
@@ -209,6 +217,7 @@ impl Store {
         let (voice, hears_voice) = voice::Voice::new(of_the_app.clone());
         let (capri, hears_capri) = capri::new(of_the_app.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
+        let library = search::library(&reached, epoch);
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
@@ -233,6 +242,9 @@ impl Store {
             terminals: stored(terminals),
             written: signal(BTreeMap::new()),
             unsaved: stored(Unsaved::default()),
+            library: stored(library),
+            looks: stored(HashMap::new()),
+            finds: stored(HashMap::new()),
             closing: stored(false),
             noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
             owner: Owner::current(),
@@ -499,6 +511,8 @@ impl Store {
                 Effect::NoteTurn(note) => self.note_turn(note),
                 Effect::ForgetTurn(place) => self.forget_turn(&place),
                 Effect::Quit => self.quit(),
+                Effect::LookForWords(window) => self.look_for_words(window),
+                Effect::FocusFind(thread) => self.focus_find(thread),
             }
         }
     }

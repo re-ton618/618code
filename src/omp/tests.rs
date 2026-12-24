@@ -2,6 +2,7 @@
 //! which is as OMP 19.8 says it.
 
 mod local;
+mod sessions;
 mod subagents;
 
 use std::sync::Arc;

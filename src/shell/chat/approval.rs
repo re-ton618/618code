@@ -5,10 +5,12 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::find::in_line;
 use super::row::{self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, Outcome, mark_cell};
 use super::{prose, tools};
 use crate::agent::{ApprovalRequest, Decision, Question, RequestId, Tool};
 use crate::model::conversation::{Answer, Entry, EntryKind};
+use crate::model::find::in_a_line;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::{Here, here};
@@ -33,7 +35,7 @@ pub(super) fn approval(thread: ThreadId, id: EntryId) -> impl IntoElement {
         } => Some(asked.clone()),
         _ => None,
     });
-    let line = store.entry(thread, id, decided);
+    let line = in_line(thread, id, store.entry(thread, id, decided));
     view().w_full().child(dynamic(move || {
         let awaited = awaited.get();
         untracked(|| match awaited {
@@ -212,7 +214,7 @@ pub(super) fn question(thread: ThreadId, id: EntryId) -> impl IntoElement {
         } => Some(asked.clone()),
         _ => None,
     });
-    let line = store.entry(thread, id, answered);
+    let line = in_line(thread, id, store.entry(thread, id, answered));
     view().w_full().child(dynamic(move || {
         let awaited = awaited.get();
         untracked(|| match awaited {
@@ -255,7 +257,7 @@ fn answered(entry: &Entry) -> Line {
         Answer::Given(answer) => Line {
             mark: Mark::Of(Icon::Question, Loudness::Quiet),
             verb: "Answered".into(),
-            target: answer.lines().collect::<Vec<_>>().join(", ").into(),
+            target: in_a_line(answer),
             note: asked.text.clone(),
             ..Line::default()
         },

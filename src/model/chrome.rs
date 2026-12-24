@@ -10,7 +10,7 @@ use super::conversation::EntryKind;
 use super::pace::{self, Place};
 use super::voice::engines::Task;
 use super::{Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
-use super::{catalog, select};
+use super::{catalog, search, select};
 use crate::agent::{Ability, RequestId, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
@@ -87,6 +87,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             } else {
                 model.chrome.searches.insert(window, text);
             }
+            return model.search_changed(window).into();
         }
         Message::CategoryPressed(category) => {
             model.chrome.category = category;
@@ -160,7 +161,8 @@ pub(crate) struct Section {
 }
 
 /// The sidebar of `window`: every project with its threads or, while
-/// something is searched for, the ones found, folded away or not.
+/// something is searched for, the ones found, folded away or not: by their
+/// titles, or by what was said in them.
 pub(crate) fn sections(model: &Model, window: WindowId) -> Vec<Section> {
     let query = searches(model, window).then(|| search(model, window).to_lowercase());
     select::by_project(model)
@@ -170,7 +172,7 @@ pub(crate) fn sections(model: &Model, window: WindowId) -> Vec<Section> {
             let folded = query.is_none() && model.chrome.folded.contains(&id);
             let mut waiting = 0;
             if let Some(query) = &query {
-                threads.retain(|&id| matches(model, id, query));
+                threads.retain(|&id| matches(model, id, query) || search::has(model, window, id));
                 if threads.is_empty() {
                     return None;
                 }

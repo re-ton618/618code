@@ -12,6 +12,7 @@ mod conversation;
 mod copy;
 mod empty;
 mod entries;
+mod find;
 mod links;
 mod local;
 mod menus;
@@ -52,6 +53,7 @@ enum Body {
 pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
     provide_context(prose::parts());
+    provide_context(find::Place::new());
     let shown = store.select(move |model| match model.threads.get(&thread) {
         Some(of) => match &of.known {
             Known::Whole if of.conversation.is_empty() => Body::Empty,
@@ -80,6 +82,7 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .children(over)
+        .child(find::strip(thread))
         .child(dynamic(move || {
             let shown = shown.get();
             untracked(|| match shown {

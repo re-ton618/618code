@@ -2,6 +2,7 @@
 //! new thread on the left, the search centered, the folder sidebar's toggle,
 //! Settings and the window buttons on the right.
 
+mod found;
 mod search;
 
 use nsh_base::{button, theme};

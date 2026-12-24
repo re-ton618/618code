@@ -26,6 +26,7 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
+mod aside;
 pub(crate) mod background;
 pub(crate) mod capri;
 pub(crate) mod catalog;
@@ -36,6 +37,7 @@ pub(crate) mod commands;
 pub(crate) mod conversation;
 pub(crate) mod editors;
 pub(crate) mod field;
+pub(crate) mod find;
 pub(crate) mod folders;
 pub(crate) mod hints;
 pub(crate) mod input;
@@ -47,6 +49,7 @@ pub(crate) mod pasted;
 pub(crate) mod projects;
 pub(crate) mod recall;
 pub(crate) mod saved;
+pub(crate) mod search;
 pub(crate) mod select;
 pub(crate) mod settings;
 pub(crate) mod subagents;
@@ -105,6 +108,7 @@ pub(crate) struct Model {
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
     pub(crate) background: background::State,
+    pub(crate) search: search::State,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -145,6 +149,8 @@ pub(crate) enum Message {
     /// The system's clock was set this much later, or earlier for less
     /// than 0.
     ClockSet(Millis),
+    Find(find::Message),
+    Search(search::Message),
 }
 
 /// What an update asks the store to do.
@@ -232,6 +238,11 @@ pub(crate) enum Effect {
     ForgetTurn(SharedString),
     /// Ends the app.
     Quit,
+    /// Looks through all conversations for what is typed in the search of the
+    /// window ([`search::wanted`]), or gives that up where nothing is.
+    LookForWords(WindowId),
+    /// Gives the keyboard to the strip that finds words in the thread.
+    FocusFind(ThreadId),
 }
 
 /// Who is to hear of an update.
@@ -300,6 +311,8 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         } => model.key_pressed(now, window, action, area).into(),
         Message::Picked { pick, area } => model.picked(now, pick, area).into(),
         Message::ClockSet(by) => model.clock_set(by),
+        Message::Find(message) => find::update(model, message),
+        Message::Search(message) => search::update(model, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -310,6 +323,8 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     let to_front = |effect: &Effect| matches!(effect, Effect::FocusWindow(_));
     if model.background.away && outcome.effects.iter().any(to_front) {
         model.come_back();
+    }
+    if find::follow(model) {
         outcome.reach = Reach::Model;
     }
     if outcome.reach == Reach::Model {
@@ -369,6 +384,7 @@ impl Model {
             last_turns: work.last_turns(epoch),
             opening: None,
             background: background::State::default(),
+            search: search::State::default(),
         };
         model.look_at_focused();
         model

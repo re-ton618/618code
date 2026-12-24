@@ -4,11 +4,13 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::find;
 use super::prose::{self, CODE_LINE_HEIGHT};
 use super::row::{self, Line, Loudness, Mark, Outcome};
 use super::tools::{self, MOST_HEIGHT, PADDING_Y};
 use crate::format;
 use crate::model::conversation::EntryKind;
+use crate::model::find::Part;
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
 use crate::ui::Icon;
@@ -22,7 +24,8 @@ pub(super) fn printed(thread: ThreadId, id: EntryId) -> View {
         EntryKind::Printed(says) => says.clone(),
         _ => SharedString::default(),
     });
-    let body = move || tools::command(says, computed(|| false)).into_element();
+    let marks = find::marks(thread, id, Part::Text(0));
+    let body = move || tools::command(says, computed(|| false), marks).into_element();
     let count = says.with_untracked(|says| says.lines().count());
     if count <= MOST_LINES {
         return view().w_full().child(body());

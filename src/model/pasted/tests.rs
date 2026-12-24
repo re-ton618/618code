@@ -181,7 +181,8 @@ fn a_long_message_shows_how_it_begins_and_ends() {
     assert_eq!(short.more.as_str(), "19201 more characters");
     assert!(short.is_cut && short.begins.ends_with('x'));
     assert_eq!(format!("{}{}", short.begins, short.rest), said);
-    assert!(short.ends.starts_with("\u{2026}x") && short.ends.ends_with('\u{e4}'));
+    assert!(short.ends_cut && short.ends.starts_with('x'));
+    assert!(short.ends.ends_with('\u{e4}'));
 }
 
 /// Numbers in circles are the user's own, wherever they come from.

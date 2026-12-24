@@ -352,6 +352,8 @@ pub(crate) struct Fake {
     awake: Arc<()>,
     /// What is to answer within a time does not.
     pub(crate) hangs: AtomicBool,
+    /// Where its conversations are kept.
+    pub(crate) sessions: Mutex<PathBuf>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -485,6 +487,10 @@ impl Programs for Fake {
 
     fn microphones(&self) -> Result<String, String> {
         self.ask(&["microphones"])
+    }
+
+    fn sessions(&self) -> PathBuf {
+        self.sessions.lock().unwrap().clone()
     }
 }
 

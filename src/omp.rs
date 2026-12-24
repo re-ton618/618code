@@ -23,6 +23,7 @@ pub(crate) mod offers;
 pub(crate) mod power;
 pub(crate) mod process;
 mod reading;
+pub(crate) mod sessions;
 pub(crate) mod sound;
 mod subagents;
 #[cfg(test)]

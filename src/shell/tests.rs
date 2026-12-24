@@ -8,6 +8,7 @@ mod capri;
 mod chat;
 mod chrome;
 mod clock;
+mod find;
 mod folder;
 mod hints;
 mod links;

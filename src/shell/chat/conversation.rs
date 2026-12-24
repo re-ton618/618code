@@ -11,6 +11,7 @@ use nsh_core::WheelEvent;
 use nsh_core::prelude::*;
 
 use super::entries::{self, Shape};
+use super::find;
 use super::row::ROW_HEIGHT;
 use super::turn;
 use crate::model::chat::{self, Message as ChatMessage, Scroll as Place};
@@ -86,7 +87,10 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     };
 
     let place = move || store.peek(|model| model.threads.get(&thread).map(|of| of.view.scroll));
-    let left_at = place();
+    let left_at = match find::begins_at(thread) {
+        Some(row) => Some(Place::At { row, offset: 0.0 }),
+        None => place(),
+    };
     // The list reports where it is while it is brought to where it was
     // left, and while it glides to its end; those are not the user's.
     let brought = Rc::new(Cell::new(false));
@@ -187,6 +191,24 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             jump();
         }
     });
+
+    find::follow(
+        thread,
+        find::List {
+            reach,
+            bring_to,
+            row_at: move |at: u32| rows.with_untracked(|rows| rows.get(at as usize).copied()),
+            put: put.clone(),
+            arrived: {
+                let seen = seen.clone();
+                move |row, offset| {
+                    if seen.get().left > END_ROOM {
+                        scrolled(Place::At { row, offset });
+                    }
+                }
+            },
+        },
+    );
 
     // A turn that ends folds, and may leave less than the view has room for:
     // the list is told where to be, as it would stay past an edge of that.
