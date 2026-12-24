@@ -142,7 +142,7 @@ impl Model {
         if let Some(desk) = self.desk_mut(id)
             && !rest.is_empty()
         {
-            desk.draft.text = rest.to_owned();
+            desk.draft.change(rest.to_owned());
         }
         vec![Effect::OpenSetup(id), Effect::SaveWork]
     }
@@ -159,7 +159,7 @@ impl Model {
         // What was there already comes along, and is not sent.
         let mut draft = std::mem::take(&mut desk.draft);
         if !text.is_empty() {
-            draft.text = text.to_owned();
+            draft.change(text.to_owned());
         }
         let desk = Desk {
             draft: Draft::default(),

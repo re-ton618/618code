@@ -9,6 +9,7 @@ use nsh_core::prelude::SharedString;
 
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
 use super::pasted::Paste;
+use super::recall::Recalled;
 use super::settings::{Profile, ProfileId, Settings};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
@@ -94,6 +95,8 @@ pub(crate) struct Draft {
     pub(crate) files: Vec<SharedString>,
     /// The long pastes that are folded; a mark stands for each in the text.
     pub(crate) pastes: Vec<Paste>,
+    /// The message an arrow brought back, for as long as that is the text.
+    pub(crate) recalled: Option<Recalled>,
 }
 
 impl Draft {

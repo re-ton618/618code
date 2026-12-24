@@ -84,8 +84,12 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
             if let Some(thread) = model.threads.get_mut(&target) {
-                let was = std::mem::replace(&mut thread.desk.draft.text, text);
-                model.hints.typed(target, was);
+                let (was, recalled) = thread.desk.draft.change(text);
+                // A command that comes back is no reason to open the menu,
+                // which would keep the arrows.
+                if !recalled {
+                    model.hints.typed(target, was);
+                }
                 if let Some(parent) = &mut thread.parent {
                     parent.refused = None;
                 }
@@ -114,7 +118,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 && let Some((name, rest)) = commands::own(model, id)
             {
                 if let Some(desk) = model.desk_mut(id) {
-                    desk.draft.text.clear();
+                    desk.draft.change(String::new());
                 }
                 return model.run(now, id, &name, &rest).into();
             }

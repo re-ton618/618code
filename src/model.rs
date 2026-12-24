@@ -41,6 +41,7 @@ pub(crate) mod keybinds;
 pub(crate) mod layout_text;
 pub(crate) mod pasted;
 pub(crate) mod projects;
+pub(crate) mod recall;
 pub(crate) mod saved;
 pub(crate) mod select;
 pub(crate) mod settings;

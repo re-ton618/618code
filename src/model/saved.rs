@@ -82,6 +82,7 @@ impl Work {
                         .iter()
                         .map(|(mark, of)| Paste::new(*mark, text(of)))
                         .collect(),
+                    recalled: None,
                 },
                 setup: Setup {
                     profile: ProfileId(saved.profile),

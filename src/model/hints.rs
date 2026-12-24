@@ -396,7 +396,7 @@ impl Model {
     ) -> Outcome {
         if let Some(desk) = self.desk_mut(thread) {
             let left = desk.draft.text[token.range.end..].trim_start().to_owned();
-            desk.draft.text = left;
+            desk.draft.change(left);
         }
         self.hints.open = None;
         let run = super::Message::Commands(CommandMessage::Run(thread, name, rest));

@@ -14,8 +14,9 @@ use nsh_core::prelude::*;
 
 use super::field::give_up;
 use crate::model::commands::Kind;
+use crate::model::field::Message as FieldMessage;
 use crate::model::hints::{self, Message as HintMessage, Row, What};
-use crate::model::{Message, ThreadId};
+use crate::model::{Message, ThreadId, recall};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::Icon;
@@ -103,7 +104,9 @@ pub(super) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
 }
 
 /// Has the keys work the menu while it is `open`: before the field hears
-/// them, and not while an input method composes in it.
+/// them, and not while an input method composes in it. The arrows bring back
+/// earlier messages where there is none and the field is empty
+/// ([`crate::model::recall`]).
 ///
 /// Enter is bound for as long as the field has the keyboard, and sends where it
 /// takes nothing. NSH passes over the repeats of a held key only until some
@@ -125,17 +128,32 @@ fn bind(thread: ThreadId, open: Memo<bool>) {
     let enters = stored(0u32);
     let let_go = stored(None::<Instant>);
     let bound = computed(move || open.get() || entered.get());
+    let recalls = store.select(move |model| recall::takes_arrows(model, thread));
+    let arrows = computed(move || bound.get() || recalls.get());
+    effect(move || {
+        if !arrows.get() {
+            return;
+        }
+        for (key, by) in [("up", -1), ("down", 1)] {
+            let press = move || {
+                entered.set(false);
+                if open.get_untracked() {
+                    store.dispatch(Message::Hints(HintMessage::Moved(by)));
+                } else if recalls.get_untracked() {
+                    store.dispatch(Message::Field(FieldMessage::Recalled(thread, by)));
+                }
+            };
+            on(key, true, Rc::new(press));
+        }
+    });
     effect(move || {
         if !bound.get() {
             return;
         }
         for (key, message) in [
-            ("up", HintMessage::Moved(-1)),
-            ("down", HintMessage::Moved(1)),
             ("tab", HintMessage::Taken(None)),
             ("escape", HintMessage::Closed),
         ] {
-            let repeats = matches!(message, HintMessage::Moved(_));
             let press = move || {
                 // Another key: Enter is no longer held.
                 entered.set(false);
@@ -145,7 +163,7 @@ fn bind(thread: ThreadId, open: Memo<bool>) {
                     give_up(store, thread);
                 }
             };
-            on(key, repeats, Rc::new(press));
+            on(key, false, Rc::new(press));
         }
     });
 

@@ -68,13 +68,16 @@ pub(crate) enum Message {
     Opened(ThreadId, char),
     /// That paste is not to be sent.
     Removed(ThreadId, char),
+    /// An arrow was pressed where it brings back what was sent before
+    /// ([`super::recall`]): up for less than 0.
+    Recalled(ThreadId, isize),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Changed(thread, field) => {
             let state = &mut model.field;
-            state.fields.insert(thread, field);
+            let was = state.fields.insert(thread, field).unwrap_or_default();
             if field.focused {
                 state.focused = Some(thread);
             } else if state.focused == Some(thread) {
@@ -82,6 +85,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 state.focused = None;
             }
             let mut outcome = model.follow_caret(now);
+            // Which keys are bound goes by these; the caret alone is no news.
+            if (was.focused, was.composing) != (field.focused, field.composing) {
+                outcome.reach = Reach::Model;
+            }
             if !field.composing
                 && let Some(effects) = model.composed(now, thread)
             {
@@ -106,6 +113,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Pasted(thread, text) => to_write(model.paste(thread, text)),
         Message::Opened(thread, mark) => to_write(model.unfold(thread, mark, true)),
         Message::Removed(thread, mark) => to_write(model.unfold(thread, mark, false)),
+        Message::Recalled(thread, by) => to_write(model.recall(thread, by)),
     }
 }
 
@@ -136,7 +144,7 @@ impl Model {
         let Some(desk) = self.desk_mut(thread) else {
             return;
         };
-        let draft = &mut desk.draft.text;
+        let mut draft = std::mem::take(&mut desk.draft.text);
         let Written {
             over, text, caret, ..
         } = written;
@@ -145,11 +153,12 @@ impl Model {
             None => field.selected.map_or(u32::MAX, |(_, end)| end),
         };
         let end = over.map_or(start, |over| over.end);
-        let (from, to) = (byte_at(draft, start), byte_at(draft, end));
+        let (from, to) = (byte_at(&draft, start), byte_at(&draft, end));
         draft.replace_range(from..to, &text);
         let after = units(&draft[..from + text.len()]);
         let caret = caret.unwrap_or(after);
         field.selected = Some((caret, caret));
+        desk.draft.change(draft);
         self.field.fields.insert(thread, field);
     }
 }

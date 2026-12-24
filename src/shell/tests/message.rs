@@ -1,4 +1,4 @@
-//! What is pasted in the message box.
+//! What is pasted in the message box, and what the arrows bring back to it.
 
 use nsh_core::PasteEvent;
 use nsh_testing::Headless;
@@ -55,4 +55,48 @@ fn a_folded_paste_opens_in_the_field_or_is_taken_out() {
     // The keyboard is in the field.
     app.press_char("!").unwrap();
     assert_eq!(typed(&app), format!("{}!", lines(20)));
+}
+
+#[test]
+fn up_brings_back_what_was_sent_and_down_goes_on() {
+    let mut app = open(&[8]);
+    for text in ["First", "Then\nthis"] {
+        app.type_text(FIELD, text).unwrap();
+        app.submit(FIELD).unwrap();
+        assert_eq!(typed(&app), "");
+    }
+    for (key, there) in [
+        ("up", "Then\nthis"),
+        ("up", "First"),
+        ("up", "Flaky checkout test"),
+        ("down", "First"),
+        ("down", "Then\nthis"),
+        ("down", ""),
+        ("up", "Then\nthis"),
+    ] {
+        app.press_key(key).unwrap();
+        assert_eq!(typed(&app), there, "{key}");
+    }
+    // Changed, it is a draft, which the arrows leave alone.
+    app.press_char("!").unwrap();
+    app.press_key("up").unwrap();
+    assert_eq!(typed(&app), "Then\nthis!");
+}
+
+#[test]
+fn up_works_in_a_field_that_was_only_given_the_keyboard() {
+    let mut app = open(&[8]);
+    app.press_key("ctrl+l").unwrap();
+    app.press_key("up").unwrap();
+    assert_eq!(typed(&app), "Flaky checkout test");
+}
+
+#[test]
+fn the_arrows_are_the_menus_while_it_is_open() {
+    let mut app = open(&[8]);
+    app.type_text(FIELD, "/").unwrap();
+    app.wait_for("label:Suggestions").unwrap();
+    app.press_key("down").unwrap();
+    app.press_key("up").unwrap();
+    assert_eq!(typed(&app), "/");
 }
