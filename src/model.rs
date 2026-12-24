@@ -63,8 +63,8 @@ use std::collections::BTreeMap;
 use nsh_core::geometry::{Points, Size};
 use nsh_core::prelude::SharedString;
 
+use crate::agent::{Agent, Order, Report};
 pub(crate) use crate::agent::{Millis, ThreadId};
-use crate::agent::{Order, Report};
 use crate::editors::Editor;
 pub(crate) use conversation::EntryId;
 use folders::FileId;
@@ -197,8 +197,8 @@ pub(crate) enum Effect {
     OpenSetup(ThreadId),
     /// Lets the user choose files to go with the thread's next message.
     ChooseFiles(ThreadId),
-    /// Asks an agent which commands there are in the project's folder.
-    AskCommands(ProjectId),
+    /// Asks an agent which commands it has in the project's folder.
+    AskCommands(ProjectId, Agent),
     /// Starts the user's shell in this folder.
     StartTerminal(TerminalId, SharedString),
     /// Looks whether something runs in it, which is to end.

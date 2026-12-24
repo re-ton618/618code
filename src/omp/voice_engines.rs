@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use self::known::Known;
 use super::offers::written;
-use super::process::{Installed, Programs, last_words};
+use super::process::{Installed, PROGRAM, Programs, last_words};
 use crate::model::settings::{ANY_LANGUAGE, Server, Voice};
 use crate::model::voice::engines::{
     Engine, Hears, LOCAL, Microphone, Place, Ready, Secret, YOUR_SERVER,
@@ -79,7 +79,7 @@ fn folder() -> PathBuf {
 /// UI's thread.
 pub(crate) fn launch(voice: &Voice) -> Result<Launch, String> {
     if !voice.microphone.is_empty() {
-        let printed = Installed.microphones();
+        let printed = Installed(&PROGRAM).microphones();
         let name = &voice.microphone;
         connected(name, &printed.unwrap_or_default())?;
     }

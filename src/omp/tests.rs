@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::process::Line;
-use super::{HELD, Heard, Omp, RESTS, history};
+use super::{HELD, Omp, RESTS, history};
 use crate::agent::{
-    Command, Decision, Effort, Event, Order, Past, Permission, Report, RequestId, Spent, StepState,
-    ThreadId, Tool, TurnOutcome, TurnSetup,
+    Agent, Command, Decision, Effort, Event, Order, Past, Permission, Report, RequestId, Spent,
+    StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
+use crate::agents::Heard;
 use crate::testing::{Fake, words};
 
 const THREAD: ThreadId = ThreadId(1);
@@ -30,6 +31,7 @@ struct Bench {
 
 fn setup() -> TurnSetup {
     TurnSetup {
+        agent: Agent::Omp,
         folder: FOLDER.into(),
         session: None,
         model: "acme/one".into(),

@@ -7,22 +7,41 @@ use serde::{Deserialize, Serialize};
 use super::keybinds::{self, Keybinds};
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
-use crate::agent::{Effort, Permission};
+use crate::agent::{Agent, Effort, Permission};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ProfileId(pub(crate) u32);
 
-/// How a thread begins: with which model, and how that is to work.
+/// How a thread begins: with which agent and model, and how that is to work.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Profile {
     pub(crate) id: ProfileId,
     pub(crate) name: SharedString,
+    pub(crate) agent: Agent,
     /// The model's selector; empty for the agent's own default, until that
     /// is known.
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
+}
+
+impl Profile {
+    /// It is run by `agent` from now on, with the model that begins with by
+    /// itself: one of another agent's means nothing to it.
+    pub(crate) fn give_to(&mut self, agent: Agent) {
+        if agent == self.agent {
+            return;
+        }
+        // Nobody chose what was the only one there: it goes no further.
+        let chosen = self.agent.why_no_others().is_none();
+        let offered = agent.permissions();
+        if !chosen || !offered.contains(&self.permission) {
+            self.permission = offered[0];
+        }
+        self.agent = agent;
+        self.model = SharedString::default();
+    }
 }
 
 /// How a tab's composer is while its thread works.
@@ -135,8 +154,8 @@ impl Default for Voice {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Capri {
     pub(crate) on: bool,
-    /// The selector of the model she thinks with; empty for the default
-    /// profile's.
+    /// The selector of the model she thinks with; empty for a profile's
+    /// ([`super::capri::lends`]).
     pub(crate) model: SharedString,
 }
 
@@ -174,7 +193,8 @@ impl Default for Settings {
             keybinds: Keybinds::default(),
             profiles: vec![Profile {
                 id: ProfileId(0),
-                name: "OMP".into(),
+                name: Agent::default().name().into(),
+                agent: Agent::default(),
                 model: SharedString::default(),
                 effort: Effort::default(),
                 permission: Permission::default(),
@@ -260,8 +280,11 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let Some(kept) = settings.profiles.iter_mut().find(|of| of.id == profile.id) else {
                 return Reach::Nothing.into();
             };
+            let agent = profile.agent;
             *kept = profile;
-            vec![Effect::SaveSettings]
+            let mut effects = model.choose_models(agent);
+            effects.push(Effect::SaveSettings);
+            effects
         }
         Message::DefaultProfileChosen(id) => {
             if settings.profile(id).is_some() {

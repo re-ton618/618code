@@ -41,7 +41,7 @@ impl Store {
             Task::Download(selector) => self.download_engine(selector),
             Task::EndDownload => {
                 let goes_on = self.downloads.get();
-                let programs = self.programs.get();
+                let programs = self.reached.get().omp;
                 // What came of it is told as it ends.
                 drop(blocking(move || downloads::end(&*programs, &goes_on)));
             }
@@ -61,7 +61,7 @@ impl Store {
         told: impl FnOnce(Result<T, String>) -> EngineMessage + 'static,
     ) {
         let store = *self;
-        let programs = self.programs.get();
+        let programs = self.reached.get().omp;
         spawn(async move {
             let answer = blocking(move || ask(&*programs)).await;
             let answer = answer.unwrap_or_else(|error| Err(error.to_string()));

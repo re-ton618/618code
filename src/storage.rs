@@ -1,13 +1,13 @@
 //! What the app remembers between runs, through NSH's platform storage (a
 //! file in the app's data directory on the desktops): its settings, the
 //! layout of its windows, its folders and threads, and the talk with Capri.
-//! The conversations are OMP's to keep.
+//! The conversations are their agents' to keep.
 
 use nsh_core::storage::Storage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Effort, Millis, Permission};
+use crate::agent::{Agent, Effort, Millis, Permission};
 use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
@@ -102,6 +102,8 @@ struct SavedProfile {
     model: String,
     effort: Effort,
     permission: Permission,
+    #[serde(default)]
+    agent: Agent,
 }
 
 pub(crate) fn load_settings() -> Settings {
@@ -115,6 +117,7 @@ pub(crate) fn load_settings() -> Settings {
         .map(|of| Profile {
             id: ProfileId(of.id),
             name: of.name.into(),
+            agent: of.agent,
             model: of.model.into(),
             effort: of.effort,
             permission: of.permission,
@@ -186,6 +189,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                     model: of.model.to_string(),
                     effort: of.effort,
                     permission: of.permission,
+                    agent: of.agent,
                 })
                 .collect(),
             default_profile: settings.default_profile.0,
@@ -262,5 +266,12 @@ mod tests {
             let saved: SavedSettings = serde_json::from_str(saved).unwrap();
             assert_eq!(saved.volume, volume);
         }
+    }
+
+    #[test]
+    fn a_profile_from_before_there_was_another_agent_is_omps() {
+        let kept = r#"{"id":1,"name":"A","model":"","effort":"low","permission":"ask"}"#;
+        let kept: SavedProfile = serde_json::from_str(kept).unwrap();
+        assert_eq!(kept.agent, Agent::Omp);
     }
 }

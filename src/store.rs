@@ -1,6 +1,6 @@
 //! The app's store: the only writer of the [`Model`], who tells what reads
 //! it of a change, and what carries out the effects an update asks for. The
-//! agents are behind it ([`crate::omp`]).
+//! agents are behind it ([`crate::agents`]).
 //!
 //! # Reading
 //!
@@ -46,7 +46,8 @@ use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::agent::{Millis, Order, Report};
+use crate::agent::{Agent, Millis, Order, Report};
+use crate::agents::{Agents, Heard, Reached};
 use crate::editors::Editors;
 use crate::ledger::Places;
 use crate::model::conversation::{Entry, EntryKind};
@@ -55,8 +56,6 @@ use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
-use crate::omp::process::Programs;
-use crate::omp::{Heard, Omp};
 use crate::terminals::Shells;
 use crate::ui::Popup;
 use crate::{format, model, storage, theme};
@@ -82,10 +81,10 @@ pub(crate) struct Store {
     changes: Signal<u64>,
     /// Counts the changes of each entry someone reads.
     entries: Stored<HashMap<(ThreadId, EntryId), Signal<u32>>>,
-    agents: Stored<Omp>,
+    agents: Stored<Agents>,
     voice: voice::Voice,
     capri: Stored<crate::omp::capri::Capri>,
-    programs: Stored<Arc<dyn Programs>>,
+    reached: Stored<Reached>,
     editors: Stored<Arc<dyn Editors>>,
     /// When the providers' limits were last asked for.
     usage_asked: Stored<Option<Instant>>,
@@ -173,32 +172,32 @@ pub(crate) fn store() -> Store {
 
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
-    /// the agents, which `programs` reach, what they offer, and looks which
+    /// the agents, which are `reached` so, what they offer, and looks which
     /// `editors` there are. Its terminals run `shells`, and what the agents
     /// used is read in `places`. The app started at `epoch`, by which `model`
     /// counts its times too.
     pub(crate) fn new(
-        mut model: Model,
+        model: Model,
         epoch: Millis,
-        programs: Arc<dyn Programs>,
+        reached: Reached,
         editors: Arc<dyn Editors>,
         shells: Arc<dyn Shells>,
         places: Places,
     ) -> Self {
         theme::apply(model.settings.theme);
-        model.commands.refuse(crate::omp::commands::REFUSED);
         let (heard, hears) = unbounded_channel();
-        let (voice, hears_voice) = voice::Voice::new(programs.clone());
-        let (capri, hears_capri) = capri::new(programs.clone());
+        let of_the_app = reached.of(Agent::OF_THE_APP);
+        let (voice, hears_voice) = voice::Voice::new(of_the_app.clone());
+        let (capri, hears_capri) = capri::new(of_the_app.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
             entries: stored(HashMap::new()),
-            agents: stored(Omp::new(programs.clone(), heard, epoch)),
+            agents: stored(Agents::new(&reached, &heard, epoch)),
             voice,
             capri,
-            programs: stored(programs),
+            reached: stored(reached),
             editors: stored(editors),
             usage_asked: stored(None),
             books: stored(usage::Books::new(places)),
@@ -230,7 +229,9 @@ impl Store {
         store.run_voice(hears_voice);
         store.run_capri(hears_capri);
         store.run_terminals(wrote);
-        store.ask_offers();
+        for agent in Agent::ALL {
+            store.ask_offers(agent);
+        }
         store.ask_usage();
         store.read_branches();
         store.find_editors();
@@ -443,7 +444,7 @@ impl Store {
                     composer.setup.open();
                 }
                 Effect::ChooseFiles(thread) => self.attach(thread),
-                Effect::AskCommands(project) => self.ask_commands(project),
+                Effect::AskCommands(project, agent) => self.ask_commands(project, agent),
                 Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
                 Effect::LookBeforeEnd(id) => self.look_before_end(id),
                 Effect::EndTerminal(id) => self.end_terminal(id),
@@ -484,7 +485,7 @@ impl Store {
     }
 
     /// Dispatches what the agents have to say as `of` is done with them.
-    fn report(&self, of: impl FnOnce(&mut Omp, Millis, &mut Vec<Report>)) {
+    fn report(&self, of: impl FnOnce(&mut Agents, Millis, &mut Vec<Report>)) {
         let now = self.now();
         let mut reports = Vec::new();
         self.agents.with(|agents| of(agents, now, &mut reports));

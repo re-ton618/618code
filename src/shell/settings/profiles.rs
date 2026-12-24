@@ -1,11 +1,12 @@
-//! Profiles: how new threads begin. Of each its name, its model, how long
-//! that thinks and what it may do.
+//! Profiles: how new threads begin. Of each its name, its agent and model,
+//! how long that thinks and what it may do.
 
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 
 use super::{CELL_PADDING, TEXT_SIZE};
-use crate::agent::{Effort, Permission};
+use crate::agent::{Agent, Effort, Permission};
+use crate::model::catalog::Asked;
 use crate::model::settings::{Message as SettingsMessage, Profile, ProfileId};
 use crate::model::{Message, catalog, select};
 use crate::shell::model_list::model_list;
@@ -13,7 +14,7 @@ use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{
     accent_button, cells, choice, chrome_text_button, edged, label_column_row, section_title,
-    selection, strip,
+    selection, strip, warning_strip,
 };
 
 /// The longest a profile's name gets.
@@ -74,19 +75,34 @@ fn profile(id: ProfileId) -> View {
     };
     let called = store.select(move |model| {
         let profile = model.settings.profile(id);
-        profile.map_or_else(SharedString::default, |of| catalog::name(model, &of.model))
+        profile.map_or_else(SharedString::default, |of| {
+            catalog::name(model, of.agent, &of.model)
+        })
     });
     // How long it can think is the model's to say.
     let efforts = store.select(move |model| {
         let profile = model.settings.profile(id);
-        profile.map_or_else(Vec::new, |of| catalog::efforts(model, &of.model))
+        profile.map_or_else(Vec::new, |of| catalog::efforts(model, of.agent, &of.model))
+    });
+    let agent = computed(move || {
+        profile.with(|profile| profile.as_ref().map_or_else(Agent::default, |of| of.agent))
+    });
+    let trouble = store.select(move |model| {
+        let agent = agent.get();
+        match &model.offers.of(agent).asked {
+            Asked::Failed(why) => Some(SharedString::from(format!(
+                "{why} Threads with this profile cannot run without {}.",
+                agent.name()
+            ))),
+            _ => None,
+        }
     });
     let choosing = signal(false);
     let pick = move |selector: SharedString| {
         choosing.set(false);
         set(&|profile| {
-            profile.effort =
-                store.peek(|model| catalog::effort_for(model, &selector, profile.effort));
+            profile.effort = store
+                .peek(|model| catalog::effort_for(model, profile.agent, &selector, profile.effort));
             profile.model = selector.clone();
         });
     };
@@ -95,6 +111,20 @@ fn profile(id: ProfileId) -> View {
             of.label(),
             move || is(&|profile| profile.effort == of),
             move || set(&|profile| profile.effort = of),
+        )
+    };
+    let run_by = move |of: Agent| {
+        choice(
+            of.name(),
+            move || agent.get() == of,
+            move || set(&|profile| profile.give_to(of)),
+        )
+    };
+    let permission = move |of: Permission| {
+        choice(
+            of.label(),
+            move || is(&|profile| profile.permission == of),
+            move || set(&|profile| profile.permission = of),
         )
     };
 
@@ -145,6 +175,15 @@ fn profile(id: ProfileId) -> View {
                 set(&|profile| profile.name = name.clone());
             })),
         )
+        .child(label_column_row("Agent").children(Agent::ALL.map(run_by)))
+        .child(dynamic(move || {
+            trouble.get().map(|why| {
+                warning_strip(why)
+                    .border_b_1()
+                    .border_color(border)
+                    .into_element()
+            })
+        }))
         .child(label_column_row("Model").child(dynamic(move || {
             let called = called.get();
             untracked(|| {
@@ -157,21 +196,24 @@ fn profile(id: ProfileId) -> View {
         })))
         .child(when(
             move || choosing.get(),
-            move || model_list(selector, pick),
+            move || model_list(move || agent.get(), selector, pick),
         ))
         .child(label_column_row("Effort").child(dynamic(move || {
             let efforts = efforts.get();
             untracked(|| cells(efforts.into_iter().map(effort)))
         })))
-        .child(
-            label_column_row("Permission").children(Permission::ALL.map(|of| {
-                choice(
-                    of.label(),
-                    move || is(&|profile| profile.permission == of),
-                    move || set(&|profile| profile.permission = of),
-                )
-            })),
-        )
+        .child(dynamic(move || {
+            let agent = agent.get();
+            untracked(|| {
+                let choices = agent.permissions().iter().copied().map(permission);
+                let why = agent.why_no_others();
+                view()
+                    .w_full()
+                    .child(label_column_row("Permission").children(choices))
+                    .children(why.map(|why| strip(why).border_b_1().border_color(border)))
+                    .into_element()
+            })
+        }))
 }
 
 /// The field of a profile's name, which `rename` is told as it is typed. A

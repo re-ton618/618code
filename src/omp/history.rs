@@ -245,7 +245,7 @@ pub(super) fn time(message: &Value) -> Option<Millis> {
 }
 
 /// The text of a message's `content`.
-pub(super) fn said(content: &Value) -> String {
+pub(crate) fn said(content: &Value) -> String {
     if let Some(text) = content.as_str() {
         return text.to_owned();
     }

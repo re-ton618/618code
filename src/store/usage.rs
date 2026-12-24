@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::*;
 
 use super::Store;
+use crate::agent::Agent;
 use crate::ledger::{Ledger, Places};
 use crate::model::Message;
 use crate::model::usage::{self, Message as UsageMessage};
@@ -34,7 +35,7 @@ impl Store {
     pub(super) fn read_usage(&self) {
         let store = *self;
         let now = nsh_core::time::now();
-        let programs = self.programs.get();
+        let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
         let (ledger, ask) = self.books.with(|books| {
             let asked = books.prices_asked;
             let ask = asked.is_none_or(|at| now.saturating_duration_since(at) >= PRICES_KEEP);

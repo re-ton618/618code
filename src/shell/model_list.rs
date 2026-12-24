@@ -6,7 +6,7 @@ use nsh_base::{CommandEntry, CommandItem, command, theme};
 use nsh_core::prelude::*;
 
 use super::{Here, here};
-use crate::agent::Offered;
+use crate::agent::{Agent, Offered};
 use crate::model::catalog::Asked;
 use crate::theme as tokens;
 use crate::ui::{accent_button, caption, edged, label_column_row, selection, strip};
@@ -18,30 +18,34 @@ const PADDING: f32 = 10.0;
 const TEXT_SIZE: f32 = 11.0;
 const PROVIDER_SIZE: f32 = 10.0;
 
-/// The list, with its line under it. The one with the selector `chosen` is
-/// marked, and `pick` is given the selector of the one taken.
+/// The list of the agent's, with its line under it. The one with the selector
+/// `chosen` is marked, and `pick` is given the selector of the one taken.
 pub(super) fn model_list(
+    agent: impl Fn() -> Agent + 'static,
     chosen: impl Fn() -> SharedString + 'static,
     pick: impl Fn(SharedString) + Copy + 'static,
 ) -> View {
     let Here { store, .. } = here();
-    let asked = store.select(|model| model.offers.asked.clone());
+    let agent = computed(agent);
+    let asked = store.select(move |model| model.offers.of(agent.get()).asked.clone());
     let chosen = computed(chosen);
     view()
         .w_full()
         .border_b_1()
         .border_color(move || theme().border)
         .child(dynamic(move || {
-            let (asked, chosen) = (asked.get(), chosen.get());
+            let (agent, asked, chosen) = (agent.get(), asked.get(), chosen.get());
             untracked(|| match asked {
-                Asked::Waiting => strip("Asking OMP for its models\u{2026}").into_element(),
-                Asked::Failed(why) => failed(&why).into_element(),
-                Asked::Told => list(&chosen, pick).into_element(),
+                Asked::Waiting => {
+                    strip(format!("Asking {} for its models\u{2026}", agent.name())).into_element()
+                }
+                Asked::Failed(why) => failed(agent, &why).into_element(),
+                Asked::Told => list(agent, &chosen, pick).into_element(),
             })
         }))
 }
 
-fn failed(why: &str) -> View {
+fn failed(agent: Agent, why: &str) -> View {
     let Here { store, .. } = here();
     view()
         .w_full()
@@ -50,15 +54,15 @@ fn failed(why: &str) -> View {
             label_column_row("Models")
                 .border_b(px(0.0))
                 .child(edged(accent_button("Ask again", move || {
-                    store.ask_offers()
+                    store.ask_offers(agent)
                 }))),
         )
 }
 
-fn list(chosen: &str, pick: impl Fn(SharedString) + Copy + 'static) -> View {
+fn list(agent: Agent, chosen: &str, pick: impl Fn(SharedString) + Copy + 'static) -> View {
     let Here { store, .. } = here();
     let items: Vec<CommandItem> = store.peek(|model| {
-        let models = &model.offers.catalog.models;
+        let models = &model.offers.of(agent).catalog.models;
         let is_chosen = |of: &&Offered| of.selector == *chosen;
         // The one there is comes first.
         let first = models.iter().filter(is_chosen);

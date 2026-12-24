@@ -6,6 +6,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 
 use super::Store;
+use crate::agent::Agent;
 use crate::model::Message;
 use crate::model::catalog::{self, Message as OfferMessage};
 use crate::omp::offers;
@@ -15,19 +16,17 @@ use crate::omp::offers;
 const USAGE_KEEPS: Duration = Duration::from_secs(60);
 
 impl Store {
-    /// Asks which models there are.
-    pub(crate) fn ask_offers(&self) {
+    /// Asks the agent which models there are.
+    pub(crate) fn ask_offers(&self, agent: Agent) {
         let store = *self;
-        let programs = self.programs.get();
+        let reached = self.reached.get();
         self.owner.run(|| {
             spawn(async move {
-                let answers = blocking(move || offers::catalog(&*programs)).await;
-                let told = match answers {
-                    Ok(Ok(answers)) => answers.read(),
-                    Ok(Err(why)) => Err(why.into()),
+                let told = match blocking(move || reached.catalog(agent)).await {
+                    Ok(told) => told.map_err(SharedString::from),
                     Err(error) => Err(error.to_string().into()),
                 };
-                store.dispatch(Message::Offers(OfferMessage::Told(told)));
+                store.dispatch(Message::Offers(OfferMessage::Told(agent, told)));
             });
         });
     }
@@ -41,7 +40,7 @@ impl Store {
         }
         self.usage_asked.replace(Some(now));
         let store = *self;
-        let programs = self.programs.get();
+        let programs = self.reached.get().omp;
         self.owner.run(|| {
             spawn(async move {
                 let printed = blocking(move || programs.ask(&["usage", "--json"])).await;

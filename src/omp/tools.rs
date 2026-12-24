@@ -84,7 +84,7 @@ fn edited(args: &Value, folder: &str) -> impl Iterator<Item = SharedString> {
 
 /// What a call is about: the tasks it hands out, a line each, or the first
 /// thing in `args` that says so.
-fn about(args: &Value) -> SharedString {
+pub(crate) fn about(args: &Value) -> SharedString {
     const TELLING: [&str; 8] = [
         "title", "query", "action", "op", "name", "url", "path", "file",
     ];
@@ -163,7 +163,7 @@ fn diff_line(line: &str) -> DiffLine {
 }
 
 /// What a result says, as a person would read it.
-pub(super) fn output(result: &Value) -> String {
+pub(crate) fn output(result: &Value) -> String {
     if let Some(shown) = result["details"]["displayContent"]["text"].as_str() {
         return shown.to_owned();
     }
@@ -197,7 +197,7 @@ pub(super) fn plan(phases: &Value) -> Option<Vec<PlanStep>> {
 }
 
 /// `path` as it is from `folder`, where it is in it.
-fn within(folder: &str, path: &str) -> SharedString {
+pub(crate) fn within(folder: &str, path: &str) -> SharedString {
     path.strip_prefix(folder)
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| !rest.is_empty())
@@ -206,7 +206,7 @@ fn within(folder: &str, path: &str) -> SharedString {
         .into()
 }
 
-pub(super) fn text(value: &Value) -> SharedString {
+pub(crate) fn text(value: &Value) -> SharedString {
     value.as_str().unwrap_or_default().to_owned().into()
 }
 

@@ -16,7 +16,7 @@ mod calls;
 pub(crate) mod capri;
 pub(crate) mod commands;
 mod form;
-mod history;
+pub(crate) mod history;
 mod local;
 pub(crate) mod offers;
 pub(crate) mod process;
@@ -25,7 +25,7 @@ pub(crate) mod sound;
 mod subagents;
 #[cfg(test)]
 mod tests;
-mod tools;
+pub(crate) mod tools;
 pub(crate) mod voice;
 pub(crate) mod voice_engines;
 
@@ -42,8 +42,27 @@ use self::local::{Local, Room};
 use self::process::{Ends, Frame, Line, Pipe, Programs};
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
-    Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId, TurnOutcome,
-    TurnSetup,
+    Ability, Agent, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
+    TurnOutcome, TurnSetup,
+};
+use crate::agents::{Facts, Heard, Numbers};
+
+pub(crate) const FACTS: Facts = Facts {
+    name: "OMP",
+    abilities: &[
+        Ability::Steer,
+        Ability::AskAside,
+        Ability::Subagents,
+        Ability::SpendingLimit,
+        Ability::Commands,
+        Ability::Compact,
+        Ability::ContextParts,
+        Ability::ManageSkills,
+        Ability::Limits,
+    ],
+    permissions: &Permission::ALL,
+    no_others: "",
+    refused: commands::REFUSED,
 };
 
 /// How long a call that may have to be asked for is held back, for the
@@ -83,16 +102,6 @@ const PAGES: &str = "pages";
 const ROOM: &str = "room";
 const STOP: &str = "stop";
 
-/// Something a process said, and whose it is.
-#[derive(Debug)]
-pub(crate) struct Heard {
-    thread: ThreadId,
-    /// The number of the process: an earlier one of the thread has nothing
-    /// more to say.
-    run: u32,
-    frame: Frame,
-}
-
 pub(crate) struct Omp {
     programs: Arc<dyn Programs>,
     /// Takes what the processes say to whoever gives it to [`Omp::take`].
@@ -104,17 +113,6 @@ pub(crate) struct Omp {
     /// When the app started, in milliseconds of the system's clock.
     epoch: Millis,
     numbers: Numbers,
-}
-
-/// Numbers that are given once: of processes, calls, requests and prompts.
-#[derive(Default)]
-struct Numbers(u32);
-
-impl Numbers {
-    fn next(&mut self) -> u32 {
-        self.0 += 1;
-        self.0
-    }
 }
 
 /// The process of a thread.
@@ -262,7 +260,9 @@ impl Omp {
 
     /// Takes in what a process said, and adds what that is to `reports`.
     pub(crate) fn take(&mut self, now: Millis, heard: Heard, reports: &mut Vec<Report>) {
-        let Heard { thread, run, frame } = heard;
+        let Heard {
+            thread, run, frame, ..
+        } = heard;
         let Some(link) = self.links.get_mut(&thread).filter(|link| link.run == run) else {
             return;
         };
@@ -382,7 +382,12 @@ impl Omp {
             Ends::ByItself,
             Box::new(move |frame| {
                 // Nobody listens any more as the app closes.
-                let _ = heard.send(Heard { thread, run, frame });
+                let _ = heard.send(Heard {
+                    agent: Agent::Omp,
+                    thread,
+                    run,
+                    frame,
+                });
             }),
         )?;
         for line in [

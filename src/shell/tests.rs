@@ -10,6 +10,7 @@ mod folder;
 mod hints;
 mod links;
 mod message;
+mod pi;
 mod subagents;
 mod terminals;
 mod turns;

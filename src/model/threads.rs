@@ -12,8 +12,8 @@ use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
 use super::{chat, commands, select};
 use crate::agent::{
-    Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId, SubagentOrder,
-    TurnOutcome, TurnSetup,
+    Ability, Agent, Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId,
+    SubagentOrder, TurnOutcome, TurnSetup,
 };
 
 #[derive(Debug, Clone)]
@@ -179,6 +179,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             vec![order(id, Command::Reply { request, text })]
         }
         Message::ProfileChosen(target, id) => {
+            // The other's profile is for another thread.
+            if stays_with(model, target, id).is_some() {
+                return Reach::Nothing.into();
+            }
             let setup = model.settings.profile(id).map(Setup::of);
             if let (Some(desk), Some(setup)) = (model.desk_mut(target), setup) {
                 desk.setup = setup;
@@ -190,11 +194,12 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 .collect()
         }
         Message::ModelChosen(target, selector) => {
-            let effort = model.desk(target).map(|desk| desk.setup.effort);
-            let effort = catalog::effort_for(model, &selector, effort.unwrap_or_default());
-            if let Some(desk) = model.desk_mut(target) {
-                desk.setup.model = selector;
-                desk.setup.effort = effort;
+            if let Some(Setup { agent, effort, .. }) = model.desk(target).map(|desk| &desk.setup) {
+                let effort = catalog::effort_for(model, *agent, &selector, *effort);
+                if let Some(desk) = model.desk_mut(target) {
+                    desk.setup.model = selector;
+                    desk.setup.effort = effort;
+                }
             }
             vec![Effect::SaveWork]
         }
@@ -264,7 +269,10 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 continue;
             }
             Event::Slashes(slashes) => {
-                if model.commands.know(of.desk.project, slashes) {
+                if model
+                    .commands
+                    .know(of.desk.project, of.desk.setup.agent, slashes)
+                {
                     reach = Reach::Model;
                 }
                 continue;
@@ -309,7 +317,10 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     matches!(event, Event::ToolEnded { call, .. } if of.changes_files(call));
                 reach = reach.max(of.apply(at, event));
                 if ended {
-                    effects.extend([Effect::SaveWork, Effect::ReadBranches, Effect::AskUsage]);
+                    effects.extend([Effect::SaveWork, Effect::ReadBranches]);
+                    if of.desk.setup.agent.can(Ability::Limits) {
+                        effects.push(Effect::AskUsage);
+                    }
                 }
                 if finished {
                     effects.extend(model.go_on(at, thread));
@@ -425,6 +436,7 @@ impl Model {
         let thread = self.threads.get(&id)?;
         let chosen = &thread.desk.setup;
         Some(TurnSetup {
+            agent: chosen.agent,
             folder: self.project(thread.desk.project)?.folder.clone(),
             session: thread.session.clone(),
             model: chosen.model.clone(),
@@ -502,4 +514,15 @@ impl Model {
             None => Vec::new(),
         }
     }
+}
+
+// Selects.
+
+/// The agent that has the conversation of the thread, where `profile` is of
+/// another: it cannot be chosen for it then.
+pub(crate) fn stays_with(model: &Model, thread: ThreadId, profile: ProfileId) -> Option<Agent> {
+    let thread = model.threads.get(&thread)?;
+    let agent = thread.desk.setup.agent;
+    let other = model.settings.profile(profile)?.agent != agent;
+    (other && thread.is_kept()).then_some(agent)
 }

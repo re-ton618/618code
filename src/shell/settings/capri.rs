@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 use super::{CELL_PADDING, TEXT_SIZE};
 use crate::TITLE;
+use crate::agent::Agent;
 use crate::app::APP_ID;
 use crate::model::capri::{self, KEY};
 use crate::model::settings::Message as SettingsMessage;
@@ -102,11 +103,17 @@ fn on_row() -> View {
 fn model_rows() -> View {
     let Here { store, .. } = here();
     let called = store.select(|model| -> SharedString {
-        let name = catalog::name(model, &capri::model_of(&model.settings));
-        if model.settings.capri.model.is_empty() {
-            format!("{name}, as in the default profile").into()
-        } else {
-            name
+        let settings = &model.settings;
+        let name = catalog::name(model, Agent::OF_THE_APP, &capri::model_of(settings));
+        if !settings.capri.model.is_empty() {
+            return name;
+        }
+        match capri::lends(settings) {
+            Some(of) if of.id == settings.default_profile => {
+                format!("{name}, as in the default profile").into()
+            }
+            Some(of) => format!("{name}, as in the profile {}", of.name).into(),
+            None => name,
         }
     });
     let chosen = store.select(|model| model.settings.capri.model.clone());
@@ -131,7 +138,7 @@ fn model_rows() -> View {
         })))
         .child(when(
             move || choosing.get(),
-            move || model_list(move || chosen.get(), pick),
+            move || model_list(|| Agent::OF_THE_APP, move || chosen.get(), pick),
         ))
 }
 

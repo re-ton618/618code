@@ -10,7 +10,7 @@ use std::fmt::Write;
 use super::MOST;
 use super::talk::{self, GOES_ON, IN_MIND, KEPT, Words};
 use crate::TITLE;
-use crate::agent::{StepState, Tool, TurnOutcome};
+use crate::agent::{Agent, StepState, Tool, TurnOutcome};
 use crate::format;
 use crate::model::conversation::{Answer, CallState, Entry, EntryId, EntryKind, ToolCall};
 use crate::model::thread::Known;
@@ -152,7 +152,7 @@ pub(super) fn prompt(model: &Model, now: Millis, asks: &str) -> String {
 /// that can be spoken.
 fn about_her(to: &mut String, model: &Model) {
     let settings = &model.settings;
-    let thinks = catalog::name(model, &super::model_of(settings));
+    let thinks = catalog::name(model, Agent::OF_THE_APP, &super::model_of(settings));
     let hears = engines::in_use(model).map_or_else(|| "none yet".into(), |of| of.name.clone());
     let key = match model.capri.key {
         Some(false) => " The system did not give the app that key, so it does nothing now.",

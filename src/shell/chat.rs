@@ -99,7 +99,7 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
         .children(under)
 }
 
-/// A conversation OMP could not tell, and the way to ask it `again`, where
+/// A conversation its agent could not tell, and the way to ask it `again`, where
 /// that may help.
 fn lost(thread: ThreadId, why: SharedString, again: bool) -> View {
     let Here { store, .. } = here();

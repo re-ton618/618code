@@ -16,13 +16,14 @@ use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
 use crate::agent::{
-    ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis, Offered,
-    Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
+    Agent, ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis,
+    Offered, Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
 };
+use crate::agents::Reached;
 use crate::editors::{Editor, Editors};
 use crate::ledger::Places;
 use crate::model::Model;
-use crate::model::catalog::{Asked, Catalog};
+use crate::model::catalog::{Asked, Catalog, Offers};
 use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
@@ -57,6 +58,7 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     let profile = |(id, (name, model)): (u32, (&'static str, &'static str))| Profile {
         id: ProfileId(id),
         name: name.into(),
+        agent: Agent::Omp,
         model: model.into(),
         effort: Effort::Medium,
         permission: Permission::Ask,
@@ -82,11 +84,12 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     model.recent = model.threads.keys().copied().collect();
     let changed_at = |id: &ThreadId| std::cmp::Reverse(model.threads[id].changed_at);
     model.recent.sort_by_key(changed_at);
-    model.offers.asked = Asked::Told;
-    model.offers.catalog = catalog();
+    *model.offers.of_mut(Agent::Omp) = Offers {
+        catalog: catalog(),
+        asked: Asked::Told,
+    };
     model.offers.usage = usage();
     engines::stand_in(&mut model, Ready::Yes);
-    model.commands.refuse(crate::omp::commands::REFUSED);
     model.take_touched();
     model.look_at_focused();
     // Those that run began before the test did.
@@ -111,6 +114,7 @@ fn catalog() -> Catalog {
         ],
         default: Some(("anthropic/opus".into(), Medium)),
         version: "1.0.0".into(),
+        program: "/usr/bin/omp".into(),
     }
 }
 
@@ -314,11 +318,15 @@ fn diff(path: &'static str) -> FileDiff {
     )
 }
 
-/// OMP as the tests have it: it starts a process for whoever asks, keeps
-/// what that is told, and says what the test has it say. It is their
+/// OMP as the tests have it, or Pi: it starts a process for whoever asks,
+/// keeps what that is told, and says what the test has it say. It is their
 /// editors too, which keep what was opened in them, and their shell.
 #[derive(Default)]
 pub(crate) struct Fake {
+    /// What is in Pi's place beside it; Pi is not installed without one.
+    pi: Option<Arc<Fake>>,
+    /// It is not installed.
+    missing: bool,
     processes: Mutex<Vec<Process>>,
     /// What it prints for the arguments it is run with.
     pub(crate) prints: Mutex<BTreeMap<String, String>>,
@@ -402,6 +410,10 @@ impl Drop for Kept {
 }
 
 impl Programs for Fake {
+    fn path(&self) -> Option<String> {
+        (!self.missing).then(|| "/usr/bin/agent".to_owned())
+    }
+
     fn start(
         &self,
         folder: &str,
@@ -410,6 +422,9 @@ impl Programs for Fake {
         _: Ends,
         heard: Heard,
     ) -> Result<Box<dyn Pipe>, String> {
+        if self.missing {
+            return Err("Pi was not found on this computer.".to_owned());
+        }
         if folder.ends_with("gone") {
             return Err(format!("{folder} is not there."));
         }
@@ -553,6 +568,14 @@ impl FakeShell {
 }
 
 impl Fake {
+    /// OMP, with `pi` in Pi's place beside it.
+    pub(crate) fn beside(pi: Arc<Self>) -> Self {
+        Self {
+            pi: Some(pi),
+            ..Self::default()
+        }
+    }
+
     /// The shell of this number, from 0.
     pub(crate) fn shell(&self, number: usize) -> Arc<FakeShell> {
         self.shells.lock().unwrap()[number].clone()
@@ -755,7 +778,17 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     };
     model.capri.talk = storage::load_talk(epoch);
     let places = fake.places.lock().unwrap().clone();
-    crate::root(model, epoch, fake.clone(), fake.clone(), fake, places)
+    let missing = || {
+        Arc::new(Fake {
+            missing: true,
+            ..Fake::default()
+        })
+    };
+    let reached = Reached {
+        omp: fake.clone(),
+        pi: fake.pi.clone().unwrap_or_else(missing),
+    };
+    crate::root(model, epoch, reached, fake.clone(), fake, places)
 }
 
 /// The words for a decision, as OMP offers them.

@@ -9,27 +9,28 @@ use crate::agent::{Effort, Millis, Offered, Usage, UsageWindow};
 use crate::model::catalog::Catalog;
 
 /// Asks OMP for all it offers. It waits for the answers.
-pub(crate) fn catalog(omp: &dyn Programs) -> Result<Answers, String> {
+pub(crate) fn catalog(omp: &dyn Programs) -> Result<Catalog, String> {
     let models = omp.ask(&["models", "--json"])?;
     // Neither is needed for the models to be of use.
     let roles = omp.ask(&["config", "get", "modelRoles", "--json"]);
     let version = omp.ask(&["--version"]);
-    Ok(Answers {
+    Answers {
         models,
         roles: roles.unwrap_or_default(),
         version: version.unwrap_or_default(),
-    })
+    }
+    .read()
 }
 
-/// What OMP printed, which goes from one thread to another as it is.
-pub(crate) struct Answers {
+/// What OMP printed.
+struct Answers {
     models: String,
     roles: String,
     version: String,
 }
 
 impl Answers {
-    pub(crate) fn read(&self) -> Result<Catalog, SharedString> {
+    fn read(&self) -> Result<Catalog, String> {
         let models: Value = serde_json::from_str(&self.models)
             .map_err(|error| format!("OMP's models cannot be read: {error}"))?;
         let offered = models["models"].as_array().into_iter().flatten();
@@ -56,6 +57,7 @@ impl Answers {
                 .trim_start_matches("omp/")
                 .to_owned()
                 .into(),
+            program: SharedString::default(),
         })
     }
 }

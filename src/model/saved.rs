@@ -10,7 +10,7 @@ use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
-use crate::agent::{Effort, Permission};
+use crate::agent::{Agent, Effort, Permission};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +57,9 @@ struct SavedThread {
     /// What was noted of its last turn.
     #[serde(default)]
     last_turn: Option<SavedTurn>,
+    /// The one that has the conversation.
+    #[serde(default)]
+    agent: Agent,
 }
 
 impl Work {
@@ -90,6 +93,7 @@ impl Work {
                 },
                 setup: Setup {
                     profile: ProfileId(saved.profile),
+                    agent: saved.agent,
                     model: text(&saved.model),
                     effort: saved.effort,
                     permission: saved.permission,
@@ -157,6 +161,7 @@ impl Model {
                     .map(|paste| (paste.mark, paste.text.to_string()))
                     .collect(),
                 last_turn: self.last_turns.saved(thread.id, epoch),
+                agent: setup.agent,
             }
         });
         Work {

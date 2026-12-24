@@ -1,6 +1,6 @@
 //! What can be typed after a slash in a message box: the app's own commands,
 //! which it carries out itself and at once, then what the agent knows in the
-//! thread's folder, which goes to it as any message does ([`crate::omp`]
+//! thread's folder, which goes to it as any message does (each agent's module
 //! tells which of its own are left out, and why).
 //!
 //! What the agent knows is told by the process of any thread in the folder.
@@ -16,7 +16,9 @@ use super::tabs::{Kind as Tab, Message as TabMessage};
 use super::thread::{Desk, Draft, Thread};
 use super::threads::{self, Message as ThreadMessage};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId};
-use crate::agent::{Effort, Offered, Permission, Refused, SKILLS, Slash, Slashes, command_in};
+use crate::agent::{
+    Ability, Agent, Effort, Offered, Permission, SKILLS, Slash, Slashes, command_in,
+};
 
 /// Whose a command is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,25 +65,30 @@ const FEW: usize = 3;
 /// What the agents know, by the folder they work in.
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    known: BTreeMap<ProjectId, Slashes>,
+    known: BTreeMap<(ProjectId, Agent), Slashes>,
     /// Those that are being asked for.
-    asked: BTreeSet<ProjectId>,
-    refused: Refused,
+    asked: BTreeSet<(ProjectId, Agent)>,
 }
 
 impl State {
-    /// These of the agents' are never to be sent, in any folder.
-    pub(crate) fn refuse(&mut self, refused: Refused) {
-        self.refused = refused;
-    }
-
     /// Takes what an agent told of a folder; whether that is any news.
-    pub(in crate::model) fn know(&mut self, project: ProjectId, slashes: Slashes) -> bool {
-        if self.known.get(&project) == Some(&slashes) {
+    pub(in crate::model) fn know(
+        &mut self,
+        project: ProjectId,
+        agent: Agent,
+        slashes: Slashes,
+    ) -> bool {
+        let of = (project, agent);
+        if self.known.get(&of) == Some(&slashes) {
             return false;
         }
-        self.known.insert(project, slashes);
+        self.known.insert(of, slashes);
         true
+    }
+
+    /// What the agent of the thread knows in its folder.
+    fn known_in(&self, thread: &Desk) -> Option<&Slashes> {
+        self.known.get(&(thread.project, thread.setup.agent))
     }
 }
 
@@ -90,7 +97,7 @@ pub(crate) enum Message {
     /// The menu opened for the thread: the list is to be there.
     Wanted(ThreadId),
     /// What an agent told of the folder; none where it could not.
-    Told(ProjectId, Option<Slashes>),
+    Told(ProjectId, Agent, Option<Slashes>),
     /// One of the app's own, by its name, and what was typed after it.
     Run(ThreadId, SharedString, SharedString),
 }
@@ -98,21 +105,26 @@ pub(crate) enum Message {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Wanted(thread) => {
-            let Some(project) = model.desk(thread).map(|desk| desk.project) else {
+            let Some(of) = model.desk(thread).map(|of| (of.project, of.setup.agent)) else {
                 return Reach::Nothing.into();
             };
+            let (project, agent) = of;
             let commands = &mut model.commands;
-            if commands.known.contains_key(&project) || !commands.asked.insert(project) {
+            if !agent.can(Ability::Commands)
+                || commands.known.contains_key(&of)
+                || !commands.asked.insert(of)
+            {
                 return Reach::Nothing.into();
             }
             Outcome {
                 reach: Reach::Nothing,
-                effects: vec![Effect::AskCommands(project)],
+                effects: vec![Effect::AskCommands(project, agent)],
             }
         }
-        Message::Told(project, slashes) => {
-            model.commands.asked.remove(&project);
-            let news = slashes.is_some_and(|slashes| model.commands.know(project, slashes));
+        Message::Told(project, agent, slashes) => {
+            let commands = &mut model.commands;
+            commands.asked.remove(&(project, agent));
+            let news = slashes.is_some_and(|slashes| commands.know(project, agent, slashes));
             if news { Reach::Model } else { Reach::Nothing }.into()
         }
         Message::Run(thread, name, rest) => model.run(now, thread, &name, &rest).into(),
@@ -213,12 +225,12 @@ impl Model {
 
 /// The model that `words` clearly names: by its whole name, or as the only
 /// one with all of them in it, of those of the provider in use or of all.
-fn named(model: &Model, in_use: &str, words: &str) -> Option<SharedString> {
+fn named(model: &Model, agent: Agent, in_use: &str, words: &str) -> Option<SharedString> {
     if words.is_empty() {
         return None;
     }
     let provider = |selector: &str| selector.split('/').next().map(str::to_owned);
-    let models = &model.offers.catalog.models;
+    let models = &model.offers.of(agent).catalog.models;
     let is = |by: &dyn Fn(&str, &str) -> bool| {
         let fits = |of: &&Offered| by(&of.name.to_lowercase(), &of.selector.to_lowercase());
         let all: Vec<_> = models.iter().filter(fits).collect();
@@ -243,7 +255,8 @@ fn named(model: &Model, in_use: &str, words: &str) -> Option<SharedString> {
 /// What `words` after the command `name` choose for the thread, where they
 /// are understood as a whole.
 fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<ThreadMessage> {
-    let in_use = &model.desk(id)?.setup.model;
+    let setup = &model.desk(id)?.setup;
+    let (agent, in_use) = (setup.agent, &setup.model);
     let words = words.to_lowercase();
     if words.contains('\n') {
         return None;
@@ -251,14 +264,15 @@ fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<Thread
     match name {
         EFFORT => {
             let effort = Effort::from_slug(&words)?;
-            let offered = catalog::efforts(model, in_use).contains(&effort);
+            let offered = catalog::efforts(model, agent, in_use).contains(&effort);
             offered.then_some(ThreadMessage::EffortChosen(id, effort))
         }
         PERMISSION => {
             let permission = Permission::from_slug(&words)?;
-            Some(ThreadMessage::PermissionChosen(id, permission))
+            let offered = agent.permissions().contains(&permission);
+            offered.then_some(ThreadMessage::PermissionChosen(id, permission))
         }
-        _ => named(model, in_use, &words).map(|of| ThreadMessage::ModelChosen(id, of)),
+        _ => named(model, agent, in_use, &words).map(|of| ThreadMessage::ModelChosen(id, of)),
     }
 }
 
@@ -323,13 +337,13 @@ pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
     if name == SKILLS {
         return Some(Refusal::Unfinished);
     }
-    let mut refused = model.commands.refused.iter();
+    let desk = model.desk(thread)?;
+    let mut refused = desk.setup.agent.refused().iter();
     if let Some((_, instead)) = refused.find(|(names, _)| names.contains(&name)) {
         let why = format!("/{name} is not used here. {instead}");
         return Some(Refusal::For(why.into()));
     }
-    let project = model.desk(thread)?.project;
-    let known = model.commands.known.get(&project)?;
+    let known = model.commands.known_in(desk)?;
     let skill = name.strip_prefix(SKILLS)?;
     let mut names = known.offered.iter().map(|of| of.name.as_str());
     if names.clone().any(|of| of == name) {
@@ -344,8 +358,7 @@ pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
 
 /// What the agent knows as `name` in the thread's folder.
 fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option<&'a Slash> {
-    let project = model.desk(thread)?.project;
-    let known = model.commands.known.get(&project)?;
+    let known = model.commands.known_in(model.desk(thread)?)?;
     known.offered.iter().find(|of| of.name == *name)
 }
 
@@ -367,13 +380,15 @@ pub(crate) fn of(model: &Model, thread: ThreadId) -> Vec<Command> {
     all.extend([
         Command::own(MODEL[0], "Choose the model", ""),
         Command::own(EFFORT, "Set how long the model thinks", "how long"),
-        Command::own(
+    ]);
+    if of.desk.setup.agent.permissions().len() > 1 {
+        all.push(Command::own(
             PERMISSION,
             "Set what it may do without asking",
             "what it may do",
-        ),
-    ]);
-    let known = model.commands.known.get(&of.desk.project);
+        ));
+    }
+    let known = model.commands.known_in(&of.desk);
     let offered = known.map_or(&[][..], |known| &known.offered);
     if offered.iter().any(|of| of.skill) {
         all.push(Command::own(SKILL[0], "See the skills", ""));
@@ -415,13 +430,16 @@ pub(crate) fn choices(model: &Model, thread: ThreadId, name: &str) -> Vec<Comman
         }
     };
     match name {
-        EFFORT => catalog::efforts(model, &setup.model)
+        EFFORT => catalog::efforts(model, setup.agent, &setup.model)
             .into_iter()
             .map(|of| choice(of.slug(), of.label(), setup.effort == of))
             .collect(),
-        PERMISSION => Permission::ALL
-            .map(|of| choice(of.slug(), of.label(), setup.permission == of))
-            .into(),
+        PERMISSION => setup
+            .agent
+            .permissions()
+            .iter()
+            .map(|of| choice(of.slug(), of.label(), setup.permission == *of))
+            .collect(),
         _ => Vec::new(),
     }
 }

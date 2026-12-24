@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::{Event, News, Report, Slash, Slashes};
+use crate::agent::{Agent, Event, News, Report, Slash, Slashes};
 use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::subagents;
 use crate::model::threads::Message as ThreadMessage;
@@ -22,7 +22,7 @@ fn world() -> Model {
         ],
     };
     let project = model.desk(THREAD).unwrap().project;
-    model.commands.know(project, slashes);
+    model.commands.know(project, Agent::Omp, slashes);
     model
 }
 

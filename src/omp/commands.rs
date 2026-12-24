@@ -22,7 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What changes something the app keeps itself and would not hear of: it is
 /// not sent, and the user is told what to do instead.
-pub(crate) const REFUSED: Refused = &[
+pub(super) const REFUSED: Refused = &[
     (
         &["move", "cd", "wt", "worktree", "add-dir", "remove-dir"],
         "A thread keeps its folder: choose another on a new thread's page.",

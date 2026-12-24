@@ -1,12 +1,13 @@
-//! What the agents offer: the models that can be chosen, and what is left
-//! of their providers' limits.
+//! What each agent offers: the models that can be chosen; and what is left
+//! of the providers' limits. A model goes by its selector, which is its
+//! agent's name for it: another's means nothing to it.
 
 use nsh_core::prelude::SharedString;
 
 use super::{Effect, Millis, Model, Outcome, Reach};
-use crate::agent::{Effort, Offered, Usage};
+use crate::agent::{Agent, Effort, Offered, Usage};
 
-/// The models there are.
+/// What an agent has, and is.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Catalog {
     pub(crate) models: Vec<Offered>,
@@ -14,15 +15,34 @@ pub(crate) struct Catalog {
     pub(crate) default: Option<(SharedString, Effort)>,
     /// The agent's own version.
     pub(crate) version: SharedString,
+    /// Where the program is that runs.
+    pub(crate) program: SharedString,
+}
+
+/// What is known of an agent.
+#[derive(Debug, Default)]
+pub(crate) struct Offers {
+    pub(crate) catalog: Catalog,
+    /// How far it is with asking for that.
+    pub(crate) asked: Asked,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    pub(crate) catalog: Catalog,
-    /// How far it is with asking for them.
-    pub(crate) asked: Asked,
+    /// In the order of [`Agent::ALL`].
+    agents: [Offers; Agent::ALL.len()],
     /// What is used up of each provider's limits.
     pub(crate) usage: Vec<Usage>,
+}
+
+impl State {
+    pub(crate) fn of(&self, agent: Agent) -> &Offers {
+        &self.agents[agent as usize]
+    }
+
+    pub(crate) fn of_mut(&mut self, agent: Agent) -> &mut Offers {
+        &mut self.agents[agent as usize]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -36,21 +56,25 @@ pub(crate) enum Asked {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    Told(Result<Catalog, SharedString>),
+    Told(Agent, Result<Catalog, SharedString>),
     UsageTold(Vec<Usage>),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
     match message {
-        Message::Told(Ok(catalog)) => {
-            model.offers.asked = Asked::Told;
-            model.offers.catalog = catalog;
-            model.choose_models().into()
+        Message::Told(agent, Ok(catalog)) => {
+            *model.offers.of_mut(agent) = Offers {
+                catalog,
+                asked: Asked::Told,
+            };
+            model.choose_models(agent).into()
         }
         // What is known already is still so.
-        Message::Told(Err(_)) if model.offers.asked == Asked::Told => Reach::Nothing.into(),
-        Message::Told(Err(why)) => {
-            model.offers.asked = Asked::Failed(why);
+        Message::Told(agent, Err(_)) if model.offers.of(agent).asked == Asked::Told => {
+            Reach::Nothing.into()
+        }
+        Message::Told(agent, Err(why)) => {
+            model.offers.of_mut(agent).asked = Asked::Failed(why);
             Reach::Model.into()
         }
         Message::UsageTold(usage) if usage == model.offers.usage => Reach::Nothing.into(),
@@ -62,18 +86,20 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
 }
 
 impl Model {
-    /// What was to run the agent's own default is to run what that is.
-    fn choose_models(&mut self) -> Vec<Effect> {
-        let Some((selector, effort)) = self.offers.catalog.default.clone() else {
+    /// What was to run the agent's own default is to run what that is, once
+    /// it is known.
+    pub(super) fn choose_models(&mut self, agent: Agent) -> Vec<Effect> {
+        let Some((selector, effort)) = self.offers.of(agent).catalog.default.clone() else {
             return Vec::new();
         };
         let mut changed = false;
         let profiles = self.settings.profiles.iter_mut();
-        let of_profiles = profiles.map(|of| (&mut of.model, &mut of.effort));
+        let of_profiles = profiles.map(|of| (of.agent, &mut of.model, &mut of.effort));
         let threads = self.threads.values_mut();
-        let of_threads = threads.map(|of| (&mut of.desk.setup.model, &mut of.desk.setup.effort));
-        for (model, its_effort) in of_profiles.chain(of_threads) {
-            if model.is_empty() {
+        let setups = threads.map(|of| &mut of.desk.setup);
+        let of_threads = setups.map(|of| (of.agent, &mut of.model, &mut of.effort));
+        for (its_agent, model, its_effort) in of_profiles.chain(of_threads) {
+            if its_agent == agent && model.is_empty() {
                 model.clone_from(&selector);
                 *its_effort = effort;
                 changed = true;
@@ -96,15 +122,15 @@ pub(crate) fn usage_is_past(model: &Model, now: Millis) -> bool {
     windows.any(|window| window.resets_at.is_some_and(|at| at <= now))
 }
 
-pub(crate) fn offered<'a>(model: &'a Model, selector: &str) -> Option<&'a Offered> {
-    let models = &model.offers.catalog.models;
+pub(crate) fn offered<'a>(model: &'a Model, agent: Agent, selector: &str) -> Option<&'a Offered> {
+    let models = &model.offers.of(agent).catalog.models;
     models.iter().find(|of| of.selector == *selector)
 }
 
 /// What the model is called; one that is not offered by the end of its
 /// selector.
-pub(crate) fn name(model: &Model, selector: &str) -> SharedString {
-    match offered(model, selector) {
+pub(crate) fn name(model: &Model, agent: Agent, selector: &str) -> SharedString {
+    match offered(model, agent, selector) {
         Some(offered) => offered.name.clone(),
         None if selector.is_empty() => "Default model".into(),
         None => {
@@ -115,14 +141,14 @@ pub(crate) fn name(model: &Model, selector: &str) -> SharedString {
 }
 
 /// How long the model can think: anything, where that is not known.
-pub(crate) fn efforts(model: &Model, selector: &str) -> Vec<Effort> {
-    match offered(model, selector) {
+pub(crate) fn efforts(model: &Model, agent: Agent, selector: &str) -> Vec<Effort> {
+    match offered(model, agent, selector) {
         Some(offered) => offered.efforts.clone(),
         None => vec![Effort::Off, Effort::Low, Effort::Medium, Effort::High],
     }
 }
 
 /// `effort`, or the nearest to it that the model has.
-pub(crate) fn effort_for(model: &Model, selector: &str, effort: Effort) -> Effort {
-    offered(model, selector).map_or(effort, |of| effort.nearest(&of.efforts))
+pub(crate) fn effort_for(model: &Model, agent: Agent, selector: &str, effort: Effort) -> Effort {
+    offered(model, agent, selector).map_or(effort, |of| effort.nearest(&of.efforts))
 }

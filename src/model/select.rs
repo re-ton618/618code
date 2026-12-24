@@ -14,6 +14,7 @@ use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::Region;
 use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
+use crate::agent::Agent;
 use crate::{format, plain};
 
 /// A thread as a row, a tab or a cell shows it.
@@ -36,9 +37,10 @@ pub(crate) fn line(model: &Model, id: ThreadId) -> ThreadLine {
     ThreadLine {
         title: thread.title.clone(),
         status: thread.status,
-        agent: model
-            .profile_of(thread)
-            .map_or_else(|| "OMP".into(), |profile| profile.name.clone()),
+        agent: model.profile_of(thread).map_or_else(
+            || thread.desk.setup.agent.name().into(),
+            |profile| profile.name.clone(),
+        ),
         project: model
             .project(thread.desk.project)
             .map(|project| project.name.clone())
@@ -150,6 +152,13 @@ pub(crate) fn status(model: &Model, id: ThreadId) -> Status {
     thread.map(|thread| thread.status).unwrap_or_default()
 }
 
+/// The agent that answers in a thread, to ask what it can do.
+pub(crate) fn agent(model: &Model, id: ThreadId) -> Agent {
+    model
+        .desk(id)
+        .map_or_else(Agent::default, |desk| desk.setup.agent)
+}
+
 /// What answers in a thread: the model, and its effort and permission.
 pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedString) {
     let Some(Desk { setup, .. }) = model.desk(id) else {
@@ -157,7 +166,7 @@ pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedStrin
     };
     let (effort, permission) = (setup.effort.label(), setup.permission.label());
     let how = format!("{effort} \u{b7} {permission}");
-    (catalog::name(model, &setup.model), how.into())
+    (catalog::name(model, setup.agent, &setup.model), how.into())
 }
 
 /// The folder a thread works in, from the root on.
@@ -203,7 +212,8 @@ pub(crate) fn shows_sidebar(model: &Model, window: WindowId, region: Region) -> 
 /// How much of the model's context the thread takes, from 0 to 1.
 pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
     let thread = model.threads.get(&id)?;
-    let context = catalog::offered(model, &thread.desk.setup.model)?.context;
+    let setup = &thread.desk.setup;
+    let context = catalog::offered(model, setup.agent, &setup.model)?.context;
     Some((thread.context_used as f32 / context as f32).min(1.0))
 }
 

@@ -17,7 +17,7 @@ use crate::agent::{PlanStep, StepState};
 use crate::model::chat;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::pasted::{self, Shortened};
-use crate::model::{EntryId, Model, ThreadId};
+use crate::model::{EntryId, Millis, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here};
 use crate::ui::{Icon, caption, hint, pressable, tag};
@@ -35,6 +35,8 @@ const THOUGHT_SIZE: f32 = 12.0;
 const THOUGHT_LINE_HEIGHT: f32 = 18.0;
 const THOUGHT_PADDING_Y: f32 = 8.0;
 const THOUGHT_MEASURE: f32 = 700.0;
+/// The least time that is told of a thought, in milliseconds.
+const SHORTEST: Millis = 100;
 /// A step of a plan, and how many of them are done.
 const STEP_HEIGHT: f32 = 22.0;
 const STEPS_PADDING_Y: f32 = 5.0;
@@ -302,7 +304,12 @@ fn thought(thread: ThreadId, id: EntryId) -> View {
                 Mark::Of(Icon::Thinking, Loudness::Faint),
                 "Thought",
                 lines.next(),
-                Time::Took(*took),
+                // Not every past has it.
+                if *took >= SHORTEST {
+                    Time::Took(*took)
+                } else {
+                    Time::None
+                },
             ),
         };
         Line {

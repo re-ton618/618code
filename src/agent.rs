@@ -1,7 +1,9 @@
 //! The boundary to the agents: everything the app asks of one
 //! ([`Command`]) and everything one reports ([`Event`]). The model knows
 //! nothing else of them, so what is behind it can change without a view
-//! noticing. What is behind it now is [`crate::omp`].
+//! noticing. What is behind it is in [`crate::agents`], which also tells what
+//! each [`Agent`] can do: whatever hangs on that asks it ([`Agent::can`],
+//! [`Agent::permissions`]) and names no agent.
 //!
 //! After a [`Command::Stop`] an agent reports nothing more of the turn it
 //! ended.
@@ -17,6 +19,48 @@ pub(crate) type Millis = i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ThreadId(pub(crate) u32);
+
+/// Which agent answers in a thread, as its profile has it.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Agent {
+    #[default]
+    Omp,
+    Pi,
+}
+
+impl Agent {
+    pub(crate) const ALL: [Self; 2] = [Self::Omp, Self::Pi];
+    /// The one behind what the app does itself, whatever runs the threads:
+    /// it hears, and thinks and speaks for Capri.
+    pub(crate) const OF_THE_APP: Self = Self::Omp;
+}
+
+/// What an agent may be able to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ability {
+    /// It takes a message into the turn that runs.
+    Steer,
+    /// It answers a question about a thread that is not to be a part of it.
+    AskAside,
+    /// It hands work to others, and tells of them ([`Event::Subagent`]).
+    Subagents,
+    /// It stops, or warns, once a thread has cost so much.
+    SpendingLimit,
+    /// It has commands that are typed after a slash, and tells which
+    /// ([`Event::Slashes`]).
+    Commands,
+    /// It sums the conversation up when it is told `/compact`.
+    Compact,
+    /// It tells what fills the model's context, part by part.
+    ContextParts,
+    /// Its skills and MCP servers can be seen and turned off from outside.
+    ManageSkills,
+    /// It tells how much is used up of the limits its models count against.
+    Limits,
+}
 
 /// Something the agent waits for the user to answer. The agent names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,7 +85,7 @@ pub(crate) enum Effort {
 }
 
 impl Effort {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Off,
         Self::Minimal,
         Self::Low,
@@ -191,6 +235,7 @@ pub(crate) enum SubagentOrder {
 /// What a turn runs with.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TurnSetup {
+    pub(crate) agent: Agent,
     /// The folder the agent works in.
     pub(crate) folder: SharedString,
     /// What the agent knows the conversation by; none before it has one.

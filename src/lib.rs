@@ -1,8 +1,9 @@
-//! 618code: drives several coding agents at once, in the 618 style. The
-//! agents are OMP's ([`omp`]). One Rust UI, which `nsh run`, `nsh package`
+//! 618code: drives several coding agents at once, in the 618 style, each of
+//! them OMP or Pi ([`agents`]). One Rust UI, which `nsh run`, `nsh package`
 //! and `cargo run` mount: `nsh.json`'s `"root"` names [`App`].
 
 mod agent;
+mod agents;
 pub mod app;
 mod editors;
 mod files;
@@ -11,6 +12,7 @@ mod git;
 mod ledger;
 mod model;
 mod omp;
+mod pi;
 mod plain;
 mod programs;
 mod shell;
@@ -49,7 +51,7 @@ pub fn App() -> impl IntoElement {
     root(
         model,
         epoch,
-        Arc::new(omp::process::Installed),
+        agents::Reached::installed(),
         Arc::new(editors::Installed),
         Arc::new(terminals::Installed),
         ledger::Places {
@@ -65,14 +67,14 @@ pub fn App() -> impl IntoElement {
 fn root(
     model: model::Model,
     epoch: agent::Millis,
-    programs: Arc<dyn omp::process::Programs>,
+    reached: agents::Reached,
     editors: Arc<dyn editors::Editors>,
     shells: Arc<dyn terminals::Shells>,
     places: ledger::Places,
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, epoch, programs, editors, shells, places);
+    let store = store::Store::new(model, epoch, reached, editors, shells, places);
     provide_context(store);
     let windows = store.select(|model| {
         model

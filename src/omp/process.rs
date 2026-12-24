@@ -1,12 +1,14 @@
 //! OMP as a program: one process for each thread that is used, which speaks
 //! its RPC protocol (a JSON object a line) over its pipes, one that writes
 //! down speech ([`super::voice`]), and the short runs that answer one
-//! question.
+//! question. Another agent that speaks over its pipes in the same way is run
+//! by this too, as a [`Program`] of its own.
 //!
 //! Every process has two threads of its own, one that writes and one that
 //! reads: nothing here holds up the UI. It ends as its [`Pipe`] is dropped:
-//! OMP leaves once nothing can write to it any more, whatever it was doing.
-//! One that hangs does not, and is killed where it may not stay ([`Ends`]).
+//! OMP and Pi leave once nothing can write to them any more, whatever they
+//! were doing. One that hangs does not, and is killed where it may not stay
+//! ([`Ends`]).
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -25,14 +27,55 @@ use serde_json::{Value, json};
 use super::sound;
 use crate::programs;
 
-/// Where OMP is looked for after the `PATH`, in the user's folder: an app
-/// started from the desktop does not have the shell's.
-const HOMES: [&str; 4] = [
-    ".local/share/tern/omp/bin/omp",
-    ".local/bin/omp",
-    ".bun/bin/omp",
-    ".omp/bin/omp",
-];
+/// A program an agent is, on whichever computer: the first of its name on the
+/// `PATH`, as a terminal of the user's would run it.
+pub(crate) struct Program {
+    /// As it is written.
+    pub(crate) name: &'static str,
+    pub(crate) file: &'static str,
+    /// The variable that names another one to run in its place.
+    pub(crate) named_by: &'static str,
+    /// Where it is looked for after the `PATH`, in the user's folder: an app
+    /// started from the desktop may not have the shell's.
+    pub(crate) homes: &'static [&'static str],
+    /// Where it was found, which is looked up once.
+    pub(crate) found: OnceLock<PathBuf>,
+}
+
+pub(crate) static PROGRAM: Program = Program {
+    name: "OMP",
+    file: "omp",
+    named_by: "OMP_BIN",
+    homes: &[
+        ".local/share/tern/omp/bin/omp",
+        ".local/bin/omp",
+        ".bun/bin/omp",
+        ".omp/bin/omp",
+    ],
+    found: OnceLock::new(),
+};
+
+impl Program {
+    fn at(&self) -> Result<&Path, String> {
+        if let Some(at) = self.found.get() {
+            return Ok(at);
+        }
+        let named = || std::env::var_os(self.named_by).map(PathBuf::from);
+        let on_path =
+            || programs::on_path(&std::env::var_os("PATH").unwrap_or_default(), self.file);
+        let at_home = || {
+            let home = std::env::home_dir()?;
+            let mut homes = self.homes.iter().map(|at| home.join(at));
+            homes.find(|at| programs::can_run(at))
+        };
+        // One that is not there may be installed while the app runs.
+        let at = named()
+            .or_else(on_path)
+            .or_else(at_home)
+            .ok_or_else(|| format!("{} was not found on this computer.", self.name))?;
+        Ok(self.found.get_or_init(|| at))
+    }
+}
 /// The least of what a process complained of that is kept, in bytes.
 const COMPLAINT: usize = 4_096;
 /// How long one that is to be gone has to leave by itself.
@@ -48,8 +91,12 @@ const IMAGES: [(&str, &str); 5] = [
     ("webp", "image/webp"),
 ];
 
-/// How OMP is reached: the program, or what a test puts in its place.
+/// How an agent is reached: its program, or what a test puts in its place.
+/// What makes and plays sound, and finds microphones, is asked of OMP's only.
 pub(crate) trait Programs: Send + Sync {
+    /// Where the program is, where there is one.
+    fn path(&self) -> Option<String>;
+
     /// Starts a process with `args` in `folder`, and `env` over the app's own
     /// environment. `heard` is told what it says, from another thread, and
     /// last that it is gone.
@@ -62,11 +109,11 @@ pub(crate) trait Programs: Send + Sync {
         heard: Heard,
     ) -> Result<Box<dyn Pipe>, String>;
 
-    /// Runs OMP with `args`, with `env` besides what the app was started
+    /// Runs it with `args`, with `env` besides what the app was started
     /// with, and gives it `input`. It waits for its end.
     fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String>;
 
-    /// What OMP prints when it is run with `args`. It waits for that.
+    /// What it prints when it is run with `args`. It waits for that.
     fn ask(&self, args: &[&str]) -> Result<String, String> {
         let ran = self.run(args, &[], "")?;
         if ran.succeeded {
@@ -76,7 +123,7 @@ pub(crate) trait Programs: Send + Sync {
         }
     }
 
-    /// Runs OMP with `args` and gives it `input`, without waiting: `ended` is
+    /// Runs it with `args` and gives it `input`, without waiting: `ended` is
     /// told what came of it, from another thread. It is killed, with all it
     /// started, as what this returns is dropped.
     fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String>;
@@ -140,9 +187,13 @@ pub(crate) enum Line {
 }
 
 /// The program on this computer.
-pub(crate) struct Installed;
+pub(crate) struct Installed(pub(crate) &'static Program);
 
 impl Programs for Installed {
+    fn path(&self) -> Option<String> {
+        Some(self.0.at().ok()?.to_string_lossy().into_owned())
+    }
+
     fn start(
         &self,
         folder: &str,
@@ -154,17 +205,17 @@ impl Programs for Installed {
         if !Path::new(folder).is_dir() {
             return Err(format!("{folder} is not there."));
         }
-        let mut command = Command::new(program()?);
+        let mut command = Command::new(self.0.at()?);
         command
             .args(args)
             .envs(env.iter().map(|(name, value)| (name, value)))
             .current_dir(folder);
-        Ok(Box::new(open(command, ends, heard)?))
+        Ok(Box::new(open(command, self.0.name, ends, heard)?))
     }
 
     fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String> {
-        let failed = |error| format!("OMP did not start: {error}");
-        let mut child = Command::new(program()?)
+        let failed = |error| format!("{} did not start: {error}", self.0.name);
+        let mut child = Command::new(self.0.at()?)
             .args(args)
             .envs(env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
@@ -187,9 +238,9 @@ impl Programs for Installed {
     }
 
     fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {
-        let mut command = Command::new(program()?);
+        let mut command = Command::new(self.0.at()?);
         command.args(args);
-        Ok(Box::new(begin(command, "OMP", input.into(), ended)?))
+        Ok(Box::new(begin(command, self.0.name, input.into(), ended)?))
     }
 
     fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String> {
@@ -269,15 +320,15 @@ fn text(from: Option<impl Read>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn open(command: Command, ends: Ends, heard: Heard) -> Result<Lines, String> {
-    let mut child = spawn(command, "OMP", ends == Ends::Soon)?;
-    let stdin = child.stdin.take().ok_or("OMP has no input")?;
+fn open(command: Command, called: &'static str, ends: Ends, heard: Heard) -> Result<Lines, String> {
+    let mut child = spawn(command, called, ends == Ends::Soon)?;
+    let stdin = child.stdin.take().ok_or("it has no input")?;
     let (lines, to_write) = channel();
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let running = Running(Arc::new(Mutex::new(child)));
     let leash = (ends == Ends::Soon).then(|| running.clone());
     thread::spawn(move || write(stdin, &to_write));
-    thread::spawn(move || read(stdout, stderr, &running, &heard));
+    thread::spawn(move || read(called, stdout, stderr, &running, &heard));
     Ok(Lines { lines, leash })
 }
 
@@ -324,7 +375,7 @@ impl Running {
         #[cfg(not(unix))]
         let killed = child.kill();
         if let Err(error) = killed {
-            log::warn!("618code: an OMP that hangs is not ended: {error}");
+            log::warn!("618code: one that hangs is not ended: {error}");
         }
         // It is gone at once then.
         let _ = child.wait();
@@ -360,25 +411,6 @@ impl Drop for Lines {
             });
         }
     }
-}
-
-/// The program: what `OMP_BIN` names, or where one is.
-fn program() -> Result<&'static Path, String> {
-    static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PROGRAM
-        .get_or_init(|| {
-            if let Some(named) = std::env::var_os("OMP_BIN") {
-                return Some(named.into());
-            }
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            programs::on_path(&path, "omp").or_else(|| {
-                let home = std::env::home_dir()?;
-                let mut homes = HOMES.iter().map(|at| home.join(at));
-                homes.find(|at| programs::can_run(at))
-            })
-        })
-        .as_deref()
-        .ok_or_else(|| "OMP was not found on this computer.".to_owned())
 }
 
 fn write(mut stdin: ChildStdin, lines: &Receiver<Line>) {
@@ -429,6 +461,7 @@ fn image(file: &str) -> Option<Value> {
 }
 
 fn read(
+    called: &str,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
     running: &Running,
@@ -457,7 +490,9 @@ fn read(
                         heard(Frame::Said(said));
                     }
                 }
-                Err(error) => log::warn!("618code: a line of OMP is passed over: {error}"),
+                Err(error) => {
+                    log::warn!("618code: a line of {called} is passed over: {error}");
+                }
             }
             line.clear();
         }
@@ -466,7 +501,12 @@ fn read(
         thread::sleep(LOOKS);
     }
     let complaint = complaints.and_then(|complaints| complaints.join().ok());
-    heard(Frame::Gone(last_words(&complaint.unwrap_or_default())));
+    let complaint = complaint.unwrap_or_default();
+    heard(Frame::Gone(if complaint.trim().is_empty() {
+        format!("{called} stopped.")
+    } else {
+        last_words(&complaint)
+    }));
 }
 
 /// The first line of what is said at the end: the advice after it is for a
@@ -581,7 +621,7 @@ mod tests {
             let mut command = Command::new("sh");
             command.args(["-c", "echo '{\"type\":\"ready\"}'; sleep 60; sleep 60"]);
             let says = Box::new(move |frame| drop(says.send(frame)));
-            let pipe = open(command, Ends::Soon, says).unwrap();
+            let pipe = open(command, "sh", Ends::Soon, says).unwrap();
             let soon = LEAVES + Duration::from_secs(2);
             assert!(matches!(heard.recv_timeout(soon), Ok(Frame::Said(_))));
             if at_once {

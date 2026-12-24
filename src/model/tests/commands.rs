@@ -1,7 +1,7 @@
 //! What is typed after a slash, and what the app's own commands do.
 
 use super::*;
-use crate::agent::{Effort, Permission, Slash, Slashes};
+use crate::agent::{Agent, Effort, Permission, Slash, Slashes};
 use crate::model::commands::{self, Command as Offer, Message as CommandMessage};
 
 /// The test world, with what an agent knows in the folder of the first.
@@ -222,12 +222,13 @@ fn a_folder_is_asked_for_its_commands_once_and_again_where_that_failed() {
     assert!(tell(CommandMessage::Wanted(RESTING)).is_empty(), "known");
     let other = ThreadId(10);
     let project = ProjectId(2);
-    let asks = [Effect::AskCommands(project)];
+    let asks = [Effect::AskCommands(project, Agent::Omp)];
     assert_eq!(tell(CommandMessage::Wanted(other)), asks);
     assert!(tell(CommandMessage::Wanted(other)).is_empty());
-    tell(CommandMessage::Told(project, None));
+    tell(CommandMessage::Told(project, Agent::Omp, None));
     assert_eq!(tell(CommandMessage::Wanted(other)), asks);
-    tell(CommandMessage::Told(project, Some(Slashes::default())));
+    let told = Some(Slashes::default());
+    tell(CommandMessage::Told(project, Agent::Omp, told));
     assert!(tell(CommandMessage::Wanted(other)).is_empty());
 }
 

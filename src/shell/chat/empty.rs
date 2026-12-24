@@ -39,7 +39,7 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
         };
         format!(
             "{} \u{b7} {} effort \u{b7} {}",
-            catalog::name(model, &setup.model),
+            catalog::name(model, setup.agent, &setup.model),
             setup.effort.label(),
             setup.permission.label()
         )

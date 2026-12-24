@@ -26,11 +26,11 @@ use nsh_core::prelude::SharedString;
 use self::talk::{Talk, Words};
 
 use super::catalog::{self, Asked};
-use super::settings::Settings;
+use super::settings::{Profile, Settings};
 use super::voice::engines::{self, Ready};
 use super::voice::{self, News, Stage};
 use super::{Effect, Millis, Model, Outcome, Reach};
-use crate::agent::Effort;
+use crate::agent::{Agent, Effort};
 
 /// Her key, the system's: it is heard whichever app has the keyboard.
 pub(crate) const KEY: &str = "alt+`";
@@ -372,7 +372,7 @@ impl Model {
         let question = Question {
             number,
             // She is to be quick, and has nothing to work out.
-            effort: catalog::effort_for(self, &model, Effort::Off),
+            effort: catalog::effort_for(self, Agent::OF_THE_APP, &model, Effort::Off),
             model,
             prompt: brief::prompt(self, now, &said),
         };
@@ -410,14 +410,23 @@ impl Model {
 
 // Selects.
 
-/// The selector of the model she thinks with.
+/// The selector of the model she thinks with; empty for her agent's own.
 pub(crate) fn model_of(settings: &Settings) -> SharedString {
     let own = &settings.capri.model;
     if own.is_empty() {
-        settings.default_profile().model.clone()
+        lends(settings).map_or_else(SharedString::default, |of| of.model.clone())
     } else {
         own.clone()
     }
+}
+
+/// The profile whose model she thinks with where none was chosen for her: the
+/// default one or, where that is another agent's, whose models she cannot
+/// have, the first of hers.
+pub(crate) fn lends(settings: &Settings) -> Option<&Profile> {
+    let default = [settings.default_profile()].into_iter();
+    let mut all = default.chain(&settings.profiles);
+    all.find(|of| of.agent == Agent::OF_THE_APP)
 }
 
 pub(crate) fn phase(model: &Model) -> Option<Phase> {

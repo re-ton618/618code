@@ -10,7 +10,7 @@ use super::conversation::EntryKind;
 use super::voice::engines::Task;
 use super::{Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, select};
-use crate::agent::{RequestId, Usage, UsageWindow};
+use crate::agent::{Ability, RequestId, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
 pub(crate) const NEARLY_USED: f32 = 0.8;
@@ -310,9 +310,14 @@ pub(crate) fn tightest_limit(model: &Model) -> Option<Limit> {
 }
 
 /// The one of those that the thread's model counts against; none where its
-/// provider tells of none.
+/// provider tells of none, nor where its agent does not: that may have
+/// another account with it.
 pub(crate) fn limit_of(model: &Model, thread: ThreadId) -> Option<Limit> {
-    let runs = catalog::offered(model, &model.desk(thread)?.setup.model)?;
+    let setup = &model.desk(thread)?.setup;
+    if !setup.agent.can(Ability::Limits) {
+        return None;
+    }
+    let runs = catalog::offered(model, setup.agent, &setup.model)?;
     let mut usage = model.offers.usage.iter();
     let own = usage.find(|usage| usage.provider == runs.provider)?;
     let name = runs.selector.split_once('/').map_or("", |(_, name)| name);

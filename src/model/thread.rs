@@ -14,8 +14,8 @@ use super::settings::{Profile, ProfileId, Settings};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
-    CallId, Decision, Effort, Event, Millis, Past, Permission, PlanStep, Question, RequestId,
-    Spent, StepState, ThreadId, Tool, TurnOutcome,
+    Agent, CallId, Decision, Effort, Event, Millis, Past, Permission, PlanStep, Question,
+    RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
 };
 
 /// The title of a thread nothing was said in.
@@ -109,6 +109,7 @@ impl Draft {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Setup {
     pub(crate) profile: ProfileId,
+    pub(crate) agent: Agent,
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
@@ -119,6 +120,7 @@ impl Setup {
     pub(crate) fn of(profile: &Profile) -> Self {
         Self {
             profile: profile.id,
+            agent: profile.agent,
             model: profile.model.clone(),
             effort: profile.effort,
             permission: profile.permission,
@@ -227,6 +229,11 @@ impl Thread {
     /// Something was said in it.
     pub(crate) fn begun(&self) -> bool {
         self.session.is_some() || !self.conversation.is_empty()
+    }
+
+    /// Its agent has the conversation, and no other can go on with it.
+    pub(crate) fn is_kept(&self) -> bool {
+        self.session.is_some() || self.status.in_turn()
     }
 
     /// Nothing of its own keeps what waits to be sent.
