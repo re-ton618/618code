@@ -48,6 +48,7 @@ pub fn App() -> impl IntoElement {
     model.capri.talk = storage::load_talk(epoch);
     root(
         model,
+        epoch,
         Arc::new(omp::process::Installed),
         Arc::new(editors::Installed),
         Arc::new(terminals::Installed),
@@ -59,9 +60,11 @@ pub fn App() -> impl IntoElement {
 }
 
 /// The store, which draws the app in its theme, and a window for each that
-/// `model` has. They share the store and nothing else.
+/// `model` has. They share the store and nothing else. The app started at
+/// `epoch`, in milliseconds of the system's clock.
 fn root(
     model: model::Model,
+    epoch: agent::Millis,
     programs: Arc<dyn omp::process::Programs>,
     editors: Arc<dyn editors::Editors>,
     shells: Arc<dyn terminals::Shells>,
@@ -69,7 +72,7 @@ fn root(
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, programs, editors, shells, places);
+    let store = store::Store::new(model, epoch, programs, editors, shells, places);
     provide_context(store);
     let windows = store.select(|model| {
         model

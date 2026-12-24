@@ -175,9 +175,11 @@ impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
     /// the agents, which `programs` reach, what they offer, and looks which
     /// `editors` there are. Its terminals run `shells`, and what the agents
-    /// used is read in `places`.
+    /// used is read in `places`. The app started at `epoch`, by which `model`
+    /// counts its times too.
     pub(crate) fn new(
         mut model: Model,
+        epoch: Millis,
         programs: Arc<dyn Programs>,
         editors: Arc<dyn Editors>,
         shells: Arc<dyn Shells>,
@@ -189,7 +191,6 @@ impl Store {
         let (voice, hears_voice) = voice::Voice::new(programs.clone());
         let (capri, hears_capri) = capri::new(programs.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
-        let epoch = Self::epoch();
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
