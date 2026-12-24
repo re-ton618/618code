@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::SharedString;
 
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
+use super::pasted::Paste;
 use super::settings::{Profile, ProfileId, Settings};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
@@ -91,6 +92,8 @@ pub(crate) struct Draft {
     pub(crate) text: String,
     /// Where the files are that go with it.
     pub(crate) files: Vec<SharedString>,
+    /// The long pastes that are folded; a mark stands for each in the text.
+    pub(crate) pastes: Vec<Paste>,
 }
 
 impl Draft {
@@ -308,20 +311,14 @@ impl Thread {
     /// What waited to be sent goes back to the composer, before what is
     /// typed there.
     pub(super) fn unqueue_all(&mut self) {
-        let typed = std::mem::take(&mut self.desk.draft);
-        let mut texts = Vec::new();
-        for draft in self
-            .queue
-            .drain(..)
-            .map(|queued| queued.draft)
-            .chain([typed])
-        {
-            if !draft.text.trim().is_empty() {
-                texts.push(draft.text);
-            }
-            self.desk.draft.files.extend(draft.files);
+        if self.queue.is_empty() {
+            return;
         }
-        self.desk.draft.text = texts.join("\n\n");
+        let typed = std::mem::take(&mut self.desk.draft);
+        let waited = self.queue.drain(..).map(|queued| queued.draft);
+        for draft in waited.chain([typed]) {
+            self.desk.draft.append(draft);
+        }
     }
 
     /// What the user has not answered yet, the last asked first.

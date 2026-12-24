@@ -106,12 +106,15 @@ fn flip(entries: &mut HashSet<EntryId>, entry: EntryId) {
 }
 
 /// Whether an entry is unfolded before anyone pressed it: thoughts,
-/// summaries and what a turn changed are not, tool calls as Settings has
-/// them.
+/// summaries, long messages and what a turn changed are not, tool calls as
+/// Settings has them.
 fn unfolded_at_first(entry: &Entry, tools: ToolDensity) -> bool {
     match &entry.kind {
         EntryKind::Tool(_) => tools == ToolDensity::Unfolded,
-        EntryKind::Thinking { .. } | EntryKind::MadeRoom(_) | EntryKind::TurnEnd { .. } => false,
+        EntryKind::User { .. }
+        | EntryKind::Thinking { .. }
+        | EntryKind::MadeRoom(_)
+        | EntryKind::TurnEnd { .. } => false,
         _ => true,
     }
 }
@@ -151,6 +154,7 @@ pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Dra
             EntryKind::User { text, files } => Some(Draft {
                 text: text.to_string(),
                 files: files.clone(),
+                ..Draft::default()
             }),
             _ => None,
         })

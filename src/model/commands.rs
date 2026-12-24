@@ -193,7 +193,12 @@ impl Model {
         };
         if is_one {
             let files = std::mem::take(&mut desk.draft.files);
-            return self.send(now, id, Draft { text, files });
+            let draft = Draft {
+                text,
+                files,
+                ..Draft::default()
+            };
+            return self.send(now, id, draft);
         }
         // As if it were typed there: that opens the menu.
         let written = Written {
@@ -268,8 +273,8 @@ fn commanded(model: &Model, thread: ThreadId) -> Option<&Thread> {
 /// follows it; none where that makes it a message, which only begins like
 /// one.
 pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
-    let text = commanded(model, thread)?.desk.draft.text.trim_start();
-    let (name, rest) = command_in(text);
+    let text = commanded(model, thread)?.desk.draft.whole();
+    let (name, rest) = command_in(text.trim_start());
     let rest = rest.trim();
     let few = !rest.contains('\n') && rest.split_whitespace().count() <= FEW;
     let is = match name {
@@ -300,7 +305,12 @@ pub(super) enum Refusal {
 /// Whether what is typed in the thread is a command that cannot be sent. What
 /// names none is a message.
 pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
-    let mut text = commanded(model, thread)?.desk.draft.text.trim();
+    let draft = &commanded(model, thread)?.desk.draft;
+    if !draft.begins_with_slash() {
+        return None;
+    }
+    let whole = draft.whole();
+    let mut text = whole.trim();
     let (mut name, mut rest) = command_in(text);
     // What follows that is typed in another.
     while [NEW, CLEAR].contains(&name) {

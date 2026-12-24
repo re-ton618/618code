@@ -15,6 +15,7 @@
 
 mod field;
 mod hints;
+mod pastes;
 mod strips;
 mod voice;
 
@@ -25,7 +26,7 @@ use nsh_core::prelude::*;
 
 use self::field::{LINE_HEIGHT, PADDING_Y, field};
 use self::hints::hints;
-use self::strips::{files, queue};
+use self::strips::{attached, queue};
 use super::compact::{self, compact};
 use super::menus;
 use crate::model::hints as offered;
@@ -146,7 +147,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                 .map(|why| strip(why).border_b_1().border_color(border))
         }))
         .child(queue(thread))
-        .child(files(thread))
+        .child(attached(thread))
         .child(voice::strip(thread))
         .child(
             view()
@@ -238,23 +239,27 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
 pub(super) fn telling(thread: ThreadId) -> View {
     let typed = signal(LINE_HEIGHT);
     let begins = signal(0.0);
-    view()
+    let line = view()
         .w_full()
-        .h(move || px(typed.get() + 2.0 * PADDING_Y + CHROME_BORDER_WIDTH))
-        .flex_shrink_0()
+        .h(move || px(typed.get() + 2.0 * PADDING_Y))
         .flex_row()
         .items_end()
-        .bg(move || theme().card)
-        .border_t_1()
-        .border_color(move || theme().border)
         .child(field(thread, typed, begins))
         .child(
             view()
                 .h(px(CELLS_HEIGHT))
                 .flex_shrink_0()
                 .child(send_cell(thread)),
-        )
+        );
+    view()
+        .w_full()
+        .flex_shrink_0()
+        .bg(move || theme().card)
+        .border_t_1()
+        .border_color(move || theme().border)
         .children(hints(thread, begins))
+        .child(attached(thread))
+        .child(line)
 }
 
 /// Lets files be chosen to go with the message.

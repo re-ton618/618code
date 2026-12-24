@@ -91,12 +91,12 @@ impl Model {
                 }
             }
             News::Refused { text, why } => {
-                let draft = &mut thread.desk.draft.text;
-                let typed = std::mem::replace(draft, text.to_string());
-                if !typed.trim().is_empty() {
-                    draft.push_str("\n\n");
-                    draft.push_str(&typed);
-                }
+                let refused = Draft {
+                    text: text.to_string(),
+                    ..Draft::default()
+                };
+                let typed = std::mem::replace(&mut thread.desk.draft, refused);
+                thread.desk.draft.append(typed);
                 if let Some(parent) = &mut thread.parent {
                     parent.refused = Some(why);
                 }
@@ -146,7 +146,7 @@ impl Model {
         let thread = self.threads.get_mut(&id)?;
         let parent = thread.parent.as_mut()?;
         parent.refused = None;
-        let text = std::mem::take(&mut thread.desk.draft).text;
+        let text = std::mem::take(&mut thread.desk.draft).whole().into_owned();
         Some(parent.order(SubagentOrder::Tell(text.into())))
     }
 

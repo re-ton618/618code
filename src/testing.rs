@@ -209,7 +209,7 @@ impl Cast {
         let desk = Desk {
             draft: Draft {
                 text: self.draft.to_owned(),
-                files: Vec::new(),
+                ..Draft::default()
             },
             setup: Setup::of(&settings.profiles[0]),
             project: ProjectId(self.project),

@@ -28,7 +28,11 @@ const NARROW: f32 = 260.0;
 /// its text; `left` is told where it begins.
 pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) -> impl IntoElement {
     let Here { store, .. } = here();
-    let Composer { field, written, .. } = store.composer(thread);
+    let Composer {
+        field: reach,
+        written,
+        ..
+    } = store.composer(thread);
     let draft = store.select(move |model| select::draft(model, thread));
     let narrow = signal(false);
     let placeholder = store.select(move |model| {
@@ -75,7 +79,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
     // One that goes away with its tab tells of no blur.
     cleanup(move || store.dispatch(Message::Field(FieldMessage::Gone(thread))));
     let field = input()
-        .element_ref(&field)
+        .element_ref(&reach)
         .label("Message")
         .multiline(true)
         .submit_behavior(SubmitBehavior::Submit)
@@ -89,6 +93,17 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
                 thread,
                 text.to_owned(),
             )));
+        })
+        // A long one is folded: what goes in it is the model's to say.
+        .paste_behavior(PasteBehavior::Report)
+        .on_paste(move |paste: &PasteEvent| {
+            if paste.text.is_empty() {
+                return;
+            }
+            // Nothing is written in the middle of a composition.
+            reach.commit_composition();
+            let pasted = FieldMessage::Pasted(thread, paste.text.clone());
+            store.dispatch(Message::Field(pasted));
         })
         .on_submit(move |_: &str| {
             store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));

@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
@@ -49,6 +50,9 @@ struct SavedThread {
     /// in milliseconds of the system's clock.
     #[serde(default)]
     typed: Vec<(i64, String)>,
+    /// The pastes that are folded in the draft, each with its mark.
+    #[serde(default)]
+    pastes: Vec<(char, String)>,
 }
 
 impl Work {
@@ -73,6 +77,11 @@ impl Work {
                 draft: Draft {
                     text: saved.draft.clone(),
                     files: saved.files.iter().map(|file| text(file)).collect(),
+                    pastes: saved
+                        .pastes
+                        .iter()
+                        .map(|(mark, of)| Paste::new(*mark, text(of)))
+                        .collect(),
                 },
                 setup: Setup {
                     profile: ProfileId(saved.profile),
@@ -128,6 +137,11 @@ impl Model {
                     .typed
                     .iter()
                     .map(|(at, text)| (at + epoch, text.to_string()))
+                    .collect(),
+                pastes: draft
+                    .folded()
+                    .into_iter()
+                    .map(|paste| (paste.mark, paste.text.to_string()))
                     .collect(),
             }
         });

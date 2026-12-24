@@ -100,7 +100,7 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     // that row stays where it is, and what it unfolds comes under it.
     let flip = {
         let put = put.clone();
-        move |first| {
+        move |message| {
             let put = put.clone();
             spawn(async move {
                 let top = reach.measure_scroll_position().await;
@@ -108,7 +108,7 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
                     |index: u32| rows.with_untracked(|rows| rows.get(index as usize).copied());
                 let row = top.and_then(|top| Some((row(top.index)?, top.offset)));
                 put.set(Some(nsh_core::time::now()));
-                store.dispatch(Message::Chat(ChatMessage::TurnFlipped(thread, first)));
+                store.dispatch(Message::Chat(message));
                 if let Some((row, offset)) = row {
                     bring_to(row, offset.0);
                 }
@@ -136,10 +136,12 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
                 let flip = flip.clone();
                 untracked(|| match row {
                     Some(Row::Entry(entry)) => {
-                        entries::entry(thread, entry, after_prose).into_element()
+                        let flip = move || flip(ChatMessage::Flipped(thread, entry));
+                        entries::entry(thread, entry, after_prose, flip).into_element()
                     }
                     Some(Row::Work(first)) => {
-                        turn::work(thread, first, move || flip(first)).into_element()
+                        let flip = move || flip(ChatMessage::TurnFlipped(thread, first));
+                        turn::work(thread, first, flip).into_element()
                     }
                     None => view().into_element(),
                 })

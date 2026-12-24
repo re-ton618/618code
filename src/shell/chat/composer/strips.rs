@@ -1,9 +1,10 @@
-//! The strips over a composer's field: the messages that wait, and the
-//! files that go with the one being written.
+//! The strips over a composer's field: the messages that wait, and what goes
+//! with the one being written, files and long pastes.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::pastes;
 use crate::format;
 use crate::model::thread::{Draft, Queued};
 use crate::model::threads::Message as ThreadMessage;
@@ -97,7 +98,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
 
 /// A message in one line: its text, or the files it is made of.
 fn says(draft: &Draft) -> SharedString {
-    let text = one_line(&draft.text);
+    let text = one_line(&draft.in_short());
     if text.is_empty() {
         let names = draft.files.iter().map(|file| format::file_name(file));
         names.collect::<Vec<_>>().join(", ").into()
@@ -106,10 +107,11 @@ fn says(draft: &Draft) -> SharedString {
     }
 }
 
-/// The files that go with the message, cells of one strip.
-pub(super) fn files(thread: ThreadId) -> AnyElement {
+/// What goes with the message, cells of one strip: the files, then the pastes
+/// that are folded.
+pub(super) fn attached(thread: ThreadId) -> AnyElement {
     let Here { store, .. } = here();
-    let attached = store.select(move |model| {
+    let files = store.select(move |model| {
         model
             .desk(thread)
             .map(|desk| {
@@ -118,7 +120,10 @@ pub(super) fn files(thread: ThreadId) -> AnyElement {
             })
             .unwrap_or_default()
     });
-    let some = computed(move || attached.with(|files| !files.is_empty()));
+    let folded = store.select(move |model| pastes::folded(model, thread));
+    let some = computed(move || {
+        files.with(|files| !files.is_empty()) || folded.with(|pastes| !pastes.is_empty())
+    });
     let cell = move |file: ReadSignal<(usize, SharedString)>, _: ReadSignal<usize>| {
         let detach = move || {
             let (at, _) = file.get_untracked();
@@ -165,11 +170,13 @@ pub(super) fn files(thread: ThreadId) -> AnyElement {
             .flex_shrink_0()
             .border_b_1()
             .border_color(move || theme().border)
-            .child(view().h_full().flex_row().child(each(
-                attached,
-                |(at, _): &(usize, SharedString)| *at,
-                cell,
-            )))
+            .child(
+                view()
+                    .h_full()
+                    .flex_row()
+                    .child(each(files, |(at, _): &(usize, SharedString)| *at, cell))
+                    .child(pastes::cells(thread, folded)),
+            )
     })
     .into_element()
 }

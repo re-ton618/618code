@@ -136,11 +136,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let Some(desk) = model.desk_mut(id) else {
                 return Reach::Nothing.into();
             };
-            let mut draft = std::mem::take(&mut desk.draft);
-            // An agent takes one for a command only without anything before it.
-            if draft.text.trim_start().starts_with('/') {
-                draft.text = draft.text.trim_start().to_owned();
-            }
+            let draft = std::mem::take(&mut desk.draft);
             effects.extend(model.send(now, id, draft));
             effects
         }
@@ -396,9 +392,9 @@ impl Model {
         effects.push(Effect::SaveWork);
         if thread.known != Known::Reading && thread.status == Status::AwaitsAnswer {
             // The files stay for the next message.
+            let text = draft.message();
             thread.desk.draft.files.extend(draft.files);
             if let Some(request) = thread.asks() {
-                let text = SharedString::from(draft.text);
                 thread.replied(request, text.clone());
                 effects.push(order(id, Command::Reply { request, text }));
             }
@@ -412,7 +408,7 @@ impl Model {
     /// Begins a turn of the thread.
     fn prompt(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Option<Effect> {
         let setup = self.setup(id)?;
-        let text = SharedString::from(draft.text);
+        let text = draft.message();
         let files = draft.files;
         let thread = self.threads.get_mut(&id)?;
         thread.prompted(now, text.clone(), files.clone());

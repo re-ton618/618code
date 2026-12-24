@@ -183,7 +183,7 @@ fn under(thread: ThreadId) -> View {
     let ended = store.select(move |model| subagents::ended(model, thread));
     let refused = store.select(move |model| subagents::refused(model, thread));
     let unsent = store.select(move |model| match subagents::ended(model, thread) {
-        Some(_) => select::draft(model, thread),
+        Some(_) => select::unsent(model, thread),
         None => String::new(),
     });
     view()

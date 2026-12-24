@@ -6,7 +6,7 @@
 //! what follows prose owns the one over it too. So rows that follow one
 //! another have one line between them.
 
-use nsh_base::theme;
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::row::{
@@ -14,11 +14,13 @@ use super::row::{
 };
 use super::{approval, local, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
+use crate::model::chat;
 use crate::model::conversation::{Entry, EntryKind};
+use crate::model::pasted::{self, Shortened};
 use crate::model::{EntryId, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here};
-use crate::ui::{Icon, caption, hint, tag};
+use crate::ui::{Icon, caption, hint, pressable, tag};
 use crate::{format, plain, theme as tokens};
 
 /// A message of the user's.
@@ -26,6 +28,8 @@ const SAID_PADDING_Y: f32 = 10.0;
 const AGO_SIZE: f32 = 10.0;
 const FILE_GAP: f32 = 12.0;
 const FILE_ICON_SIZE: f32 = 10.0;
+/// The row that shows the rest of a long one.
+const MORE_PADDING: f32 = 8.0;
 /// What the agent thought.
 const THOUGHT_SIZE: f32 = 12.0;
 const THOUGHT_LINE_HEIGHT: f32 = 18.0;
@@ -74,14 +78,20 @@ impl Shape {
 }
 
 /// The entry of `thread` at `id`, whose kind does not change. What is over
-/// it may, as turns fold: `after_prose` tells whether that is prose.
-pub(super) fn entry(thread: ThreadId, id: EntryId, after_prose: Memo<bool>) -> View {
+/// it may, as turns fold: `after_prose` tells whether that is prose. `flip`
+/// folds or unfolds it with its row left in place.
+pub(super) fn entry(
+    thread: ThreadId,
+    id: EntryId,
+    after_prose: Memo<bool>,
+    flip: impl Fn() + Clone + 'static,
+) -> View {
     let Here { store, .. } = here();
     let Some(shape) = store.peek(|model| Shape::at(model, thread, id)) else {
         return view();
     };
     let drawn = match shape {
-        Shape::Said => said(thread, id).into_element(),
+        Shape::Said => said(thread, id, flip).into_element(),
         Shape::Thought => thought(thread, id).into_element(),
         Shape::Prose => prose::prose(thread, id).into_element(),
         Shape::Printed => local::printed(thread, id).into_element(),
@@ -102,11 +112,15 @@ pub(super) fn entry(thread: ThreadId, id: EntryId, after_prose: Memo<bool>) -> V
 }
 
 /// What the user said, on a block of its own: a turn begins here.
-fn said(thread: ThreadId, id: EntryId) -> View {
+fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> View {
     let Here { store, .. } = here();
     let words = store.entry(thread, id, |entry| match &entry.kind {
         EntryKind::User { text, .. } => text.clone(),
         _ => SharedString::default(),
+    });
+    let short = store.entry(thread, id, |entry| match &entry.kind {
+        EntryKind::User { text, .. } => pasted::shortened(text),
+        _ => None,
     });
     let files = store.entry(thread, id, |entry| match &entry.kind {
         EntryKind::User { files, .. } => files.clone(),
@@ -159,16 +173,14 @@ fn said(thread: ThreadId, id: EntryId) -> View {
                 .flex_1()
                 .min_w(px(0.0))
                 .py(px(SAID_PADDING_Y))
-                .child(when(
-                    move || words.with(|words| !words.is_empty()),
-                    move || {
-                        text(move || words.get())
-                            .text_size(px(prose::TEXT_SIZE))
-                            .line_height(px(prose::LINE_HEIGHT))
-                            .select_text()
-                            .text_color(move || theme().foreground)
-                    },
-                ))
+                .child(dynamic(move || match short.get() {
+                    Some(short) => shortened(thread, id, short, flip.clone()).into_element(),
+                    None => when(
+                        move || words.with(|words| !words.is_empty()),
+                        move || spoken(move || words.get()),
+                    )
+                    .into_element(),
+                }))
                 .child(dynamic(move || {
                     let files = files.get();
                     (!files.is_empty()).then(|| {
@@ -193,6 +205,64 @@ fn said(thread: ThreadId, id: EntryId) -> View {
                         .text_color(tokens::text_faint),
                 ),
         ))
+}
+
+fn spoken(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(prose::TEXT_SIZE))
+        .line_height(px(prose::LINE_HEIGHT))
+        .select_text()
+        .text_color(move || theme().foreground)
+}
+
+/// A long message of the user's: how it begins and ends, and between them a
+/// row that shows the rest once it is pressed.
+fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 'static) -> View {
+    let Here { store, .. } = here();
+    let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
+    let Shortened {
+        begins,
+        more,
+        ends,
+        rest,
+    } = short;
+    let row = button()
+        .h(px(ROW_HEIGHT))
+        .flex_row()
+        .items_center()
+        .gap(px(FILE_GAP / 2.0))
+        // What it fills with goes past the text at both sides.
+        .mx(px(-MORE_PADDING))
+        .px(px(MORE_PADDING));
+    let row = pressable!(row, background)
+        .accessibility_label(more.clone())
+        .on_press(flip)
+        .child(dynamic(move || {
+            if unfolded.get() {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            }
+            .view(FILE_ICON_SIZE)
+            .text_color(move || theme().muted_foreground)
+        }))
+        .child(
+            text(more)
+                .text_size(px(ROW_TEXT_SIZE))
+                .number_of_lines(1)
+                .text_color(move || theme().muted_foreground),
+        );
+    view()
+        .w_full()
+        .child(spoken(begins))
+        .child(row)
+        .child(spoken(move || {
+            if unfolded.get() {
+                rest.clone()
+            } else {
+                ends.clone()
+            }
+        }))
 }
 
 /// What the agent thought, folded to a row that shows where it is.

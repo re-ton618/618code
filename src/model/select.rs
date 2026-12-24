@@ -128,6 +128,13 @@ pub(crate) fn current(model: &Model, window: WindowId) -> Option<ThreadId> {
         .or_else(|| model.recent.iter().copied().find(here))
 }
 
+/// What is to be told to the thread, its pastes unfolded.
+pub(crate) fn unsent(model: &Model, id: ThreadId) -> String {
+    let desk = model.desk(id);
+    desk.map(|desk| desk.draft.whole().into_owned())
+        .unwrap_or_default()
+}
+
 /// What is typed for the thread.
 pub(crate) fn draft(model: &Model, id: ThreadId) -> String {
     model

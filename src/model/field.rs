@@ -62,6 +62,12 @@ pub(crate) enum Message {
     Gone(ThreadId),
     /// This is to be written for a thread whose field is not on screen.
     Unseen(ThreadId, Written),
+    /// This was pasted in it.
+    Pasted(ThreadId, String),
+    /// The paste that this mark stands for is to be read there again.
+    Opened(ThreadId, char),
+    /// That paste is not to be sent.
+    Removed(ThreadId, char),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -97,6 +103,17 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             effects.extend(model.draft_changed(now, thread));
             effects.into()
         }
+        Message::Pasted(thread, text) => to_write(model.paste(thread, text)),
+        Message::Opened(thread, mark) => to_write(model.unfold(thread, mark, true)),
+        Message::Removed(thread, mark) => to_write(model.unfold(thread, mark, false)),
+    }
+}
+
+/// Nothing shows before it is written.
+fn to_write(effects: Vec<Effect>) -> Outcome {
+    Outcome {
+        reach: Reach::Nothing,
+        effects,
     }
 }
 
