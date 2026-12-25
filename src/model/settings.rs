@@ -28,7 +28,8 @@ pub(crate) struct Profile {
 
 impl Profile {
     /// It is run by `agent` from now on, with the model that begins with by
-    /// itself: one of another agent's means nothing to it.
+    /// itself: one of another agent's means nothing to it. Called after the
+    /// one before, it is called after this one.
     pub(crate) fn give_to(&mut self, agent: Agent) {
         if agent == self.agent {
             return;
@@ -38,6 +39,9 @@ impl Profile {
         let offered = agent.permissions();
         if !chosen || !offered.contains(&self.permission) {
             self.permission = offered[0];
+        }
+        if self.name == *self.agent.name() {
+            self.name = agent.name().into();
         }
         self.agent = agent;
         self.model = SharedString::default();

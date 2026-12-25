@@ -22,7 +22,7 @@ use crate::{format, plain};
 pub(crate) struct ThreadLine {
     pub(crate) title: SharedString,
     pub(crate) status: Status,
-    /// The name of its profile.
+    /// Whom it is with ([`called`]).
     pub(crate) agent: SharedString,
     pub(crate) project: SharedString,
     /// What it does now, or what came of what it did last.
@@ -37,10 +37,7 @@ pub(crate) fn line(model: &Model, id: ThreadId) -> ThreadLine {
     ThreadLine {
         title: thread.title.clone(),
         status: thread.status,
-        agent: model.profile_of(thread).map_or_else(
-            || thread.desk.setup.agent.name().into(),
-            |profile| profile.name.clone(),
-        ),
+        agent: called(model, id),
         project: model
             .project(thread.desk.project)
             .map(|project| project.name.clone())
@@ -157,6 +154,24 @@ pub(crate) fn agent(model: &Model, id: ThreadId) -> Agent {
     model
         .desk(id)
         .map_or_else(Agent::default, |desk| desk.setup.agent)
+}
+
+/// Whom the user is with in a thread, by name: its profile or, where that is
+/// gone or another agent's by now, its agent.
+pub(crate) fn called(model: &Model, id: ThreadId) -> SharedString {
+    let Some(thread) = model.threads.get(&id) else {
+        return SharedString::default();
+    };
+    model.profile_of(thread).map_or_else(
+        || thread.desk.setup.agent.name().into(),
+        |profile| profile.name.clone(),
+    )
+}
+
+/// The profile that is chosen for a thread, as long as it is its agent's.
+pub(crate) fn profile(model: &Model, id: ThreadId) -> Option<ProfileId> {
+    let profile = model.profile_of(model.threads.get(&id)?)?;
+    Some(profile.id)
 }
 
 /// What answers in a thread: the model, and its effort and permission.

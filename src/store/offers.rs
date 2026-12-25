@@ -40,7 +40,7 @@ impl Store {
         }
         self.usage_asked.replace(Some(now));
         let store = *self;
-        let programs = self.reached.get().omp;
+        let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
         self.owner.run(|| {
             spawn(async move {
                 let printed = blocking(move || programs.ask(&["usage", "--json"])).await;

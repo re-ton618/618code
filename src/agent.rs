@@ -34,7 +34,7 @@ pub(crate) enum Agent {
 impl Agent {
     pub(crate) const ALL: [Self; 2] = [Self::Omp, Self::Pi];
     /// The one behind what the app does itself, whatever runs the threads:
-    /// it hears, and thinks and speaks for Capri.
+    /// it hears, thinks and speaks for Capri, and tells the usage limits.
     pub(crate) const OF_THE_APP: Self = Self::Omp;
 }
 

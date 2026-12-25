@@ -184,14 +184,18 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 return Reach::Nothing.into();
             }
             let setup = model.settings.profile(id).map(Setup::of);
-            if let (Some(desk), Some(setup)) = (model.desk_mut(target), setup) {
-                desk.setup = setup;
+            let (Some(desk), Some(setup)) = (model.desk_mut(target), setup) else {
+                return Reach::Nothing.into();
+            };
+            let mut effects = Vec::new();
+            // What the one before still says is not to be taken for this one's.
+            if desk.setup.agent != setup.agent {
+                effects.push(order(target, Command::Leave));
             }
-            model
-                .go_on(now, target)
-                .into_iter()
-                .chain([Effect::SaveWork])
-                .collect()
+            desk.setup = setup;
+            effects.extend(model.go_on(now, target));
+            effects.push(Effect::SaveWork);
+            effects
         }
         Message::ModelChosen(target, selector) => {
             if let Some(Setup { agent, effort, .. }) = model.desk(target).map(|desk| &desk.setup) {
@@ -502,9 +506,12 @@ impl Model {
         effects
     }
 
-    /// The profile a thread runs with.
+    /// The profile a thread runs with; none once that is gone, or is another
+    /// agent's: the thread is with its own still.
     pub(crate) fn profile_of(&self, thread: &Thread) -> Option<&Profile> {
-        self.settings.profile(thread.desk.setup.profile)
+        let setup = &thread.desk.setup;
+        let profile = self.settings.profile(setup.profile)?;
+        (profile.agent == setup.agent).then_some(profile)
     }
 
     /// Closes the tab wherever it is open.

@@ -29,7 +29,7 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
     let send = move |message| store.dispatch(Message::Threads(message));
 
     let profiles = store.select(select::profiles);
-    let profile = store.select(move |model| Some(model.threads.get(&thread)?.desk.setup.profile));
+    let profile = store.select(move |model| select::profile(model, thread));
     let project = store.select(move |model| Some(model.threads.get(&thread)?.desk.project));
     let projects = store.select(select::projects);
     // How the profile runs, and where the project is.

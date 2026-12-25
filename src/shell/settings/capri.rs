@@ -104,7 +104,7 @@ fn model_rows() -> View {
     let Here { store, .. } = here();
     let called = store.select(|model| -> SharedString {
         let settings = &model.settings;
-        let name = catalog::name(model, Agent::OF_THE_APP, &capri::model_of(settings));
+        let name = catalog::name(model, Agent::OF_THE_APP, &capri::model_of(model));
         if !settings.capri.model.is_empty() {
             return name;
         }

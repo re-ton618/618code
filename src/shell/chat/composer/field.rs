@@ -40,10 +40,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         if let Some(handed) = of.filter(|of| of.parent.is_some()) {
             return format!("Tell {} something\u{2026}", handed.title);
         }
-        let profile = model
-            .desk(thread)
-            .and_then(|desk| model.settings.profile(desk.setup.profile));
-        let name = profile.map_or("the agent", |profile| profile.name.as_str());
+        let name = select::called(model, thread);
         if narrow.get() {
             let short = match select::status(model, thread) {
                 Status::AwaitsAnswer => "Answer\u{2026}",

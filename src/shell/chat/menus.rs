@@ -77,6 +77,7 @@ fn panel(thread: ThreadId) -> impl IntoElement {
         }
     };
     let profiles = store.select(select::profiles);
+    let profile = store.select(move |model| select::profile(model, thread));
     let selector = move || {
         chosen.with(|setup| {
             let model = setup.as_ref().map(|setup| setup.model.clone());
@@ -96,7 +97,7 @@ fn panel(thread: ThreadId) -> impl IntoElement {
     let of_profile = move |(id, name)| {
         choice(
             name,
-            move || is(&|setup| setup.profile == id),
+            move || profile.get() == Some(id),
             move || {
                 let stays = store.peek(|model| threads::stays_with(model, thread, id));
                 other.set(stays.map(|_| id));

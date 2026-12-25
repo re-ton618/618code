@@ -133,3 +133,38 @@ fn without_pi_the_page_says_so_and_omp_goes_on() {
     omp.says(chunk("From OMP"));
     app.wait_for("text:From OMP").unwrap();
 }
+
+/// Stopped before OMP was there, a thread has no session, and may go to Pi.
+#[test]
+fn what_the_first_agent_says_late_is_not_the_seconds() {
+    let (mut app, omp, _, storage) = both();
+    open_profiles(&mut app);
+    app.press("label:Pi >> nth=1").unwrap();
+    app.wait_for("text:Acme One").unwrap();
+    app.press("label:New thread").unwrap();
+    app.type_text("label:Message", "Tidy up").unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("role:tab >> text:Tidy up").unwrap();
+    app.hover("label:Working").unwrap();
+    app.run_for(Duration::from_millis(300)).unwrap();
+    app.press("label:Stop").unwrap();
+    app.wait_for("text:Stopped").unwrap();
+    app.press("label:Model").unwrap();
+    app.press("label:Google").unwrap();
+    omp.is_ready("anthropic/opus");
+    super::seconds(&mut app, 1);
+    let kept = &storage.entries()[WORK_KEY];
+    assert!(kept.contains(r#""agent":"pi""#), "{kept}");
+    assert!(!kept.contains(r#""session":"s-1""#), "{kept}");
+}
+
+/// A profile that goes to another agent, or for good, is not whom a thread
+/// that has begun is with.
+#[test]
+fn the_message_box_is_for_the_agent_that_has_the_thread() {
+    let (mut app, _, _, _) = both();
+    open_profiles(&mut app);
+    app.press("label:Pi >> nth=0").unwrap();
+    app.press(&format!("label:{AUDIO}")).unwrap();
+    app.wait_for("text:Message OMP\u{2026}").unwrap();
+}

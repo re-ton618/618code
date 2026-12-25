@@ -152,7 +152,7 @@ pub(super) fn prompt(model: &Model, now: Millis, asks: &str) -> String {
 /// that can be spoken.
 fn about_her(to: &mut String, model: &Model) {
     let settings = &model.settings;
-    let thinks = catalog::name(model, Agent::OF_THE_APP, &super::model_of(settings));
+    let thinks = catalog::name(model, Agent::OF_THE_APP, &super::model_of(model));
     let hears = engines::in_use(model).map_or_else(|| "none yet".into(), |of| of.name.clone());
     let key = match model.capri.key {
         Some(false) => " The system did not give the app that key, so it does nothing now.",

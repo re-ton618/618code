@@ -4,11 +4,16 @@
 //! An agent is a module of its own, as [`crate::omp`] and [`crate::pi`] are,
 //! which runs a process a thread and speaks its protocol. One more is a
 //! variant of [`Agent`], such a module with its [`Facts`], and an arm in the
-//! matches here: nothing else names one.
+//! matches here. Nothing about a thread names one anywhere else.
+//!
+//! What the app does itself is no thread's: speech, Capri and the usage limits
+//! are asked of [`Agent::OF_THE_APP`], and the store talks to the modules of
+//! [`crate::omp`] that are for those.
 //!
 //! What a thread is told goes to the agent it was last set up with
 //! ([`TurnSetup`]). The model sees to it that this stays the same once an
-//! agent has the conversation.
+//! agent has the conversation, and that one is told to leave
+//! ([`Command::Leave`]) before a thread goes to another.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -164,29 +169,18 @@ impl Agents {
             setup: TurnSetup { agent, .. },
             ..
         } = order.command
-            && let Some(before) = self.threads.insert(thread, agent)
-            && before != agent
         {
-            let leave = Order {
-                thread,
-                command: Command::Leave,
-            };
-            self.tell(before, now, leave, reports);
+            self.threads.insert(thread, agent);
         }
         let agent = match order.command {
             Command::Leave => self.threads.remove(&thread),
             _ => self.threads.get(&thread).copied(),
         };
-        // One that was told nothing yet has nothing to stop or to leave.
-        if let Some(agent) = agent {
-            self.tell(agent, now, order, reports);
-        }
-    }
-
-    fn tell(&mut self, agent: Agent, now: Millis, order: Order, reports: &mut Vec<Report>) {
         match agent {
-            Agent::Omp => self.omp.order(now, order, reports),
-            Agent::Pi => self.pi.order(now, order, reports),
+            Some(Agent::Omp) => self.omp.order(now, order, reports),
+            Some(Agent::Pi) => self.pi.order(now, order, reports),
+            // One that was told nothing yet has nothing to stop or to leave.
+            None => {}
         }
     }
 
@@ -242,7 +236,8 @@ mod tests {
         order(prompt(Agent::Pi));
         assert_eq!((omp.started(), pi.started()), (0, 1));
         assert!(!pi.ended(0));
-        // Nothing keeps it there yet: the first goes as another takes it.
+        // Nothing keeps it there yet: another may take it.
+        order(Command::Leave);
         order(prompt(Agent::Omp));
         assert_eq!((omp.started(), pi.started()), (1, 1));
         assert!(pi.ended(0));

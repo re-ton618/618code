@@ -368,7 +368,7 @@ impl Model {
 
     fn ask_capri(&mut self, now: Millis, said: SharedString) -> Vec<Effect> {
         let number = self.capri.number();
-        let model = model_of(&self.settings);
+        let model = model_of(self);
         let question = Question {
             number,
             // She is to be quick, and has nothing to work out.
@@ -410,14 +410,15 @@ impl Model {
 
 // Selects.
 
-/// The selector of the model she thinks with; empty for her agent's own.
-pub(crate) fn model_of(settings: &Settings) -> SharedString {
-    let own = &settings.capri.model;
-    if own.is_empty() {
-        lends(settings).map_or_else(SharedString::default, |of| of.model.clone())
-    } else {
-        own.clone()
-    }
+/// The selector of the model she thinks with: her own, a profile's, or what
+/// her agent begins with; empty while that is not known.
+pub(crate) fn model_of(model: &Model) -> SharedString {
+    let own = Some(&model.settings.capri.model);
+    let lent = lends(&model.settings).map(|of| &of.model);
+    let default = &model.offers.of(Agent::OF_THE_APP).catalog.default;
+    let first = default.as_ref().map(|(selector, _)| selector);
+    let mut all = [own, lent, first].into_iter().flatten();
+    all.find(|of| !of.is_empty()).cloned().unwrap_or_default()
 }
 
 /// The profile whose model she thinks with where none was chosen for her: the

@@ -91,7 +91,8 @@ fn profile(id: ProfileId) -> View {
         let agent = agent.get();
         match &model.offers.of(agent).asked {
             Asked::Failed(why) => Some(SharedString::from(format!(
-                "{why} Threads with this profile cannot run without {}.",
+                "{}. Threads with this profile cannot run without {}.",
+                why.trim_end_matches('.'),
                 agent.name()
             ))),
             _ => None,
@@ -171,8 +172,15 @@ fn profile(id: ProfileId) -> View {
             untracked(|| section_title(name).child(begins()).child(removes()))
         }))
         .child(
-            label_column_row("Name").child(name_field(name.get_untracked(), move |name| {
-                set(&|profile| profile.name = name.clone());
+            // Another agent may bring another name.
+            label_column_row("Name").child(dynamic(move || {
+                agent.get();
+                untracked(|| {
+                    name_field(name.get_untracked(), move |name| {
+                        set(&|profile| profile.name = name.clone());
+                    })
+                    .into_element()
+                })
             })),
         )
         .child(label_column_row("Agent").children(Agent::ALL.map(run_by)))

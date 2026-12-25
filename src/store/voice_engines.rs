@@ -8,6 +8,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 
 use super::Store;
+use crate::agent::Agent;
 use crate::model::Message;
 use crate::model::voice::Message as VoiceMessage;
 use crate::model::voice::engines::{self, Keeping, Message as EngineMessage, Secret, Task};
@@ -41,7 +42,7 @@ impl Store {
             Task::Download(selector) => self.download_engine(selector),
             Task::EndDownload => {
                 let goes_on = self.downloads.get();
-                let programs = self.reached.get().omp;
+                let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
                 // What came of it is told as it ends.
                 drop(blocking(move || downloads::end(&*programs, &goes_on)));
             }
@@ -61,7 +62,7 @@ impl Store {
         told: impl FnOnce(Result<T, String>) -> EngineMessage + 'static,
     ) {
         let store = *self;
-        let programs = self.reached.get().omp;
+        let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
         spawn(async move {
             let answer = blocking(move || ask(&*programs)).await;
             let answer = answer.unwrap_or_else(|error| Err(error.to_string()));

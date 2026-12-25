@@ -185,10 +185,56 @@ fn an_agent_that_is_not_there_leaves_the_others_as_they_are() {
 #[test]
 fn capri_borrows_no_model_of_an_agent_that_is_not_hers() {
     let mut model = both();
-    let borrowed = |model: &Model| capri::model_of(&model.settings).to_string();
+    let borrowed = |model: &Model| capri::model_of(model).to_string();
     assert_eq!(borrowed(&model), "anthropic/opus");
+    // Nor of the default profile, once that is Pi's.
+    let mut omps = model.settings.default_profile().clone();
+    omps.model = "anthropic/sonnet".into();
+    settings(&mut model, SettingsMessage::ProfileChanged(omps));
     settings(&mut model, SettingsMessage::DefaultProfileChosen(PIS));
-    assert_eq!(borrowed(&model), "anthropic/opus");
+    assert_eq!(borrowed(&model), "anthropic/sonnet");
+    // With none of OMP's left, it is what OMP begins with.
     give(&mut model, ProfileId(0), Agent::Pi);
-    assert_eq!(borrowed(&model), "", "OMP's own then");
+    assert_eq!(borrowed(&model), "anthropic/opus");
+}
+
+#[test]
+fn a_thread_goes_by_its_profiles_name_only_while_that_is_its_agents() {
+    let mut model = model();
+    let called = |model: &Model| select::line(model, LOGIN).agent.to_string();
+    assert_eq!(called(&model), "Claude");
+    // The thread stays with OMP as its profile goes to Pi, or goes for good.
+    give(&mut model, ProfileId(0), Agent::Pi);
+    assert_eq!(called(&model), "OMP");
+    give(&mut model, ProfileId(0), Agent::Omp);
+    assert_eq!(called(&model), "Claude");
+    settings(&mut model, SettingsMessage::ProfileRemoved(ProfileId(0)));
+    assert_eq!(called(&model), "OMP");
+}
+
+#[test]
+fn a_profile_called_after_its_agent_is_called_after_the_next_one() {
+    let mut profile = crate::model::settings::Settings::default().profiles[0].clone();
+    assert_eq!(profile.name.as_str(), "OMP");
+    profile.give_to(Agent::Pi);
+    assert_eq!(profile.name.as_str(), "Pi");
+    // A name of the user's own is theirs.
+    profile.name = "Quick".into();
+    profile.give_to(Agent::Omp);
+    assert_eq!(profile.name.as_str(), "Quick");
+}
+
+#[test]
+fn an_agent_that_a_thread_goes_away_from_is_let_go_of() {
+    let mut model = both();
+    model.start(0, MAIN, None, None);
+    let id = select::current(&model, MAIN).unwrap();
+    let mut choose = |profile| {
+        let chosen = threads(&mut model, ThreadMessage::ProfileChosen(id, profile));
+        orders(&chosen).contains(&&Command::Leave)
+    };
+    assert!(choose(PIS));
+    // Its own again is no reason to.
+    assert!(!choose(PIS));
+    assert!(choose(ProfileId(0)));
 }
