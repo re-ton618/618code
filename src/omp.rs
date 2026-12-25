@@ -1,10 +1,10 @@
 //! OMP behind the boundary to the agents ([`crate::agent`]): the threads'
 //! processes, what each is told, and what it says as [`Event`]s.
 //!
-//! A thread has a process ([`process`]) from when it is first looked at or
-//! written to, and gives it up once it rested for [`RESTS`]: each takes some
-//! hundred megabytes. The conversation is OMP's to keep. The app knows it by
-//! the session's id, and a later process goes on with it.
+//! A thread has a process ([`process`]) from when something is first typed to
+//! it or asked of it, and gives it up once it rested for [`RESTS`]: each takes
+//! some hundred megabytes. The conversation is OMP's to keep. The app knows it
+//! by the session's id, and a later process goes on with it.
 //!
 //! What a process runs with is told as it starts. Another model or effort is
 //! set in the one that runs; another folder or permission needs a new one,
@@ -172,9 +172,6 @@ struct Link {
     /// Something woke the agent that it is to go on with, but not in this
     /// process, or not yet.
     resumes: bool,
-    /// It began as the thread was looked at, and is to be there for whatever
-    /// comes next.
-    is_looked_at: bool,
     /// It is to be asked for the past.
     wants_past: bool,
     /// The messages of the past told so far, while they come.
@@ -243,20 +240,36 @@ impl Omp {
         self.links.contains_key(&thread)
     }
 
-    /// The past of a session of which that is `kept` ([`crate::kept`]).
-    pub(crate) fn past(&mut self, kept: &Value, folder: &str) -> Vec<Past> {
+    /// The past of a session of which that is `kept` ([`crate::kept`]), after its
+    /// title is told.
+    pub(crate) fn past(
+        &mut self,
+        kept: &Value,
+        folder: &str,
+        tell: &mut impl FnMut(Event),
+    ) -> Vec<Past> {
+        titles::told(&kept["title"], tell);
         let numbers = &mut self.numbers;
         let entries = history::branch(kept);
         history::past(entries, folder, self.epoch, || numbers.next()).past
     }
 
-    /// The thread is looked at, and its past told without a process: it gets one
-    /// that has nothing to do yet. Where none can begin, whoever writes to it is
-    /// told so.
-    pub(crate) fn looked_at(&mut self, now: Millis, thread: ThreadId, setup: &TurnSetup) {
+    /// The thread is to have a process for what comes next. The one it has stays,
+    /// whatever that runs with, and is kept for as long again.
+    fn ready(
+        &mut self,
+        now: Millis,
+        thread: ThreadId,
+        setup: &TurnSetup,
+        tell: &mut impl FnMut(Event),
+    ) {
+        if let Some(link) = self.links.get_mut(&thread) {
+            link.rests_since = now;
+            return;
+        }
         match self.link(now, thread, setup) {
-            Ok(link) => link.is_looked_at = true,
-            Err(why) => log::info!("618code: no OMP for a thread that is looked at: {why}"),
+            Ok(link) => tell(link.runs_with()),
+            Err(why) => log::info!("618code: OMP is not there before a message: {why}"),
         }
     }
 
@@ -283,9 +296,11 @@ impl Omp {
                 Ok(link) => {
                     link.wants_past = true;
                     link.go_on();
+                    tell(link.runs_with());
                 }
                 Err(why) => tell(Event::Remembered(Err(why.into()))),
             },
+            Command::Ready(setup) => self.ready(now, thread, &setup, &mut tell),
             Command::Prompt { text, files, setup } => {
                 let id = format!("prompt-{}", self.numbers.next());
                 match self.link(now, thread, &setup) {
@@ -418,6 +433,8 @@ impl Omp {
                 let found = links::found(&said).expect("it is");
                 let mut link = self.links.remove(&thread).expect("it was there");
                 let begun = match found.way {
+                    // Nothing is sent yet: that is asked as something is.
+                    Ok(Way::Asks { .. }) if !link.has_work() => return,
                     Ok(Way::Asks {
                         files,
                         mark,
@@ -590,7 +607,6 @@ impl Link {
             room: None,
             lowered: None,
             resumes: false,
-            is_looked_at: false,
             wants_past: false,
             past: None,
             calls: HashMap::new(),

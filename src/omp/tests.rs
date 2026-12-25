@@ -552,6 +552,26 @@ fn work_that_was_left_running_wakes_the_agent() {
 }
 
 #[test]
+fn one_that_is_there_for_what_is_typed_goes_where_nothing_more_is() {
+    let mut bench = Bench::new();
+    bench.order(Command::Ready(setup()));
+    bench.fake.is_ready("acme/one");
+    bench.events();
+    let rests = |bench: &mut Bench, millis| {
+        bench.now += millis;
+        bench.omp.tidy(bench.now, &mut Vec::new());
+        bench.fake.ended(0)
+    };
+    assert!(!rests(&mut bench, RESTS - 1));
+    bench.order(Command::Ready(setup()));
+    assert!(!rests(&mut bench, RESTS - 1));
+    assert!(rests(&mut bench, 1));
+    // The next letter has it there again.
+    bench.order(Command::Ready(setup()));
+    assert_eq!(bench.fake.started(), 2);
+}
+
+#[test]
 fn a_past_too_long_to_be_told_at_once_is_told_page_by_page() {
     let mut bench = Bench::new();
     bench.order(Command::Remember(TurnSetup {

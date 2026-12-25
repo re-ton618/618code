@@ -1,6 +1,7 @@
 //! What was said in a conversation, read from the file its agent keeps it in:
 //! what that would answer to `get_entries`, long before one that is started for
-//! it could. The agent's own history makes the past of it, as of the answer.
+//! it could, and the title. The agent's own history makes the past of it, as of
+//! the answer.
 //!
 //! It is told only where it is surely that answer. The agent is asked, as it
 //! always can be, where there is no file, where anything in it is not known
@@ -10,11 +11,12 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::SystemTime;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::omp::lines::parse;
@@ -27,6 +29,8 @@ const MOST: usize = 64 << 20;
 /// How the line of a message begins, as both write it: that is read at once, and
 /// of all others first what they are.
 const MESSAGE: &[u8] = br#"{"type":"message","#;
+/// The type of the entries that Pi keeps a title in.
+const NAMED: &str = "session_info";
 /// How much of a file has the header of it for sure.
 const HEAD: usize = 4_096;
 /// How many files are looked into at once: a slow disk or a network takes its
@@ -50,6 +54,30 @@ pub(crate) struct Format {
     pub(crate) goes_on_elsewhere: bool,
 }
 
+/// What a file was as all that is in it was told.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Mark {
+    file: PathBuf,
+    size: u64,
+    changed: Option<SystemTime>,
+}
+
+impl Mark {
+    fn of(file: &Path) -> io::Result<Self> {
+        let is = fs::metadata(file)?;
+        Ok(Self {
+            file: file.to_owned(),
+            size: is.len(),
+            changed: is.modified().ok(),
+        })
+    }
+
+    /// Whether nothing was written to it since.
+    pub(crate) fn holds(&self) -> bool {
+        self.changed.is_some() && Self::of(&self.file).is_ok_and(|now| now == *self)
+    }
+}
+
 /// The first line, but for the title OMP has before it.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -59,6 +87,7 @@ struct Header {
     version: u32,
     id: String,
     cwd: String,
+    title: String,
 }
 
 /// What tells what an entry is, and its place.
@@ -72,6 +101,9 @@ struct Place<'a> {
     parent: Option<Cow<'a, str>>,
     #[serde(borrow, rename = "customType")]
     custom: Option<Cow<'a, str>>,
+    /// What the conversation is called from then on, in a [`NAMED`].
+    #[serde(borrow)]
+    name: Option<Cow<'a, str>>,
     /// Where the conversation is after it, if that is not the entry itself. That
     /// it is nowhere is said too.
     #[serde(default, rename = "activeLeafId", deserialize_with = "is_there")]
@@ -83,8 +115,8 @@ fn is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Erro
 }
 
 /// What is kept of the `session` in one of the `files`, which are by session,
-/// as `{ entries, leafId }`; or why its agent, which works in `folder`, is to be
-/// asked for it.
+/// as `{ entries, leafId, title, mark }`; or why its agent, which works in
+/// `folder`, is to be asked for it.
 pub(crate) fn read(
     files: &HashMap<String, PathBuf>,
     format: &Format,
@@ -103,9 +135,13 @@ pub(crate) fn read(
 }
 
 fn told(file: &Path, format: &Format, session: &str, folder: &str) -> Result<Value, String> {
+    // What is written from now on is new, though it may be read already.
+    let mark = Mark::of(file).map_err(says)?;
     let mut lines = Lines(BufReader::new(File::open(file).map_err(says)?), Vec::new());
     let mut header: Header = lines.next_as()?;
+    let mut title = std::mem::take(&mut header.title);
     if header.kind == "title" {
+        // This is the one that holds, even if it is none.
         header = lines.next_as()?;
     }
     if (&*header.kind, header.version, &*header.id) != ("session", VERSION, session) {
@@ -123,13 +159,14 @@ fn told(file: &Path, format: &Format, session: &str, folder: &str) -> Result<Val
         if taken > MOST {
             return Err("it is too long".to_owned());
         }
+        title = entry.title.take().unwrap_or(title);
         leaf = entry.leaf.take().unwrap_or_else(|| entry.of["id"].clone());
         entries.push(entry.of);
     }
     if !leaf.is_null() && !entries.iter().rev().any(|of| of["id"] == leaf) {
         return Err("it is at an entry that is not there".to_owned());
     }
-    let mut kept = json!({ "leafId": leaf });
+    let mut kept = json!({ "leafId": leaf, "title": title, "mark": mark });
     kept["entries"] = entries.into();
     if (format.is_mended)(&kept) {
         return Err("it was cut off".to_owned());
@@ -137,11 +174,25 @@ fn told(file: &Path, format: &Format, session: &str, folder: &str) -> Result<Val
     Ok(kept)
 }
 
+/// What the file of the `session` is now; none where the conversation is not in
+/// it any more.
+pub(crate) fn mark(
+    files: &HashMap<String, PathBuf>,
+    format: &Format,
+    session: &str,
+) -> Option<Mark> {
+    let file = files.get(session)?;
+    let mark = Mark::of(file).ok()?;
+    let elsewhere = format.goes_on_elsewhere && went_on(files, file, session);
+    (!elsewhere).then_some(mark)
+}
+
 struct Entry {
     of: Value,
     /// It has all that a past is told of, and not only its place.
     is_whole: bool,
     leaf: Option<Value>,
+    title: Option<String>,
 }
 
 fn entry(line: &[u8], format: &Format) -> Result<Entry, String> {
@@ -153,6 +204,7 @@ fn entry(line: &[u8], format: &Format) -> Result<Entry, String> {
                 of,
                 is_whole: true,
                 leaf,
+                title: None,
             });
         }
     }
@@ -170,6 +222,10 @@ fn entry(line: &[u8], format: &Format) -> Result<Entry, String> {
         of,
         is_whole,
         leaf: place.leaf,
+        title: place
+            .name
+            .filter(|_| place.kind == NAMED)
+            .map(Cow::into_owned),
     })
 }
 
@@ -227,7 +283,8 @@ fn is_same(one: &str, other: &str) -> bool {
 /// The file an agent has of the `session` that it answers so of.
 #[cfg(test)]
 pub(crate) fn file_of(answer: &Value, session: &str, folder: &str) -> String {
-    let header = json!({ "type": "session", "version": VERSION, "id": session, "cwd": folder });
+    let header = json!({ "type": "session", "version": VERSION, "id": session, "cwd": folder,
+        "title": "Look at colors" });
     let entries = answer["entries"].as_array().unwrap();
     let lines = [&header].into_iter().chain(entries);
     lines.map(|line| format!("{line}\n")).collect()

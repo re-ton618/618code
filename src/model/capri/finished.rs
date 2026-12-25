@@ -56,6 +56,26 @@ impl State {
         matches!(ask, Some(About::Finished(_)))
     }
 
+    /// All that she has in mind of finished threads.
+    pub(in crate::model) fn finishes(&mut self) -> impl Iterator<Item = &mut Vec<Finish>> {
+        let ask = self.ask.as_mut().and_then(|ask| match &mut ask.about {
+            About::Question(threads, _) | About::Finished(threads) => Some(threads),
+            About::Wish(_) => None,
+        });
+        let speech = self
+            .speech
+            .as_mut()
+            .and_then(|speech| match &mut speech.then {
+                Then::Tells(Untold { threads, .. }, _) | Then::Covers(threads) => Some(threads),
+                _ => None,
+            });
+        let next = self.next.iter_mut().filter_map(|next| match next {
+            Say::Finished(Untold { threads, .. }) | Say::Answer(_, threads) => Some(threads),
+            _ => None,
+        });
+        ask.into_iter().chain(speech).chain(next)
+    }
+
     /// Whether what she has to say is that threads finished.
     pub(in crate::model) fn waits_to_tell(&self) -> bool {
         self.next

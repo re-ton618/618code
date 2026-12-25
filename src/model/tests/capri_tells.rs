@@ -452,6 +452,27 @@ fn what_is_no_news_any_more_as_she_is_to_be_heard_is_not_said() {
 }
 
 #[test]
+fn one_that_another_program_went_on_with_is_not_told_of_by_where_it_ended() {
+    // She is asked about them all, is to say it, and says it.
+    for (did_much, after, has_words) in [
+        (true, 3_000, false),
+        (true, 3_000, true),
+        (false, 5_000, false),
+    ] {
+        let mut model = telling();
+        finishes(&mut model, CROSSHAIR, T, did_much);
+        goes_by(&mut model, T, T + after);
+        if has_words {
+            answers(&mut model, "The tests still fail.");
+        }
+        let left = |model: &mut Model| model.capri.finishes().flatten().count();
+        assert_eq!(left(&mut model), 1, "{after} {has_words}");
+        report(&mut model, CROSSHAIR, [Event::Changed]);
+        assert_eq!(left(&mut model), 0, "{after} {has_words}");
+    }
+}
+
+#[test]
 fn an_answer_that_was_not_heard_covers_nothing() {
     for how in ["fails", "dictation", "key"] {
         let mut model = telling();

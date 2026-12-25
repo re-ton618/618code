@@ -36,10 +36,7 @@ impl Link {
                         tell(Event::SessionNamed(self.session.clone()));
                     }
                 }
-                // The user named it in a terminal.
-                if let Some(name) = data["sessionName"].as_str().filter(|of| !of.is_empty()) {
-                    tell(Event::Titled(name.to_owned().into()));
-                }
+                titled(&data["sessionName"], tell);
                 if let Some((selector, _)) = offers::runs(data) {
                     if self.model.is_empty() {
                         tell(Event::ModelNamed(selector.clone()));
@@ -142,5 +139,12 @@ impl Link {
             let turn = self.turn.as_ref().expect("the prompt is of it");
             self.end(now, turn.outcome.clone(), tell);
         }
+    }
+}
+
+/// Tells of the title the session has, if the user named it in a terminal.
+pub(super) fn titled(name: &Value, tell: &mut impl FnMut(Event)) {
+    if let Some(name) = name.as_str().filter(|of| !of.is_empty()) {
+        tell(Event::Titled(name.to_owned().into()));
     }
 }

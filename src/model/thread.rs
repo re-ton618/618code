@@ -180,6 +180,18 @@ pub(crate) enum Known {
     Lost(SharedString),
 }
 
+/// Whether what is known of a thread is all that was said in it by now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Abreast {
+    /// It is: its agent tells of all there is.
+    #[default]
+    Yes,
+    /// Nothing runs for it, and another program may go on with it.
+    Unsure,
+    /// Whether one did is being looked for: nothing is sent meanwhile.
+    Asked,
+}
+
 #[derive(Debug)]
 pub(crate) struct Thread {
     pub(crate) id: ThreadId,
@@ -187,11 +199,11 @@ pub(crate) struct Thread {
     pub(crate) parent: Option<Parent>,
     pub(crate) title: SharedString,
     /// The turn under way gave it that.
-    titled: bool,
+    pub(super) titled: bool,
     /// It was written for it, and stays until its agent tells of another.
     pub(crate) title_written: bool,
     /// One was asked for in the turn under way, and how often in all.
-    title_asked: bool,
+    pub(super) title_asked: bool,
     pub(super) titles_asked: u8,
     /// What the agent knows the conversation by, once it has one.
     pub(crate) session: Option<SharedString>,
@@ -221,6 +233,13 @@ pub(crate) struct Thread {
     /// The permission and the limits its agent was last given, if it was told
     /// anything yet. Others take a new process.
     pub(super) runs_with: Option<(Permission, Limits)>,
+    /// When its agent was last told to be there for what is typed
+    /// ([`super::at_hand`]).
+    pub(super) readied: Option<Millis>,
+    pub(super) abreast: Abreast,
+    /// Its agent begins for what is typed, and tells what can be typed after a
+    /// slash as it does.
+    pub(super) begins: bool,
     /// Something still works with more access than was chosen since.
     pub(super) outlives: bool,
     /// The user allowed something for as long as its process lives: more than
@@ -236,7 +255,7 @@ pub(crate) struct Thread {
     /// The user stopped the turn while something was: it ends once the agent
     /// told what became of that.
     pub(super) stopping: bool,
-    next_queued: u32,
+    pub(super) next_queued: u32,
     /// The messages that went to the model in other words, by when: the
     /// agent keeps only those.
     pub(super) typed: BTreeMap<Millis, SharedString>,
@@ -300,6 +319,9 @@ impl Thread {
             desk,
             aim_before: None,
             runs_with: None,
+            readied: None,
+            abreast: Abreast::Yes,
+            begins: false,
             outlives: false,
             allowed_always: false,
             runs_on: None,
@@ -360,11 +382,16 @@ impl Thread {
         self.outlives = self.runs_with.is_some_and(|(given, _)| given > chosen);
     }
 
+    /// What was said in it before is on its way, and comes before what is sent.
+    pub(super) fn is_read(&self) -> bool {
+        self.known == Known::Reading || self.abreast == Abreast::Asked
+    }
+
     /// Nothing of its own keeps what waits to be sent.
     pub(crate) fn can_go_on(&self) -> bool {
         !self.status.in_turn()
             && self.limit != Some(CameTo::Limit)
-            && self.known != Known::Reading
+            && !self.is_read()
             && self.steered.is_empty()
             && !self.stopping
     }
@@ -442,6 +469,44 @@ impl Thread {
         // It is no news.
         self.seen();
         self.changed_at = changed_at;
+    }
+
+    /// All there is of it. A field that is new has to be thought of here: either
+    /// it is the same in a thread that is begun anew and after a start of the app,
+    /// or there is a reason.
+    #[cfg(test)]
+    pub(crate) fn whole(&self) -> Vec<(&'static str, String)> {
+        macro_rules! parts {
+            ($($same:ident),*) => {{
+                let Self {
+                    conversation,
+                    // Messages have other numbers in each run.
+                    next_queued: _,
+                    // What an agent that may run still was given: after a start
+                    // of the app none does.
+                    runs_with: _,
+                    // After a start its agent is there as its tab shows, where a
+                    // draft is kept, and is asked apart what comes after a slash.
+                    readied: _,
+                    begins: _,
+                    $($same),*
+                } = self;
+                let entries = conversation.iter().map(|(_, of)| of.as_told());
+                let said = (entries.collect::<Vec<_>>(), conversation.turns());
+                vec![
+                    ("conversation", format!("{said:?}")),
+                    $((stringify!($same), format!("{:?}", $same))),*
+                ]
+            }};
+        }
+        parts! {
+            id, parent, title, titled, title_written, title_asked, titles_asked,
+            session, known, status, doing, turn_began, turns_begun, woke_by_itself,
+            spent, changed_at, context_used, archived, muted, desk, aim_before,
+            abreast, outlives, allowed_always, runs_on, queue, steered, typed_again,
+            stopping, typed, began_with, of_folder, passed_on, not_taken, limit,
+            came_to_limit, cost, outgrew, limited, view, aside, aside_at, filled
+        }
     }
 
     /// The message the agent has for `text`, as the user typed it.
@@ -653,7 +718,7 @@ impl Thread {
 
     /// Whether that began or ended just now.
     pub(super) fn is_kept_or_not(&mut self, now: Millis) -> bool {
-        let keeps = !self.queue.is_empty() && self.known == Known::Reading;
+        let keeps = !self.queue.is_empty() && self.is_read();
         if self.is_kept_by_folder() == (keeps && self.of_folder.is_some()) {
             return false;
         }
@@ -828,6 +893,9 @@ impl Thread {
             | Event::Titled(_)
             | Event::ModelNamed(_)
             | Event::Remembered(_)
+            | Event::Rests
+            | Event::Abreast
+            | Event::Changed
             | Event::Slashes(_)
             | Event::Woke
             | Event::Steered(_)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::{CallId, Event, Limits, News, Report};
+use crate::agent::{CallId, Event, Limits, News, Past, Report};
 use crate::git::{Changed, What};
 use crate::model::aside::Message as AsideMessage;
 use crate::model::folders::{Message as FolderMessage, wanted};
@@ -540,4 +540,32 @@ fn a_message_that_was_refused_leaves_the_last_turn_as_it_was() {
         panic!("{effects:?}");
     };
     assert!(before.1.contains(gone) && ended.place == note.place);
+}
+
+#[test]
+fn the_turn_after_one_that_was_taken_back_in_a_terminal_is_noted_as_another() {
+    let mut model = crate::testing::world();
+    let named = Event::SessionNamed("s-1".into());
+    tell(&mut model, TESTS, vec![named, Event::Rests]);
+    let begun = model.threads[&TESTS].turns_begun;
+    send(&mut model, TESTS);
+    one_note(tell(&mut model, TESTS, vec![Event::Abreast]));
+    finish(&mut model, TESTS);
+    // It goes on from the message before there, and has as many turns again.
+    tell(&mut model, TESTS, vec![Event::Rests]);
+    send(&mut model, TESTS);
+    let turn = |at| {
+        let end = Event::TurnEnded(TurnOutcome::Finished);
+        let text = "One".into();
+        [Past::Prompt { at, text }, Past::Event { at, event: end }]
+    };
+    let past = (0..i64::from(begun)).flat_map(turn).collect();
+    tell(&mut model, TESTS, vec![Event::Changed]);
+    let told = vec![Event::Abreast, Event::Remembered(Ok(past))];
+    assert_eq!(notes(&tell(&mut model, TESTS, told)), 1);
+}
+
+fn notes(effects: &[Effect]) -> usize {
+    let is = |of: &&Effect| matches!(of, Effect::NoteTurn(_));
+    effects.iter().filter(is).count()
 }

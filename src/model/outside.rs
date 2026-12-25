@@ -23,7 +23,7 @@ use super::settings::Sending;
 use super::steering::{self, Way};
 use super::subagents::Busy;
 use super::tabs::Kind;
-use super::thread::{Draft, Known, Thread};
+use super::thread::{Abreast, Draft, Known, Thread};
 use super::{Effect, Millis, Model, Outcome, Reach, Status, ThreadId, WindowId};
 use super::{aside, select, subagents};
 use crate::agent::{Permission, SKILLS, TurnOutcome, command_in};
@@ -300,6 +300,8 @@ pub(crate) fn went(model: &Model, id: ThreadId, steered: usize) -> Went {
         Some(thread) if thread.steered.len() > steered => Went::Steer,
         Some(thread) if thread.queue.is_empty() => Went::Now,
         Some(thread) if thread.is_at_limit() => Went::AtLimit,
+        // It only is to come after what another program may have added.
+        Some(thread) if thread.abreast == Abreast::Asked && thread.queue.len() == 1 => Went::Now,
         Some(_) => Went::Queue,
         None => Went::Now,
     }
@@ -358,7 +360,7 @@ pub(crate) fn line(model: &Model, time: Time, id: ThreadId) -> Option<Line> {
     };
     let doing = match state {
         State::Subagents => "Waiting for its subagents",
-        State::Waiting if thread.known == Known::Reading => "Reading what was said before",
+        State::Waiting if thread.is_read() => "Reading what was said before",
         State::Waiting if thread.can_go_on() => "Waiting for its subagents",
         State::Waiting => "Waiting for its agent",
         _ => thread.doing.as_str(),

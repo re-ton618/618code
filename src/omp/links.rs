@@ -292,7 +292,6 @@ impl Link {
             side: self.side,
             local: self.local,
             resumes: self.resumes,
-            is_looked_at: self.is_looked_at,
             wants_past: self.wants_past || self.past.is_some(),
             asking: if asks { Asking::Soon } else { Asking::No },
             ..next
@@ -300,9 +299,8 @@ impl Link {
     }
 
     /// Something waits for the process that did not begin yet.
-    fn has_work(&self) -> bool {
+    pub(super) fn has_work(&self) -> bool {
         self.turn.is_some()
-            || self.is_looked_at
             || self.wants_past
             || self.past.is_some()
             || self.resumes
@@ -320,7 +318,7 @@ impl Link {
         self.setup.session = self.setup.session.take().or(session);
     }
 
-    fn runs_with(&self) -> Event {
+    pub(super) fn runs_with(&self) -> Event {
         Event::RunsWith(Some((self.setup.permission, self.setup.limits)))
     }
 }

@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::tabs::Kind;
-use super::thread::{Known, Thread};
+use super::thread::{Abreast, Known, Thread};
 use super::{Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId};
 use super::{chrome, side_questions, subagents};
 use crate::agent::{Event, TurnOutcome};
@@ -242,6 +242,7 @@ impl Model {
         if thread.known == Known::Reading {
             thread.known = Known::Unread;
         }
+        thread.abreast = Abreast::Unsure;
         self.recent.retain(|&other| other != id);
         self.recent.insert(0, id);
         vec![Effect::SaveWork]

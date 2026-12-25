@@ -6,11 +6,11 @@ mod real;
 
 use serde_json::{Value, json};
 
-use crate::agent::{Event, Past, TurnOutcome};
+use crate::agent::{Agent, Event, Past, TurnOutcome};
 use crate::kept;
 use crate::omp::{history, sessions};
 use crate::search::Keeper;
-use crate::testing::Folder;
+use crate::testing::{Folder, replay};
 
 /// One that went back to an earlier message twice, once with a summary of what it
 /// left, and was summed up as a whole, was asked something and answered. A title
@@ -21,6 +21,7 @@ const WAYS_ID: &str = "01a2ac8e-c6ff-735c-b044-e5766de6e4c5";
 const CUT: &str = include_str!("cut.jsonl");
 const CUT_ID: &str = "01a2ac8e-3823-747b-aa30-d35420b06d14";
 const FOLDER: &str = "/home/me/app";
+const FOUND_ID: &str = "01a2aa6e-c444-7712-84f7-2cd6231657d8";
 
 /// What is read of these files of `session`, each by its name.
 fn read_in(name: &str, session: &str, files: &[(&str, &str)]) -> Result<Value, String> {
@@ -100,6 +101,7 @@ fn it_is_where_the_conversation_was_left_and_has_no_way_that_was_left() {
     assert_eq!(said(&kept), last);
     let past = told(&kept);
     assert_eq!(past.matches("MadeRoom(").count(), 1);
+    assert_eq!(kept["title"], "Look at colors");
 
     // OMP notes what a title cost where it was asked for, which is not where the
     // conversation is by then: that is told of the last one.
@@ -199,4 +201,28 @@ fn omp_is_asked_where_it_first_writes_down_that_a_turn_was_cut() {
     assert_eq!(past.open.len(), 1);
     let stopped = Event::TurnEnded(TurnOutcome::Stopped);
     assert!(matches!(past.past.last(), Some(Past::Event { event, .. }) if *event == stopped));
+}
+
+#[test]
+fn one_that_another_program_went_on_with_is_as_after_a_start_of_the_app() {
+    let recorded = |session: &str| {
+        let last: Value = serde_json::from_str(session.lines().last().unwrap()).unwrap();
+        kept::file_of(&last["said"]["data"], "s", FOLDER)
+    };
+    for (name, id, text) in [
+        ("ways", WAYS_ID, WAYS.to_owned()),
+        ("steered", "s", recorded(include_str!("steered.jsonl"))),
+        ("figures", "s", recorded(include_str!("figures.jsonl"))),
+        (
+            "session",
+            FOUND_ID,
+            include_str!("session.jsonl").to_owned(),
+        ),
+        ("killed", CUT_ID, first(12, CUT)),
+    ] {
+        let lines = text.lines().count();
+        let anew = replay::go_on_from(Agent::Omp, (id, FOLDER), &text, 1..lines);
+        assert!(anew.checked > lines / 2, "{name}: {anew:?}");
+        assert!(anew.differs.is_empty(), "{name}: {anew:?}");
+    }
 }

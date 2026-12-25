@@ -1,10 +1,10 @@
 //! Pi behind the boundary to the agents ([`crate::agent`]): the threads'
 //! processes, what each is told, and what it says as [`Event`]s.
 //!
-//! A thread has a process, `pi --mode rpc`, from when it is first looked at or
-//! written to, and gives it up once it rested for [`RESTS`]. The conversation
-//! is Pi's to keep. The app knows it by the session's id, and a later process
-//! goes on with it.
+//! A thread has a process, `pi --mode rpc`, from when something is first typed
+//! to it or asked of it, and gives it up once it rested for [`RESTS`]. The
+//! conversation is Pi's to keep. The app knows it by the session's id, and a
+//! later process goes on with it.
 //!
 //! Pi never asks before it uses a tool, so all there is to set is the model
 //! and the effort, which it takes while it runs.
@@ -199,17 +199,24 @@ impl Pi {
         self.links.contains_key(&thread)
     }
 
-    /// The past of a session of which that is `kept` ([`crate::kept`]).
-    pub(crate) fn past(&mut self, kept: &Value, folder: &str) -> Vec<Past> {
+    /// The past of a session of which that is `kept` ([`crate::kept`]), after its
+    /// title is told.
+    pub(crate) fn past(
+        &mut self,
+        kept: &Value,
+        folder: &str,
+        tell: &mut impl FnMut(Event),
+    ) -> Vec<Past> {
+        answers::titled(&kept["title"], tell);
         history::past(kept, folder, self.epoch, || self.numbers.next())
     }
 
-    /// The thread is looked at, and its past told without a process: it gets one
-    /// that has nothing to do yet. Where none can begin, whoever writes to it is
-    /// told so.
-    pub(crate) fn looked_at(&mut self, now: Millis, thread: ThreadId, setup: &TurnSetup) {
-        if let Err(why) = self.link(now, thread, setup) {
-            log::info!("618code: no Pi for a thread that is looked at: {why}");
+    /// The thread is to have a process for what comes next. The one it has is kept
+    /// for as long again.
+    fn ready(&mut self, now: Millis, thread: ThreadId, setup: &TurnSetup) {
+        match self.link(now, thread, setup) {
+            Ok(link) => link.rests_since = now,
+            Err(why) => log::info!("618code: Pi is not there before a message: {why}"),
         }
     }
 
@@ -232,6 +239,7 @@ impl Pi {
                 }
                 Err(why) => tell(Event::Remembered(Err(why.into()))),
             },
+            Command::Ready(setup) => self.ready(now, thread, &setup),
             Command::Prompt { text, files, setup } => {
                 let id = format!("prompt-{}", self.numbers.next());
                 match self.link(now, thread, &setup) {

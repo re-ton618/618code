@@ -200,7 +200,9 @@ fn an_archived_thread_is_restored_with_its_conversation() {
     assert_eq!(restored.effects[0], Effect::SaveWork);
     assert!(is_listed(&model, LOGIN));
     assert!(model.threads[&LOGIN].conversation.len() >= said);
-    let sent = say(&mut model, LOGIN, "Go on");
+    // Another program may have gone on with it meanwhile.
+    say(&mut model, LOGIN, "Go on");
+    let sent = report(&mut model, LOGIN, [Event::Abreast]);
     let [Command::Prompt { setup, .. }] = orders(&sent)[..] else {
         panic!("{:?}", sent.effects);
     };

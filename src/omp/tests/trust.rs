@@ -41,7 +41,9 @@ fn looked(bench: &mut Bench) -> Vec<Event> {
     events(reports)
 }
 
-fn asked(events: Vec<Event>) -> Brought {
+fn asked(mut events: Vec<Event>) -> Brought {
+    // What reads the past tells what it is given too.
+    events.retain(|event| !matches!(event, Event::RunsWith(_)));
     match <[Event; 1]>::try_from(events) {
         Ok([Event::Brings(brought)]) => brought,
         other => panic!("{other:?}"),
@@ -109,14 +111,21 @@ fn all_that_starts_an_agent_waits() {
 }
 
 #[test]
-fn one_that_is_only_looked_at_waits_and_begins_after_the_answer() {
-    let (mut bench, _folder, setup) = bench("trust-look");
-    bench.omp.looked_at(bench.now, THREAD, &setup);
+fn nothing_is_asked_of_the_folder_before_the_message() {
+    let (mut bench, _folder, setup) = bench("trust-typed");
+    bench.order(Command::Ready(setup.clone()));
+    assert!(looked(&mut bench).is_empty());
+    bench.prompt(setup);
     let brought = asked(looked(&mut bench));
     assert_eq!(bench.fake.started(), 0);
-    bench.order(Command::Trust(answer(&brought, false)));
+    bench.order(Command::Trust(answer(&brought, true)));
     looked(&mut bench);
     assert_eq!(bench.fake.started(), 1);
+    // Sent while that is still looked at.
+    let (mut bench, _folder, setup) = self::bench("trust-typed-fast");
+    bench.order(Command::Ready(setup.clone()));
+    bench.prompt(setup);
+    asked(looked(&mut bench));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use super::spending::CameTo;
 use super::steering::Way;
 use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
-use super::thread::{Desk, Draft, Known, Setup, Thread};
+use super::thread::{Abreast, Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, ThreadId, WindowId};
 use super::{aside, catalog, chat, commands, select};
 use crate::agent::{
@@ -97,7 +97,13 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if !model.threads.get(&id).is_some_and(unread) {
                 return Reach::Nothing.into();
             }
-            model.read(id).into_iter().collect()
+            let reads = model.read(id);
+            let thread = &model.threads[&id];
+            // What was typed before may be sent as it is, and a model that is not
+            // known only the agent can tell.
+            let needs_agent = !thread.desk.draft.is_empty() || thread.desk.setup.model.is_empty();
+            let readies = needs_agent.then(|| model.make_ready(now, id)).flatten();
+            reads.into_iter().chain(readies).collect()
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
@@ -113,6 +119,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 }
             }
             let mut effects = vec![Effect::SaveWork];
+            // Before the menu, which has what can be typed after a slash of it.
+            if model.desk(target).is_some_and(|of| !of.draft.is_empty()) {
+                effects.extend(model.make_ready(now, target));
+            }
             effects.extend(model.draft_changed(now, target));
             effects
         }
@@ -120,7 +130,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if let Some(desk) = model.desk_mut(target) {
                 desk.draft.files.extend(files);
             }
-            vec![Effect::SaveWork]
+            let readies = model.make_ready(now, target);
+            readies.into_iter().chain([Effect::SaveWork]).collect()
         }
         Message::Detached(target, at) => {
             if let Some(desk) = model.desk_mut(target)
@@ -253,6 +264,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             // What waits for its subagents, which go too, would never be sent.
             thread.unqueue_all();
             thread.archived = true;
+            thread.readied = None;
             thread.aside = None;
             thread.aside_at = now;
             model.recent.retain(|&other| other != id);
@@ -315,16 +327,19 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 continue;
             }
             Event::Slashes(slashes) => {
-                if model
-                    .commands
-                    .know(of.desk.project, of.desk.setup.agent, slashes)
-                {
+                of.begins = false;
+                let (project, agent) = (of.desk.project, of.desk.setup.agent);
+                if model.commands.know(project, agent, slashes) {
                     reach = Reach::Model;
                 }
+                effects.extend(model.enter_again(at, project, agent));
                 continue;
             }
             Event::RunsWith(runs_with) => {
                 of.still_runs_with(runs_with);
+                if runs_with.is_none() {
+                    of.readied = None;
+                }
                 reach = Reach::Model;
                 if let Some(effect) = model.go_on(at, thread) {
                     effects.extend([effect, Effect::SaveWork]);
@@ -334,11 +349,29 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
             Event::Remembered(past) => {
                 if of.known == Known::Reading {
                     of.remember(past);
+                    of.abreast = Abreast::Yes;
                     reach = Reach::Model;
                     // What was typed meanwhile, and what the agent has.
                     effects.extend(model.go_on(at, thread));
                     effects.push(Effect::SaveWork);
                 }
+                continue;
+            }
+            Event::Changed => {
+                effects.extend(model.begin_anew(at, thread));
+                reach = Reach::Model;
+                continue;
+            }
+            Event::Abreast => {
+                of.abreast = Abreast::Yes;
+                if let Some(effect) = model.go_on(at, thread) {
+                    reach = Reach::Model;
+                    effects.extend([effect, Effect::SaveWork]);
+                }
+                continue;
+            }
+            Event::Rests => {
+                effects.extend(model.rests(thread));
                 continue;
             }
             // Of a limit that is not so any more it is no news.
@@ -657,7 +690,7 @@ impl Model {
     }
 
     /// What the agent of the thread runs with.
-    fn setup(&self, id: ThreadId) -> Option<TurnSetup> {
+    pub(super) fn setup(&self, id: ThreadId) -> Option<TurnSetup> {
         let thread = self.threads.get(&id)?;
         let chosen = &thread.desk.setup;
         let project = self.project(thread.desk.project)?;
@@ -686,8 +719,11 @@ impl Model {
     /// more or was told already that it is to have less.
     fn permit(&self, id: ThreadId) -> Option<Effect> {
         let thread = self.threads.get(&id)?;
-        let (given, _) = thread.runs_with?;
-        let binds = given > thread.desk.setup.permission || thread.outlives;
+        let binds = match thread.runs_with {
+            Some((given, _)) => given > thread.desk.setup.permission || thread.outlives,
+            // Its agent may still have to be asked for the past, and begins then.
+            None => thread.known == Known::Reading,
+        };
         let setup = self.setup(id).filter(|_| binds)?;
         Some(order(id, Command::Permit(setup)))
     }
@@ -698,11 +734,10 @@ impl Model {
         let about = self.threads.get(&id)?.works_for().filter(|_| of);
         // One that reads what was asked on the side is given that permission too.
         let setup = self.runs_as(about.unwrap_or(id))?;
-        let runs = self.threads.get_mut(&about.unwrap_or(id))?;
-        runs.runs_with(&setup);
         let thread = self.threads.get_mut(&id)?;
         thread.known = Known::Reading;
         if let Some(about) = about {
+            self.threads.get_mut(&about)?.runs_with(&setup);
             return Some(order(about, Command::Side(SideOrder::Remember(setup))));
         }
         Some(match &thread.parent {
@@ -717,6 +752,10 @@ impl Model {
         // A wait may end after the thread was archived.
         if thread.archived || thread.queue.is_empty() || !thread.can_go_on() {
             return None;
+        }
+        // What another program did with it comes before that.
+        if thread.abreast == Abreast::Unsure {
+            return self.readies(now, id);
         }
         // What was asked before could not be read, and would come after it.
         if thread.is_side_questions() && thread.known != Known::Whole {

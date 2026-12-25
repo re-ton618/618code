@@ -225,6 +225,31 @@ impl State {
         self.wakes.is_some_and(|at| at <= now)
     }
 
+    /// The thread is begun anew: what is known of it by the numbers of its
+    /// entries is of others now.
+    pub(super) fn forget(&mut self, thread: ThreadId) -> Option<Effect> {
+        self.noticed.remove(&thread);
+        self.waits.remove(&thread);
+        self.told.remove(&thread)?.close(thread)
+    }
+
+    /// All there is of the thread. When it is looked again is one for all.
+    #[cfg(test)]
+    pub(super) fn whole(&self, thread: ThreadId) -> String {
+        let Self {
+            noticed,
+            waits,
+            told,
+            front,
+            last_front,
+            sounded: _,
+            wakes: _,
+            system: _,
+        } = self;
+        let of = (noticed.get(&thread), waits.get(&thread), told.get(&thread));
+        format!("{of:?} {:?}", [front, last_front])
+    }
+
     /// The user brought the thread back: they know how it is.
     pub(super) fn is_known(&mut self, thread: ThreadId) {
         self.waits.remove(&thread);

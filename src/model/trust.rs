@@ -4,7 +4,6 @@
 //! changes. Until then all of it waits: a turn as for any approval, and what is
 //! only looked at under a strip over the message box.
 
-use super::thread::Known;
 use super::threads::order;
 use super::{Effect, Millis, Model, ProjectId, Thread, ThreadId, aside, side_questions};
 use crate::agent::{Brought, Command, Decision, Tool, Trust};
@@ -30,7 +29,7 @@ impl Model {
         let asked = brought.asked();
         // It may be for a question about it, which has a tab of its own.
         let side = side_questions::of(self, about);
-        let waits = |of: &Thread| of.status.in_turn() || of.known == Known::Reading;
+        let waits = |of: &Thread| of.status.in_turn() || of.is_read();
         let side = side.filter(|id| self.threads.get(id).is_some_and(waits));
         let mut effects = Vec::new();
         for id in [Some(about), side].into_iter().flatten() {

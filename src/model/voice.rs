@@ -398,6 +398,7 @@ impl Model {
         });
         let start = Order::Start(number, self.settings.voice.clone());
         effects.push(Effect::Voice(start));
+        effects.extend(self.make_ready(now, thread));
         effects
     }
 

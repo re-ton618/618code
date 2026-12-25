@@ -312,6 +312,26 @@ impl State {
         }
     }
 
+    /// All there is of the thread that a save keeps, and by what number. More may
+    /// be known in this run: what git is still asked, and what was found.
+    #[cfg(test)]
+    pub(super) fn whole(&self, thread: ThreadId) -> String {
+        let kept = self.saved(thread, 0);
+        let number = kept
+            .as_ref()
+            .and(self.turns.get(&thread))
+            .map(|of| of.number);
+        format!("{:?}", (kept, number, self.is_removed(thread)))
+    }
+
+    /// The turns of the thread are counted anew: its last one is as of an earlier
+    /// run.
+    pub(super) fn count_anew(&mut self, thread: ThreadId) {
+        if let Some(turn) = self.turns.get_mut(&thread) {
+            turn.number = None;
+        }
+    }
+
     /// The system's clock was set `by` this much later ([`super::clock`]).
     pub(super) fn clock_set(&mut self, by: Millis) {
         for turn in self.turns.values_mut() {

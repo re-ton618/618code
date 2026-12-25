@@ -8,7 +8,8 @@ use crate::agent::{
 };
 
 /// The place of an entry in its conversation, from the start: entries are
-/// only ever added, at the end, so it names one for good.
+/// only ever added, at the end, so it names one for as long as the thread is
+/// not begun anew ([`Model::begin_anew`](super::Model::begin_anew)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct EntryId(pub(crate) u32);
 
@@ -17,6 +18,18 @@ pub(crate) struct EntryId(pub(crate) u32);
 pub(crate) struct Entry {
     pub(crate) at: Millis,
     pub(crate) kind: EntryKind,
+}
+
+#[cfg(test)]
+impl Entry {
+    /// The same without the number of a call, which it has anew each time.
+    pub(crate) fn as_told(&self) -> Self {
+        let mut told = self.clone();
+        if let EntryKind::Tool(of) = &mut told.kind {
+            of.call = CallId(0);
+        }
+        told
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +201,14 @@ pub(crate) struct Conversation {
 }
 
 impl Conversation {
+    /// One with nothing in it yet, under whose numbers there was `another`.
+    pub(super) fn after(another: &Self) -> Self {
+        Self {
+            touched: another.iter().map(|(id, _)| id).collect(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }

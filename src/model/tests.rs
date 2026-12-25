@@ -1,6 +1,7 @@
 mod agents;
 mod aim;
 mod aside;
+mod at_hand;
 mod background;
 mod capri;
 mod capri_acts;
@@ -892,7 +893,8 @@ fn a_thread_is_there_in_the_next_run_and_is_read_as_its_tab_shows() {
     assert!(next.threads[&OPUS].archived && !next.recent.contains(&OPUS));
 
     let shown = threads(&mut next, ThreadMessage::Shown(LOGIN));
-    let [Command::Remember(setup)] = orders(&shown)[..] else {
+    // What is typed in it still is to go out at once.
+    let [Command::Remember(setup), Command::Ready(_)] = orders(&shown)[..] else {
         panic!("its agent is asked, not {:?}", shown.effects);
     };
     assert_eq!(setup.session.as_ref().map(|id| id.as_str()), Some("s-1"));

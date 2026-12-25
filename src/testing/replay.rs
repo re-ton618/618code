@@ -15,12 +15,14 @@ use super::{Fake, Folder};
 use crate::agent::{Agent, Effort, Limits, Millis, Permission, ThreadId};
 use crate::agents::{Agents, Heard, Reached};
 use crate::kept;
-use crate::model::conversation::{CallState, EntryKind, ToolCall};
+use crate::model::chat::{Message as ChatMessage, Scroll};
+use crate::model::conversation::{CallState, EntryId, EntryKind, ToolCall};
 use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
 use crate::model::thread::{Draft, Known};
 use crate::model::threads::Message as ThreadMessage;
+use crate::model::turns::Row as Place;
 use crate::model::{Effect, Message, Model, WindowId, select, side_questions, update};
 use crate::omp::process::Line;
 
@@ -346,4 +348,92 @@ pub(crate) fn replay_side(session: &str) -> Replayed {
         past: app.rows(side),
         typed,
     }
+}
+
+/// What came of looking at a session as far as some of its lines.
+#[derive(Debug, Default)]
+pub(crate) struct Anew {
+    /// How many lines it was looked at as far as.
+    pub(crate) checked: usize,
+    /// Those as far as which only the agent could tell.
+    pub(crate) asked: usize,
+    /// Those after which something is not as after a start of the app, and what.
+    pub(crate) differs: Vec<(usize, &'static str)>,
+}
+
+/// Looks at the thread of a session, kept as `text`, as far as each of the
+/// `lines`, has the rest of it there and types a letter. It is to be the same
+/// thread then as where the app is started anew before that letter.
+pub(crate) fn go_on_from(
+    agent: Agent,
+    (session, folder): (&str, &str),
+    text: &str,
+    lines: impl IntoIterator<Item = usize>,
+) -> Anew {
+    let within = Folder::new(&format!("anew-{session}"), &[]);
+    let file = within.join(format!("-app/2026_{session}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let thread = ThreadId(1);
+    let has = |text: &str| std::fs::write(&file, text).unwrap();
+    let start = |work: &str| {
+        let mut app = App::new(agent, &serde_json::from_str(work).unwrap(), 0);
+        *app.fake.sessions.lock().unwrap() = within.to_path_buf();
+        app.tell(Message::Threads(ThreadMessage::Shown(thread)));
+        app.reads();
+        app
+    };
+    let type_letter = |app: &mut App| {
+        let letter = ThreadMessage::DraftChanged(thread, "l".to_owned());
+        app.tell(Message::Threads(letter));
+        app.reads();
+        if app.model.threads[&thread].known != Known::Whole {
+            app.reads();
+        }
+        assert_eq!(app.fake.started(), 1);
+    };
+    let work = serde_json::json!({
+        "projects": [{ "id": 0, "folder": folder }],
+        "threads": [{
+            "id": 1, "title": "Kept", "project": 0, "profile": 0, "agent": agent,
+            "model": "acme/one", "effort": "low", "permission": "full",
+            "session": session, "changed_at": 0, "archived": false,
+        }],
+        "next_thread": 9,
+    });
+    let work = work.to_string();
+    let ends: Vec<usize> = text.match_indices('\n').map(|(at, _)| at + 1).collect();
+    let mut anew = Anew::default();
+    for line in lines {
+        has(&text[..ends[line]]);
+        let mut app = start(&work);
+        if app.fake.started() > 0 {
+            anew.asked += 1;
+            continue;
+        }
+        anew.checked += 1;
+        let drawn = app.model.threads[&thread].conversation.len() as u32;
+        for id in (0..drawn).step_by(2).map(EntryId) {
+            app.tell(Message::Chat(ChatMessage::Flipped(thread, id)));
+        }
+        let row = Place::Entry(EntryId(drawn / 2));
+        let scroll = Scroll::At { row, offset: 3.0 };
+        app.tell(Message::Chat(ChatMessage::Scrolled(thread, scroll)));
+        has(text);
+        let mut later = start(&serde_json::to_string(&app.model.work(0)).unwrap());
+        app.model.take_touched();
+        type_letter(&mut app);
+        type_letter(&mut later);
+        let told = app.model.whole(thread).into_iter();
+        let told = told.zip(later.model.whole(thread));
+        let others = told.filter(|(now, later)| now != later);
+        anew.differs
+            .extend(others.map(|((what, _), _)| (line, what)));
+        // Whoever shows one that is another now is to hear of it.
+        let touched = app.model.take_touched();
+        let hears = |id| touched.contains(&(thread, EntryId(id)));
+        if line + 1 < ends.len() && !(0..drawn).all(hears) {
+            anew.differs.push((line, "what is drawn"));
+        }
+    }
+    anew
 }

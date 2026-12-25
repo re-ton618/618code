@@ -32,6 +32,7 @@ use super::field::{Written, byte_at, units};
 use super::projects::ProjectId;
 use super::threads::Message as ThreadMessage;
 use super::{Effect, Millis, Model, Outcome, Reach, Status, ThreadId, update as update_model};
+use crate::agent::Agent;
 use crate::files::names::{self, Hit, Names};
 
 #[derive(Default)]
@@ -234,6 +235,27 @@ impl State {
 }
 
 impl Model {
+    /// What the agent knows in the project was told: Enter that waited for it in
+    /// a thread there does what it is to.
+    pub(super) fn enter_again(
+        &mut self,
+        now: Millis,
+        project: ProjectId,
+        agent: Agent,
+    ) -> Vec<Effect> {
+        let open = self.hints.open.as_ref();
+        let Some(thread) = open.map(|(thread, _)| *thread) else {
+            return Vec::new();
+        };
+        let is_there = self
+            .desk(thread)
+            .is_some_and(|of| (of.project, of.setup.agent) == (project, agent));
+        if !is_there || !std::mem::take(&mut self.hints.entered) {
+            return Vec::new();
+        }
+        update(self, now, Message::Entered(thread)).effects
+    }
+
     /// The caret moved, or what the field has of it.
     pub(super) fn follow_caret(&mut self, now: Millis) -> Outcome {
         let followed = self.follow_typing(now);
@@ -463,8 +485,13 @@ pub(crate) fn chosen(model: &Model, thread: ThreadId) -> usize {
 /// None while it is not known yet what there is.
 fn enter_takes(model: &Model, thread: ThreadId) -> Option<bool> {
     let rows = rows(model, thread);
-    let (Some(row), Some((_, token))) = (rows.get(chosen(model, thread)), &model.hints.open) else {
+    let Some((_, token)) = &model.hints.open else {
         return Some(false);
+    };
+    let Some(row) = rows.get(chosen(model, thread)) else {
+        // It may be one that the agent knows, and is no message then.
+        let waits = token.of == Of::Command && commands::is_asked(model, thread);
+        return (!waits).then_some(false);
     };
     if model.hints.chosen.is_some() {
         return Some(true);

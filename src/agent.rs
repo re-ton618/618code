@@ -207,6 +207,12 @@ pub(crate) enum Command {
     /// What was said and done in the thread before this run of the app is
     /// to be told ([`Event::Remembered`]).
     Remember(TurnSetup),
+    /// The user begins to write to it: what carries that out is to be there as it
+    /// is sent, and goes again if it is not. Where it cannot be nobody is told:
+    /// that is for the message. Told with [`Event::Abreast`] or, where another
+    /// program went on with the conversation, [`Event::Changed`]: the agent does
+    /// not begin then.
+    Ready(TurnSetup),
     /// A message of the user's: a turn begins.
     Prompt {
         text: SharedString,
@@ -341,9 +347,18 @@ pub(crate) enum Event {
     /// The model it runs, by its selector, where it was given none.
     ModelNamed(SharedString),
     /// What its process may do without asking, and cost, as that is less from
-    /// now on: what still works in it has that until it ends. None as there is
-    /// none any more: the next one gets what is chosen then.
+    /// now on: what still works in it has that until it ends. The same as one
+    /// begins that no message began. None as there is none any more: the next one
+    /// gets what is chosen then.
     RunsWith(Option<(Permission, Limits)>),
+    /// Nothing runs for the thread, and all that was said in it was told. Another
+    /// program may go on with it from now on.
+    Rests,
+    /// The answer to [`Command::Ready`]: what was told is all that was said.
+    Abreast,
+    /// The other: more was said, it went on from an earlier place, or that cannot
+    /// be told, as of one that once went on in another file.
+    Changed,
     /// The answer to [`Command::Remember`], or why there is none.
     Remembered(Result<Vec<Past>, SharedString>),
     /// What can be typed after a slash in the thread's folder, each time

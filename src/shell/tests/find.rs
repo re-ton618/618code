@@ -1,6 +1,7 @@
 //! Finding words: with the strip in a thread, and in what was said in all of
 //! them.
 
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use nsh_core::prelude::*;
@@ -9,7 +10,9 @@ use serde_json::{Value, json};
 
 use super::agents::{AUDIO, FRAME, app, chunk, drawn, result, send};
 use super::chat::open;
+use super::folder::wait_for_git;
 use super::{bounds, count, gone, seconds, start_on};
+use crate::omp::process::Line;
 use crate::storage::WORK_KEY;
 use crate::testing::{Fake, Folder};
 
@@ -197,6 +200,110 @@ fn a_search_that_nothing_was_said_of_ends() {
     app.wait_for("label:/^Tokens: .*lantern/").unwrap();
     app.press_key("escape").unwrap();
     gone(&mut app, "label:Threads found");
+}
+
+#[test]
+fn a_thread_that_is_read_has_no_agent_until_something_is_typed_to_it() {
+    let (mut app, fake, _folder) = kept("found-read", false);
+    app.press("label:/^Tokens/").unwrap();
+    app.wait_for("label:/^Worked for/").unwrap();
+    seconds(&mut app, 2);
+    assert_eq!(fake.started(), 0);
+    // It is there by the time that is sent.
+    app.type_text("label:Message", "G").unwrap();
+    wait_for_git(&mut app, "its agent", |_| fake.started() == 1);
+    assert!(fake.args().ends_with(&format!("--session-id {ID}")));
+    fake.is_ready("acme/one");
+    app.type_text("label:Message", "o on").unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("text:Go on").unwrap();
+    assert_eq!(fake.started(), 1);
+    let told = fake.told();
+    let asks = |of: &Line| matches!(of, Line::Json(line) if line["type"] == "get_entries");
+    assert!(!told.iter().any(asks));
+    let sent = |of: &Line| matches!(of, Line::Prompt { text, .. } if text == "Go on");
+    assert!(told.iter().any(sent), "{told:?}");
+}
+
+/// A session that went back to an earlier message twice.
+const WAYS: &str = include_str!("../../omp/tests/ways.jsonl");
+const WAYS_ID: &str = "01a2ac8e-c6ff-735c-b044-e5766de6e4c5";
+
+/// Looks at it as far as so many lines, has the rest there and types a letter:
+/// what is on screen then.
+fn read_in_parts(lines: usize) -> Vec<String> {
+    let file = format!("-app/2026_{WAYS_ID}.jsonl");
+    let first: String = WAYS.split_inclusive('\n').take(lines).collect();
+    let folder = Folder::new(&format!("read-parts-{lines}"), &[(&file, &first)]);
+    let fake = Arc::new(Fake::default());
+    *fake.sessions.lock().unwrap() = folder.to_path_buf();
+    let threads = json!([thread(1, "Ways", "omp", WAYS_ID, false)]);
+    let mut app = start_kept(&fake, &threads);
+    app.press("label:/^Ways/").unwrap();
+    app.wait_for("label:Message").unwrap();
+    seconds(&mut app, 1);
+    let reads = "text:/^Opening the conversation/";
+    wait_for_git(&mut app, "its past", |app| count(app, reads) == 0);
+    std::fs::write(folder.join(&file), WAYS).unwrap();
+    app.type_text("label:Message", "l").unwrap();
+    // The file is read beside that.
+    wait_for_git(&mut app, "its agent", |_| fake.started() == 1);
+    seconds(&mut app, 1);
+    wait_for_git(&mut app, "the rest", |app| count(app, reads) == 0);
+    seconds(&mut app, 1);
+    let texts = app.screen().texts();
+    texts.into_iter().map(|text| text.to_string()).collect()
+}
+
+#[test]
+fn what_another_program_did_with_a_thread_is_on_screen_as_something_is_typed() {
+    let whole = read_in_parts(WAYS.lines().count());
+    assert!(whole.iter().any(|text| text == "run sleep 1"), "{whole:?}");
+    // In the middle of a turn, before a summary, and on ways that were left.
+    for lines in [6, 12, 20, 27, 34, 38] {
+        assert_eq!(read_in_parts(lines), whole, "as far as line {lines}");
+    }
+}
+
+#[test]
+fn a_message_that_was_not_taken_is_before_what_is_typed_as_all_is_read_anew() {
+    let file = format!("-app/2026_{WAYS_ID}.jsonl");
+    let first: String = WAYS.split_inclusive('\n').take(20).collect();
+    let folder = Folder::new("read-not-taken", &[(&file, &first)]);
+    let fake = Arc::new(Fake::default());
+    *fake.sessions.lock().unwrap() = folder.to_path_buf();
+    let threads = json!([thread(1, "Ways", "omp", WAYS_ID, false)]);
+    let mut app = start_kept(&fake, &threads);
+    app.press("label:/^Ways/").unwrap();
+    app.wait_for("label:Message").unwrap();
+    seconds(&mut app, 1);
+    app.type_text("label:Message", "Go on").unwrap();
+    app.submit("label:Message").unwrap();
+    wait_for_git(&mut app, "its agent", |_| fake.started() == 1);
+    // It goes on with that session.
+    fake.says(json!({
+        "type": "response", "id": "state", "command": "get_state", "success": true,
+        "data": { "sessionId": WAYS_ID, "model": { "provider": "acme", "id": "one" } },
+    }));
+    let told = RefCell::new(Vec::new());
+    wait_for_git(&mut app, "the message", |_| {
+        told.borrow_mut().extend(fake.told());
+        Fake::prompt(&told.borrow()).is_some()
+    });
+    let prompt = Fake::prompt(&told.borrow());
+    let refused = json!({ "type": "response", "id": prompt, "success": false, "error": "No key." });
+    fake.says(refused);
+    app.wait_for("text:/No key/").unwrap();
+    fake.is_gone(0, "");
+    // One that ends is not started again with every letter.
+    seconds(&mut app, 61);
+    std::fs::write(folder.join(&file), WAYS).unwrap();
+    app.type_text("label:Message", "l").unwrap();
+    wait_for_git(&mut app, "another", |_| fake.started() == 2);
+    app.type_text("label:Message", "m").unwrap();
+    seconds(&mut app, 1);
+    let typed = app.screen().input_text("label:Message").unwrap();
+    assert_eq!(typed, Some("Go on\n\nlm"));
 }
 
 /// Where the words begin that were gone to: what marks that has no width.

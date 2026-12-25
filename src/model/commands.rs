@@ -4,7 +4,8 @@
 //! tells which of its own are left out, and why).
 //!
 //! What the agent knows is told by the process of any thread in the folder.
-//! Where there was none yet it is asked for as the menu opens.
+//! Where there was none yet it is asked for as the menu opens, but where one
+//! begins for what is typed just then.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,11 +90,17 @@ impl State {
     ) -> bool {
         let of = (project, agent);
         self.held.remove(&of);
+        self.asked.remove(&of);
         if self.known.get(&of) == Some(&slashes) {
             return false;
         }
         self.known.insert(of, slashes);
         true
+    }
+
+    /// Whether it is not known yet, and will be told.
+    pub(in crate::model) fn is_asked(&self, of: (ProjectId, Agent)) -> bool {
+        self.asked.contains(&of) && !self.known.contains_key(&of)
     }
 
     /// What the agent knows is to be asked for anew, in every folder.
@@ -136,6 +143,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 return Reach::Nothing.into();
             };
             let (project, agent) = of;
+            let begins = model.threads.get(&thread).is_some_and(|of| of.begins);
             let commands = &mut model.commands;
             if !agent.can(Ability::Commands)
                 || commands.known.contains_key(&of)
@@ -143,21 +151,30 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             {
                 return Reach::Nothing.into();
             }
+            let asks = (!begins).then_some(Effect::AskCommands(project, agent));
             Outcome {
                 reach: Reach::Nothing,
-                effects: vec![Effect::AskCommands(project, agent)],
+                effects: asks.into_iter().collect(),
             }
         }
         Message::Told(project, agent, slashes) => {
             let commands = &mut model.commands;
             let of = (project, agent);
             commands.asked.remove(&of);
+            let is_known = slashes.is_ok();
             let news = match slashes {
                 Ok(slashes) => commands.know(project, agent, slashes),
                 Err(Some(asked)) => commands.held.insert(of, asked.clone()) != Some(asked),
                 Err(None) => false,
             };
-            if news { Reach::Model } else { Reach::Nothing }.into()
+            Outcome {
+                reach: if news { Reach::Model } else { Reach::Nothing },
+                effects: match is_known {
+                    true => model.enter_again(now, project, agent),
+                    // What was typed stays, for the user to say it once more.
+                    false => Vec::new(),
+                },
+            }
         }
         Message::Run(thread, name, rest) => model.run(now, thread, &name, &rest).into(),
     }
@@ -486,6 +503,12 @@ pub(super) fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option
 }
 
 // Selects.
+
+/// Whether what the agent of the thread knows is still to be told.
+pub(super) fn is_asked(model: &Model, thread: ThreadId) -> bool {
+    let of = model.desk(thread);
+    of.is_some_and(|of| model.commands.is_asked((of.project, of.setup.agent)))
+}
 
 /// Those that can be used in the thread: the app's first, then the agent's,
 /// then skills.

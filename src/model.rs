@@ -28,6 +28,7 @@
 
 pub(crate) mod aim;
 pub(crate) mod aside;
+mod at_hand;
 pub(crate) mod background;
 pub(crate) mod bar;
 pub(crate) mod capri;

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::aim::Aimed;
 use super::aside::Aside;
+use super::conversation::Conversation;
 use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
@@ -20,7 +21,7 @@ use super::side_questions;
 use super::spending::CameTo;
 use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
-use super::{Millis, Model, ThreadId};
+use super::{Effect, Millis, Model, ThreadId};
 use crate::agent::{Agent, Effort, Limits, Permission, Trust};
 use crate::readable::{self, List, Readable, number};
 
@@ -129,6 +130,121 @@ struct SavedThread {
     title_written: bool,
     #[serde(default)]
     titles_asked: u8,
+}
+
+impl SavedThread {
+    fn of(model: &Model, thread: &Thread, epoch: Millis) -> Self {
+        let Desk { setup, project, .. } = &thread.desk;
+        let draft = thread.unsent();
+        let side_questions = side_questions::of(model, thread.id).map(|id| {
+            let typed = model.threads[&id].unsent();
+            (id.0, typed.whole().into_owned())
+        });
+        Self {
+            id: thread.id.0,
+            title: thread.title.to_string(),
+            title_written: thread.title_written,
+            titles_asked: thread.titles_asked,
+            project: project.0,
+            profile: setup.profile.0,
+            model: setup.model.to_string(),
+            effort: setup.effort,
+            permission: setup.permission,
+            limits: setup.limits,
+            limit: thread.limit,
+            cost: thread.cost,
+            limited: thread.limited.iter().map(|at| at + epoch).collect(),
+            session: thread.session.as_ref().map(ToString::to_string),
+            changed_at: thread.changed_at + epoch,
+            context_used: thread.context_used,
+            archived: thread.archived,
+            draft: draft.text.clone(),
+            files: draft.files.iter().map(ToString::to_string).collect(),
+            typed: thread
+                .typed
+                .iter()
+                .map(|(at, text)| (at + epoch, text.to_string()))
+                .collect(),
+            pastes: draft.kept_pastes(),
+            last_turn: model.last_turns.saved(thread.id, epoch),
+            turn_removed: model.last_turns.is_removed(thread.id),
+            agent: setup.agent,
+            aside: thread.aside,
+            aside_at: Some(thread.aside_at + epoch),
+            in_turn: thread.status.in_turn() && !thread.is_kept_by_folder(),
+            muted: thread.muted,
+            typed_again: thread
+                .on_its_way()
+                .iter()
+                .map(|of| of.moved(epoch))
+                .collect(),
+            side_questions,
+            passed_on: thread
+                .all_passed_on()
+                .map(|(at, text)| (at + epoch, text.to_string()))
+                .collect(),
+        }
+    }
+
+    fn thread(&self, epoch: Millis) -> Thread {
+        let text = |text: &str| SharedString::from(text.to_owned());
+        let desk = Desk {
+            draft: Draft {
+                text: self.draft.clone(),
+                files: self.files.iter().map(|file| text(file)).collect(),
+                pastes: self
+                    .pastes
+                    .iter()
+                    .map(|(mark, of)| Paste::new(*mark, text(of)))
+                    .collect(),
+                recalled: None,
+                through_capri: false,
+                // No question is open after a restart.
+                aim: Aimed::default(),
+            },
+            setup: Setup {
+                profile: ProfileId(self.profile),
+                agent: self.agent,
+                model: text(&self.model),
+                effort: self.effort,
+                permission: self.permission,
+                limits: self.limits,
+            },
+            project: ProjectId(self.project),
+        };
+        let mut thread = Thread::new(ThreadId(self.id), desk, self.changed_at - epoch);
+        thread.title = text(&self.title);
+        thread.title_written = self.title_written;
+        thread.titles_asked = self.titles_asked;
+        thread.context_used = self.context_used;
+        thread.archived = self.archived;
+        // It may have ended while the app was closed, and a turn that was
+        // cut is to be seen.
+        let stays = |of: &Aside| !self.in_turn && !of.is_over(epoch);
+        thread.aside = self.aside.filter(stays);
+        thread.aside_at = self.aside_at.unwrap_or(self.changed_at) - epoch;
+        thread.muted = self.muted;
+        thread.limit = self.limit;
+        thread.cost = self.cost;
+        thread.limited = self.limited.iter().map(|at| at - epoch).collect();
+        let typed = self.typed.iter();
+        thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
+        let passed_on = self.passed_on.iter();
+        thread.passed_on = passed_on.map(|(at, of)| (at - epoch, text(of))).collect();
+        thread.session = self.session.as_deref().map(text);
+        if thread.session.is_some() {
+            // Without one the agent has nothing to look for it in.
+            let typed_again = self.typed_again.iter();
+            thread.typed_again = typed_again.map(|of| of.moved(-epoch)).collect();
+            thread.known = Known::Unread;
+            thread.doing = "Idle".into();
+        }
+        if thread.limit == Some(CameTo::Limit) {
+            thread.waits_at_limit();
+            thread.seen();
+        }
+        thread
+    }
 }
 
 impl Readable for SavedThread {
@@ -253,62 +369,7 @@ impl Work {
     /// milliseconds of the system's clock.
     pub(super) fn threads(&self, epoch: Millis) -> impl Iterator<Item = Thread> {
         self.threads.read.iter().flat_map(move |saved| {
-            let text = |text: &str| SharedString::from(text.to_owned());
-            let desk = Desk {
-                draft: Draft {
-                    text: saved.draft.clone(),
-                    files: saved.files.iter().map(|file| text(file)).collect(),
-                    pastes: saved
-                        .pastes
-                        .iter()
-                        .map(|(mark, of)| Paste::new(*mark, text(of)))
-                        .collect(),
-                    recalled: None,
-                    through_capri: false,
-                    // No question is open after a restart.
-                    aim: Aimed::default(),
-                },
-                setup: Setup {
-                    profile: ProfileId(saved.profile),
-                    agent: saved.agent,
-                    model: text(&saved.model),
-                    effort: saved.effort,
-                    permission: saved.permission,
-                    limits: saved.limits,
-                },
-                project: ProjectId(saved.project),
-            };
-            let mut thread = Thread::new(ThreadId(saved.id), desk, saved.changed_at - epoch);
-            thread.title = text(&saved.title);
-            thread.title_written = saved.title_written;
-            thread.titles_asked = saved.titles_asked;
-            thread.context_used = saved.context_used;
-            thread.archived = saved.archived;
-            // It may have ended while the app was closed, and a turn that was
-            // cut is to be seen.
-            let stays = |of: &Aside| !saved.in_turn && !of.is_over(epoch);
-            thread.aside = saved.aside.filter(stays);
-            thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
-            thread.muted = saved.muted;
-            thread.limit = saved.limit;
-            thread.cost = saved.cost;
-            thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
-            let typed = saved.typed.iter();
-            thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
-            let passed_on = saved.passed_on.iter();
-            thread.passed_on = passed_on.map(|(at, of)| (at - epoch, text(of))).collect();
-            thread.session = saved.session.as_deref().map(text);
-            if thread.session.is_some() {
-                // Without one the agent has nothing to look for it in.
-                let typed_again = saved.typed_again.iter();
-                thread.typed_again = typed_again.map(|of| of.moved(-epoch)).collect();
-                thread.known = Known::Unread;
-                thread.doing = "Idle".into();
-            }
-            if thread.limit == Some(CameTo::Limit) {
-                thread.waits_at_limit();
-                thread.seen();
-            }
+            let thread = saved.thread(epoch);
             let side = saved.side_questions.as_ref().map(|(number, typed)| {
                 let mut side = Thread::side_questions(ThreadId(*number), &thread);
                 side.desk.draft.text.clone_from(typed);
@@ -335,58 +396,8 @@ impl Model {
         let kept = |thread: &&Thread| {
             thread.parent.is_none() && (thread.begun() || !thread.desk.draft.is_empty())
         };
-        let threads = self.threads.values().filter(kept).map(|thread| {
-            let Desk { setup, project, .. } = &thread.desk;
-            let draft = thread.unsent();
-            let side_questions = side_questions::of(self, thread.id).map(|id| {
-                let typed = self.threads[&id].unsent();
-                (id.0, typed.whole().into_owned())
-            });
-            SavedThread {
-                id: thread.id.0,
-                title: thread.title.to_string(),
-                title_written: thread.title_written,
-                titles_asked: thread.titles_asked,
-                project: project.0,
-                profile: setup.profile.0,
-                model: setup.model.to_string(),
-                effort: setup.effort,
-                permission: setup.permission,
-                limits: setup.limits,
-                limit: thread.limit,
-                cost: thread.cost,
-                limited: thread.limited.iter().map(|at| at + epoch).collect(),
-                session: thread.session.as_ref().map(ToString::to_string),
-                changed_at: thread.changed_at + epoch,
-                context_used: thread.context_used,
-                archived: thread.archived,
-                draft: draft.text.clone(),
-                files: draft.files.iter().map(ToString::to_string).collect(),
-                typed: thread
-                    .typed
-                    .iter()
-                    .map(|(at, text)| (at + epoch, text.to_string()))
-                    .collect(),
-                pastes: draft.kept_pastes(),
-                last_turn: self.last_turns.saved(thread.id, epoch),
-                turn_removed: self.last_turns.is_removed(thread.id),
-                agent: setup.agent,
-                aside: thread.aside,
-                aside_at: Some(thread.aside_at + epoch),
-                in_turn: thread.status.in_turn() && !thread.is_kept_by_folder(),
-                muted: thread.muted,
-                typed_again: thread
-                    .on_its_way()
-                    .iter()
-                    .map(|of| of.moved(epoch))
-                    .collect(),
-                side_questions,
-                passed_on: thread
-                    .all_passed_on()
-                    .map(|(at, text)| (at + epoch, text.to_string()))
-                    .collect(),
-            }
-        });
+        let threads = self.threads.values().filter(kept);
+        let threads = threads.map(|thread| SavedThread::of(self, thread, epoch));
         let projects = self.projects.iter().map(|project| SavedProject {
             id: project.id.0,
             folder: project.folder.to_string(),
@@ -405,6 +416,57 @@ impl Model {
             },
             next_thread: self.next_thread,
         }
+    }
+
+    /// Another program went on with the conversation of the thread, which is as
+    /// one now that this run did not look at yet: what a start of the app makes
+    /// of what is kept of it. It is read as that is, and its agent begins.
+    pub(super) fn begin_anew(&mut self, now: Millis, id: ThreadId) -> Vec<Effect> {
+        let Some(mut thread) = self.threads.remove(&id) else {
+            return Vec::new();
+        };
+        // It is still sent, and not typed again. Nor is what a turn failed with, if
+        // the user sent that again.
+        let queue = std::mem::take(&mut thread.queue);
+        let is_sent = |of: &Draft| {
+            let files: Vec<_> = of.files.iter().map(ToString::to_string).collect();
+            queue.iter().map(|sent| &sent.draft).any(|sent| {
+                of.files.iter().all(|file| sent.files.contains(file))
+                    && sent.clone().take_out(&of.message(), &files)
+            })
+        };
+        thread.not_taken.take_if(|of| is_sent(of));
+        thread.began_with.take_if(|(_, of)| is_sent(of));
+        let mut next = Thread {
+            queue,
+            next_queued: thread.next_queued,
+            conversation: Conversation::after(&thread.conversation),
+            begins: thread.begins,
+            of_folder: thread.of_folder.clone(),
+            ..SavedThread::of(self, &thread, 0).thread(0)
+        };
+        // Its agent may run already, for something else.
+        next.still_runs_with(thread.runs_with);
+        self.threads.insert(id, next);
+        self.last_turns.count_anew(id);
+        for finishes in self.capri.finishes() {
+            finishes.retain(|(of, _)| *of != id);
+        }
+        let closed = self.news.forget(id);
+        let read = self.read(id);
+        let readies = self.readies(now, id);
+        closed.into_iter().chain(read).chain(readies).collect()
+    }
+}
+
+#[cfg(test)]
+impl Model {
+    /// All there is of the thread, each part by its name.
+    pub(crate) fn whole(&self, id: ThreadId) -> Vec<(&'static str, String)> {
+        let mut whole = self.threads[&id].whole();
+        whole.push(("news", self.news.whole(id)));
+        whole.push(("last turn", self.last_turns.whole(id)));
+        whole
     }
 }
 
