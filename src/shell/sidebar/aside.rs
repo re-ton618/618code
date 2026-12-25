@@ -7,7 +7,8 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::{
-    COUNT_TEXT_SIZE, HEADER_HEIGHT, LINE_SIZE, MARK_GAP, PADDING, ROW_HEIGHT, TITLE_SIZE, fold_cell,
+    COUNT_TEXT_SIZE, HEADER_HEIGHT, LINE_SIZE, MARK_GAP, PADDING, ROW_HEIGHT, TITLE_SIZE,
+    draft_mark, fold_cell,
 };
 use crate::model::aside::{self, Message as AsideMessage, Shelf, times};
 use crate::model::tabs::Kind;
@@ -147,7 +148,8 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
                                         theme().muted_foreground
                                     }
                                 }),
-                        ),
+                        )
+                        .child(draft_mark(id)),
                 )
                 .child(
                     text(under)

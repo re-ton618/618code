@@ -229,3 +229,22 @@ fn a_picked_time_of_day_stays_that_as_the_clock_is_set() {
         assert_eq!(aside::since(&model, LOGIN), since);
     }
 }
+
+#[test]
+fn a_draft_is_marked_while_nobody_has_it_in_front() {
+    let mut model = model();
+    let drafted = |model: &Model| select::is_drafted(model, LOGIN);
+    let typed = |text: &str| ThreadMessage::DraftChanged(LOGIN, text.into());
+    threads(&mut model, typed("Half a"));
+    assert!(!drafted(&model));
+    // It is still in front as another app has the keyboard.
+    windows(&mut model, WindowMessage::Blurred(MAIN));
+    assert!(!drafted(&model));
+    windows(&mut model, WindowMessage::Show(MAIN, Kind::Agents));
+    assert!(drafted(&model));
+    threads(&mut model, typed("  \n"));
+    assert!(!drafted(&model));
+    let files = ThreadMessage::Attached(LOGIN, vec!["/tmp/a.png".into()]);
+    threads(&mut model, files);
+    assert!(drafted(&model));
+}

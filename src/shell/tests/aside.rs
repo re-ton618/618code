@@ -127,3 +127,17 @@ fn an_archived_thread_is_restored_in_the_next_run() {
     seconds(&mut app, 1);
     assert!(!storage.entries()[WORK_KEY].contains(r#""archived":true"#));
 }
+
+#[test]
+fn an_unsent_message_is_marked_once_its_thread_is_left() {
+    let (mut app, _) = app(false);
+    // One of the test world has a draft.
+    let marks = |app: &Headless| count(app, "label:Unsent message");
+    app.wait_for("label:Unsent message").unwrap();
+    assert_eq!(marks(&app), 1);
+    app.type_text("label:Message", "Half a").unwrap();
+    assert_eq!(marks(&app), 1);
+    app.press("role:tab >> text:Agents").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(marks(&app), 2);
+}

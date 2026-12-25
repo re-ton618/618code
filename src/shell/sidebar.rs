@@ -39,6 +39,7 @@ const CHEVRON_SIZE: f32 = 10.0;
 const ADD_ICON_SIZE: f32 = 10.0;
 const TITLE_SIZE: f32 = 11.0;
 const LINE_SIZE: f32 = 10.0;
+const DRAFT_MARK_SIZE: f32 = 10.0;
 
 /// The threads of each project under its name.
 pub(super) fn sidebar() -> impl IntoElement {
@@ -300,6 +301,26 @@ fn fold_cell(
         )
 }
 
+/// Tells that the thread's message box holds something unsent, while that is
+/// not in front.
+fn draft_mark(id: ThreadId) -> impl IntoElement {
+    let drafted = here()
+        .store
+        .select(move |model| select::is_drafted(model, id));
+    when(drafted, || {
+        view()
+            .flex_shrink_0()
+            .role(AccessibilityRole::Image)
+            .label("Unsent message")
+            .tooltip(hint("Unsent message"))
+            .child(
+                Icon::Edit
+                    .view(DRAFT_MARK_SIZE)
+                    .text_color(tokens::text_faint),
+            )
+    })
+}
+
 /// A thread: its mark, its title with how long it is at it, and under them
 /// what it does, or asks. What finished and was not looked at stands out
 /// from what is at rest.
@@ -383,6 +404,7 @@ fn row(id: ThreadId) -> impl IntoElement {
                         .items_center()
                         .gap(px(MARK_GAP))
                         .child(title)
+                        .child(draft_mark(id))
                         .child(
                             text(move || time.get())
                                 .flex_shrink_0()

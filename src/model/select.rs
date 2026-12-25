@@ -12,7 +12,7 @@ use super::folders;
 use super::settings::ProfileId;
 use super::tabs::Kind;
 use super::thread::Status;
-use super::windows::Region;
+use super::windows::{Region, Window};
 use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
 use crate::agent::Agent;
 use crate::{format, plain};
@@ -142,6 +142,14 @@ pub(crate) fn draft(model: &Model, id: ThreadId) -> String {
         .desk(id)
         .map(|desk| desk.draft.text.clone())
         .unwrap_or_default()
+}
+
+/// Whether the message box of the thread holds something unsent while no
+/// window has it in front, where the user sees that themselves.
+pub(crate) fn is_drafted(model: &Model, id: ThreadId) -> bool {
+    let front = |window: &Window| window.tabs.focus() == Some(Kind::Thread(id));
+    let drafted = model.desk(id).is_some_and(|desk| !desk.draft.is_empty());
+    drafted && !model.windows.iter().any(front)
 }
 
 pub(crate) fn status(model: &Model, id: ThreadId) -> Status {
