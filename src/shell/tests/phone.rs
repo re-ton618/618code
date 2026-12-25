@@ -40,7 +40,7 @@ fn two() -> State {
             ..Way::default()
         },
         in_front: true,
-        at: None,
+        ..There::default()
     };
     State {
         paired: vec![

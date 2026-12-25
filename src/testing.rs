@@ -963,7 +963,9 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     };
     model.capri.talk = storage::load_talk(epoch);
     model.phones = std::mem::take(&mut fake.phones.lock().unwrap());
-    model.phones.paired.extend(storage::load_phones());
+    if model.phones.paired.is_empty() {
+        model.phones.paired = storage::load_phones();
+    }
     let places = fake.places.lock().unwrap().clone();
     let missing = || {
         Arc::new(Fake {

@@ -852,6 +852,10 @@ fn a_code_holds_ten_minutes_is_followed_by_another_and_ends_as_nobody_looks() {
         model.threads.clear();
         model
     }));
+    // It says who came in until that was seen.
+    pair.does(Message::CodeWanted(true));
+    assert!(matches!(pair.model.phones.code, Shown::Taken(_)));
+    pair.does(Message::CodeWanted(false));
     pair.does(Message::CodeWanted(true));
     let first = may_come(&pair.model);
     assert!(first.any && first.code.is_some());

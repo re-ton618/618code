@@ -358,7 +358,7 @@ impl Open {
         for (id, entry) in new((from, known)) {
             let text = match &entry.kind {
                 EntryKind::Assistant { text, .. } | EntryKind::Thinking { text, .. } => {
-                    Some(text).filter(|_| entry.kind.grows())
+                    entry.kind.grows().then_some(text)
                 }
                 _ => None,
             };

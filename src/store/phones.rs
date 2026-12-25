@@ -92,8 +92,7 @@ impl Store {
         let store = *self;
         let Some(data) = data_dir() else {
             // Without one a phone would not know this computer again.
-            let why = "618code has no folder for its data, so no phone can come in.";
-            return self.phones_told(PhoneMessage::Opened(Err(why.into())));
+            return log::error!("618code: there is no folder for its data: no phone can come in");
         };
         let from_phones = data.join(FROM_PHONES);
         drop(blocking(move || tidy(&from_phones)));
@@ -173,7 +172,7 @@ impl Store {
     /// there.
     pub(super) fn ask_code(&self, call: Call) {
         let refusal = if !self.peek(|model| model.settings.phones.on) {
-            Some("Phones are turned off in Settings, Phone.")
+            Some("Phone access is turned off in Settings, Phone.")
         } else if self.phones.with(|phones| phones.is_none()) {
             Some("618code has no folder for its data, so no phone can come in.")
         } else {
