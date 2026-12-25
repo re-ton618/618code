@@ -40,6 +40,7 @@ mod subagents;
 #[cfg(test)]
 mod tests;
 pub(crate) mod titles;
+mod told;
 pub(crate) mod tools;
 pub(crate) mod voice;
 pub(crate) mod voice_engines;

@@ -28,7 +28,7 @@ flate2 = "1.1"
 getrandom = "0.3"
 # Reads the pictures in an agent's answers, and makes them small enough for a
 # phone (`src/pictures.rs`). NSH has it too.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Carries what the app on a phone and the one on the computer tell each other
 # (`src/remote/link.rs`): QUIC to the other by its key, straight through the
 # routers between the two where that works, and through a relay that reads none
@@ -61,7 +61,8 @@ rustix = { version = "1.1", default-features = false, features = ["event", "fs",
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger = "0.11"
 
-# `svg` draws the icons. Nothing else of the platforms' optional parts
+# `svg` draws the icons. Linux alone needs to be told to show WebP too, which an
+# agent's picture may be. Nothing else of the platforms' optional parts
 # (updater, network, WebView, media, shaders) is linked: what reaches the
 # network is OMP, in processes of its own, and the way to the user's phones.
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -71,7 +72,7 @@ nsh-platform-windows = { version = "=0.11.0", default-features = false, features
 nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg", "webp"] }
 
 # The app on a phone, which drives the one on the computer. Named here, as its
 # library's own name (`nsh`) is lost to the crate NSH generates from this file.

@@ -35,6 +35,7 @@ mod last_turn;
 pub(crate) mod news;
 mod offers;
 mod phones;
+mod pictures;
 mod search;
 mod skills;
 mod terminals;
@@ -43,6 +44,8 @@ mod usage;
 mod voice;
 mod voice_engines;
 mod windows;
+
+pub(crate) use pictures::Picture;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -146,6 +149,8 @@ pub(crate) struct Store {
     looks: Stored<HashMap<WindowId, Arc<AtomicBool>>>,
     /// The fields of the strips that find words in a thread.
     finds: Stored<HashMap<ThreadId, ElementRef>>,
+    /// The pictures in what the agents say, as far as they were looked for.
+    pictures: pictures::Pictures,
     /// The app is closing: what its windows still tell changes nothing.
     closing: Stored<bool>,
     /// Where the folders are noted for what the threads' last turns change;
@@ -304,6 +309,7 @@ impl Store {
             library: stored(library),
             looks: stored(HashMap::new()),
             finds: stored(HashMap::new()),
+            pictures: stored(HashMap::new()),
             closing: stored(false),
             noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
             carrier: stored(carrier),

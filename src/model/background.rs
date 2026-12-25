@@ -92,6 +92,7 @@ impl Model {
         self.background.away = true;
         self.background.asks = None;
         self.opening = None;
+        self.pictures.leave_all();
         self.windows.has_keyboard(None);
         self.terminals.leave_all();
         // Nobody would see that the microphone is open. What was said goes

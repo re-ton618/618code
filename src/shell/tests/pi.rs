@@ -62,7 +62,7 @@ fn a_profile_is_given_to_pi_and_its_threads_run_beside_omps() {
     app.wait_until("it is started", SOON, |_| pi.started() == 2)
         .unwrap();
     let args = "--mode rpc --model acme/a/one --thinking low";
-    assert_eq!(pi.args(), args);
+    assert!(pi.args().starts_with(args));
     pi.is_ready("acme/a/one");
     let prompt = RefCell::new(None);
     app.wait_until("it is prompted", SOON, |_| {

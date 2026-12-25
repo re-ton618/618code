@@ -56,6 +56,7 @@ pub(crate) mod pace;
 pub(crate) mod pasted;
 #[allow(dead_code)] // Not all of the phone's app is joined yet.
 pub(crate) mod phones;
+pub(crate) mod pictures;
 pub(crate) mod projects;
 pub(crate) mod recall;
 pub(crate) mod saved;
@@ -126,6 +127,7 @@ pub(crate) struct Model {
     pub(crate) skills: skills::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
+    pub(crate) pictures: pictures::State,
     pub(crate) background: background::State,
     pub(crate) search: search::State,
     pub(crate) aside: aside::State,
@@ -184,6 +186,7 @@ pub(crate) enum Message {
     Unkept(unkept::Message),
     Phones(phones::Message),
     Computer(computer::Message),
+    Pictures(pictures::Message),
 }
 
 /// What an update asks the store to do.
@@ -378,6 +381,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Unkept(message) => unkept::update(model, message),
         Message::Computer(message) => computer::update(model, now, message),
         Message::Phones(message) => phones::update(model, now, message),
+        Message::Pictures(message) => pictures::update(model, message),
     };
     // What the computer minds, a phone is told of.
     let is_computer = model.computer.is_none();
@@ -470,6 +474,7 @@ impl Model {
             last_turns: work.last_turns(epoch),
             skills: skills::State::default(),
             opening: None,
+            pictures: pictures::State::default(),
             background: background::State::default(),
             search: search::State::default(),
             aside: aside::State::default(),
