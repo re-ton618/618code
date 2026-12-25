@@ -12,7 +12,7 @@ use nsh_base::{Editor, editor, theme};
 use nsh_core::prelude::*;
 
 use super::chat::{MONO, code_line_height, code_text_size};
-use super::parts::{BAR_CELL_WIDTH, changed_lines};
+use super::parts::changed_lines;
 use super::{Here, here};
 use crate::files::Contents;
 use crate::model::Message;
@@ -185,7 +185,7 @@ fn open_in(id: FileId, editor: &'static str) -> impl IntoElement {
         Tone::Quiet,
         open,
     )
-    .w(px(BAR_CELL_WIDTH))
+    .w(px(BAR_HEIGHT + CHROME_BORDER_WIDTH))
     .border_l_1()
     .border_color(move || theme().border)
     .style_when(

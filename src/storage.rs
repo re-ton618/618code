@@ -22,8 +22,8 @@ use crate::model::computer;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Alerts, Capri, FIRST_VOLUME, Figures, InTouch, Profile, ProfileId, RunningSubagents, Sending,
-    Server, Settings, ToolDensity, Voice, WhenClosed, WhileWorking, next_profile,
+    Alerts, Capri, FIRST_VOLUME, Figures, InTouch, Phones, Profile, ProfileId, RunningSubagents,
+    Sending, Server, Settings, ToolDensity, Voice, WhenClosed, WhileWorking, next_profile,
 };
 use crate::model::windows::SavedLayout;
 use crate::readable::{self, LeftOut, List, Readable};
@@ -240,6 +240,7 @@ pub(crate) fn load_settings() -> Settings {
         figures: saved.figures,
         bar: Bar::kept(&saved.bar.order, &saved.bar.hidden),
         in_touch: saved.in_touch,
+        phones: Phones::default(),
     }
 }
 

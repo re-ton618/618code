@@ -16,7 +16,7 @@ use crate::model::chat::Message as ChatMessage;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, select, subagents};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, STRIP_HEIGHT};
+use crate::shell::parts::{BAR_ICON_SIZE, STRIP_HEIGHT};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, chrome_button, hint, pressable, strip};
@@ -101,7 +101,7 @@ pub(super) fn whose(thread: ThreadId, says: &'static str) -> View {
                 Tone::Danger,
                 move || here.dispatch(Message::Threads(ThreadMessage::Stopped(thread))),
             )
-            .w(px(BAR_CELL_WIDTH))
+            .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
             .border_l_1()
             .border_color(border)
         }))

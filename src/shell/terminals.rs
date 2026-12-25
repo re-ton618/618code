@@ -31,15 +31,13 @@ const UNDER: f32 = BAR_HEIGHT + WINDOW_PADDING;
 /// the threads go on behind it and may be worth a look.
 const BACKDROP_OPACITY: f32 = 0.45;
 /// A terminal's cell, which gets smaller where there are many.
-const CELL_WIDTH: f32 = 190.0;
-const LEAST_CELL: f32 = 64.0;
+const CELL_WIDTH: f32 = 198.0;
+const LEAST_CELL: f32 = 72.0;
 const CELL_PADDING: f32 = 12.0;
 const TEXT_SIZE: f32 = 11.0;
 const MARK_GAP: f32 = 7.0;
-/// The cell that ends it, and as it asks whether to.
-const END_WIDTH: f32 = 24.0;
+/// The cell that ends it as it asks whether to; else it is square.
 const ASKS_WIDTH: f32 = 44.0;
-const END_ICON_SIZE: f32 = 10.0;
 
 /// The panel, while the window shows a terminal.
 pub(super) fn panel() -> impl IntoElement {
@@ -321,13 +319,13 @@ fn end(id: TerminalId, line: Memo<Line>) -> View {
                     .text_color(move || theme().destructive)
                     .into_element()
             } else {
-                glyph(Icon::Close, END_ICON_SIZE, Tone::Danger).into_element()
+                glyph(Icon::Close, BAR_ICON_SIZE, Tone::Danger).into_element()
             }
         }));
     view()
         .h_full()
         .flex_shrink_0()
-        .w(move || px(if asks.get() { ASKS_WIDTH } else { END_WIDTH }))
+        .w(move || px(if asks.get() { ASKS_WIDTH } else { STRIP_HEIGHT }))
         .on_mouse_leave(move |_: &MouseEvent| {
             if asks.get_untracked() {
                 send(TerminalMessage::Kept);

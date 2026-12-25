@@ -159,7 +159,7 @@ fn leave(thread: ThreadId, label: &'static str) -> impl IntoElement {
         Tone::Danger,
         move || store.dispatch(Message::Voice(VoiceMessage::Discarded(thread))),
     ))
-    .w(px(BAR_CELL_WIDTH))
+    .w(px(strip_height() + CHROME_BORDER_WIDTH))
     .tooltip(hint(label))
 }
 

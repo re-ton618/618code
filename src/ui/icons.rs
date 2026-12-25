@@ -70,6 +70,8 @@ pub(crate) enum Icon {
     Unlocked,
     /// Three squares in a row: what more there is to do.
     More,
+    /// A phone, held upright.
+    Phone,
 }
 
 impl Icon {
@@ -130,6 +132,7 @@ impl Icon {
             Self::More => {
                 r#"<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" fill="currentColor" stroke="none"/>"#
             }
+            Self::Phone => r#"<path d="M6 2h12v20H6zM11 18h2"/>"#,
         }
     }
 

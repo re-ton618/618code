@@ -6,14 +6,13 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use super::found::{self, Found, results};
-use super::{MORE_ICON_SIZE, MORE_WIDTH};
 use crate::model::Message;
 use crate::model::chrome::{self, Message as ChromeMessage};
 use crate::model::search::Message as SearchMessage;
 use crate::model::tabs::Kind;
 use crate::shell::Here;
-use crate::shell::parts::BAR_ICON_SIZE;
-use crate::theme as tokens;
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, Typing, chrome_button, selection};
 
 /// The cell, its edges included, where there is room for it.
@@ -39,12 +38,16 @@ pub(super) struct Place {
 
 impl Place {
     /// In the middle of a bar `bar` wide, or as near to it as its `leading`
-    /// and `trailing` cells leave it room.
+    /// and `trailing` cells leave it room. What is left beside it and too
+    /// small for a cell is its own: two edges that close look like a mistake.
     pub(super) fn of(bar: f32, leading: f32, trailing: f32) -> Self {
         let room = (bar - leading - trailing).max(0.0);
         let width = WIDTH.min(room);
         let centered = ((bar - width) / 2.0).round() - leading;
         let before = centered.clamp(0.0, room - width);
+        let sliver = |left: f32| if left < BAR_CELL_WIDTH { left } else { 0.0 };
+        let (first, last) = (sliver(before), sliver(room - before - width));
+        let (before, width) = (before - first, first + width + last);
         Self {
             before,
             width,
@@ -160,7 +163,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
     let clear = when(searches, move || {
         chrome_button(
             Icon::Close,
-            MORE_ICON_SIZE,
+            BAR_ICON_SIZE,
             "Clear the search",
             Tone::Quiet,
             move || {
@@ -168,8 +171,8 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
                 store.search(window).focus();
             },
         )
-        .w(px(MORE_WIDTH))
-        // To the cell's edge, over its inset.
+        // The search has the edge. It ends there, over the inset.
+        .w(px(BAR_CELL_WIDTH - CHROME_BORDER_WIDTH))
         .mr(px(-PADDING))
     });
     let shown = computed(move || searches.get() && !dismissed.get());
@@ -229,6 +232,9 @@ mod tests {
         assert_eq!(Place::of(1422.0, 240.0, 80.0), place(321.0, 300.0, false));
         // The middle would be over the cells before it.
         assert_eq!(Place::of(700.0, 240.0, 80.0), place(0.0, 300.0, false));
+        // No sliver stays beside it, on either side.
+        assert_eq!(Place::of(625.0, 240.0, 80.0), place(0.0, 305.0, true));
+        assert_eq!(Place::of(800.0, 240.0, 80.0), place(0.0, 310.0, false));
         assert_eq!(Place::of(542.0, 240.0, 80.0), place(0.0, 222.0, true));
         assert_eq!(Place::of(200.0, 240.0, 80.0), place(0.0, 0.0, true));
     }
