@@ -20,9 +20,10 @@ use super::row;
 use super::turn;
 use crate::model::chat::{self, Message as ChatMessage, Scroll as Place};
 use crate::model::computer::{self, Earlier, Message as ComputerMessage};
+use crate::model::conversation::EntryKind;
 use crate::model::settings::WhileWorking;
-use crate::model::turns::{self, Row};
-use crate::model::{Message, Status, ThreadId};
+use crate::model::turns::{self, Row, Work};
+use crate::model::{Message, Model, Status, ThreadId};
 use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, button, pressable, strip};
@@ -95,6 +96,27 @@ impl Seen {
     }
 }
 
+/// What a row is made of once, and not again as that changes.
+#[derive(PartialEq)]
+enum Told {
+    Entry(Shape),
+    End(EntryKind),
+    Work(Option<Work>),
+}
+
+impl Told {
+    fn of(model: &Model, thread: ThreadId, row: Row) -> Option<Self> {
+        let entry = match row {
+            Row::Work(first) => return Some(Self::Work(turns::work(model, thread, first))),
+            Row::Entry(id) => model.threads.get(&thread)?.conversation.get(id)?,
+        };
+        Some(match Shape::of(entry) {
+            Shape::End => Self::End(entry.kind.clone()),
+            shape => Self::Entry(shape),
+        })
+    }
+}
+
 /// The conversation of a thread that has one.
 pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
@@ -150,6 +172,10 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             // it shows is made for the row it is at.
             let row_at = move |at: usize| rows.with(|rows| rows.get(at).copied());
             let row = computed(move || row_at(at.index()));
+            // What is at a place stays what it is, but where the computer tells
+            // a phone all of it anew.
+            let is = phone::is_drawn()
+                .then(|| store.select(move |model| Told::of(model, thread, row_at(at.index())?)));
             let after_prose = computed(move || {
                 let over = at.index().checked_sub(1).and_then(row_at);
                 let Some(Row::Entry(over)) = over else {
@@ -161,6 +187,9 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             let flip = flip.clone();
             dynamic(move || {
                 let row = row.get();
+                if let Some(is) = is {
+                    is.with(|_| {});
+                }
                 let flip = flip.clone();
                 untracked(|| match row {
                     Some(Row::Entry(entry)) => {
