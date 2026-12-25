@@ -219,13 +219,17 @@ impl Model {
         if let Some(choice) = chosen(self, id, name, rest) {
             return threads::update(self, now, choice).effects;
         }
-        // What was meant is not clear: all of it is in that panel.
+        // What was meant is not clear: all of it is in what opens.
         if let Some(desk) = self.desk_mut(id)
             && !rest.is_empty()
         {
             desk.draft.change(rest.to_owned());
         }
-        vec![Effect::OpenSetup(id), Effect::SaveWork]
+        let opens = match name {
+            PERMISSION => Effect::OpenPermissions(id),
+            _ => Effect::OpenSetup(id),
+        };
+        vec![opens, Effect::SaveWork]
     }
 
     /// Puts an empty thread like `id` in the place of its tab. That one

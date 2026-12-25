@@ -219,6 +219,8 @@ pub(crate) struct Composer {
     pub(crate) setup: Popup,
     /// A command opened that: it closes on a choice.
     pub(crate) commanded: Stored<bool>,
+    /// The menu of what the agent may do, over its cell, is up.
+    pub(crate) permissions: Signal<bool>,
 }
 
 #[derive(Default)]
@@ -555,6 +557,7 @@ impl Store {
                     composer.commanded.replace(true);
                     composer.setup.open();
                 }
+                Effect::OpenPermissions(thread) => self.composer(thread).permissions.set(true),
                 Effect::ChooseFiles(thread) => self.attach(thread),
                 Effect::AskCommands(project, agent) => self.ask_commands(project, agent),
                 Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
