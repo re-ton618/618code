@@ -2,6 +2,7 @@
 //! cannot be.
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -64,7 +65,7 @@ fn copies(folder: &Folder, key: &str) -> Vec<Value> {
         .into_iter()
         .flatten();
     let files = files.map(|file| file.unwrap().path());
-    let of = |path: &std::path::PathBuf| {
+    let of = |path: &PathBuf| {
         let name = path.file_name().unwrap().to_str().unwrap();
         name.starts_with(key)
     };
@@ -228,21 +229,29 @@ fn kept(folder: &Folder) -> String {
     std::fs::read_to_string(folder.join("storage.json")).unwrap() + &log
 }
 
-fn text(folder: &Folder) -> std::path::PathBuf {
+fn text(folder: &Folder) -> PathBuf {
     let mut files = std::fs::read_dir(folder.join("texts")).unwrap();
     files.next().unwrap().unwrap().path()
 }
 
 /// Nobody named the text for so many days.
 fn ages(folder: &Folder, days: u64) {
+    is_old(&text(folder), days);
+}
+
+fn is_old(file: &Path, days: u64) {
     let then = SystemTime::now() - Duration::from_hours(24 * days);
-    let file = std::fs::File::options().write(true).open(text(folder));
+    let file = std::fs::File::options().write(true).open(file);
     file.unwrap().set_modified(then).unwrap();
 }
 
 /// How old it is by now, in days.
 fn age(folder: &Folder) -> u64 {
-    let at = text(folder).metadata().unwrap().modified().unwrap();
+    days(&text(folder))
+}
+
+fn days(file: &Path) -> u64 {
+    let at = file.metadata().unwrap().modified().unwrap();
     at.elapsed().unwrap_or_default().as_secs() / 86_400
 }
 
@@ -279,6 +288,45 @@ fn a_huge_paste_is_there_again_and_its_file_goes_some_days_after_it() {
     ages(&folder, 30);
     drop(on_disk(&folder));
     assert!(files(&folder).is_empty());
+}
+
+#[test]
+fn of_many_texts_only_those_go_that_nothing_named_for_days() {
+    let folder = Folder::new("kept-many-texts", &[("a", "")]);
+    let texts = folder.join("texts");
+    std::fs::create_dir_all(&texts).unwrap();
+    std::fs::create_dir_all(folder.join("unread")).unwrap();
+    let (sent, later) = ("4e20-00000000000000a1", "4e20-00000000000000a2");
+    let copied = ["4e20-00000000000000b1", "4e20-00000000000000b2"];
+    let (left, new) = ("4e20-00000000000000c1", "4e20-00000000000000c2");
+    let (part, strange) = ("4e20-00000000000000c3.part", "notes-for-me.txt");
+    let named = [sent, later, copied[0], copied[1]];
+    for name in named.into_iter().chain([left, new, part, strange]) {
+        std::fs::write(texts.join(name), name).unwrap();
+        is_old(&texts.join(name), if name == new { 7 } else { 30 });
+    }
+    let names = |name: &str| format!("\u{f618}long text {name}");
+    let mut work = work();
+    work["threads"].as_array_mut().unwrap().pop();
+    work["threads"][0]["typed"] = json!([[5, names(sent)]]);
+    // A later build named one where this one does not look.
+    work["threads"][0]["later"] = json!([names(later)]);
+    for (turn, name) in copied.into_iter().enumerate() {
+        let copy = format!("unread/{WORK_KEY}.{turn}.json");
+        std::fs::write(folder.join(copy), names(name)).unwrap();
+    }
+
+    drop(run(&holding(&[(WORK_KEY, &work)]), &folder));
+    let files = std::fs::read_dir(&texts).unwrap().map(|file| {
+        let file = file.unwrap();
+        (file.file_name().into_string().unwrap(), days(&file.path()))
+    });
+    let mut files: Vec<_> = files.collect();
+    files.sort();
+    let now = named.map(|name| (name, 0)).into_iter();
+    let stay = now.chain([(new, 7), (strange, 30)]);
+    let stay: Vec<_> = stay.map(|(name, days)| (name.to_owned(), days)).collect();
+    assert_eq!(files, stay);
 }
 
 #[test]

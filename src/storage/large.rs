@@ -8,12 +8,13 @@
 //! They are written as the save is, on the UI's thread: it must not name one
 //! that is not there yet, and the app may be about to end.
 //!
-//! A file goes by its age: each save that names it makes it new again, and only
-//! one that nothing named for days is deleted. So one that a save on disk still
-//! names is there, whatever became of the saves since.
+//! A file goes by its age: each save that names it makes it new again, once a
+//! day, and only one that nothing named for days is deleted. So one that a save
+//! on disk still names is there, whatever became of the saves since.
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
@@ -29,6 +30,11 @@ const MOST: usize = 16 * 1024;
 const MOST_TYPED: usize = 1024 * 1024;
 /// How long a file is there that nothing names.
 const LEFT_BEHIND: Duration = Duration::from_hours(7 * 24);
+/// How long one is taken for new. It is not made new again before that, so it
+/// is only deleted that much later.
+const NEW: Duration = Duration::from_hours(24);
+/// The digits of the hash in its name.
+const HASH: usize = 16;
 const FOLDER: &str = "texts";
 
 /// Puts the long texts of `work` in files, and gives why one could not be.
@@ -42,7 +48,7 @@ pub(super) fn put_away(work: &mut Work) -> Result<(), String> {
         Text::Still if text.len() > MOST => {
             let mut hasher = DefaultHasher::new();
             text.hash(&mut hasher);
-            let name = format!("{:x}-{:016x}", text.len(), hasher.finish());
+            let name = format!("{:x}-{:0HASH$x}", text.len(), hasher.finish());
             let written = match data_dir() {
                 Some(data) => write(&data.join(FOLDER), &name, text).map_err(|of| of.to_string()),
                 None => Err(NOWHERE.to_string()),
@@ -73,7 +79,15 @@ fn write(folder: &Path, name: &str, text: &str) -> io::Result<()> {
 /// Something names it now.
 fn renew(path: &Path) -> io::Result<()> {
     let file = fs::File::options().write(true).open(path)?;
+    if age(&file.metadata()?).is_some_and(|age| age < NEW) {
+        return Ok(());
+    }
     file.set_modified(SystemTime::now())
+}
+
+/// None where its time is still to come.
+fn age(file: &fs::Metadata) -> Option<Duration> {
+    file.modified().ok()?.elapsed().ok()
 }
 
 /// Gets them back. One that cannot be read now keeps its name: it may be the
@@ -91,47 +105,63 @@ pub(super) fn fetch(work: &mut Work) {
 
 /// Deletes the files that nothing named for days: not `save`, which was read
 /// whole, nor what else there is on disk of the saves, which is only read where
-/// there is something to delete.
+/// there is something to delete. What is no file of the app's stays.
 pub(super) fn tidy(save: &str, others: impl FnOnce() -> io::Result<Vec<Vec<u8>>>) {
     let folder = data_dir().map(|data| data.join(FOLDER));
     let Some(files) = folder.and_then(|folder| fs::read_dir(folder).ok()) else {
         return;
     };
-    let is_old = |file: &fs::DirEntry| {
-        let changed = file.metadata().and_then(|of| of.modified());
-        changed.is_ok_and(|at| at.elapsed().is_ok_and(|since| since >= LEFT_BEHIND))
-    };
-    let (named, idle): (Vec<_>, Vec<_>) = files
-        .flatten()
-        .partition(|file| names(save.as_bytes(), file));
-    let idle: Vec<_> = idle.into_iter().filter(is_old).collect();
-    let (more, gone) = if idle.is_empty() {
-        (Vec::new(), idle)
-    } else {
-        match others() {
-            Ok(others) => idle
-                .into_iter()
-                .partition(|file| others.iter().any(|save| names(save, file))),
-            Err(error) => {
-                log::warn!("618code: what names long texts cannot be read: {error}");
-                return;
-            }
-        }
-    };
-    for file in named.into_iter().chain(more) {
-        if let Err(error) = renew(&file.path()) {
-            log::warn!("618code: a long text is not made new: {error}");
-        }
+    let files = files.flatten().map(|file| file.path());
+    let files = files.filter(|path| hash(path).is_some()).collect();
+    let mut idle = without_named(files, &[save]);
+    idle.retain(|path| {
+        let age = fs::symlink_metadata(path).ok().and_then(|of| age(&of));
+        age.is_some_and(|age| age >= LEFT_BEHIND + NEW)
+    });
+    if idle.is_empty() {
+        return;
     }
-    for file in gone {
-        if let Err(error) = fs::remove_file(file.path()) {
+    let gone = match others() {
+        Ok(others) => without_named(idle, &others),
+        Err(error) => {
+            log::warn!("618code: what names long texts cannot be read: {error}");
+            return;
+        }
+    };
+    for path in gone {
+        if let Err(error) = fs::remove_file(path) {
             log::warn!("618code: a long text stays: {error}");
         }
     }
 }
 
-fn names(save: &[u8], file: &fs::DirEntry) -> bool {
-    let name = file.file_name();
-    let name = name.as_encoded_bytes();
-    save.windows(name.len()).any(|of| of == name)
+/// Makes those of `files` new again that one of `saves` names, and gives the
+/// others. Each save is gone through once, however many files there are: it may
+/// have megabytes, and no window is there before this is done.
+fn without_named(files: Vec<PathBuf>, saves: &[impl AsRef<[u8]>]) -> Vec<PathBuf> {
+    if files.is_empty() {
+        return files;
+    }
+    let named: HashSet<_> = saves.iter().flat_map(|of| hashes(of.as_ref())).collect();
+    let is_named = |path: &PathBuf| hash(path).is_some_and(|of| named.contains(of));
+    let (named, others): (Vec<_>, _) = files.into_iter().partition(is_named);
+    for path in named {
+        if let Err(error) = renew(&path) {
+            log::warn!("618code: a long text is not made new: {error}");
+        }
+    }
+    others
+}
+
+/// What may be the hash in the name of a file, wherever `text` has one. It is
+/// looked for in the bytes and not in the texts that were read: a later build
+/// may name a file in a place that this one passes over.
+fn hashes(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let after = text.split(|of| *of == b'-').skip(1);
+    let digits = after.filter_map(|of| of.get(..HASH));
+    digits.filter(|of| of.iter().all(u8::is_ascii_hexdigit))
+}
+
+fn hash(file: &Path) -> Option<&[u8]> {
+    hashes(file.file_name()?.as_encoded_bytes()).next()
 }
