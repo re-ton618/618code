@@ -98,6 +98,7 @@ impl Store {
                     written: signal(false),
                     setup: Popup::new(),
                     commanded: stored(false),
+                    permissions: signal(false),
                 })
             })
         })

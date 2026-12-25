@@ -38,6 +38,7 @@ fn it_goes_back_to_the_message_box_as_things_close() {
             "Context",
             "Usage limits",
             "Model",
+            "/^Permission/",
         ] {
             let cell = format!("label:{cell} >> nth=0");
             app.press(&cell).unwrap();
@@ -206,6 +207,8 @@ fn nothing_under_an_open_terminal_gets_it() {
 fn who_went_to_a_cell_by_the_keyboard_goes_on_from_there() {
     let mut app = open(&[8]);
     app.type_text(FIELD, "One").unwrap();
+    // Past the permission.
+    app.press_key("shift+tab").unwrap();
     app.press_key("shift+tab").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("label:Models").unwrap();

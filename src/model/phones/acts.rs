@@ -229,14 +229,7 @@ fn start(
     may(setup.agent, setup.permission)?;
     let desk = Desk {
         draft: Draft::default(),
-        setup: Setup {
-            profile: ProfileId(setup.profile),
-            agent: setup.agent,
-            model: setup.model.into(),
-            effort: setup.effort,
-            permission: setup.permission,
-            limits: setup.limits,
-        },
+        setup: chosen(setup),
         project,
     };
     let id = model.add_thread(desk, now);
@@ -256,55 +249,34 @@ fn may(agent: Agent, permission: Permission) -> Result<(), String> {
     }
 }
 
-/// The thread runs with this from now on: what differs is chosen as in its
-/// message box.
+/// The thread runs with this from now on.
 fn set_up(
     model: &mut Model,
     now: Millis,
     id: ThreadId,
     wanted: wire::Setup,
 ) -> Result<Vec<Effect>, String> {
-    let profile = ProfileId(wanted.profile);
-    let is = |model: &Model| model.threads[&id].desk.setup.clone();
-    let before = is(model);
-    let others = before.profile != profile || before.agent != wanted.agent;
-    if others {
-        if let Some(agent) = stays_with(model, id, profile) {
-            return Err(format!(
-                "This thread has begun with {} and stays with it.",
-                agent.name()
-            ));
-        }
-        let of = model.settings.profile(profile);
-        if of.is_none_or(|of| of.agent != wanted.agent) {
-            return Err("This profile is not there any more, or is another by now.".to_owned());
-        }
+    if let Some(agent) = stays_with(model, id, wanted.agent) {
+        let agent = agent.name();
+        return Err(format!(
+            "This thread has begun with {agent} and stays with it."
+        ));
     }
     may(wanted.agent, wanted.permission)?;
-    // What waits goes out with all of it, and not with the first of it.
-    let thread = model.threads.get_mut(&id);
-    let queue = thread.map(|of| std::mem::take(&mut of.queue));
-    let mut effects = Vec::new();
-    if others {
-        effects.extend(told(model, now, Message::ProfileChosen(id, profile)));
+    let setup = chosen(wanted);
+    match model.threads[&id].desk.setup == setup {
+        true => Ok(Vec::new()),
+        false => Ok(model.set_up(now, id, setup).effects),
     }
-    if is(model).model != *wanted.model {
-        let message = Message::ModelChosen(id, wanted.model.into());
-        effects.extend(told(model, now, message));
+}
+
+fn chosen(of: wire::Setup) -> Setup {
+    Setup {
+        profile: ProfileId(of.profile),
+        agent: of.agent,
+        model: of.model.into(),
+        effort: of.effort,
+        permission: of.permission,
+        limits: of.limits,
     }
-    if is(model).effort != wanted.effort {
-        effects.extend(told(model, now, Message::EffortChosen(id, wanted.effort)));
-    }
-    if is(model).permission != wanted.permission {
-        let message = Message::PermissionChosen(id, wanted.permission);
-        effects.extend(told(model, now, message));
-    }
-    if is(model).limits != wanted.limits {
-        effects.extend(told(model, now, Message::LimitsChosen(id, wanted.limits)));
-    }
-    if let (Some(thread), Some(queue)) = (model.threads.get_mut(&id), queue) {
-        thread.queue = queue;
-    }
-    effects.extend(model.go_on(now, id));
-    Ok(effects)
 }

@@ -13,13 +13,13 @@ use nsh_core::prelude::*;
 
 use super::menu::{self, row};
 use super::{BAR_TEXT_MOST, PADDING, setup};
-use crate::agent::Permission;
 use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, select, steering};
 use crate::shell::chat::composer::field::{PADDING_Y, field, line_height};
 use crate::shell::chat::composer::hints::hints;
 use crate::shell::chat::composer::{Sends, notices};
+use crate::shell::chat::menus::icon;
 use crate::shell::parts::dismiss;
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
@@ -151,22 +151,14 @@ fn model_cell(thread: ThreadId) -> ButtonElement {
 fn permission_cell(thread: ThreadId) -> ButtonElement {
     let Here { store, .. } = here();
     let sheet = menu::sheet();
-    let holds = store.select(move |model| {
-        let desk = model.desk(thread);
-        desk.map(|desk| desk.setup.permission).unwrap_or_default()
-    });
+    let holds = store.select(move |model| select::permission(model, thread));
     let label = move || SharedString::from(format!("Permission: {}", holds.get().label()));
     cell(move || {
         sheet.open("Permission", move || setup::permissions(thread));
     })
     .accessibility_label(label)
     .child(dynamic(move || {
-        let icon = match holds.get() {
-            Permission::Ask => Icon::AskFirst,
-            Permission::Edit => Icon::Edit,
-            Permission::Full => Icon::Unlocked,
-        };
-        glyph(icon, ICON_SIZE, Tone::Quiet)
+        glyph(icon(holds.get()), ICON_SIZE, Tone::Quiet)
     }))
 }
 
