@@ -26,14 +26,16 @@
 //! What was told is over once the user looks at the thread or it goes on:
 //! its notification goes, and a sound that waited is not made. Sounds wait
 //! while Capri has something to do or a microphone is open, and so does what
-//! she is to tell, which takes the place of the sound. What finishes at about
-//! the same time she tells in one go.
+//! she is to tell, which takes the place of the sound: where she cannot, the
+//! sound is made. What finishes at about the same time she tells in one go,
+//! and after the sound where a thread needs the user.
 
 use std::collections::BTreeMap;
 
 use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::SharedString;
 
+use super::capri::Finish;
 use super::conversation::{Answer, EntryKind};
 use super::spending::REACHED;
 use super::subagents::{self, Busy};
@@ -205,9 +207,13 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Vec<Effect> {
     let mut effects = model.look();
     model.notice(now);
     effects.extend(model.tell_due(now));
-    effects.extend(model.have_told(now));
+    if !she_tells(model) {
+        model.news.she_does_not();
+    }
     effects.extend(model.sound(now));
-    effects.extend(model.news.wake(now));
+    effects.extend(model.have_told(now));
+    let she_waits = model.capri.waits_to_tell();
+    effects.extend(model.news.wake(now, she_waits));
     effects
 }
 
@@ -223,25 +229,78 @@ impl State {
     }
 
     /// Capri was to tell of these and did not come to it.
-    pub(super) fn tell_again(&mut self, threads: &[ThreadId]) {
-        for id in threads {
-            if let Some(told) = self.told.get_mut(id) {
-                told.to_say = Some(0);
-            }
+    pub(super) fn tell_again(&mut self, threads: &[Finish]) {
+        for told in self.of(threads) {
+            told.to_say = Some(0);
         }
+    }
+
+    /// She was to tell of these and cannot: the sound is made after all.
+    pub(super) fn sounds_instead(&mut self, threads: &[Finish]) {
+        for told in self.of(threads) {
+            told.to_sound = true;
+        }
+    }
+
+    fn of(&mut self, threads: &[Finish]) -> impl Iterator<Item = &mut Told> {
+        let is = |(id, told): (&ThreadId, &mut Told)| {
+            threads
+                .iter()
+                .any(|(of, entry)| of == id && told.news.entry == Some(*entry))
+        };
+        let told = self.told.iter_mut();
+        told.filter_map(move |(id, told)| is((id, &mut *told)).then_some(told))
+    }
+
+    /// The same for all she was to tell, as she does not any more.
+    fn she_does_not(&mut self) {
+        for told in self.told.values_mut() {
+            told.to_sound |= told.to_say.take().is_some();
+        }
+    }
+
+    /// Whether she is still to tell of this one.
+    pub(super) fn is_to_tell(&self, (id, entry): &Finish) -> bool {
+        let told = self.told.get(id);
+        told.is_some_and(|told| told.to_say.is_some() && told.news.entry == Some(*entry))
+    }
+
+    /// The user heard of these.
+    pub(super) fn is_told(&mut self, threads: &[Finish]) {
+        for told in self.of(threads) {
+            told.to_say = None;
+        }
+    }
+
+    /// Whether a sound is made, or is about to be as a thread needs the user:
+    /// what finished is not told over it, nor before it.
+    pub(super) fn is_heard(&self, now: Millis) -> bool {
+        let is_urgent = |news: News| news.kind > Kind::Finished;
+        self.sounded.is_some_and(|(_, at)| now - at < SOUNDS)
+            || self
+                .told
+                .values()
+                .any(|told| told.to_sound && is_urgent(told.news))
+            || self.waits.values().any(|waiting| {
+                is_urgent(waiting.news) && waiting.due > now && waiting.due - now <= GOES_ON
+            })
     }
 
     /// Asks to be called as the next of what waits is due. What waits for
     /// something else than the time is looked at with every change.
-    fn wake(&mut self, now: Millis) -> Option<Effect> {
+    /// She may be `she_waits`-ing for the sound to end.
+    fn wake(&mut self, now: Millis, she_waits: bool) -> Option<Effect> {
         self.wakes.take_if(|at| *at <= now);
         let to_sound = self.told.values().any(|told| told.to_sound);
         let sound = self.sounded.filter(|_| to_sound);
         let times = self.waits.values().map(|waiting| waiting.due);
         let to_say = self.told.values().filter_map(|told| told.to_say);
+        let is_over = self.sounded.map(|(_, at)| at + SOUNDS);
+        let she_waits = she_waits || self.told.values().any(|told| told.to_say.is_some());
         let times = times
             .chain(to_say)
-            .chain(sound.map(|(_, at)| at + TOGETHER));
+            .chain(sound.map(|(_, at)| at + TOGETHER))
+            .chain(is_over.filter(|_| she_waits));
         let next = times.filter(|due| *due > now).min()?;
         if self.wakes.is_some_and(|at| at <= next) {
             return None;
@@ -430,24 +489,23 @@ impl Model {
     fn have_told(&mut self, now: Millis) -> Vec<Effect> {
         let told = || self.news.told.iter();
         let is_due = told().any(|(_, told)| told.to_say.is_some_and(|at| at <= now));
-        if !is_due || !self.is_quiet() {
+        let quiet = self.capri.rests() && !self.voice.hears();
+        if !is_due || !quiet || self.news.is_heard(now) {
             return Vec::new();
         }
         let of = told().filter(|(_, told)| told.to_say.is_some());
-        let threads: Vec<_> = of.map(|(&id, _)| id).collect();
+        let threads = of.filter_map(|(&id, told)| Some((id, told.news.entry?)));
+        let threads: Vec<_> = threads.collect();
         for told in self.news.told.values_mut() {
             told.to_say = None;
-        }
-        // It may be turned off since.
-        if !she_tells(self) {
-            return Vec::new();
         }
         self.tell_finished(now, threads)
     }
 
-    /// Whether nobody speaks, neither to the app nor in it.
+    /// Whether nobody speaks, neither to the app nor in it. What she is only
+    /// about to tell of finished threads can wait.
     fn is_quiet(&self) -> bool {
-        self.capri.rests() && !self.voice.hears()
+        self.capri.lets_sound() && !self.voice.hears()
     }
 
     /// Makes one sound for all that was told since the last, once it may.
@@ -535,11 +593,15 @@ fn she_tells(model: &Model) -> bool {
     model.settings.capri.on && model.settings.capri.tells
 }
 
-/// Whether Capri is still to tell that the thread finished: it did, and the
-/// user has not looked since.
-pub(super) fn has_finished(model: &Model, id: ThreadId) -> bool {
+/// Whether Capri is still to tell that the thread finished with this turn: it
+/// did nothing since, and the user has not looked.
+pub(super) fn has_finished(model: &Model, (id, entry): Finish) -> bool {
+    let news = News {
+        kind: Kind::Finished,
+        entry: Some(entry),
+    };
     let told = model.news.told.get(&id);
-    she_tells(model) && told.is_some_and(|told| told.news.kind == Kind::Finished)
+    she_tells(model) && told.is_some_and(|told| told.news == news)
 }
 
 /// Whether news of the thread are the user's to hear.

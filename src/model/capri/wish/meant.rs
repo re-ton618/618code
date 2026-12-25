@@ -52,6 +52,11 @@ const OF_A_THREAD: [&str; 15] = [
     "up", "going", "doing", "done", "finished", "ready", "working", "running", "failed", "stuck",
     "now", "still", "yet", "today", "far",
 ];
+/// Titles have these, and so has what is said of any thread.
+const COMMON: [&str; 22] = [
+    "test", "tests", "fix", "build", "bug", "error", "page", "app", "code", "file", "run", "make",
+    "add", "write", "new", "change", "update", "move", "release", "main", "agent", "work",
+];
 
 /// The threads that what the user `said` names, but for the `message` in it:
 /// one, where it is clear. None too where it is said that a thread is not the
@@ -299,4 +304,45 @@ fn thread_of(said: &[String], threads: &[Listed], last: Option<ThreadId>) -> Opt
         [] => last.filter(|_| said.iter().any(|of| matches!(&**of, "it" | "its"))),
         _ => None,
     }
+}
+
+/// Whether the `word` is one of the title that not every title has.
+pub(in crate::model::capri) fn is_word_of(word: &str, title: &str) -> bool {
+    tells_apart(word)
+        && words(title)
+            .iter()
+            .any(|of| tells_apart(of) && same(of, word))
+}
+
+fn tells_apart(word: &str) -> bool {
+    let is_common = || COMMON.iter().any(|common| same(common, word));
+    word.len() > 3 && !is_small(word) && !ASKS.contains(&word) && !is_common()
+}
+
+/// How many of those the title has.
+pub(in crate::model::capri) fn says_of(title: &str) -> usize {
+    words(title).iter().filter(|word| tells_apart(word)).count()
+}
+
+/// Whether the `word` is one of the project's name.
+pub(in crate::model::capri) fn is_name(project: &str, word: &str) -> bool {
+    let mut names = words(project).into_iter();
+    names.any(|name| !is_small(&name) && names_it(word, &name))
+}
+
+/// Whether `line` speaks of the thread: by its project, or by a word of its
+/// title.
+pub(in crate::model::capri) fn speaks_of(line: &str, title: &str, project: &str) -> bool {
+    let line = with_pairs(&words(line));
+    let title: Vec<_> = words(title)
+        .into_iter()
+        .filter(|of| tells_apart(of))
+        .collect();
+    let is_in = |word: &String| title.iter().any(|of| same(of, word));
+    let project = words(project);
+    let is_of = |word: &String| {
+        let mut names = project.iter().filter(|of| !is_small(of));
+        names.any(|name| names_it(word, name))
+    };
+    line.iter().any(|word| is_in(word) || is_of(word))
 }

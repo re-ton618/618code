@@ -20,9 +20,9 @@ mod words;
 
 use std::fmt::Write;
 
-pub(super) use self::meant::{about, meant};
+pub(super) use self::meant::{about, is_name, is_word_of, meant, says_of, speaks_of};
 use self::words::{HEADS, PASSES, words as words_in};
-pub(super) use self::words::{is_short_of_an_if, is_small, is_theirs};
+pub(super) use self::words::{is_short_of_an_if, is_small, is_theirs, same};
 use super::brief::sentence;
 use crate::model::{Status, ThreadId};
 

@@ -47,6 +47,8 @@ pub(super) struct Speech {
     /// What is still to be played, the first of which may play now.
     parts: VecDeque<Part>,
     plays: Option<Box<dyn Any>>,
+    /// It was heard, or some of it.
+    pub(super) sounds: bool,
 }
 
 struct Part {
@@ -81,6 +83,7 @@ impl Speech {
             number,
             parts: parts.collect::<Result<_, _>>()?,
             plays: None,
+            sounds: false,
         })
     }
 
@@ -118,6 +121,7 @@ impl Speech {
                     let _ = heard.send(Heard::Spoke(News { part, what }));
                 }),
             )?);
+            self.sounds = true;
         }
         Ok(self.parts.is_empty())
     }

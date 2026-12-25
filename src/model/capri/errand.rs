@@ -247,7 +247,7 @@ impl Model {
             words,
             after_stopped,
         };
-        self.capri.next.push(Say::Errand(errand));
+        self.capri.is_next(Say::Errand(errand));
     }
 
     /// She asks which thread the user means, or `what` to say to it.

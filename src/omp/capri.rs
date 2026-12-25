@@ -190,7 +190,12 @@ impl Capri {
                 let Some(speech) = &mut self.speech else {
                     return;
                 };
-                let over = match speech.take(&self.programs, &self.heard, volume, part) {
+                let sounded = speech.sounds;
+                let how = speech.take(&self.programs, &self.heard, volume, part);
+                if speech.sounds && !sounded {
+                    news.push(Message::Sounds(speech.number));
+                }
+                let over = match how {
                     Ok(false) => return,
                     Ok(true) => Message::Spoken(speech.number, Ok(())),
                     Err(why) => mute(speech.number, &why),
@@ -321,6 +326,7 @@ mod tests {
             let told = news.into_iter().map(|news| match news {
                 Message::Answered(number, Ok(said)) => format!("{number} {said}"),
                 Message::Answered(number, Err(why)) => format!("{number} failed: {why}"),
+                Message::Sounds(number) => format!("{number} sounds"),
                 Message::Spoken(number, how) => format!("{number} spoken: {how:?}"),
                 other => panic!("{other:?}"),
             });
@@ -433,7 +439,7 @@ mod tests {
         bench.fake.has_made(1, 8_000);
         assert!(bench.news().is_empty() && bench.fake.played().is_empty());
         bench.fake.has_made(0, 10_000);
-        assert!(bench.news().is_empty());
+        assert_eq!(bench.news(), ["1 sounds"]);
         // Half the volume is a quarter of the samples.
         assert_eq!(bench.fake.played(), [2_500]);
         bench.fake.has_played(0, None);
@@ -455,7 +461,7 @@ mod tests {
         bench.order(Order::Say(1, format!("{FIRST} {REST}").into()));
         bench.fake.has_made(0, 10_000);
         bench.fake.has_not_made(1, "No space left");
-        assert!(bench.news().is_empty());
+        assert_eq!(bench.news(), ["1 sounds"]);
         assert_eq!(bench.fake.plays(), 1);
         bench.fake.has_played(0, None);
         let failed = r#"1 spoken: Err("She could not speak: No space left")"#;

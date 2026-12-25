@@ -26,8 +26,8 @@ const LETTERS: usize = 4_000;
 /// How many exchanges of a talk she has in mind, and of the one before.
 pub(super) const IN_MIND: usize = 10;
 const OF_EARLIER: usize = 3;
-/// The entries of an exchange.
-const EXCHANGE: usize = 2;
+/// The most things she said by herself that are given with them.
+const BY_HERSELF: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Entry {
@@ -253,7 +253,7 @@ impl Talk {
 
     /// What she has in mind at `now` of the talk that goes on, and of the one
     /// before it.
-    pub(super) fn in_mind(&self, now: Millis) -> (&[Entry], &[Entry]) {
+    pub(super) fn in_mind(&self, now: Millis) -> (Vec<&Entry>, Vec<&Entry>) {
         let entries = self.before();
         let from = goes_on_from(entries, now);
         let earlier = &entries[begins(entries, from)..from];
@@ -283,6 +283,37 @@ impl Talk {
     }
 }
 
-fn last(entries: &[Entry], exchanges: usize) -> &[Entry] {
-    &entries[entries.len().saturating_sub(exchanges * EXCHANGE)..]
+/// The last exchanges, which begin with what the user asks. What she said by
+/// herself in them is no part of one: however much it is, it pushes none out.
+fn last(entries: &[Entry], exchanges: usize) -> Vec<&Entry> {
+    let asked = |of: &&Entry| matches!(of.words, Words::Asked(_));
+    let from = entries
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, of)| asked(of))
+        .nth(exchanges - 1)
+        .map_or(0, |(at, _)| at);
+    // The first thing she says after a question is her answer.
+    let mut answers = false;
+    let mut all: Vec<_> = Vec::new();
+    for entry in &entries[from..] {
+        let by_herself = match entry.words {
+            Words::Asked(_) => {
+                answers = true;
+                false
+            }
+            Words::Said(_) => !std::mem::take(&mut answers),
+            _ => false,
+        };
+        all.push((entry, by_herself));
+    }
+    let count = all.iter().filter(|(_, by_herself)| *by_herself).count();
+    let mut too_many = count.saturating_sub(BY_HERSELF);
+    all.retain(|(_, by_herself)| {
+        let drops = *by_herself && too_many > 0;
+        too_many -= usize::from(drops);
+        !drops
+    });
+    all.into_iter().map(|(entry, _)| entry).collect()
 }

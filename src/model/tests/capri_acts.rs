@@ -58,7 +58,7 @@ pub(super) fn said(model: &mut Model, effects: &[Effect]) -> Outcome {
     said_at(model, 0, effects)
 }
 
-fn said_at(model: &mut Model, now: Millis, effects: &[Effect]) -> Outcome {
+pub(super) fn said_at(model: &mut Model, now: Millis, effects: &[Effect]) -> Outcome {
     let (number, _) = says(effects).expect("she says something");
     let spoken = CapriMessage::Spoken(number, Ok(()));
     update(model, now, Message::Capri(spoken))
@@ -386,11 +386,11 @@ fn what_she_passed_on_is_known_in_the_next_run() {
 
 // What she tells by herself.
 
-const CROSSHAIR: ThreadId = ThreadId(6);
-const NOTES: ThreadId = ThreadId(9);
+pub(super) const CROSSHAIR: ThreadId = ThreadId(6);
+pub(super) const NOTES: ThreadId = ThreadId(9);
 
 /// A world in which she does. Nothing works in lattice and in fieldnotes.
-fn telling() -> Model {
+pub(super) fn telling() -> Model {
     let mut model = with_capri();
     for thread in [CROSSHAIR, NOTES] {
         report(
@@ -405,7 +405,7 @@ fn telling() -> Model {
 }
 
 /// The thread is told to go on, and has done so at `at`, with a tool or not.
-fn finishes(model: &mut Model, thread: ThreadId, at: Millis, works: bool) {
+pub(super) fn finishes(model: &mut Model, thread: ThreadId, at: Millis, works: bool) {
     goes_on(model, thread, at);
     let call = CallId(7_000);
     let tool = command("make");
@@ -427,7 +427,7 @@ fn finishes(model: &mut Model, thread: ThreadId, at: Millis, works: bool) {
 
 /// What is done as time goes on from `from` until `to`, looked at ten times
 /// a second.
-fn goes_by(model: &mut Model, from: Millis, to: Millis) -> Vec<Effect> {
+pub(super) fn goes_by(model: &mut Model, from: Millis, to: Millis) -> Vec<Effect> {
     let mut effects = Vec::new();
     for now in (from..=to).step_by(100) {
         effects.extend(update(model, now, Message::News(NewsMessage::Due)).effects);
@@ -436,21 +436,21 @@ fn goes_by(model: &mut Model, from: Millis, to: Millis) -> Vec<Effect> {
     effects
 }
 
-fn sounds(effects: &[Effect]) -> usize {
+pub(super) fn sounds(effects: &[Effect]) -> usize {
     let is_sound = |of: &&Effect| matches!(of, Effect::News(NewsOrder::Sound(_)));
     effects.iter().filter(is_sound).count()
 }
 
-fn asked(effects: &[Effect]) -> Option<String> {
+pub(super) fn asked(effects: &[Effect]) -> Option<String> {
     effects.iter().find_map(|effect| match effect {
         Effect::Capri(Order::Ask(question)) => Some(question.prompt.clone()),
         _ => None,
     })
 }
 
-const T: Millis = 100_000;
+pub(super) const T: Millis = 100_000;
 
-fn goes_on(model: &mut Model, thread: ThreadId, at: Millis) {
+pub(super) fn goes_on(model: &mut Model, thread: ThreadId, at: Millis) {
     let draft = Draft {
         text: "Go on".to_owned(),
         ..Draft::default()
@@ -477,8 +477,8 @@ fn she_tells_what_finished_only_where_that_is_turned_on() {
     let effects = answers(&mut model, "Scans are twice as fast.");
     let line = "Cover art blinks during in 618player is done. Scans are twice as fast.";
     assert_eq!(says(&effects).unwrap().1, line);
-    assert_eq!(talk(&model), [line]);
     let effects = said(&mut model, &effects).effects;
+    assert_eq!(talk(&model), [line]);
     assert_eq!(sounds(&effects), 0);
     let effects = goes_by(&mut model, T + 6_000, T + 60_000);
     assert_eq!((says(&effects), sounds(&effects)), (None, 0));
@@ -585,7 +585,8 @@ fn what_she_says_by_herself_begins_a_new_talk_after_hours() {
     spoken(&mut model, 2);
     let at = 4 * HOUR;
     finishes(&mut model, CROSSHAIR, at, false);
-    goes_by(&mut model, at, at + 5_000);
+    let effects = goes_by(&mut model, at, at + 5_000);
+    said_at(&mut model, at + 5_000, &effects);
     let row = model.capri.talk.row(2).unwrap();
     assert!(row.begins && talk(&model)[2] == "Lattice is done.");
 }

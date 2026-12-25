@@ -4,6 +4,7 @@ mod background;
 mod capri;
 mod capri_acts;
 mod capri_doubts;
+mod capri_tells;
 mod commands;
 mod find;
 mod kept;

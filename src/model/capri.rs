@@ -30,7 +30,10 @@ mod wish;
 
 use nsh_core::prelude::SharedString;
 
+pub(super) use self::finished::Finish;
+
 use self::errand::{Errand, Heard, OnWay};
+use self::finished::Untold;
 use self::talk::{Talk, Went, Words};
 use self::wish::Open;
 
@@ -109,12 +112,12 @@ struct Ask {
 
 #[derive(Debug)]
 enum About {
-    /// What the user wants to know.
-    Question,
+    /// What the user wants to know, and what was finished as they asked.
+    Question(Vec<Finish>),
     /// Whether the user has her pass a message on.
     Wish(Heard),
     /// What there is to say of threads that finished.
-    Finished(Vec<ThreadId>),
+    Finished(Vec<Finish>),
 }
 
 /// Something she is to say.
@@ -125,11 +128,7 @@ enum Say {
     Moment,
     /// That she passes this on, which she does once she said it.
     Errand(Errand),
-    /// That these finished, and what more there is to it.
-    Finished {
-        threads: Vec<ThreadId>,
-        more: SharedString,
-    },
+    Finished(Untold),
 }
 
 /// What is being spoken.
@@ -140,6 +139,9 @@ struct Speech {
     errand: Option<Errand>,
     /// The app's volume was at 0 as it began.
     mute: bool,
+    /// What it tells of finished threads and in what words, until the user
+    /// hears it: only then it is said.
+    untold: Option<(Untold, SharedString)>,
 }
 
 /// What she does now.
@@ -162,6 +164,8 @@ pub(crate) enum Message {
     Hushed,
     /// The question of this number was answered, or was not, and why.
     Answered(u32, Result<String, SharedString>),
+    /// The speech of this number is heard from now on.
+    Sounds(u32),
     /// The speech of this number is over.
     Spoken(u32, Result<(), SharedString>),
     /// The system gives the app her key, or does not.
@@ -207,26 +211,61 @@ pub(crate) enum Cue {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Pressed => model.talk_to_capri(now).into(),
-        Message::Hushed => model.hush_capri(now).into(),
+        Message::Hushed => {
+            // What she tells of finished threads is what they do not want to
+            // hear, or not yet.
+            let tells = |of: &Speech| of.untold.is_some();
+            let is_that =
+                model.capri.thinks_of_finished() || model.capri.speech.as_ref().is_some_and(tells);
+            let kept = model.capri.keep_untold();
+            let effects = model.hush_capri(now);
+            if !is_that {
+                model
+                    .capri
+                    .next
+                    .extend(kept.said.into_iter().map(Say::Finished));
+            }
+            effects.into()
+        }
         Message::Answered(number, answer) => model.capri_answered(now, number, answer),
+        Message::Sounds(number) => {
+            let capri = &mut model.capri;
+            let speech = capri.speech.as_mut().filter(|of| of.number == number);
+            let Some((_, line)) = speech.and_then(|speech| speech.untold.take()) else {
+                return Reach::Nothing.into();
+            };
+            capri.talk.add(now, Words::Said(line));
+            vec![Effect::SaveTalk].into()
+        }
         Message::Spoken(number, how) => {
             let capri = &mut model.capri;
             let Some(speech) = capri.speech.take_if(|of| of.number == number) else {
                 return Reach::Nothing.into();
             };
-            let mute = speech.mute || model.settings.volume == 0;
-            match (how, speech.errand) {
-                (Ok(()), Some(errand)) if !mute => model.pass_on(now, errand).into(),
-                (Ok(()), None) => Reach::Model.into(),
-                // The user did not hear what it was going to be.
-                (how, errand) => {
-                    capri.trouble = Some(how.err().unwrap_or_else(|| NO_VOLUME.into()));
-                    if errand.is_some() {
-                        capri.talk.went(Went::No(UNHEARD.into()));
-                    }
-                    vec![Effect::SaveTalk].into()
+            let mut effects = Vec::new();
+            if let Some((untold, line)) = speech.untold {
+                capri.talk.add(now, Words::Said(line));
+                effects.push(Effect::SaveTalk);
+                if how.is_err() {
+                    model.news.sounds_instead(&untold.threads);
                 }
             }
+            let mute = speech.mute || model.settings.volume == 0;
+            match (how, speech.errand) {
+                (Ok(()), Some(errand)) if !mute => effects.extend(model.pass_on(now, errand)),
+                (Ok(()), None) if effects.is_empty() => return Reach::Model.into(),
+                (Ok(()), None) => {}
+                // The user did not hear what it was going to be.
+                (how, errand) => {
+                    let why = how.err().unwrap_or_else(|| NO_VOLUME.into());
+                    model.capri.trouble = Some(why);
+                    if errand.is_some() {
+                        model.capri.talk.went(Went::No(UNHEARD.into()));
+                    }
+                    effects.push(Effect::SaveTalk);
+                }
+            }
+            effects.into()
         }
         Message::KeyTold(given) => {
             model.capri.key = Some(given);
@@ -260,6 +299,10 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
     if model.capri.rests() {
         return (!effects.is_empty()).then_some(effects);
     }
+    if !model.settings.capri.on || !model.settings.capri.tells {
+        // What finished is to be heard all the same.
+        effects.extend(model.capri.drop_untold(&mut model.news));
+    }
     if !model.settings.capri.on {
         effects.extend(model.hush_capri(now));
         return Some(effects);
@@ -286,7 +329,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
             model.capri.answers_not(now, why.into());
         } else if thinks >= PATIENCE && !ask.told && !matches!(ask.about, About::Finished(_)) {
             ask.told = true;
-            capri.next.push(Say::Moment);
+            capri.is_next(Say::Moment);
         }
     }
     let quiet = model.capri.ear.is_none() && model.voice.listens().is_none();
@@ -301,6 +344,14 @@ impl State {
     pub(crate) fn rests(&self) -> bool {
         let silent = self.speech.is_none() && self.next.is_empty();
         self.ear.is_none() && self.ask.is_none() && silent
+    }
+
+    /// Whether a sound of the news may be made: she is not heard, listens to
+    /// nobody and works at nothing the user waits for.
+    pub(super) fn lets_sound(&self) -> bool {
+        let is_finished = |next: &Say| matches!(next, Say::Finished(_));
+        let waits = self.ask.is_some() && !self.thinks_of_finished();
+        self.ear.is_none() && self.speech.is_none() && !waits && self.next.iter().all(is_finished)
     }
 
     /// Whether the capture of this number is hers.
@@ -340,7 +391,14 @@ impl State {
     /// She has an answer.
     fn answers(&mut self, says: SharedString) {
         self.next.retain(|next| !matches!(next, Say::Moment));
-        self.next.push(Say::Words(says));
+        self.is_next(Say::Words(says));
+    }
+
+    /// What the user waits for comes before what finished.
+    fn is_next(&mut self, says: Say) {
+        let is_finished = |next: &Say| matches!(next, Say::Finished(_));
+        let at = self.next.iter().position(is_finished);
+        self.next.insert(at.unwrap_or(self.next.len()), says);
     }
 
     /// The same where it is a part of the talk.
@@ -358,6 +416,8 @@ impl State {
             // She says it again after that, or it would not go.
             if let Some(errand) = speech.errand {
                 self.next.insert(0, Say::Errand(errand));
+            } else if let Some((untold, _)) = speech.untold {
+                self.next.push(Say::Finished(untold));
             }
         }
         effects
@@ -379,21 +439,11 @@ impl Model {
             return effects;
         }
         // The user did not know that she was about to tell of these.
-        let mut untold = Vec::new();
-        if let Some(Ask {
-            about: About::Finished(threads),
-            ..
-        }) = &self.capri.ask
-        {
-            untold.extend(threads);
-        }
-        for next in &self.capri.next {
-            if let Say::Finished { threads, .. } = next {
-                untold.extend(threads);
-            }
-        }
+        let kept = self.capri.keep_untold();
         let mut effects = self.hush_capri(now);
-        self.news.tell_again(&untold);
+        self.news.tell_again(&kept.unsaid);
+        let said = kept.said.into_iter().map(Say::Finished);
+        self.capri.next.extend(said);
         self.capri.trouble = None;
         if let Some(why) = self.deaf() {
             self.capri.answers(why.into());
@@ -508,7 +558,7 @@ impl Model {
             self.follow_talk(now, said);
         }
         let prompt = brief::prompt(self, now, said, telling);
-        self.think(now, About::Question, prompt)
+        self.think(now, About::Question(self.all_finished()), prompt)
     }
 
     fn think(&mut self, now: Millis, about: About, prompt: String) -> Vec<Effect> {
@@ -532,19 +582,27 @@ impl Model {
 
     /// Has the next thing spoken that there is still a reason to say.
     fn speak_next(&mut self, now: Millis) -> Vec<Effect> {
-        while !self.capri.next.is_empty() {
-            let mut effects = Vec::new();
-            let (says, errand) = match self.capri.next.remove(0) {
-                Say::Words(says) => (says, None),
-                Say::Moment => (ONE_SECOND.into(), None),
-                Say::Errand(errand) => (self.telling(&errand), Some(errand)),
-                Say::Finished { threads, more } => {
-                    let Some(says) = self.finished(now, &threads, &more) else {
+        while let Some(next) = self.capri.next.first() {
+            // What the user asked comes first, and a thread that needs them.
+            let is_finished = matches!(next, Say::Finished(_));
+            if is_finished && (self.capri.ask.is_some() || self.news.is_heard(now)) {
+                break;
+            }
+            let (mut errand, mut untold) = (None, None);
+            let says = match self.capri.next.remove(0) {
+                Say::Words(says) => says,
+                Say::Moment => ONE_SECOND.into(),
+                Say::Errand(of) => {
+                    let says = self.telling(&of);
+                    errand = Some(of);
+                    says
+                }
+                Say::Finished(of) => {
+                    let Some(says) = self.finished(now, &of) else {
                         continue;
                     };
-                    self.capri.talk.add(now, Words::Said(says.clone()));
-                    effects.push(Effect::SaveTalk);
-                    (says, None)
+                    untold = Some((of, says.clone()));
+                    says
                 }
             };
             let number = self.capri.number();
@@ -552,9 +610,9 @@ impl Model {
                 number,
                 errand,
                 mute: self.settings.volume == 0,
+                untold,
             });
-            effects.push(Effect::Capri(Order::Say(number, says)));
-            return effects;
+            return vec![Effect::Capri(Order::Say(number, says))];
         }
         Vec::new()
     }
@@ -576,18 +634,21 @@ impl Model {
             }
             (_, Err(why)) => capri.answers_not(now, why),
             (About::Wish(heard), Ok(form)) => effects.extend(self.wished(now, heard, &form)),
-            (About::Question, Ok(answer)) => match SharedString::from(brief::spoken(&answer)) {
-                said if said.is_empty() => {
-                    capri.answers_not(now, "Her model answered nothing.".into());
-                }
-                said => {
-                    let mut says = said;
-                    if capri.talk.is_to_hear_of_dropped() {
-                        says = format!("{} {says}", errand::NOT_THE_LAST).into();
+            (About::Question(finished), Ok(answer)) => {
+                match SharedString::from(brief::spoken(&answer)) {
+                    said if said.is_empty() => {
+                        capri.answers_not(now, "Her model answered nothing.".into());
                     }
-                    capri.says(now, says);
+                    said => {
+                        let mut says = said.clone();
+                        if capri.talk.is_to_hear_of_dropped() {
+                            says = format!("{} {said}", errand::NOT_THE_LAST).into();
+                        }
+                        capri.says(now, says);
+                        self.covered(&said, finished);
+                    }
                 }
-            },
+            }
         }
         effects.into()
     }

@@ -147,7 +147,7 @@ fn bases(word: &str) -> Vec<String> {
 
 /// Whether two words are one: in another form, or in a long one with a
 /// letter misheard. A number is that number.
-pub(super) fn same(one: &str, other: &str) -> bool {
+pub(in crate::model::capri) fn same(one: &str, other: &str) -> bool {
     if one == other {
         return true;
     }

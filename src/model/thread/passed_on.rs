@@ -11,14 +11,21 @@ use crate::model::conversation::EntryKind;
 /// How much earlier than the app an agent may have it that one was said.
 const EARLIER: Millis = 2 * 60_000;
 
-/// Whether the message, said at `at`, is one of those that were passed on:
-/// the first one of the same words, which is not another's then.
-pub(super) fn take(passed_on: &mut Vec<(Millis, SharedString)>, at: Millis, text: &str) -> bool {
-    let is = |(said, words): &(Millis, SharedString)| {
-        words.trim() == text.trim() && at >= said - EARLIER
-    };
-    let found = passed_on.iter().position(is);
-    found.map(|found| passed_on.remove(found)).is_some()
+/// The places of those of `prompts` that were passed on: of the same words the
+/// one that is nearest in time, as the user may have typed them too.
+pub(super) fn among(
+    passed_on: &[(Millis, SharedString)],
+    prompts: &[(Millis, SharedString)],
+) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (said, words) in passed_on {
+        let same = prompts.iter().enumerate().filter(|(place, (at, text))| {
+            words.trim() == text.trim() && *at >= said - EARLIER && !found.contains(place)
+        });
+        let nearest = same.min_by_key(|(_, (at, _))| (at - said).abs());
+        found.extend(nearest.map(|(place, _)| place));
+    }
+    found
 }
 
 impl Thread {

@@ -345,15 +345,23 @@ impl Thread {
         self.forget_taken(&past);
         let known = self.said();
         let changed_at = self.changed_at;
-        let mut passed_on = self.passed_on.clone();
+        let prompts = past.iter().filter_map(|past| match past {
+            Past::Prompt { at, text } => Some((*at, self.as_typed(*at, text))),
+            _ => None,
+        });
+        let through_capri = match self.passed_on.is_empty() {
+            true => Vec::new(),
+            false => passed_on::among(&self.passed_on, &prompts.collect::<Vec<_>>()),
+        };
+        let mut place = 0;
         for past in past {
             match past {
                 Past::Prompt { at, text } => {
-                    let typed = self.typed.get(&at).filter(|of| !is_in_file(of));
-                    let text = typed.cloned().unwrap_or(text);
-                    let came = passed_on::take(&mut passed_on, at, &text);
+                    let text = self.as_typed(at, &text);
                     self.prompted(at, text, Vec::new());
-                    if came {
+                    let is_hers = through_capri.contains(&place);
+                    place += 1;
+                    if is_hers {
                         self.mark_passed_on();
                     }
                 }
@@ -397,6 +405,12 @@ impl Thread {
         // It is no news.
         self.seen();
         self.changed_at = changed_at;
+    }
+
+    /// The message the agent has for `text`, as the user typed it.
+    fn as_typed(&self, at: Millis, text: &SharedString) -> SharedString {
+        let typed = self.typed.get(&at).filter(|of| !is_in_file(of));
+        typed.unwrap_or(text).clone()
     }
 
     /// The user looks at it: how it ended is no news any more. One that
