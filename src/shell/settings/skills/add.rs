@@ -2,11 +2,12 @@
 //! before anything of it runs or is written, the user is shown what will run
 //! and says so.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::question::{Question, question};
 use super::{ask, is_busy, lined};
-use crate::model::skills::{self, Ask, How, NewServer, Scope, typed, words};
+use crate::model::skills::typed::words;
+use crate::model::skills::{self, Ask, How, NewServer, Scope};
 use crate::model::voice::engines::Secret;
 use crate::shell::settings::voice::{field, says as says_only};
 use crate::shell::{Here, here};
@@ -14,15 +15,13 @@ use crate::ui::{
     accent_button, button, choice, edged, label_column_row, section_title, strip, warning_strip,
 };
 
-const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}";
-
 /// Changes as something was added: the form of it is empty again.
 fn added() -> Memo<u32> {
     here().store.select(|model| model.skills.added)
 }
 
 /// The `cells` of a row or, while a change like it `is` made, what that is.
-fn does(
+pub(super) fn does(
     is: fn(&Ask) -> bool,
     says: &'static str,
     cells: impl Fn() -> AnyElement + 'static,
@@ -226,26 +225,37 @@ pub(super) fn server() -> View {
     let Here { store, .. } = here();
     let form = Form::new();
     // What the user is asked about, before it is added.
-    let asks = signal(None::<NewServer>);
+    let asks = signal(None::<Question>);
     let done = added();
     effect(move || {
         done.get();
         untracked(|| form.clear());
         asks.set(None);
     });
+    // It says where the server goes: that is not so of another folder.
+    let project = store.select(|model| model.skills.project);
+    effect(move || {
+        project.get();
+        asks.set(None);
+    });
     view()
         .w_full()
         .child(section_title("Add an MCP server"))
         .child(dynamic(move || match asks.get() {
-            Some(server) => untracked(|| confirm(store, form, asks, server)).into_element(),
+            Some(of) => untracked(|| question(of, asks)).into_element(),
             None => untracked(|| fields(form, asks)).into_element(),
         }))
 }
 
-fn fields(form: Form, asks: Signal<Option<NewServer>>) -> View {
+fn fields(form: Form, asks: Signal<Option<Question>>) -> View {
+    let Here { store, .. } = here();
     let wrong = signal(None::<&'static str>);
     let go_on = move || match form.read() {
-        Ok(server) => asks.set(Some(server)),
+        Ok(server) => asks.set(Some(Question {
+            server,
+            scope: form.scope.get_untracked(),
+            project: store.peek(|model| model.skills.project),
+        })),
         Err(why) => wrong.set(Some(why)),
     };
     let kind = move |label: &'static str, remote: bool| {
@@ -331,93 +341,4 @@ fn given_row(form: Form, of: Given, submit: impl Fn() + Copy + 'static) -> View 
                 .into_element()
         })
     }))
-}
-
-/// Says what will run and where it is kept, and adds it on a press.
-fn confirm(
-    store: crate::store::Store,
-    form: Form,
-    asks: Signal<Option<NewServer>>,
-    server: NewServer,
-) -> View {
-    let busy = is_busy(store);
-    let scope = form.scope.get_untracked();
-    let folder = store.peek(|model| {
-        let project = model.project(model.skills.project?)?;
-        Some((project.name.clone(), project.folder.clone()))
-    });
-    let (name, path) = folder.unwrap_or_default();
-    let (place, file) = match scope {
-        Scope::All => (
-            "any folder".to_owned(),
-            "OMP's mcp.json for all folders".to_owned(),
-        ),
-        Scope::Folder => (name.to_string(), format!("{path}/.omp/mcp.json")),
-    };
-    let (begins, runs, sent) = match &server.how {
-        How::Command(words) => (
-            "This runs on your computer as you, now to see whether it answers and again for \
-             threads in",
-            typed(words),
-            "It is given",
-        ),
-        How::Address(address) => (
-            "OMP connects to this address, now to see whether it answers and again for threads in",
-            address.clone(),
-            "It is sent",
-        ),
-    };
-    let given = server.given.iter().map(|(name, value)| {
-        // OMP runs what follows the mark, and gives what that prints.
-        match value.tell().strip_prefix('!') {
-            Some(command) => format!("{sent} {name}, which is what this prints: {command}"),
-            None => format!("{sent} {name}: {HIDDEN}"),
-        }
-    });
-    let given: Vec<_> = given.map(|says| lined(strip(says))).collect();
-    let kept = match (scope, server.given.is_empty()) {
-        (_, true) => format!("It is kept in {file}."),
-        (Scope::All, false) => format!("It is kept in {file}, with the values as you typed them."),
-        (Scope::Folder, false) => format!(
-            "It is kept in {file}, with the values as you typed them: do not commit that file. \
-             The name of a variable of yours in place of a value keeps the value out of it."
-        ),
-    };
-    let add = move || {
-        if !busy.get_untracked() {
-            let server = server.clone();
-            ask(store, Ask::AddServer { server, scope });
-        }
-    };
-    view()
-        .w_full()
-        .child(lined(warning_strip(format!("{begins} {place}:"))))
-        .child(
-            view()
-                .w_full()
-                .px(px(super::super::CELL_PADDING))
-                .py(px(super::super::CELL_PADDING))
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(
-                    text(runs)
-                        .font_family(crate::shell::chat::MONO)
-                        .text_size(px(super::super::TEXT_SIZE))
-                        .text_color(move || theme().foreground),
-                ),
-        )
-        .children(given)
-        .child(lined(strip(kept)))
-        .child(label_column_row("Server").child(does(
-            |ask| matches!(ask, Ask::AddServer { .. }),
-            "Adding\u{2026}",
-            move || {
-                view()
-                    .h_full()
-                    .flex_row()
-                    .child(edged(button("Back", move || asks.set(None))))
-                    .child(edged(accent_button("Add and check", add.clone())))
-                    .into_element()
-            },
-        )))
 }

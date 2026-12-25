@@ -5,9 +5,11 @@
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
-use super::{ask, is_busy, lined};
+use super::{ask, is_busy, lined, tell};
 use crate::model::catalog::Asked;
-use crate::model::skills::{self, Ask, Check, Item, ItemId, Kind, Scope, Why};
+use crate::model::skills::{
+    self, Ask, Check, Item, ItemId, Kind, Message as SkillMessage, Scope, Why,
+};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, glyph, hint, pressable, strip, tag, warning_strip};
@@ -24,6 +26,9 @@ const NAME_SIZE: f32 = 12.0;
 const LINE_SIZE: f32 = 11.0;
 const NOTE_SIZE: f32 = 10.0;
 const NAME_GAP: f32 = 8.0;
+/// The most of its line that is said of whence it comes: the name, which may
+/// be long, gives way before that.
+const FROM_SHARE: f32 = 0.6;
 const REMOVE_ICON_SIZE: f32 = 10.0;
 
 /// All of this kind, under the titles of their columns.
@@ -119,6 +124,8 @@ fn row(id: ItemId) -> View {
             _ => None,
         })
     });
+    let of = id.clone();
+    let asks = store.select(move |model| skills::asks_to_go(model, &of));
     let (all, mine, tries, goes) = (id.clone(), id.clone(), id.clone(), id.clone());
     view()
         .w_full()
@@ -139,6 +146,10 @@ fn row(id: ItemId) -> View {
                 .children((kind == Kind::Server).then(|| answers(tries, item, check)))
                 .child(remove(goes, item)),
         )
+        .child(dynamic(move || {
+            let says = asks.get();
+            says.map(|says| lined(warning_strip(says)).into_element())
+        }))
         .child(dynamic(move || {
             let why = other.get();
             why.map(|why| lined(strip(why)).into_element())
@@ -183,14 +194,15 @@ fn about(id: &ItemId, item: Memo<Option<Item>>) -> View {
             format!("{} \u{b7} given {}", item.reached, item.given.join(", ")).into()
         })
     };
-    let (name, path) = (id.name.clone(), id.path.clone());
+    let (name, full, path) = (id.name.clone(), id.name.clone(), id.path.clone());
     view()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .overflow_hidden()
         .px(px(PADDING))
         .justify_center()
-        .tooltip(hint(move || format!("{}\n{path}", line())))
+        .tooltip(hint(move || format!("{full}\n{}\n{path}", line())))
         .child(
             view()
                 .w_full()
@@ -200,13 +212,15 @@ fn about(id: &ItemId, item: Memo<Option<Item>>) -> View {
                 .child(
                     text(name)
                         .min_w(px(0.0))
+                        .flex_shrink_1()
                         .text_size(px(NAME_SIZE))
                         .number_of_lines(1)
                         .text_color(move || theme().foreground),
                 )
                 .child(
                     caption(from, NOTE_SIZE)
-                        .min_w(px(0.0))
+                        .flex_shrink_0()
+                        .max_w(relative(FROM_SHARE))
                         .text_color(move || theme().muted_foreground),
                 ),
         )
@@ -360,11 +374,14 @@ fn answers(id: ItemId, item: Memo<Option<Item>>, check: Memo<Option<Check>>) -> 
 /// it, and a pointer that leaves does not.
 fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
     let Here { store, .. } = here();
-    let busy = is_busy(store);
     let of = id.clone();
-    let goes = store.select(move |model| model.skills.doing == Some(Ask::Remove(of.clone())));
+    let goes = store.select(
+        move |model| matches!(&model.skills.doing, Some(Ask::Remove(item, _)) if *item == of),
+    );
+    let of = id.clone();
+    let asks = store.select(move |model| skills::asks_to_go(model, &of).is_some());
     let removable =
-        computed(move || item.with(|item| item.as_ref().is_some_and(|of| of.removable)));
+        computed(move || item.with(|item| item.as_ref().is_some_and(|of| of.goes.is_some())));
     let kind = id.kind;
     let label = format!("Remove {}", id.name);
     let place = view().w(px(REMOVE_WIDTH)).h_full().flex_shrink_0();
@@ -379,16 +396,6 @@ fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
         }
         let (id, label) = (id.clone(), label.clone());
         untracked(|| {
-            let asks = signal(false);
-            let press = move || {
-                if busy.get_untracked() {
-                    return;
-                }
-                if asks.get_untracked() {
-                    ask(store, Ask::Remove(id.clone()));
-                }
-                asks.set(true);
-            };
             let says = dynamic(move || {
                 if asks.get() || goes.get() {
                     text(if goes.get() { "\u{2026}" } else { "Remove?" })
@@ -403,11 +410,11 @@ fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
             cell(REMOVE_WIDTH, says)
                 .accessibility_label(label)
                 .tooltip(hint(match kind {
-                    Kind::Skill => "Delete the skill and the files in its folder",
+                    Kind::Skill => "Move the skill to the trash",
                     Kind::Server => "Take the server out of OMP's file",
                 }))
-                .on_mouse_leave(move |_: &MouseEvent| asks.set(false))
-                .on_press(press)
+                .on_mouse_leave(move |_: &MouseEvent| tell(store, SkillMessage::RemoveLeft))
+                .on_press(move || tell(store, SkillMessage::RemovePressed(id.clone())))
                 .into_element()
         })
     }))

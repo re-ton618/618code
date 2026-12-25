@@ -28,8 +28,9 @@ use serde_json::{Map, Value, json};
 
 use super::process::{Ends, Frame, Line, Programs};
 use super::voice_engines;
+use crate::model::skills::typed::typed;
 use crate::model::skills::{
-    Ask, Check, How, Item, ItemId, Kind, NewServer, Scope, Told, Why, typed,
+    Ask, Check, Goes, How, Item, ItemId, Kind, NewServer, Scope, Told, Why,
 };
 
 const BRIDGE: &str = include_str!("skills/bridge.js");
@@ -110,11 +111,28 @@ fn request(folder: Option<&str>, ask: &Ask) -> Value {
             turn["on"] = (*on).into();
             turn
         }
-        Ask::Remove(item) => of(item, "remove"),
+        Ask::Remove(item, goes) => {
+            let mut remove = of(item, "remove");
+            if let Goes::Folder {
+                path,
+                leads,
+                link,
+                repository,
+            } = goes
+            {
+                remove["goes"] = json!({
+                    "path": path.as_str(), "leads": leads.as_str(), "link": link,
+                    "repository": repository,
+                });
+            }
+            remove
+        }
         Ask::AddSkill { from, scope } => {
             json!({ "do": "addSkill", "from": from, "scope": written(*scope) })
         }
-        Ask::AddServer { server: new, scope } => json!({
+        Ask::AddServer {
+            server: new, scope, ..
+        } => json!({
             "do": "addServer", "name": new.name, "server": server(new), "scope": written(*scope),
         }),
         Ask::Check(name) => json!({ "do": "check", "name": name.as_str() }),
@@ -160,6 +178,9 @@ fn read(said: &Value) -> Result<Told, String> {
             None => Check::Tools(checked["tools"].as_u64().unwrap_or_default() as u32),
         }));
     }
+    if let Some(path) = said["trash"].as_str() {
+        return Ok(Told::ToTrash(path.to_owned()));
+    }
     let items = said["items"].as_array().ok_or("OMP told nothing.")?;
     Ok(Told::Items(
         items.iter().filter_map(item).collect(),
@@ -198,7 +219,7 @@ fn item(said: &Value) -> Option<Item> {
             "all" => Why::OffForAll,
             _ => Why::Other(why),
         },
-        removable: said["removable"].as_bool()?,
+        goes: goes(&said["removable"]),
         reached: if runs.is_empty() {
             text("address")
         } else {
@@ -206,6 +227,22 @@ fn item(said: &Value) -> Option<Item> {
         },
         given,
     })
+}
+
+/// What goes as it is removed: none where it is not the app's to remove.
+fn goes(said: &Value) -> Option<Goes> {
+    let text = |key: &str| said[key].as_str().unwrap_or_default().to_owned().into();
+    let is = |key: &str| said[key] == true;
+    match said {
+        Value::Bool(true) => Some(Goes::Entry),
+        Value::Object(_) => Some(Goes::Folder {
+            path: text("path"),
+            leads: text("leads"),
+            link: is("link"),
+            repository: is("repository"),
+        }),
+        _ => None,
+    }
 }
 
 fn words(said: &Value) -> Vec<SharedString> {

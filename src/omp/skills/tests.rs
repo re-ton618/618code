@@ -27,7 +27,7 @@ fn what_omp_tells_is_read_with_the_names_of_what_a_server_is_given() {
         panic!("three are told: {items:?}");
     };
     assert_eq!((reef.level, reef.everywhere), (Scope::Folder, None));
-    assert_eq!((reef.by.as_str(), reef.removable), ("Claude Code", false));
+    assert_eq!((reef.by.as_str(), reef.goes.clone()), ("Claude Code", None));
     assert_eq!(
         depths.reached,
         "python3 /server.py --api-key \u{2022}\u{2022}\u{2022}"
@@ -51,6 +51,7 @@ fn new_server(name: &str, how: How, given: &[(&str, &str)]) -> Ask {
     Ask::AddServer {
         server: NewServer { name, how, given },
         scope: Scope::Folder,
+        project: None,
     }
 }
 

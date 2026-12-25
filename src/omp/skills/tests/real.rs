@@ -24,9 +24,10 @@ const SERVERS: &str = "{\n    \"disabledServers\": [\"other\"],\n    \"mcpServer
     \"hush-2\"} }\n    },\n    \"later\": 3\n}\n";
 
 impl Home {
-    fn new() -> Self {
+    /// `name` is one test's alone.
+    fn new(name: &str) -> Self {
         let at = std::env::current_dir().unwrap();
-        let at = at.join(format!("target/618code-omp-home-{}", std::process::id()));
+        let at = at.join(format!("target/618code-omp-{name}-{}", std::process::id()));
         fs::create_dir_all(at.join("home/.omp/agent")).unwrap();
         for folder in ["harbor", "other", "run", "tides"] {
             fs::create_dir_all(at.join(folder)).unwrap();
@@ -61,7 +62,7 @@ impl Home {
     fn does(&self, folder: &str, what: &Ask) -> Vec<Item> {
         match ask(&self.omp, self.at.join(folder).to_str(), what).unwrap() {
             Told::Items(items, _) => items,
-            Told::Checked(came) => panic!("it is a list: {came:?}"),
+            other => panic!("it is a list: {other:?}"),
         }
     }
 
@@ -106,7 +107,7 @@ impl Drop for Home {
 #[test]
 #[ignore = "runs the installed OMP"]
 fn the_real_omp_adds_turns_and_removes_and_leaves_the_files_as_they_were() {
-    let home = Home::new();
+    let home = Home::new("turns");
     let from = home.at.join("tides").to_str().unwrap().to_owned();
     let scope = Scope::All;
     let items = home.does("harbor", &Ask::AddSkill { from, scope });
@@ -116,7 +117,22 @@ fn the_real_omp_adds_turns_and_removes_and_leaves_the_files_as_they_were() {
             .clone()
     };
     let (tides, zed) = (of(&items, "tides"), of(&items, "zed"));
-    assert!(tides.removable && zed.removable);
+    let goes = Goes::Folder {
+        path: home
+            .at
+            .join("home/.omp/agent/skills/tides")
+            .to_str()
+            .unwrap()
+            .to_owned()
+            .into(),
+        leads: SharedString::default(),
+        link: false,
+        repository: false,
+    };
+    assert_eq!(
+        (&tides.goes, &zed.goes),
+        (&Some(goes.clone()), &Some(Goes::Entry))
+    );
     assert!(!format!("{items:?}").contains("hush"), "{items:?}");
 
     let (on, off) = (Some(true), Some(false));
@@ -167,12 +183,208 @@ fn the_real_omp_adds_turns_and_removes_and_leaves_the_files_as_they_were() {
     let kept: Value = serde_json::from_str(&home.file("harbor/.omp/mcp.json")).unwrap();
     assert_eq!(kept["mcpServers"].as_object().unwrap().len(), 5);
 
-    for item in [tides.id, zed.id] {
-        let name = item.name.clone();
-        let left = home.does("harbor", &Ask::Remove(item));
-        assert!(left.iter().all(|of| of.id.name != name));
-    }
-    assert!(!home.at.join("home/.omp/agent/skills/tides").exists());
+    let left = home.does("harbor", &Ask::Remove(zed.id, Goes::Entry));
+    assert!(left.iter().all(|of| of.id.name != "zed"));
+    // A skill is for the trash: OMP only tells which folder.
+    let folder = home.at.join("home/.omp/agent/skills/tides");
+    let removes = |goes| {
+        let remove = Ask::Remove(tides.id.clone(), goes);
+        ask(&home.omp, home.at.join("harbor").to_str(), &remove)
+    };
+    let path = folder.to_str().unwrap().to_owned();
+    assert_eq!(removes(goes.clone()), Ok(Told::ToTrash(path)));
+    // It became a repository since the user was told.
+    fs::create_dir(folder.join(".git")).unwrap();
+    assert!(removes(goes).unwrap_err().contains("Nothing was removed"));
+    assert!(folder.join("SKILL.md").exists());
     assert!(home.at.join("tides/SKILL.md").exists());
     assert_eq!(home.file("home/.omp/agent/config.yml"), SETTINGS);
+}
+
+/// A server's entry, which gives up after two seconds.
+fn entry(command: &str, args: &[&str]) -> Value {
+    json!({ "command": command, "args": args, "timeout": 2000 })
+}
+
+fn is_there(process: &str) -> bool {
+    // One that ended and was not asked for yet has nothing left to run.
+    let status = fs::read_to_string(format!("/proc/{process}/status")).unwrap_or_default();
+    status.contains("State:") && !status.contains("State:\tZ")
+}
+
+#[test]
+#[ignore = "runs the installed OMP"]
+fn the_real_omp_leaves_no_server_running_that_was_tried_and_tells_what_a_thread_gets() {
+    let home = Home::new("tries");
+    let pids = home.at.join("pids");
+    let hangs = format!(
+        "echo $$ >> '{0}'; sleep 300 & echo $! >> '{0}'; wait",
+        pids.display()
+    );
+    let mut mac = entry("mac", &[]);
+    mac["platforms"] = json!(["darwin"]);
+    let mut asks = entry("sh", &["-c", "echo \"got $K and $S\" >&2; exit 3"]);
+    asks["env"] = json!({ "K": "!echo from-command", "S": "ab1" });
+    let servers = json!({ "mcpServers": {
+        "hangs": entry("sh", &["-c", &hangs]),
+        "asks": asks,
+        "exa": entry("npx", &["exa-mcp"]),
+        "repl": entry("/opt/node_repl", &[]),
+        "mac": mac,
+        "db": entry("db", &["--pass", "hunter2", "--pat", "abcDEF12", "--pw=x1", "-p", "x2",
+            "--path", "/tmp/x"]),
+    }});
+    fs::write(
+        home.at.join("home/.omp/agent/mcp.json"),
+        servers.to_string(),
+    )
+    .unwrap();
+    let harbor = home.at.join("harbor");
+    let check = |name: &'static str| {
+        let tried = ask(&home.omp, harbor.to_str(), &Ask::Check(name.into())).unwrap();
+        let Told::Checked(Check::Failed(why)) = tried else {
+            panic!("{name} does not answer: {tried:?}");
+        };
+        why
+    };
+    check("hangs");
+    let started = fs::read_to_string(&pids).unwrap();
+    assert!(started.lines().count() >= 2);
+    let left: Vec<_> = started.lines().filter(|pid| is_there(pid)).collect();
+    for pid in &left {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", pid])
+            .status();
+    }
+    assert!(left.is_empty(), "{left:?} still run");
+
+    // A thread would run what a value says, too; and nothing of it is told.
+    let why = check("asks");
+    assert!(why.contains("got \u{2022}"), "{why}");
+    assert!(
+        !why.contains("ab1") && !why.contains("from-command"),
+        "{why}"
+    );
+
+    let items = home.does("harbor", &Ask::List);
+    let of = |name: &str| items.iter().find(|of| of.id.name == *name).unwrap();
+    for (name, says) in [("exa", "Exa"), ("repl", "eval"), ("mac", "darwin")] {
+        let item = of(name);
+        assert!(!item.here, "no thread gets {name}");
+        assert!(
+            matches!(&item.why, Why::Other(why) if why.contains(says)),
+            "{item:?}"
+        );
+    }
+    let hidden = "\u{2022}\u{2022}\u{2022}";
+    let db = format!("db --pass {hidden} --pat {hidden} --pw={hidden} -p {hidden} --path /tmp/x");
+    assert_eq!(of("db").reached, *db);
+}
+
+#[test]
+#[ignore = "runs the installed OMP"]
+fn the_real_omp_keeps_what_is_odd_in_the_files() {
+    let home = Home::new("odd");
+    let agent = home.at.join("home/.omp/agent");
+    let (settings, servers) = (agent.join("config.yml"), agent.join("mcp.json"));
+    let harbor = home.at.join("harbor");
+    let does = |what: &Ask| ask(&home.omp, harbor.to_str(), what);
+    let add = |from: &Path| {
+        let from = from.to_str().unwrap().to_owned();
+        does(&Ask::AddSkill {
+            from,
+            scope: Scope::All,
+        })
+    };
+
+    // What links lead to is copied, and not the links.
+    let real = home.at.join("dotfiles");
+    fs::create_dir_all(real.join("linked")).unwrap();
+    fs::create_dir_all(real.join("whole")).unwrap();
+    let skill = "---\ndescription: Odd.\n---\nx\n";
+    fs::write(real.join("linked.md"), skill).unwrap();
+    std::os::unix::fs::symlink("../linked.md", real.join("linked/SKILL.md")).unwrap();
+    fs::write(real.join("whole/SKILL.md"), skill).unwrap();
+    std::os::unix::fs::symlink(real.join("whole"), home.at.join("named")).unwrap();
+    add(&real.join("linked")).unwrap();
+    add(&home.at.join("named")).unwrap();
+    for name in ["linked", "named"] {
+        let copy = agent.join("skills").join(name).join("SKILL.md");
+        assert!(copy.symlink_metadata().unwrap().is_file(), "{name}");
+    }
+    let Told::Items(items, _) = does(&Ask::List).unwrap() else {
+        panic!("it is a list");
+    };
+    let item = |name: &str| {
+        items
+            .iter()
+            .find(|of| of.id.name == *name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let turn = |name: &str, on| {
+        let item = item(name);
+        does(&Ask::Turn {
+            item,
+            scope: Scope::All,
+            on,
+        })
+    };
+
+    for nothing in ["null", "[]"] {
+        fs::write(
+            &servers,
+            format!("{{\r\n  \"mcpServers\": {nothing}\r\n}}\r\n"),
+        )
+        .unwrap();
+        let words = vec!["false".to_owned()];
+        does(&new_server("one", How::Command(words), &[])).unwrap();
+        let all = Ask::AddServer {
+            server: NewServer {
+                name: "two".to_owned(),
+                how: How::Command(vec!["false".to_owned()]),
+                given: Vec::new(),
+            },
+            scope: Scope::All,
+            project: None,
+        };
+        does(&all).unwrap();
+        let text = fs::read_to_string(&servers).unwrap();
+        assert_eq!(
+            text.matches('\n').count(),
+            text.matches("\r\n").count(),
+            "{text:?}"
+        );
+        assert!(text.contains("\"two\""));
+        fs::remove_file(harbor.join(".omp/mcp.json")).unwrap();
+    }
+
+    // A comment is never lost: one of an item goes with it, and what cannot
+    // be kept is not begun.
+    let flow = "disabledExtensions: [\n  skill:linked, # one, and more\n  skill:b, # two\n]\n";
+    fs::write(&settings, flow).unwrap();
+    turn("linked", true).unwrap();
+    let left = "disabledExtensions: [\n  skill:b, # two\n]\n";
+    assert_eq!(fs::read_to_string(&settings).unwrap(), left);
+    turn("linked", false).unwrap();
+    let more = "disabledExtensions: [\n  skill:b, # two\n  skill:linked,\n]\n";
+    assert_eq!(fs::read_to_string(&settings).unwrap(), more);
+    for odd in [
+        "# mine\ndisabledExtensions: [skill:a]\nretry: {enabled: true}\ndisabledExtensions: [skill:b]\n",
+        "# mine\ndisabledExtensions: &off [skill:a]\nenabledExtensions: *off\n",
+    ] {
+        fs::write(&settings, odd).unwrap();
+        let refused = turn("named", false).unwrap_err();
+        assert!(refused.contains("by hand"), "{refused}");
+        assert_eq!(fs::read_to_string(&settings).unwrap(), odd);
+    }
+
+    // A link that leads to no file yet is still one after.
+    fs::remove_file(&settings).unwrap();
+    std::os::unix::fs::symlink("../../../dotfiles/config.yml", &settings).unwrap();
+    turn("linked", false).unwrap();
+    assert!(settings.symlink_metadata().unwrap().is_symlink());
+    let there = fs::read_to_string(real.join("config.yml")).unwrap();
+    assert_eq!(there, "disabledExtensions:\n  - skill:linked\n");
 }

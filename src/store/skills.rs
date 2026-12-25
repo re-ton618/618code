@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use super::Store;
 use crate::model::Message;
-use crate::model::skills::{Message as SkillMessage, Order};
+use crate::model::skills::{Ask, Message as SkillMessage, Order, Told};
 
 impl Store {
     pub(super) fn order_skills(&self, order: Order) {
@@ -16,15 +16,27 @@ impl Store {
         });
         let reached = self.reached.get();
         spawn(async move {
-            let of = order.clone();
-            let asked = blocking(move || {
-                // One that left the list is not the same as none.
-                if of.project.is_some() && folder.is_none() {
-                    return Err("The folder is not in the list any more.".to_owned());
-                }
-                reached.skills(of.agent, folder.as_deref(), &of.ask)
-            });
-            let answer = asked.await.unwrap_or_else(|error| Err(error.to_string()));
+            let of = (order.project, order.agent);
+            let does = move |ask: Ask| {
+                let (reached, folder) = (reached.clone(), folder.clone());
+                let does = blocking(move || {
+                    // One that left the list is not the same as none.
+                    if of.0.is_some() && folder.is_none() {
+                        return Err("The folder is not in the list any more.".to_owned());
+                    }
+                    reached.skills(of.1, folder.as_deref(), &ask)
+                });
+                async move { does.await.unwrap_or_else(|error| Err(error.to_string())) }
+            };
+            let mut answer = does(order.ask.clone()).await;
+            if let Ok(Told::ToTrash(path)) = &answer {
+                answer = match move_to_trash(path).await {
+                    Ok(_) => does(Ask::List).await,
+                    Err(why) => Err(format!(
+                        "The trash did not take it, so nothing was removed. {why}"
+                    )),
+                };
+            }
             let answered = SkillMessage::Answered(order, answer.map_err(Into::into));
             store.dispatch(Message::Skills(answered));
         });

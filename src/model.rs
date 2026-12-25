@@ -322,7 +322,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Usage(message) => usage::update(model, now, message),
         Message::LastTurn(message) => last_turn::update(model, message),
         Message::Background(message) => background::update(model, now, message),
-        Message::Skills(message) => skills::update(model, message),
+        Message::Skills(message) => skills::update(model, now, message),
         Message::Key {
             window,
             action,

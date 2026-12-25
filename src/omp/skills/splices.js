@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { reconcileYamlConfig } from "@oh-my-pi/pi-coding-agent/config/yaml-reconcile";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 
+export const OFF = "disabledExtensions";
 const SCHEMA =
   "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json";
 
@@ -16,7 +17,22 @@ const gone = (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR";
 /** The text of a file, empty where there is none. */
 export const read = (at) =>
   fs.readFile(at, "utf8").catch((error) => (gone(error) ? "" : Promise.reject(error)));
-const physical = (at) => fs.realpath(at).catch(() => path.resolve(at));
+
+/** Where links lead from `at`, be there a file or not yet. */
+async function physical(at) {
+  let to = path.resolve(at);
+  for (let links = 0; links < 40; links++) {
+    const real = await fs.realpath(to).catch(() => null);
+    if (real) return real;
+    const next = await fs.readlink(to).catch(() => null);
+    if (next === null) return to;
+    const from = path.dirname(to);
+    to = path.resolve(await fs.realpath(from).catch(() => from), next);
+  }
+  throw new Error(`${at} is a link that leads nowhere.`);
+}
+
+const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 
 // Files.
 
@@ -34,6 +50,7 @@ async function edit(at, splice) {
     // It held nothing else; one that a link leads to is not OMP's to delete.
     if (!after.trim() && named === target) return fs.rm(target, { force: true });
     const mode = await fs.stat(target).then((of) => of.mode & 0o777, () => 0o600);
+    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     const next = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       await fs.writeFile(next, after, { mode });
@@ -94,17 +111,19 @@ const indentAt = (text, at) => /^[ \t]*/.exec(text.slice(text.lastIndexOf("\n", 
 /** `text` with `value` at `keys`, or without what is there for none. */
 function jsonSplice(text, keys, value) {
   const unit = /\n([ \t]+)"/.exec(text)?.[1] ?? "  ";
+  const eol = eolOf(text);
   let object = membersAt(text, blank(text, 0));
   for (const [depth, key] of keys.entries()) {
     const at = object.members.findLastIndex((member) => member.key === key);
     const member = object.members[at];
     const last = depth === keys.length - 1;
-    if (member && !last) {
+    // What is there in the place of an object holds nothing.
+    if (member && !last && text[member.value] === "{") {
       object = membersAt(text, member.value);
       continue;
     }
     if (value === undefined) {
-      if (!member) return text;
+      if (!member || !last) return text;
       const [before, after] = [object.members[at - 1], object.members[at + 1]];
       const [from, to] = after
         ? [member.start, after.start]
@@ -114,7 +133,7 @@ function jsonSplice(text, keys, value) {
       return text.slice(0, from) + text.slice(to);
     }
     const whole = keys.slice(depth + 1).reduceRight((inner, name) => ({ [name]: inner }), value);
-    const written = (indent) => JSON.stringify(whole, null, unit).replaceAll("\n", `\n${indent}`);
+    const written = (indent) => JSON.stringify(whole, null, unit).replaceAll("\n", eol + indent);
     if (member) {
       const lines = text.slice(member.value, member.end).includes("\n");
       const now = lines ? written(indentAt(text, member.start)) : inline(whole);
@@ -126,9 +145,9 @@ function jsonSplice(text, keys, value) {
     }
     const outer = indentAt(text, object.open);
     const indent = before ? indentAt(text, before.start) : outer + unit;
-    const added = `\n${indent}${JSON.stringify(key)}: ${written(indent)}`;
+    const added = `${eol}${indent}${JSON.stringify(key)}: ${written(indent)}`;
     if (before) return `${text.slice(0, before.end)},${added}${text.slice(before.end)}`;
-    return `${text.slice(0, object.open + 1)}${added}\n${outer}${text.slice(object.close)}`;
+    return `${text.slice(0, object.open + 1)}${added}${eol}${outer}${text.slice(object.close)}`;
   }
   return text;
 }
@@ -156,7 +175,8 @@ export function editServers(at, changes) {
       else of[keys.at(-1)] = value;
       const next = jsonSplice(text, keys, value);
       // OMP writes the whole anew, always.
-      text = same(attempt(() => JSON.parse(next)), wanted) ? next : JSON.stringify(wanted, null, 2);
+      const anew = () => JSON.stringify(wanted, null, 2).replaceAll("\n", eolOf(text));
+      text = same(attempt(() => JSON.parse(next)), wanted) ? next : anew();
     }
     return text;
   });
@@ -180,35 +200,24 @@ function parsed(text, at) {
 
 const scalar = (id) => (/^\w+:[\w./~-]*[\w~]$/.test(id) ? id : JSON.stringify(id));
 
+/** Where the line that `at` is in ends: at its line break, or the end. */
+const lineEnd = (text, at) => (text.indexOf("\n", at) + 1 || text.length + 1) - 1;
+const lineStart = (text, at) => text.lastIndexOf("\n", at - 1) + 1;
+
 /** Where the list `key` is in `text`: its key's line, and its items. */
 function listAt(text, key) {
   const head = new RegExp(`^(?:${key}|"${key}"|'${key}')[ \\t]*:`, "m").exec(text);
   if (!head) return null;
-  const line = (at) => (text.indexOf("\n", at) + 1 || text.length + 1) - 1;
   const from = head.index + head[0].length;
-  const first = text.slice(from, line(from)).trim();
-  if (first.startsWith("[")) {
-    const items = [];
+  if (text.slice(from, lineEnd(text, from)).trim().startsWith("[")) {
     const open = text.indexOf("[", from);
-    let [at, start, quote] = [open + 1, open + 1, ""];
-    for (; at < text.length; at++) {
-      const char = text[at];
-      if (quote) {
-        if (quote === '"' && char === "\\") at++;
-        else if (char === quote) quote = "";
-      } else if (char === '"' || char === "'") quote = char;
-      else if (char === "," || char === "]") {
-        if (text.slice(start, at).trim()) items.push({ start, end: at });
-        if (char === "]") break;
-        start = at + 1;
-      }
-    }
-    return { head: head.index, flow: true, items, open, close: at, end: line(at) + 1 };
+    const [items, close] = bracketed(text, open);
+    return { head: head.index, flow: true, items, open, close, end: lineEnd(text, close) + 1 };
   }
   const items = [];
-  let end = line(from) + 1;
+  let end = lineEnd(text, from) + 1;
   for (let at = end; at < text.length; ) {
-    const next = line(at) + 1;
+    const next = lineEnd(text, at) + 1;
     const of = text.slice(at, next);
     if (/^[^\s#-]/.test(of) || /^---/.test(of)) break;
     if (/^\s*- /.test(of)) items.push({ start: at, end: next });
@@ -217,24 +226,64 @@ function listAt(text, key) {
   return { head: head.index, flow: false, items, end };
 }
 
+/** The items of the list in brackets that begins at `open`, and where it ends. */
+function bracketed(text, open) {
+  const items = [];
+  let [start, end, quote] = [-1, -1, ""];
+  for (let at = open + 1; at < text.length; at++) {
+    const char = text[at];
+    if (quote) {
+      if (quote === '"' && char === "\\") at++;
+      else if (char === quote) quote = "";
+      end = at + 1;
+    } else if (char === "#" && /\s/.test(text[at - 1])) at = lineEnd(text, at);
+    else if (char === "," || char === "]") {
+      if (start >= 0) items.push({ start, end });
+      start = -1;
+      if (char === "]") return [items, at];
+    } else if (!/\s/.test(char)) {
+      if (start < 0) {
+        start = at;
+        if (char === '"' || char === "'") quote = char;
+      }
+      end = at + 1;
+    }
+  }
+  return [items, text.length];
+}
+
+/** The line of an item in brackets that has it to itself, with its comment. */
+function ownLine(text, { start, end }) {
+  const [from, to] = [lineStart(text, start), lineEnd(text, end)];
+  const alone = !text.slice(from, start).trim() && /^\s*,?\s*(#.*)?$/.test(text.slice(end, to));
+  return alone ? { from, to } : null;
+}
+
 const itemOf = (text, { start, end }, flow) => {
   const of = text.slice(start, end);
   return attempt(() => Bun.YAML.parse(flow ? of : of.replace(/^\s*- /, "")));
 };
 
 function yamlAdd(text, key, id) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = eolOf(text);
   const list = listAt(text, key);
   const closed = (part) => (part && !part.endsWith("\n") ? part + eol : part);
   if (!list) return `${closed(text)}${key}:${eol}  - ${scalar(id)}${eol}`;
   const last = list.items.at(-1);
-  if (list.flow) {
-    const at = last ? last.start + text.slice(last.start, last.end).trimEnd().length : list.open + 1;
+  if (!list.flow) {
+    const indent = last ? /^\s*/.exec(text.slice(last.start, last.end))[0] : "  ";
+    const at = last ? last.end : list.end;
+    return `${closed(text.slice(0, at))}${indent}- ${scalar(id)}${eol}${text.slice(at)}`;
+  }
+  const own = last && ownLine(text, last);
+  if (!own) {
+    const at = last ? last.end : list.open + 1;
     return `${text.slice(0, at)}${last ? ", " : ""}${scalar(id)}${text.slice(at)}`;
   }
-  const indent = last ? /^\s*/.exec(text.slice(last.start, last.end))[0] : "  ";
-  const at = last ? last.end : list.end;
-  return `${closed(text.slice(0, at))}${indent}- ${scalar(id)}${eol}${text.slice(at)}`;
+  const rest = text.slice(last.end, own.to).replace(/\r$/, "");
+  const [before, after] = /^\s*,/.test(rest) ? ["", ","] : [",", ""];
+  const line = `${eol}${text.slice(own.from, last.start)}${scalar(id)}${after}`;
+  return text.slice(0, last.end) + before + rest + line + text.slice(last.end + rest.length);
 }
 
 function yamlRemove(text, key, id) {
@@ -243,20 +292,25 @@ function yamlRemove(text, key, id) {
     const at = list ? list.items.findIndex((item) => itemOf(text, item, list.flow) === id) : -1;
     if (at < 0) return text;
     const item = list.items[at];
+    const own = list.flow ? ownLine(text, item) : { from: item.start, to: item.end - 1 };
     if (list.items.length > 1) {
-      const [from, to] = !list.flow
-        ? [item.start, item.end]
-        : at > 0
-          ? [item.start - 1, item.end]
-          : [item.start, list.items[1].start + /^\s*/.exec(text.slice(list.items[1].start))[0].length];
+      let [from, to] = own ? [own.from, own.to + 1] : [item.start, item.end];
+      if (!own && at > 0) from = list.items[at - 1].end;
+      else if (!own) to = list.items[1].start;
       text = text.slice(0, from) + text.slice(to);
-    } else if (list.flow) {
-      text = text.slice(0, list.head) + text.slice(list.end);
-    } else {
-      // An empty list is not no list: it would undo those of all folders.
-      const kept = text.slice(list.end, item.start) + text.slice(item.end);
-      text = text.slice(0, list.head) + kept;
+      continue;
     }
+    // An empty list is not no list: it would undo those of all folders. The
+    // comments that are lines of their own are not the item's.
+    const [first, last, after] = list.flow
+      ? [lineEnd(text, list.open) + 1, lineStart(text, list.close), list.end]
+      : [lineEnd(text, list.head) + 1, item.start, item.end];
+    let kept = "";
+    for (let from = first; from < last; from = lineEnd(text, from) + 1) {
+      const line = text.slice(from, lineEnd(text, from) + 1);
+      if (/^\s*(#|$)/.test(line)) kept += line;
+    }
+    text = text.slice(0, list.head) + kept + text.slice(after);
   }
 }
 
@@ -288,6 +342,13 @@ export function editSettings(at, out, into, others) {
       text = yamlAdd(text, key, id);
     }
     if (same(attempt(() => Bun.YAML.parse(text)) ?? {}, wanted)) return text;
-    return reconcileYamlConfig(at, before, wanted);
+    // OMP writes the whole anew, without its comments where it finds no other way.
+    const anew = attempt(() => reconcileYamlConfig(at, before, wanted));
+    const comments = (of) => of.split("#").length;
+    if (anew !== undefined && comments(anew) >= comments(before)) return anew;
+    throw new Error(
+      `${OFF} is written in ${at} in a way that this cannot change without losing your comments. ` +
+        "Nothing was changed: change it there by hand.",
+    );
   });
 }

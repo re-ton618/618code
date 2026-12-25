@@ -15,6 +15,7 @@
 //! ```
 
 mod add;
+mod question;
 mod rows;
 
 use nsh_base::theme;
@@ -113,6 +114,7 @@ fn folder_row() -> View {
         }
     };
     let asked = store.select(|model| model.skills.asked.clone());
+    let looking = store.select(|model| model.skills.looking);
     let again = move || tell(store, SkillMessage::Wanted);
     view()
         .w_full()
@@ -125,7 +127,14 @@ fn folder_row() -> View {
                     .h_full()
                     .flex_row()
                     .child(picker("Folder", all, move || chosen.get(), choose).flex_1())
-                    .child(edged(button("Look again", again)))
+                    .child(dynamic(move || {
+                        let says = if looking.get() {
+                            "Looking\u{2026}"
+                        } else {
+                            "Look again"
+                        };
+                        untracked(|| edged(button(says, again)).into_element())
+                    }))
                     .into_element()
             })
         })))
