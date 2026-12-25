@@ -28,6 +28,7 @@ mod field;
 mod folders;
 mod hints;
 mod last_turn;
+mod news;
 mod offers;
 mod search;
 mod terminals;
@@ -106,6 +107,7 @@ pub(crate) struct Store {
     /// When each project's folder was last looked at.
     looked: Stored<HashMap<ProjectId, Instant>>,
     wakefulness: Stored<background::Wakefulness>,
+    telling: Stored<news::Telling>,
     /// Whether the last download of a speech engine still goes on.
     downloads: Stored<Arc<AtomicBool>>,
     began: Moment,
@@ -219,6 +221,7 @@ impl Store {
         let (capri, hears_capri) = capri::new(of_the_app.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
         let library = search::library(&reached);
+        let (telling, told) = news::new();
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
@@ -233,6 +236,7 @@ impl Store {
             usage_awaited: stored(false),
             looked: stored(HashMap::new()),
             wakefulness: stored(background::Wakefulness::new(awake)),
+            telling,
             downloads: stored(Arc::default()),
             began: Moment::now(),
             epoch: signal(epoch),
@@ -265,6 +269,7 @@ impl Store {
         store.run_capri(hears_capri);
         store.run_terminals(wrote);
         store.run_background(calls);
+        store.run_news(told);
         for agent in Agent::ALL {
             store.ask_offers(agent);
         }
@@ -517,6 +522,7 @@ impl Store {
                 Effect::FocusFind(thread) => self.focus_find(thread),
                 Effect::StartRun(id, folder, command) => self.start_run(id, &folder, &command),
                 Effect::TypeRun(id) => self.type_run(id),
+                Effect::News(order) => self.order_news(order),
             }
         }
     }

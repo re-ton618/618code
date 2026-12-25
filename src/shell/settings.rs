@@ -8,6 +8,7 @@ mod background;
 mod capri;
 mod keybinds;
 mod layout;
+mod notifications;
 mod picker;
 mod profiles;
 mod subagents;
@@ -60,6 +61,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Keybinds => keybinds::page(),
                 Category::About => about::page(),
                 Category::Background => background::page(),
+                Category::Notifications => notifications::page(),
             });
             scroll().flex_1().min_h(px(0.0)).child(page).into_element()
         }));

@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 use super::Here;
 use crate::model::aside::{self, Message as AsideMessage, Seen, Shelf, times};
+use crate::model::news;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
@@ -28,6 +29,7 @@ pub(super) fn thread_menu(here: Here, id: ThreadId) -> impl Fn(MenuRows) -> Menu
             let runs = select::status(model, id).in_turn();
             (aside::shelf_of(model, id), runs, aside::seen(model, id))
         });
+        let muted = here.store.peek(|model| news::is_muted(model, id));
         let stays = here
             .store
             .select(move |model| aside::stays(model, id, seen));
@@ -65,6 +67,9 @@ pub(super) fn thread_menu(here: Here, id: ThreadId) -> impl Fn(MenuRows) -> Menu
             });
         rows.child(menu_more("Snooze", move |rows| {
             snooze(here, id, seen, rows)
+        }))
+        .child(menu_row(if muted { "Unmute" } else { "Mute" }, move || {
+            threads(ThreadMessage::Muted(id, !muted))
         }))
         .child(menu_row("Archive", move || {
             threads(ThreadMessage::Archived(id));

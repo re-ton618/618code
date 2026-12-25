@@ -284,6 +284,12 @@ impl State {
         self.captures.is_empty() && self.notices.is_empty() && self.key.is_none()
     }
 
+    /// Whether a microphone is open or about to be, or what it heard is
+    /// still on its way.
+    pub(super) fn hears(&self) -> bool {
+        self.captures.iter().any(|of| of.came.is_none())
+    }
+
     /// The number of the next capture.
     pub(super) fn number(&mut self) -> u32 {
         self.last += 1;

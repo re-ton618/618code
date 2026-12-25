@@ -171,10 +171,11 @@ fn about_her(to: &mut String, model: &Model) {
          falling one once you heard him. A cell in the bottom bar shows it too.\n\
          Your tab is Capri, in the File menu: what you two said is there to read, the last {KEPT} \
          things of it, and stays when the app closes. Forget all there erases it for good.\n\
-         Your page is Capri in the settings: on and off, your model, {TITLE}'s volume and the key. \
-         You cannot change any of it.\n\
-         {TITLE}'s volume is at {} percent now. It is for your voice and tones, and nothing else \
-         on his computer.\n\
+         Your page is Capri in the settings: on and off, your model and the key. \
+         {TITLE}'s volume is in the settings under Notifications. You cannot change any of it.\n\
+         {TITLE}'s volume is at {} percent now. It is for your voice and tones and the two sounds \
+         that tell him of his threads, and nothing else on his computer. Those are not you: two \
+         short knocks as a thread needs him or failed, one long note as one finished.\n\
          You think with {thinks}, and get the last turns of his threads with each question. What \
          turns his words into text is {hears}, chosen in the settings under Voice. Your voice is \
          made on his computer.\n\

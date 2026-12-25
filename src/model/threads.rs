@@ -64,6 +64,8 @@ pub(crate) enum Message {
     ProjectChosen(ThreadId, ProjectId),
     /// The thread leaves the lists; its tab closes and its turn stops.
     Archived(ThreadId),
+    /// The user is not to be told of it, or is again.
+    Muted(ThreadId, bool),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -250,6 +252,13 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             effects.push(order(id, Command::Leave));
             effects.push(Effect::SaveWork);
             effects
+        }
+        Message::Muted(id, muted) => {
+            let Some(thread) = model.threads.get_mut(&id) else {
+                return Reach::Nothing.into();
+            };
+            thread.muted = muted;
+            vec![Effect::SaveWork]
         }
     };
     effects.into()

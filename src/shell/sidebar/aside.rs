@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use super::{
     COUNT_TEXT_SIZE, HEADER_HEIGHT, LINE_SIZE, MARK_GAP, PADDING, ROW_HEIGHT, TITLE_SIZE,
-    draft_mark, fold_cell, waiting_count,
+    fold_cell, marks, waiting_count,
 };
 use crate::model::aside::{self, Message as AsideMessage, Shelf, times};
 use crate::model::tabs::Kind;
@@ -151,7 +151,7 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
                                     }
                                 }),
                         )
-                        .child(draft_mark(id)),
+                        .children(marks(id)),
                 )
                 .child(
                     text(under)

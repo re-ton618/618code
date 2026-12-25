@@ -16,11 +16,12 @@ use super::thread_menu::thread_menu;
 use super::{Here, here};
 use crate::model::chrome::{self, Message as ChromeMessage, Section};
 use crate::model::keybinds::Action;
+use crate::model::news;
 use crate::model::projects::{self, Message as ProjectMessage, Purpose};
 use crate::model::select::{self, ThreadLine};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, ProjectId, Status, ThreadId};
+use crate::model::{Message, Model, ProjectId, Status, ThreadId};
 use crate::store::Store;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{
@@ -39,7 +40,7 @@ const CHEVRON_SIZE: f32 = 10.0;
 const ADD_ICON_SIZE: f32 = 10.0;
 const TITLE_SIZE: f32 = 11.0;
 const LINE_SIZE: f32 = 10.0;
-const DRAFT_MARK_SIZE: f32 = 10.0;
+const SMALL_MARK_SIZE: f32 = 10.0;
 
 /// The threads of each project under its name.
 pub(super) fn sidebar() -> impl IntoElement {
@@ -306,24 +307,25 @@ fn fold_cell(
         )
 }
 
-/// Tells that the thread's message box holds something unsent, while that is
-/// not in front.
-fn draft_mark(id: ThreadId) -> impl IntoElement {
-    let drafted = here()
-        .store
-        .select(move |model| select::is_drafted(model, id));
-    when(drafted, || {
-        view()
-            .flex_shrink_0()
-            .role(AccessibilityRole::Image)
-            .label("Unsent message")
-            .tooltip(hint("Unsent message"))
-            .child(
-                Icon::Edit
-                    .view(DRAFT_MARK_SIZE)
-                    .text_color(tokens::text_faint),
-            )
-    })
+/// The quiet marks after a thread's title: the user is not told of it, and
+/// its message box holds something unsent while that is not in front.
+fn marks(id: ThreadId) -> [AnyElement; 2] {
+    let mark = |is: fn(&Model, ThreadId) -> bool, icon: Icon, says: &'static str| {
+        let shown = here().store.select(move |model| is(model, id));
+        when(shown, move || {
+            view()
+                .flex_shrink_0()
+                .role(AccessibilityRole::Image)
+                .label(says)
+                .tooltip(hint(says))
+                .child(icon.view(SMALL_MARK_SIZE).text_color(tokens::text_faint))
+        })
+        .into_element()
+    };
+    [
+        mark(news::is_muted, Icon::Muted, "Muted"),
+        mark(select::is_drafted, Icon::Edit, "Unsent message"),
+    ]
 }
 
 /// A thread: its mark, its title with how long it is at it, and under them
@@ -409,7 +411,7 @@ fn row(id: ThreadId) -> impl IntoElement {
                         .items_center()
                         .gap(px(MARK_GAP))
                         .child(title)
-                        .child(draft_mark(id))
+                        .children(marks(id))
                         .child(
                             text(move || time.get())
                                 .flex_shrink_0()

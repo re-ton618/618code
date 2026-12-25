@@ -179,6 +179,8 @@ pub(crate) struct Thread {
     /// How much of the model's context it takes, in tokens.
     pub(crate) context_used: u32,
     pub(crate) archived: bool,
+    /// The user is not told what is new in it ([`super::news`]).
+    pub(crate) muted: bool,
     pub(crate) desk: Desk,
     /// The permission its agent was last given, if it was told anything yet.
     /// Another takes a new process.
@@ -218,6 +220,7 @@ impl Thread {
             changed_at: now,
             context_used: 0,
             archived: false,
+            muted: false,
             desk,
             runs_with: None,
             queue: Vec::new(),
@@ -639,7 +642,7 @@ impl Thread {
 impl Thread {
     /// Whether a command that no agent was needed for is all there was to the
     /// last turn: what it says is not what the thread is about.
-    fn only_printed(&self) -> bool {
+    pub(super) fn only_printed(&self) -> bool {
         let printed = |entry: &Entry| matches!(entry.kind, EntryKind::Printed(_));
         self.conversation.turns().last().is_some_and(|turn| {
             let done = self.conversation.between(turn.first, turn.end);
@@ -649,7 +652,7 @@ impl Thread {
 }
 
 /// What an agent that asks for `tool` wants to do.
-fn wish(tool: &Tool) -> String {
+pub(super) fn wish(tool: &Tool) -> String {
     let verb = match tool {
         Tool::Command { .. } => "run",
         Tool::Read { .. } => "read",
@@ -662,7 +665,7 @@ fn wish(tool: &Tool) -> String {
 }
 
 /// Text of several lines as one.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

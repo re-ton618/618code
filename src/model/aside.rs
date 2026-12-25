@@ -175,6 +175,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Settled(id, seen) => model.put_aside(now, id, Aside::Settled, seen),
         Message::Snoozed(id, until, seen) => model.put_aside(now, id, Aside::Snoozed(until), seen),
         Message::BroughtBack(id) => {
+            model.news.is_known(id);
             let mut effects = model.bring_back(id);
             if let Some(thread) = model.threads.get_mut(&id) {
                 let aside = thread.aside.take();

@@ -147,12 +147,13 @@ fn her_page_turns_her_on_and_leads_to_her_tab() {
 }
 
 #[test]
-fn the_apps_volume_is_set_on_her_page_and_kept() {
+fn the_apps_volume_is_set_for_all_that_sounds_and_her_page_leads_there() {
     let storage = MemoryStorage::new(None);
     let fake = Arc::<Fake>::default();
     let mut app = start_on(storage.clone(), fake.clone(), false);
     app.press("label:Settings").unwrap();
     app.press("label:Capri").unwrap();
+    app.press("label:Set it for the whole app").unwrap();
     app.wait_for("text:618CODE'S VOLUME").unwrap();
     app.wait_for("text:20%").unwrap();
     let right = point(px(100.0), px(0.0));
@@ -169,6 +170,6 @@ fn the_apps_volume_is_set_on_her_page_and_kept() {
 
     let mut app = start_on(storage, fake, true);
     app.press("label:Settings").unwrap();
-    app.press("label:Capri").unwrap();
+    app.press("label:Notifications").unwrap();
     app.wait_for(&format!("text:{volume}%")).unwrap();
 }

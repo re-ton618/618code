@@ -98,6 +98,7 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     model.look_at_focused();
     // Those that run began before the test did.
     model.follow_turns(0);
+    model.has_no_news();
     model
 }
 

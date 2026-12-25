@@ -44,6 +44,7 @@ pub(crate) mod input;
 pub(crate) mod keybinds;
 pub(crate) mod last_turn;
 pub(crate) mod layout_text;
+pub(crate) mod news;
 pub(crate) mod pace;
 pub(crate) mod pasted;
 pub(crate) mod projects;
@@ -110,6 +111,7 @@ pub(crate) struct Model {
     pub(crate) background: background::State,
     pub(crate) search: search::State,
     pub(crate) aside: aside::State,
+    pub(crate) news: news::State,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -153,6 +155,7 @@ pub(crate) enum Message {
     Find(find::Message),
     Search(search::Message),
     Aside(aside::Message),
+    News(news::Message),
 }
 
 /// What an update asks the store to do.
@@ -250,6 +253,8 @@ pub(crate) enum Effect {
     StartRun(TerminalId, SharedString, SharedString),
     /// Types it now, whether the shell is ready or not.
     TypeRun(TerminalId),
+    /// Tells the user what is new.
+    News(news::Order),
 }
 
 /// Who is to hear of an update.
@@ -321,6 +326,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Find(message) => find::update(model, message),
         Message::Search(message) => search::update(model, message),
         Message::Aside(message) => aside::update(model, now, message),
+        Message::News(message) => news::update(model, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -335,6 +341,10 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     }
     if find::follow(model) {
         outcome.reach = Reach::Model;
+    }
+    // Before the thread in front is looked at, which has no news any more.
+    if outcome.reach == Reach::Model || model.news.is_due(now) {
+        outcome.effects.extend(news::mind(model, now));
     }
     if outcome.reach == Reach::Model {
         model.look_at_focused();
@@ -395,6 +405,7 @@ impl Model {
             background: background::State::default(),
             search: search::State::default(),
             aside: aside::State::default(),
+            news: news::State::default(),
         };
         model.look_at_focused();
         model

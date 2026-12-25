@@ -1,36 +1,36 @@
-//! Capri: whether she is there, the model she thinks with, her key, and the
-//! app's volume. What she and the user say is in a tab of its own
-//! ([`crate::shell::capri`]).
+//! Capri: whether she is there, the model she thinks with, and her key. What
+//! she and the user say is in a tab of its own ([`crate::shell::capri`]), and
+//! how loud she is goes by the app's volume ([`super::notifications`]).
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::{CELL_PADDING, TEXT_SIZE};
-use crate::TITLE;
 use crate::agent::Agent;
 use crate::app::APP_ID;
 use crate::model::capri::{self, KEY};
+use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::settings::Message as SettingsMessage;
 use crate::model::tabs::Kind;
 use crate::model::{Message, catalog};
 use crate::shell::model_list::model_list;
 use crate::shell::{Here, here};
-use crate::ui::{
-    button, choice, edged, label_column_row, percent_slider, section_title, strip, warning_strip,
-};
-
-/// "100%" stands still as it changes.
-const PERCENT_WIDTH: f32 = 32.0;
+use crate::ui::{button, choice, edged, label_column_row, section_title, strip, warning_strip};
 
 pub(super) fn page() -> View {
     let here = here();
     let on = here.store.select(|model| model.settings.capri.on);
+    let volume = button("Set it for the whole app", move || {
+        let page = ChromeMessage::CategoryPressed(Category::Notifications);
+        here.dispatch(Message::Chrome(page));
+    });
     let talk = button("Open her tab", move || here.show(Kind::Capri));
     view()
         .w_full()
         .child(section_title("Capri"))
         .child(on_row())
         .child(model_rows())
+        .child(label_column_row("Volume").child(edged(volume).flex_1().justify_center()))
         .child(label_column_row("Talk").child(edged(talk).flex_1().justify_center()))
         .child(lined(strip(
             "Ask her what your threads are up to, from any app, and she tells you in a sentence \
@@ -38,12 +38,6 @@ pub(super) fn page() -> View {
              with each question; her voice is made on this computer, and its 68 MB are \
              downloaded as she first speaks.",
         )))
-        .child(section_title(format!("{TITLE}'s volume")))
-        .child(volume_row())
-        .child(lined(strip(format!(
-            "How loud everything {TITLE} plays is: Capri and her two tones. Your system's volume \
-             and other apps' stay as they are. A change is heard from her next words on."
-        ))))
         .child(when(on, || {
             view()
                 .w_full()
@@ -51,37 +45,6 @@ pub(super) fn page() -> View {
                 .child(key())
                 .into_element()
         }))
-}
-
-/// The app's volume. It is here as nobody else makes a sound.
-fn volume_row() -> View {
-    let Here { store, .. } = here();
-    let volume = store.select(|model| model.settings.volume);
-    let choose = move |volume| {
-        store.dispatch(Message::Settings(SettingsMessage::VolumeChosen(volume)));
-    };
-    label_column_row("Volume").child(
-        view()
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .flex_row()
-            .items_center()
-            .gap(px(CELL_PADDING))
-            .px(px(CELL_PADDING))
-            .border_l_1()
-            .border_color(move || theme().border)
-            .child(percent_slider("Volume", volume, choose))
-            .child(
-                text(move || SharedString::from(format!("{}%", volume.get())))
-                    .w(px(PERCENT_WIDTH))
-                    .flex_shrink_0()
-                    .text_right()
-                    .tabular_nums()
-                    .text_size(px(TEXT_SIZE))
-                    .text_color(move || theme().foreground),
-            ),
-    )
 }
 
 /// A strip with the line under it that a block of a page owns.

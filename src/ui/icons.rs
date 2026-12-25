@@ -58,6 +58,8 @@ pub(crate) enum Icon {
     /// An arrow that turns back: what was put away is there again.
     Restore,
     ChevronLeft,
+    /// A bell with a line through it.
+    Muted,
 }
 
 impl Icon {
@@ -106,6 +108,9 @@ impl Icon {
             Self::Play => r#"<path d="M6 4v16l14-8z" fill="currentColor"/>"#,
             Self::Restore => r#"<path d="M9 4 4 9l5 5M4 9h16v11H9"/>"#,
             Self::ChevronLeft => r#"<path d="m15 6-6 6 6 6"/>"#,
+            Self::Muted => {
+                r#"<path d="M9 5a5 5 0 0 1 8 4v6l2 2M15 17H5l2-2V9M10 21h4M3 3l18 18"/>"#
+            }
         }
     }
 

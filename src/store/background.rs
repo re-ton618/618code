@@ -7,7 +7,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use nsh_core::desktop::QuitMode;
-use nsh_core::element::desktop::{on_app_quit, on_reopen, quit, set_quit_mode};
+use nsh_core::element::desktop::{on_app_quit, on_reopen, set_quit_mode};
 use nsh_core::prelude::*;
 
 use super::Store;
@@ -106,7 +106,7 @@ impl Store {
     pub(super) fn quit(&self) {
         if !self.closing.get() {
             self.keep_all();
-            quit();
+            self.quit_without_notices();
         }
     }
 

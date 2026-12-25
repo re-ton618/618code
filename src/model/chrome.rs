@@ -9,8 +9,8 @@ use nsh_core::prelude::SharedString;
 use super::conversation::EntryKind;
 use super::pace::{self, Place};
 use super::voice::engines::Task;
-use super::{Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
-use super::{catalog, search, select};
+use super::{Effect, Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
+use super::{catalog, news, search, select};
 use crate::agent::{Ability, RequestId, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
@@ -39,11 +39,12 @@ pub(crate) enum Category {
     Keybinds,
     About,
     Background,
+    Notifications,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
@@ -51,6 +52,7 @@ impl Category {
         Self::Voice,
         Self::Capri,
         Self::Keybinds,
+        Self::Notifications,
         Self::Background,
         Self::About,
     ];
@@ -66,6 +68,7 @@ impl Category {
             Self::Keybinds => "Keybinds",
             Self::About => "About",
             Self::Background => "Background",
+            Self::Notifications => "Notifications",
         }
     }
 }
@@ -93,6 +96,10 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             model.chrome.category = category;
             if category == Category::Voice {
                 return vec![Task::List.into(), Task::ListMicrophones.into()].into();
+            }
+            // It may do so since.
+            if category == Category::Notifications {
+                return vec![Effect::News(news::Order::AskSystem)].into();
             }
         }
         Message::ProjectPressed(project) => {

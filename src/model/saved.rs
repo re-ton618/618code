@@ -75,6 +75,8 @@ struct SavedThread {
     /// app cut it.
     #[serde(default)]
     in_turn: bool,
+    #[serde(default)]
+    muted: bool,
 }
 
 fn known<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Aside>, D::Error> {
@@ -132,6 +134,7 @@ impl Work {
             let stays = |of: &Aside| !saved.in_turn && !of.is_over(epoch);
             thread.aside = saved.aside.filter(stays);
             thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
+            thread.muted = saved.muted;
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
             thread.session = saved.session.as_deref().map(text);
@@ -196,6 +199,7 @@ impl Model {
                 aside: thread.aside,
                 aside_at: Some(thread.aside_at + epoch),
                 in_turn: thread.status.in_turn(),
+                muted: thread.muted,
             }
         });
         Work {

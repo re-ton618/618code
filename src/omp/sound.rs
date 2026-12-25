@@ -9,6 +9,7 @@ use std::process::Command;
 use crate::TITLE;
 use crate::app::APP_ID;
 use crate::model::capri::Cue;
+use crate::model::news::Kind;
 
 /// The samples a second, each of 16 bits and all of one channel: as OMP's
 /// voices are.
@@ -21,6 +22,23 @@ const LOUDNESS: f32 = 0.85;
 /// Up as she begins to listen, down as she has heard.
 const LOW: f32 = 587.33;
 const HIGH: f32 = 880.0;
+
+/// That a thread needs the user is two short knocks on one high note; that
+/// one finished is one low note that rings out. The rhythm tells them apart
+/// where they are hardly heard, and from her cues, which go up or down. Both
+/// are quieter than those.
+const KNOCK: f32 = 1_318.51;
+const KNOCK_SECONDS: f32 = 0.09;
+const KNOCKS_APART: f32 = 0.07;
+const RING: f32 = 523.25;
+const RING_SECONDS: f32 = 0.5;
+/// How much of the note an octave over it there is with it.
+const RING_OVER: f32 = 0.25;
+/// How long it takes to begin, to fall to a third, and to end.
+const RING_BEGINS: f32 = 0.01;
+const RING_FALLS: f32 = 0.14;
+const RING_ENDS: f32 = 0.03;
+const NEWS_LOUDNESS: f32 = 0.7;
 
 /// What plays the samples it is given to read, and ends after the last.
 pub(super) fn player() -> Command {
@@ -79,17 +97,45 @@ pub(super) fn cue(cue: Cue) -> Vec<u8> {
         Cue::Listens => [LOW, HIGH],
         Cue::Heard => [HIGH, LOW],
     };
-    let count = (RATE as f32 * NOTE_SECONDS) as u32;
-    let note = |pitch: f32| {
-        (0..count).flat_map(move |at| {
-            let time = at as f32 / RATE as f32;
-            // Swells and fades, so that neither end clicks.
-            let swell = (std::f32::consts::PI * at as f32 / count as f32).sin();
-            let wave = (std::f32::consts::TAU * pitch * time).sin();
-            ((wave * swell * LOUDNESS * f32::from(i16::MAX)) as i16).to_le_bytes()
-        })
+    notes.map(|of| note(of, NOTE_SECONDS, LOUDNESS)).concat()
+}
+
+/// What tells that a thread needs the user or finished, as loud as `volume`
+/// has it. One that failed needs them too.
+pub(crate) fn news(kind: Kind, volume: u8) -> Vec<u8> {
+    let samples = match kind {
+        Kind::NeedsYou | Kind::Failed => {
+            let knock = note(KNOCK, KNOCK_SECONDS, NEWS_LOUDNESS);
+            [&knock[..], &made(KNOCKS_APART, |_| 0.0), &knock].concat()
+        }
+        Kind::Finished => made(RING_SECONDS, |time| {
+            let begins = (time / RING_BEGINS).min(1.0);
+            let ends = ((RING_SECONDS - time) / RING_ENDS).min(1.0);
+            let falls = (-time / RING_FALLS).exp();
+            let wave = wave(RING, time) + RING_OVER * wave(2.0 * RING, time);
+            wave * begins * falls * ends * NEWS_LOUDNESS
+        }),
     };
-    notes.into_iter().flat_map(note).collect()
+    at_volume(samples, volume)
+}
+
+/// A note that swells and fades, so that neither end clicks.
+fn note(pitch: f32, seconds: f32, loud: f32) -> Vec<u8> {
+    let swell = |time: f32| (std::f32::consts::PI * time / seconds).sin();
+    made(seconds, |time| wave(pitch, time) * swell(time) * loud)
+}
+
+fn wave(pitch: f32, time: f32) -> f32 {
+    (std::f32::consts::TAU * pitch * time).sin()
+}
+
+/// The samples of what is at each time as high as `of` has it, from -1 to 1.
+fn made(seconds: f32, of: impl Fn(f32) -> f32) -> Vec<u8> {
+    let count = (RATE as f32 * seconds) as u32;
+    (0..count)
+        .map(|at| of(at as f32 / RATE as f32))
+        .flat_map(|high| ((high * f32::from(i16::MAX)) as i16).to_le_bytes())
+        .collect()
 }
 
 /// A file of these samples, as OMP writes one.
@@ -129,6 +175,29 @@ mod tests {
         assert_eq!(at(50), 8_192);
         assert_eq!(at(100), i16::MAX);
         assert_eq!(at(200), i16::MAX);
+    }
+
+    #[test]
+    fn what_tells_of_threads_is_quieter_than_her_cues_and_not_one_sound() {
+        let loudest = peak(&cue(Cue::Listens));
+        let [needs, finished] = [Kind::NeedsYou, Kind::Finished].map(|kind| news(kind, 100));
+        assert!(peak(&needs) < loudest && peak(&finished) < loudest);
+        // What sounds within the time the ear takes to tell how loud.
+        let energy = |samples: &[u8]| -> f64 {
+            let samples = samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .take(RATE as usize * 2 / 5);
+            samples
+                .map(|of| f64::from(i16::from_le_bytes(*of)).powi(2))
+                .sum()
+        };
+        let loud = energy(&cue(Cue::Listens));
+        assert!(energy(&needs) < loud && energy(&finished) < loud);
+        assert_ne!(needs, finished);
+        assert_eq!(news(Kind::Failed, 100), needs);
+        assert_eq!(peak(&news(Kind::NeedsYou, 0)), 0);
     }
 
     #[test]

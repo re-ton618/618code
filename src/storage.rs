@@ -12,8 +12,8 @@ use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Server, Settings, ToolDensity,
-    Voice, WhenClosed, WhileWorking,
+    Alerts, Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Server, Settings,
+    ToolDensity, Voice, WhenClosed, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
 use crate::theme;
@@ -47,6 +47,7 @@ struct SavedSettings {
     when_closed: WhenClosed,
     #[serde(default = "yes")]
     stay_awake: bool,
+    alerts: Alerts,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -164,6 +165,7 @@ pub(crate) fn load_settings() -> Settings {
         },
         when_closed: saved.when_closed,
         stay_awake: saved.stay_awake,
+        alerts: saved.alerts,
     }
 }
 
@@ -211,6 +213,7 @@ pub(crate) fn save_settings(settings: &Settings) {
             },
             when_closed: settings.when_closed,
             stay_awake: settings.stay_awake,
+            alerts: settings.alerts,
         },
     );
 }
@@ -277,6 +280,14 @@ mod tests {
         let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
         assert_eq!(saved.when_closed, WhenClosed::GoOn);
         assert!(saved.stay_awake);
+    }
+
+    #[test]
+    fn a_save_from_before_there_were_alerts_has_them_as_a_new_one() {
+        let of = |saved: &str| serde_json::from_str::<SavedSettings>(saved).unwrap().alerts;
+        assert_eq!(of(r#"{"theme":"dark-modern"}"#), Alerts::default());
+        let one = of(r#"{"alerts":{"finished":true}}"#);
+        assert!(one.finished && one.needs_you && one.finished_sound);
     }
 
     #[test]

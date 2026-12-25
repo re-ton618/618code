@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
 use super::keybinds::{self, Keybinds};
+use super::news::Kind as News;
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Permission};
@@ -187,6 +188,49 @@ pub(crate) struct Capri {
     pub(crate) model: SharedString,
 }
 
+/// What tells the user what is new in the threads ([`super::news`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Alerts {
+    /// The kinds the system shows a notification of.
+    pub(crate) needs_you: bool,
+    pub(crate) failed: bool,
+    pub(crate) finished: bool,
+    /// The two sounds.
+    pub(crate) needs_you_sound: bool,
+    pub(crate) finished_sound: bool,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self {
+            needs_you: true,
+            failed: true,
+            finished: false,
+            needs_you_sound: true,
+            finished_sound: true,
+        }
+    }
+}
+
+impl Alerts {
+    pub(crate) const fn notifies(self, of: News) -> bool {
+        match of {
+            News::NeedsYou => self.needs_you,
+            News::Failed => self.failed,
+            News::Finished => self.finished,
+        }
+    }
+
+    /// One that failed sounds as one that needs the user: it does.
+    pub(crate) const fn sounds(self, of: News) -> bool {
+        match of {
+            News::NeedsYou | News::Failed => self.needs_you_sound,
+            News::Finished => self.finished_sound,
+        }
+    }
+}
+
 /// [`Settings::volume`] until another is chosen.
 pub(crate) const FIRST_VOLUME: u8 = 20;
 
@@ -211,6 +255,7 @@ pub(crate) struct Settings {
     pub(crate) when_closed: WhenClosed,
     /// The computer does not go to sleep while an agent works.
     pub(crate) stay_awake: bool,
+    pub(crate) alerts: Alerts,
 }
 
 impl Default for Settings {
@@ -236,6 +281,7 @@ impl Default for Settings {
             capri: Capri::default(),
             when_closed: WhenClosed::default(),
             stay_awake: true,
+            alerts: Alerts::default(),
         }
     }
 }
@@ -277,6 +323,7 @@ pub(crate) enum Message {
     CapriModelChosen(SharedString),
     WhenClosedChosen(WhenClosed),
     StayAwakeChosen(bool),
+    AlertsChosen(Alerts),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -380,6 +427,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::StayAwakeChosen(on) => {
             settings.stay_awake = on;
+            vec![Effect::SaveSettings]
+        }
+        Message::AlertsChosen(alerts) => {
+            settings.alerts = alerts;
             vec![Effect::SaveSettings]
         }
     };

@@ -171,7 +171,7 @@ fn bar(none: Memo<bool>) -> View {
             .w(px(BAR_CELL_WIDTH))
             .border_l_1()
             .border_color(border)
-            .tooltip(hint("Her model, key and volume")),
+            .tooltip(hint("Her model and key")),
         )
 }
 

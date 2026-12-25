@@ -14,6 +14,7 @@ mod folder;
 mod hints;
 mod links;
 mod message;
+mod news;
 mod pi;
 mod run;
 mod subagents;
