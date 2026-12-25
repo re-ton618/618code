@@ -280,7 +280,8 @@ fn a_frame_out_of_bounds_ends_the_connection() {
     let runs = tokio::runtime::Runtime::new().unwrap();
     runs.block_on(async {
         let key = super::net::key(&both.there.0).unwrap();
-        let endpoint = super::net::phone(Net::Here(0), key, None).await.unwrap();
+        let phone = super::net::phone(Net::Here(0), key, None).await;
+        let endpoint = phone.unwrap().endpoint;
         let id = iroh::EndpointId::from_bytes(&both.computer.key.0).unwrap();
         let ips = both.computer.place.addresses.iter();
         let at = iroh::EndpointAddr::from_parts(id, ips.map(|at| iroh::TransportAddr::Ip(*at)));

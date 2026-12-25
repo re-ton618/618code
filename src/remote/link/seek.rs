@@ -7,7 +7,9 @@
 //! seconds, so silence for [`SILENCE`] says that the line is gone, long before the
 //! connection itself gives up. Then, and as the network changed and the line does
 //! not answer, it is cut and another is begun: iroh would send the first words of
-//! a second one only by the way that was good for the first.
+//! a second one only by the way that was good for the first. The next one has an
+//! endpoint of its own ([`Seek::anew`]): the old one waits up to 16 seconds until
+//! it tries the relay again.
 //!
 //! Once the user does not look, what is tried costs battery, so it is tried
 //! seldom, and nothing is sent to find out whether the computer is there.
@@ -44,6 +46,8 @@ const AGAIN_ASIDE: [u64; 4] = [15, 30, 60, 120];
 /// After how many that failed the next begins with an endpoint of its own: what
 /// iroh made of the network may be what is wrong.
 const ANEW: usize = 4;
+/// How long a direct way is looked for in a network it came into.
+const LOOKS_AROUND: Duration = Duration::from_secs(15);
 /// How long a phone that has a code tries to come in.
 const PAIR_TIME: Duration = Duration::from_secs(30);
 /// How long the way of a connection that was cut takes to be forgotten.
@@ -120,9 +124,11 @@ pub(super) fn run(
                 net,
                 goal,
                 endpoint: None,
+                quiet_at: None,
                 line: None,
                 tries: None,
                 failed: 0,
+                anew: false,
                 again: Some(Instant::now()),
                 asked: None,
                 told: None,
@@ -159,13 +165,16 @@ struct Seek<'a> {
     data: &'a Path,
     net: Net,
     goal: Goal,
-    /// And the relay it was made for.
-    endpoint: Option<(Endpoint, Option<String>)>,
+    endpoint: Option<net::Phone>,
+    /// When the endpoint asks no more how it is seen from outside.
+    quiet_at: Option<Instant>,
     line: Option<Line<ToComputer>>,
     /// The try that is under way, by its number.
     tries: Option<(u64, AbortHandle)>,
     /// How many failed since the line was there, or since the user asked.
     failed: usize,
+    /// The next try begins with an endpoint of its own.
+    anew: bool,
     /// When the next try is due.
     again: Option<Instant>,
     /// By when the computer has to show that it is there, and how many packets
@@ -192,7 +201,10 @@ impl Seek<'_> {
         loop {
             let looks = self.line.is_some().then_some(looks_at);
             let asked = self.asked.map(|(until, _)| until);
-            let due = [looks, asked, self.again].into_iter().flatten().min();
+            let due = [looks, asked, self.again, self.quiet_at]
+                .into_iter()
+                .flatten()
+                .min();
             let sleeps = async {
                 match due {
                     Some(at) => sleep_until(at.into()).await,
@@ -217,6 +229,12 @@ impl Seek<'_> {
                     if self.again.is_some_and(|at| at <= now) {
                         self.again = None;
                         self.tries().await;
+                    }
+                    if self.quiet_at.is_some_and(|at| at <= now) {
+                        self.quiet_at = None;
+                        if let Some(phone) = &self.endpoint {
+                            phone.is_quiet().await;
+                        }
                     }
                     if looks_at <= now || asked.is_some_and(|at| at <= now) {
                         looks_at = now + if self.goal.eager { LOOKS } else { LOOKS_ASIDE };
@@ -251,17 +269,23 @@ impl Seek<'_> {
                     eager,
                     pairs: None,
                 };
+                self.anew = self.line.is_none() && self.failed > 0;
                 self.failed = 0;
                 self.told = None;
-                if let Some((endpoint, _)) = &self.endpoint {
-                    endpoint.network_change().await;
+                if let Some(phone) = &mut self.endpoint
+                    && phone.looks_around().await
+                {
+                    self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
                 }
                 if let Some(line) = &self.line {
                     line.say_own(Own::There);
                     self.gauge.looks(&line.connection, Instant::now());
                     let until = Instant::now() + ANSWER_TIME;
                     self.asked = Some((until, self.gauge.packets_came()));
-                } else if self.tries.is_none() {
+                } else if self.anew || self.tries.is_none() {
+                    if let Some((_, tries)) = self.tries.take() {
+                        tries.abort();
+                    }
                     self.again = Some(Instant::now());
                 }
             }
@@ -313,24 +337,26 @@ impl Seek<'_> {
 
     /// Tries once to come in.
     async fn tries(&mut self) {
+        let often = self.failed > 0 && self.failed.is_multiple_of(ANEW);
+        let anew = std::mem::take(&mut self.anew) || often;
         let relay = &self.goal.computer.place.relay;
-        let other_relay = |(_, made_for): &(_, Option<String>)| made_for != relay;
-        let anew = self.failed > 0 && self.failed.is_multiple_of(ANEW);
-        if let Some((endpoint, _)) = self.endpoint.take_if(|made| anew || other_relay(made)) {
-            tokio::spawn(async move { timeout(super::CLOSE_TIME, endpoint.close()).await });
+        let old = self.endpoint.take_if(|made| anew || made.relay != *relay);
+        if let Some(old) = old {
+            tokio::spawn(async move { timeout(super::CLOSE_TIME, old.endpoint.close()).await });
         }
-        let made = match &self.endpoint {
-            Some((endpoint, _)) => Ok(endpoint.clone()),
-            None => match net::key(self.data) {
-                Ok(key) => net::phone(self.net, key, relay.as_deref()).await,
+        if self.endpoint.is_none() {
+            let made = match net::key(self.data) {
+                Ok(key) => net::phone(self.net, key, relay.clone()).await,
                 Err(why) => Err(why),
-            },
-        };
-        let endpoint = match made {
-            Ok(endpoint) => endpoint,
-            Err(why) => return self.fails(why),
-        };
-        self.endpoint = Some((endpoint.clone(), relay.clone()));
+            };
+            match made {
+                Ok(made) => self.endpoint = Some(made),
+                Err(why) => return self.fails(why),
+            }
+            self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
+        }
+        let Some(made) = &self.endpoint else { return };
+        let endpoint = made.endpoint.clone();
         let Computer { key, place, .. } = &self.goal.computer;
         let Ok(id) = EndpointId::from_bytes(&key.0) else {
             return self.fails(AWAY.to_owned());
@@ -470,6 +496,7 @@ impl Seek<'_> {
     fn lost(&mut self, why: &str) {
         self.asked = None;
         self.failed = 0;
+        self.anew = self.goal.eager;
         self.fails(why.to_owned());
     }
 
@@ -500,8 +527,8 @@ impl Seek<'_> {
         if let Some(line) = self.line.take() {
             let _ = line.ends(CLOSED).await;
         }
-        if let Some((endpoint, _)) = self.endpoint.take() {
-            let _ = timeout(super::CLOSE_TIME, endpoint.close()).await;
+        if let Some(made) = self.endpoint.take() {
+            let _ = timeout(super::CLOSE_TIME, made.endpoint.close()).await;
         }
     }
 }

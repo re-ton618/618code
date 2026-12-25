@@ -299,7 +299,9 @@ impl Door<'_> {
     fn looks(&mut self) {
         let now = Instant::now();
         match self.no_relay_since {
-            None => self.opened(Ok(())),
+            // Where it is found has the relay in it by then.
+            None if self.settles_at.is_none() => self.opened(Ok(())),
+            None => {}
             Some(since) if now - since >= RELAY_TIME => self.opened(Err(NO_RELAY.to_owned())),
             Some(_) => {}
         }
@@ -528,7 +530,8 @@ fn keep(into: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
     folder.create(into)?;
     let mut random = [0; 6];
-    getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+    let failed = |error: getrandom::Error| std::io::Error::other(error.to_string());
+    getrandom::fill(&mut random).map_err(failed)?;
     let prefix = super::digits(&random);
     let half = into.join(format!("{prefix}.part"));
     let path = into.join(format!("{prefix}-{}", cleaned(name)));
