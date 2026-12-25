@@ -20,6 +20,7 @@ mod links;
 mod local;
 mod menus;
 mod passed_on;
+mod picture;
 mod prose;
 mod row;
 mod side_question;
@@ -27,6 +28,7 @@ mod subagent;
 mod tools;
 mod turn;
 
+pub(super) use copy::{bar_text_cell, copy_path_cell};
 pub(super) use entries::{spoken, users_words};
 pub(super) use passed_on::passed_on;
 pub(super) use prose::{code_line_height, code_text_size, plain_prose};

@@ -26,6 +26,7 @@ mod on_a_phone;
 mod phone;
 mod phone_frame;
 mod pi;
+mod pictures;
 mod run;
 mod skills_page;
 mod subagents;

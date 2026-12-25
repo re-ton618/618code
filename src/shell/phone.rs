@@ -22,6 +22,7 @@ mod list;
 pub(super) mod menu;
 mod new;
 mod pair;
+mod picture;
 mod rows;
 mod settings;
 pub(super) mod setup;
@@ -203,6 +204,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
                     })
                 })),
         )
+        .child(picture::picture())
         .child(sheet.view())
 }
 

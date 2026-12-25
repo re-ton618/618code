@@ -6,9 +6,10 @@
 //! ([`walk`]), so a place in the one is that place in the other.
 
 use nsh_base::MarkdownOptions;
-use nsh_base::text_view::{Block, CustomNode, Document, Image, Inline, Parser};
+use nsh_base::text_view::{Block, ColumnAlign, CustomNode, Document, Image, Inline, Parser};
 use nsh_core::prelude::SharedString;
 
+use crate::pictures::is_address;
 use crate::words::{BORDER, Marks};
 
 /// The nodes put in a document for the marks: where the one that was gone to
@@ -16,6 +17,10 @@ use crate::words::{BORDER, Marks};
 /// fill in place of its own.
 pub(crate) const HERE: &str = "here";
 const MARKED_CODE: &str = "marked-code";
+/// And the one for a picture that has a line to itself: what it shows in words
+/// is its content.
+pub(crate) const PICTURE: &str = "picture";
+const ADDRESS: &str = "src";
 
 /// How the app reads Markdown: a line that ends is meant to, as in any chat.
 /// A text view keeps what did not change only while it is told that its text
@@ -29,7 +34,9 @@ pub(crate) fn options() -> MarkdownOptions {
 }
 
 fn read(text: &str) -> Document {
-    Parser::new().options(options()).markdown(text)
+    let mut document = Parser::new().options(options()).markdown(text);
+    set_apart(&mut document);
+    document
 }
 
 /// A stretch of what the agent wrote.
@@ -121,8 +128,15 @@ pub(crate) fn stretches(written: &str, streaming: bool) -> Vec<Stretch> {
 }
 
 /// How much of the end of a text can be shown while more of it comes: not
-/// the head of a table before the line under it makes it one.
+/// the head of a table before the line under it makes it one, nor the line that
+/// says what an address is (`[a]: /tmp/a.png`) before that is whole: a picture
+/// may be at it.
 fn certain(text: &str) -> usize {
+    let last = text.rfind('\n').map_or(0, |end| end + 1);
+    let line = text[last..].trim_start_matches(' ');
+    if line.starts_with('[') && !line.starts_with("[^") && line.contains("]:") {
+        return last;
+    }
     let mut head = text.len();
     let mut whole = 0;
     for line in text.split_inclusive('\n').rev() {
@@ -242,6 +256,7 @@ fn walk_block(block: &mut Block, tell: &mut dyn FnMut(Leaf)) {
                 tell(Leaf::Gap);
             }
         }
+        Block::Custom(node) if node.name == PICTURE => tell(Leaf::Words(&mut node.content)),
         Block::Details {
             summary, children, ..
         } => {
@@ -255,30 +270,115 @@ fn walk_block(block: &mut Block, tell: &mut dyn FnMut(Leaf)) {
     }
 }
 
-/// What stands in the place of a picture: none where that shows. One from the
-/// web does not, as to get it could tell whoever wrote its address what the
-/// agent had read.
-pub(crate) fn in_place_of(image: &Image) -> Option<&str> {
-    let scheme = image.src.trim_start().split_once(':').map(|(of, _)| of);
-    let is_here = |of: &str| {
-        ["data", "file"]
-            .iter()
-            .any(|is| is.eq_ignore_ascii_case(of))
-    };
-    let is_away = image.src.trim_start().starts_with("//") || !scheme.is_none_or(is_here);
-    let says = [&image.alt, &image.src].into_iter();
-    let says = says.map(|of| of.trim()).find(|of| !of.is_empty());
-    says.filter(|_| is_away)
+/// What a picture shows in words, for its place in a text: as the agent says
+/// or, where it does not, by its address. One from the web shows no other way,
+/// as to get it could tell whoever wrote its address what the agent had read.
+pub(crate) fn says_of(image: &Image) -> &str {
+    let (says, address) = (image.alt.trim(), image.src.trim());
+    if !says.is_empty() || !is_address(address) {
+        return if says.is_empty() { address } else { says };
+    }
+    if address
+        .get(..5)
+        .is_some_and(|of| of.eq_ignore_ascii_case("data:"))
+    {
+        return "Picture";
+    }
+    let name = address.trim_end_matches('/').rsplit('/').next();
+    name.filter(|name| !name.is_empty()).unwrap_or(address)
 }
 
-/// What `inlines` say, but for formulas, pictures and the numbers of notes.
+/// Makes a block of each picture of this computer that has a line of a
+/// paragraph to itself, and words of one that is among others. What the
+/// document says stays as long: a line ends where a block does.
+pub(crate) fn set_apart(document: &mut Document) {
+    for note in &mut document.footnotes {
+        set_apart_in(&mut note.children);
+    }
+    set_apart_in(&mut document.blocks);
+}
+
+fn set_apart_in(blocks: &mut Vec<Block>) {
+    let mut at = 0;
+    while let Some(block) = blocks.get_mut(at) {
+        at += 1;
+        match block {
+            Block::Blockquote { children, .. } | Block::Details { children, .. } => {
+                set_apart_in(children);
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    set_apart_in(&mut item.children);
+                }
+            }
+            Block::Paragraph { content, align } if content.iter().any(is_picture) => {
+                let apart = apart(std::mem::take(content), *align);
+                let more = apart.len() - 1;
+                blocks.splice(at - 1..at, apart);
+                at += more;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_picture(inline: &Inline) -> bool {
+    matches!(inline, Inline::Image(image) if is_address(&image.src))
+}
+
+/// The paragraph of `content`, cut at the pictures in it.
+fn apart(content: Vec<Inline>, align: ColumnAlign) -> Vec<Block> {
+    let is_blank =
+        |inline: &Inline| matches!(inline, Inline::Text { text } if text.trim().is_empty());
+    let mut blocks = Vec::new();
+    let mut words: Vec<Inline> = Vec::new();
+    let paragraph = |content| Block::Paragraph { content, align };
+    for line in content.split(|inline| matches!(inline, Inline::Break)) {
+        let stands_alone = line.iter().any(is_picture)
+            && line
+                .iter()
+                .all(|inline| is_picture(inline) || is_blank(inline));
+        if !stands_alone {
+            if !words.is_empty() {
+                words.push(Inline::Break);
+            }
+            words.extend(line.iter().map(|inline| match inline {
+                Inline::Image(image) if is_address(&image.src) => Inline::text(says_of(image)),
+                inline => inline.clone(),
+            }));
+            continue;
+        }
+        if !words.is_empty() {
+            blocks.push(paragraph(std::mem::take(&mut words)));
+        }
+        for inline in line {
+            if let Inline::Image(image) = inline {
+                let node = CustomNode::new(PICTURE)
+                    .with_attribute(ADDRESS, &image.src)
+                    .with_content(vec![Inline::text(says_of(image))]);
+                blocks.push(Block::Custom(node));
+            }
+        }
+    }
+    if !words.is_empty() {
+        blocks.push(paragraph(words));
+    }
+    blocks
+}
+
+/// Where the picture is that `node` stands for.
+pub(crate) fn picture_address(node: &CustomNode) -> &str {
+    node.attributes.get(ADDRESS).map_or("", String::as_str)
+}
+
+/// What `inlines` say, but for formulas and the numbers of notes.
 fn write(inlines: &[Inline], plain: &mut String) {
     for inline in inlines {
         match inline {
             Inline::Text { text } | Inline::Keyboard { text } => plain.push_str(text),
             Inline::Code { code } => plain.push_str(code),
             Inline::Break => plain.push('\n'),
-            Inline::Image(image) => plain.push_str(in_place_of(image).unwrap_or_default()),
+            Inline::Image(image) => plain.push_str(says_of(image)),
             Inline::Strong { content }
             | Inline::Emphasis { content }
             | Inline::Strikethrough { content }
@@ -323,7 +423,7 @@ fn mark_inlines(inlines: &mut Vec<Inline>, at: &mut usize, marks: &Marks) {
                 continue;
             }
             Inline::Break => *at += 1,
-            Inline::Image(image) => *at += in_place_of(image).map_or(0, str::len),
+            Inline::Image(image) => *at += says_of(image).len(),
             Inline::Strong { content }
             | Inline::Emphasis { content }
             | Inline::Strikethrough { content }
@@ -495,6 +595,16 @@ mod tests {
         assert_eq!(cut(table, true), [table]);
         // What ended before it was one is shown as it was written.
         assert_eq!(cut("| A", false), ["| A"]);
+    }
+
+    #[test]
+    fn an_address_shows_nothing_before_it_is_whole() {
+        let written = "![a][x] and [^1]\n\n[x]: /tmp/a.png\n[^1]: A note";
+        for end in 0..=written.len() {
+            let cut = cut(&written[..end], true).concat();
+            assert!(!cut.contains("]: /") || cut.contains(".png"), "{cut}");
+        }
+        assert_eq!(cut(written, true), [written]);
     }
 
     #[test]

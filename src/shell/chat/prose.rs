@@ -14,8 +14,9 @@ use nsh_core::prelude::*;
 use super::copy::copy_cell;
 use super::find::{self, Place};
 use super::links;
+use super::picture::Pictures;
 use super::row::{END_PADDING, MONO, mark_column};
-use crate::markdown::{self, Code, HERE, Stretch, stretches};
+use crate::markdown::{self, Code, HERE, PICTURE, Stretch, stretches};
 use crate::model::conversation::EntryKind;
 use crate::model::find::Part as Within;
 use crate::model::{EntryId, ThreadId};
@@ -212,9 +213,9 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                         });
                         when(
                             move || marks.with(Marks::is_empty),
-                            move || markdown(move || text.get()),
+                            move || markdown(thread, move || text.get()),
                         )
-                        .otherwise(move || marked(text, marks))
+                        .otherwise(move || marked(thread, text, marks))
                         .into_element()
                     }
                 },
@@ -261,26 +262,28 @@ pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
         )
 }
 
-fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
+fn markdown(thread: ThreadId, text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     let read = links::reader(markdown::options());
-    dressed(text_view().document(move || read(text())))
+    dressed(thread, text_view().document(move || read(text())))
 }
 
 /// The same with what is looked for marked.
-fn marked(text: Memo<SharedString>, marks: Memo<Marks>) -> TextViewElement {
-    let place = use_context::<Place>();
+fn marked(thread: ThreadId, text: Memo<SharedString>, marks: Memo<Marks>) -> TextViewElement {
     let read = links::reader(markdown::options());
-    let marked = text_view()
-        .document(move || {
-            let document = read(text.get());
-            marks.with(|marks| markdown::mark(document, marks))
-        })
-        .render_custom(move |node: &CustomNode| in_marks(node, place));
-    dressed(marked)
+    let marked = text_view().document(move || {
+        let document = read(text.get());
+        marks.with(|marks| markdown::mark(document, marks))
+    });
+    dressed(thread, marked)
 }
 
-fn dressed(view: TextViewElement) -> TextViewElement {
+fn dressed(thread: ThreadId, view: TextViewElement) -> TextViewElement {
+    let (pictures, place) = (Pictures::of(thread), use_context::<Place>());
     view.options(markdown::options())
+        .render_custom(move |node: &CustomNode| match node.name.as_str() {
+            PICTURE => pictures.draw(node).into_element(),
+            _ => in_marks(node, place),
+        })
         .on_link_press(links::follow())
         // A link has the menu of the text around it, to copy what is selected.
         .context_menu(Vec::new())
