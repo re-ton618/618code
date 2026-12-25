@@ -239,7 +239,9 @@ fn stay_in_touch(Here { store, .. }: Here) {
 }
 
 /// What the system has at the bottom of the screen: its own bar, or the
-/// keyboard over that.
+/// keyboard over that. As that slides, NSH lays out what is over it once and has
+/// the system move it along, for `keyboard_duration`: a change of
+/// `keyboard_height` is all it takes.
 fn under() -> f32 {
     safe_area().bottom.0.max(keyboard_height().0)
 }

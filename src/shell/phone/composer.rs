@@ -13,13 +13,13 @@ use nsh_core::prelude::*;
 
 use super::menu::{self, row};
 use super::{BAR_TEXT_MOST, PADDING, setup};
-use crate::agent::Permission;
 use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, select, steering};
 use crate::shell::chat::composer::field::{PADDING_Y, field, line_height};
 use crate::shell::chat::composer::hints::hints;
 use crate::shell::chat::composer::{Sends, notices};
+use crate::shell::chat::menus::icon;
 use crate::shell::parts::dismiss;
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
@@ -30,6 +30,7 @@ const CELL: f32 = 48.0;
 const MOST_MODEL: f32 = 150.0;
 const SEND_WIDTH: f32 = 64.0;
 const ICON_SIZE: f32 = 18.0;
+const STOP_SIZE: f32 = 16.0;
 const MODEL_SIZE: f32 = 13.0;
 const EFFORT_SIZE: f32 = 12.0;
 
@@ -150,22 +151,14 @@ fn model_cell(thread: ThreadId) -> ButtonElement {
 fn permission_cell(thread: ThreadId) -> ButtonElement {
     let Here { store, .. } = here();
     let sheet = menu::sheet();
-    let holds = store.select(move |model| {
-        let desk = model.desk(thread);
-        desk.map(|desk| desk.setup.permission).unwrap_or_default()
-    });
+    let holds = store.select(move |model| select::permission(model, thread));
     let label = move || SharedString::from(format!("Permission: {}", holds.get().label()));
     cell(move || {
         sheet.open("Permission", move || setup::permissions(thread));
     })
     .accessibility_label(label)
     .child(dynamic(move || {
-        let icon = match holds.get() {
-            Permission::Ask => Icon::AskFirst,
-            Permission::Edit => Icon::Edit,
-            Permission::Full => Icon::Unlocked,
-        };
-        glyph(icon, ICON_SIZE, Tone::Quiet)
+        glyph(icon(holds.get()), ICON_SIZE, Tone::Quiet)
     }))
 }
 
@@ -189,6 +182,12 @@ fn attach_cell(thread: ThreadId, left_out: Signal<Option<SharedString>>) -> Butt
         .child(glyph(Icon::Attach, ICON_SIZE, Tone::Quiet))
 }
 
+/// It is told from the others without being pointed at.
+fn stop_glyph() -> Svg {
+    let icon = Icon::Stop.view(STOP_SIZE);
+    icon.text_color(move || theme().destructive)
+}
+
 /// Sends what is typed or, while nothing is, stops the turn that runs. Held, it
 /// sends the other way than Settings has it, where a turn runs.
 fn send_cell(thread: ThreadId) -> impl IntoElement {
@@ -208,7 +207,10 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
             .border_color(move || theme().border)
             .on_press(move || send(sends.message(thread)))
             .when(tone == Tone::Accent, |cell| cell.bg(tokens::chosen_tint))
-            .child(glyph(icon, ICON_SIZE, tone));
+            .child(match sends {
+                Sends::Stop => stop_glyph().into_element(),
+                _ => glyph(icon, ICON_SIZE, tone).into_element(),
+            });
         let has_two = matches!(sends, Sends::While(_))
             && store.peek(|model| steering::ways(model, thread).len() > 1);
         if has_two {

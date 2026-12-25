@@ -41,6 +41,9 @@ const NAMES_KEEP: Millis = 10_000;
 /// The largest picture a phone gets: its longer side, and its bytes.
 const MOST_PIXELS: u32 = 2_048;
 const MOST_BYTES: usize = 600 * 1024;
+/// The same where a relay passes it on: the public ones let some 47 KB through a
+/// second, and the user is not to wait longer than for the text around it.
+const MOST_RELAYED: usize = 160 * 1024;
 /// Where the line puts the files that phones send, in the app's data folder, and
 /// how long they stay: a thread may be told of one again.
 const FROM_PHONES: &str = "from-phones";
@@ -265,7 +268,7 @@ impl Store {
                 self.phones_told(PhoneMessage::Left(key, Self::epoch()));
             }
             Event::Told(key, told) if self.may_come(key) => self.hear_phone(key, told),
-            Event::Wants(key, number, want) if self.may_come(key) => self.fetch(number, want),
+            Event::Wants(key, number, want) if self.may_come(key) => self.fetch(key, number, want),
             Event::Told(..) => {}
             Event::Wants(_, number, _) => {
                 self.give(number, Err("This phone is not paired any more.".to_owned()));
@@ -445,7 +448,7 @@ impl Store {
     }
 
     /// Looks up what a phone asked for under this number.
-    fn fetch(&self, number: u64, want: Want) {
+    fn fetch(&self, phone: Key, number: u64, want: Want) {
         const GONE: &str = "It is not there any more.";
         let folder = |thread| self.peek(|model| select::folder(model, ThreadId(thread)));
         match want {
@@ -467,11 +470,14 @@ impl Store {
             } => {
                 let folder = folder(thread);
                 let keeps = data_dir().map(|data| data.join("pictures"));
+                let there = |model: &Model| model.phones.there.get(&phone).cloned();
+                let is_direct = self.peek(there).is_some_and(|there| there.way.direct);
+                let most_bytes = if is_direct { MOST_BYTES } else { MOST_RELAYED };
                 self.give_read(number, move || {
                     let folder = folder.as_ref().map(|folder| Path::new(folder.as_str()));
                     let found = pictures::look(&address, folder, keeps.as_deref())?;
                     let most = most.clamp(1, MOST_PIXELS);
-                    let small = pictures::small::small(&found.file, most, MOST_BYTES)?;
+                    let small = pictures::small::small(&found.file, most, most_bytes)?;
                     Ok(small.bytes)
                 });
             }
