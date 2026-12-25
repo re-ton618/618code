@@ -74,7 +74,7 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
                     .into_element(),
             )
         }
-        Kind::Settings | Kind::Agents | Kind::Usage => None,
+        Kind::Settings | Kind::Agents | Kind::Usage | Kind::Capri => None,
     };
     let label = view()
         .flex_1()

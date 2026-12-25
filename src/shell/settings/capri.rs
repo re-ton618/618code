@@ -1,5 +1,6 @@
-//! Capri: whether she is there, the model she thinks with, her key, and
-//! the talk with her, which can be had from here too.
+//! Capri: whether she is there, the model she thinks with, her key, and the
+//! app's volume. What she and the user say is in a tab of its own
+//! ([`crate::shell::capri`]).
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -7,30 +8,29 @@ use nsh_core::prelude::*;
 use super::{CELL_PADDING, TEXT_SIZE};
 use crate::TITLE;
 use crate::app::APP_ID;
-use crate::model::capri::{self, Exchange, KEY, Message as CapriMessage, Phase};
+use crate::model::capri::{self, KEY};
 use crate::model::settings::Message as SettingsMessage;
+use crate::model::tabs::Kind;
 use crate::model::{Message, catalog};
 use crate::shell::model_list::model_list;
 use crate::shell::{Here, here};
 use crate::ui::{
-    accent_button, choice, chrome_text_button, edged, label_column_row, percent_slider,
-    section_title, strip, warning_strip,
+    button, choice, edged, label_column_row, percent_slider, section_title, strip, warning_strip,
 };
 
-/// Between a question and its answer.
-const EXCHANGE_GAP: f32 = 2.0;
-const EXCHANGE_PADDING: f32 = 8.0;
 /// "100%" stands still as it changes.
 const PERCENT_WIDTH: f32 = 32.0;
 
 pub(super) fn page() -> View {
-    let Here { store, .. } = here();
-    let on = store.select(|model| model.settings.capri.on);
+    let here = here();
+    let on = here.store.select(|model| model.settings.capri.on);
+    let talk = button("Open her tab", move || here.show(Kind::Capri));
     view()
         .w_full()
         .child(section_title("Capri"))
         .child(on_row())
         .child(model_rows())
+        .child(label_column_row("Talk").child(edged(talk).flex_1().justify_center()))
         .child(lined(strip(
             "Ask her what your threads are up to, from any app, and she tells you in a sentence \
              or two. She only reads and talks. The last turns of your threads go to this model \
@@ -48,7 +48,6 @@ pub(super) fn page() -> View {
                 .w_full()
                 .child(section_title("Key"))
                 .child(key())
-                .child(talk())
                 .into_element()
         }))
 }
@@ -179,64 +178,4 @@ fn key() -> View {
 /// Whether the compositor is one that leaves an app's keys to its settings.
 fn on_hyprland() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-}
-
-fn talk() -> View {
-    let Here { store, .. } = here();
-    let phase = store.select(capri::phase);
-    let trouble = store.select(|model| model.capri.trouble.clone());
-    let exchanges = store.select(|model| model.capri.talk.clone());
-    let some = computed(move || exchanges.with(|all| !all.is_empty()));
-    let tell = move |message| store.dispatch(Message::Capri(message));
-    view()
-        .w_full()
-        .child(section_title("Talk").child(when(some, move || {
-            chrome_text_button("Start over", move || tell(CapriMessage::Forgotten))
-                .border_l_1()
-                .border_color(move || theme().border)
-        })))
-        .child(label_column_row("Now").child(dynamic(move || {
-            let phase = phase.get();
-            let (label, message) = match phase {
-                None => ("Talk to her", CapriMessage::Pressed),
-                Some(Phase::Opening) => ("Opening the microphone\u{2026}", CapriMessage::Hushed),
-                Some(Phase::Listening) => ("Listening. Press to send", CapriMessage::Pressed),
-                Some(Phase::Thinking) => ("Thinking. Press to stop", CapriMessage::Hushed),
-                Some(Phase::Speaking) => ("Talking. Press to stop", CapriMessage::Hushed),
-            };
-            let press = accent_button(label, move || tell(message.clone()));
-            edged(press).flex_1().min_w(px(0.0)).justify_center()
-        })))
-        .child(dynamic(move || {
-            let why = trouble.get()?;
-            Some(lined(warning_strip(why)).into_element())
-        }))
-        .child(when(
-            move || !some.get(),
-            || strip("Nothing was said yet. What you two say stays here until the app closes."),
-        ))
-        .child(dynamic(move || {
-            // The last one first: that is the one looked for.
-            let all = exchanges.get();
-            untracked(|| all.iter().rev().map(exchange).collect::<Vec<_>>())
-        }))
-}
-
-/// What was asked, and what she said to it.
-fn exchange(of: &Exchange) -> View {
-    let says = |says: &SharedString| {
-        text(says.clone())
-            .selectable(true)
-            .text_size(px(TEXT_SIZE))
-            .line_height(nsh_core::LineHeight::Multiple(1.5))
-    };
-    lined(
-        view()
-            .w_full()
-            .px(px(CELL_PADDING))
-            .py(px(EXCHANGE_PADDING))
-            .gap(px(EXCHANGE_GAP))
-            .child(says(&of.asked).text_color(move || theme().muted_foreground))
-            .child(says(&of.said).text_color(move || theme().foreground)),
-    )
 }

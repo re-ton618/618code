@@ -308,46 +308,46 @@ fn failure(thread: ThreadId, id: EntryId, why: SharedString) -> View {
     }))
 }
 
+/// Why something failed, all of it.
+pub(in crate::shell) fn failed(why: SharedString) -> View {
+    view()
+        .w_full()
+        .flex_row()
+        .pr(px(END_PADDING))
+        .bg(tokens::failed_tint)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))
+        .child(
+            text(why)
+                .flex_1()
+                .min_w(px(0.0))
+                .py(px((ROW_HEIGHT - FAILED_LINE_HEIGHT) / 2.0))
+                .text_size(px(ROW_TEXT_SIZE))
+                .line_height(px(FAILED_LINE_HEIGHT))
+                .select_text()
+                .text_color(move || theme().destructive),
+        )
+}
+
 fn can_retry(thread: ThreadId, why: SharedString, prompt: Draft) -> View {
     let Here { store, .. } = here();
     let again = move || {
         let prompted = ThreadMessage::Prompted(thread, prompt.clone());
         store.dispatch(Message::Threads(prompted));
     };
-    view()
-        .w_full()
-        .child(
-            view()
-                .w_full()
-                .flex_row()
-                .pr(px(END_PADDING))
-                .bg(tokens::failed_tint)
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))
-                .child(
-                    text(why)
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .py(px((ROW_HEIGHT - FAILED_LINE_HEIGHT) / 2.0))
-                        .text_size(px(ROW_TEXT_SIZE))
-                        .line_height(px(FAILED_LINE_HEIGHT))
-                        .select_text()
-                        .text_color(move || theme().destructive),
-                ),
-        )
-        .child(
-            view()
-                .w_full()
-                .h(px(CELLS_HEIGHT + tokens::CHROME_BORDER_WIDTH))
-                .flex_row()
-                .bg(move || theme().card)
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(
-                    accent_button("Retry", again)
-                        .border_r_1()
-                        .border_color(move || theme().border),
-                ),
-        )
+    view().w_full().child(failed(why)).child(
+        view()
+            .w_full()
+            .h(px(CELLS_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+            .flex_row()
+            .bg(move || theme().card)
+            .border_b_1()
+            .border_color(move || theme().border)
+            .child(
+                accent_button("Retry", again)
+                    .border_r_1()
+                    .border_color(move || theme().border),
+            ),
+    )
 }

@@ -28,6 +28,7 @@
 mod add_tab_menu;
 mod agents;
 mod bottom_bar;
+mod capri;
 mod chat;
 mod file;
 mod folder;

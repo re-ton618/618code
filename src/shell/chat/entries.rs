@@ -127,7 +127,24 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         _ => Vec::new(),
     });
     let at = store.entry(thread, id, |entry| entry.at);
-    let ago = store.ago(move || at.get());
+    let says = dynamic(move || match short.get() {
+        Some(short) => shortened(thread, id, short, flip.clone()).into_element(),
+        None => when(
+            move || words.with(|words| !words.is_empty()),
+            move || spoken(move || words.get()),
+        )
+        .into_element(),
+    });
+    users_words(says, files, store.ago(move || at.get()))
+}
+
+/// The strip of what the user `says`, wherever that is, and of the `files`
+/// that go with it.
+pub(in crate::shell) fn users_words(
+    says: impl IntoElement,
+    files: Memo<Vec<SharedString>>,
+    ago: Memo<SharedString>,
+) -> View {
     let file = |path: SharedString| {
         view()
             .tooltip(hint(format::path(&path)))
@@ -173,14 +190,7 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
                 .flex_1()
                 .min_w(px(0.0))
                 .py(px(SAID_PADDING_Y))
-                .child(dynamic(move || match short.get() {
-                    Some(short) => shortened(thread, id, short, flip.clone()).into_element(),
-                    None => when(
-                        move || words.with(|words| !words.is_empty()),
-                        move || spoken(move || words.get()),
-                    )
-                    .into_element(),
-                }))
+                .child(says)
                 .child(dynamic(move || {
                     let files = files.get();
                     (!files.is_empty()).then(|| {
@@ -207,7 +217,7 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         ))
 }
 
-fn spoken(words: impl IntoReactive<SharedString>) -> Text {
+pub(in crate::shell) fn spoken(words: impl IntoReactive<SharedString>) -> Text {
     text(words)
         .text_size(px(prose::TEXT_SIZE))
         .line_height(px(prose::LINE_HEIGHT))

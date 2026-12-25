@@ -38,12 +38,14 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let layout = storage::load_layout();
-    let model = model::Model::new(
+    let epoch = store::Store::epoch();
+    let mut model = model::Model::new(
         storage::load_settings(),
         &storage::load_work(),
-        store::Store::epoch(),
+        epoch,
         layout.as_ref(),
     );
+    model.capri.talk = storage::load_talk(epoch);
     root(
         model,
         Arc::new(omp::process::Installed),

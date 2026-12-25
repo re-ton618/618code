@@ -71,6 +71,7 @@ pub(crate) fn tab_title(model: &Model, kind: Kind) -> SharedString {
             .map(folders::title)
             .unwrap_or_default(),
         Kind::Usage => "Usage".into(),
+        Kind::Capri => "Capri".into(),
     }
 }
 

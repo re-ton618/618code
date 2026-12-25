@@ -157,6 +157,7 @@ struct Unsaved {
     settings: bool,
     layout: bool,
     work: bool,
+    talk: bool,
     /// Counts the changes: only the last one's wait ends in a save.
     changes: u64,
 }
@@ -440,6 +441,7 @@ impl Store {
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),
                 Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
                 Effect::ApplyTheme(id) => theme::apply(id),
+                Effect::SaveTalk => self.save_soon(|unsaved| unsaved.talk = true),
             }
         }
     }
@@ -563,6 +565,7 @@ impl Store {
             settings,
             layout,
             work,
+            talk,
             ..
         } = self.unsaved.replace(Unsaved::default());
         self.peek(|model| {
@@ -574,6 +577,9 @@ impl Store {
             }
             if work {
                 storage::save_work(&model.work(self.epoch));
+            }
+            if talk {
+                storage::save_talk(&model.capri.talk, self.epoch);
             }
         });
     }

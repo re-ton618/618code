@@ -212,6 +212,8 @@ pub(crate) enum Effect {
     /// Keeps the folders and the threads.
     SaveWork,
     ApplyTheme(crate::theme::Id),
+    /// Keeps what the user and Capri said.
+    SaveTalk,
 }
 
 /// Who is to hear of an update.

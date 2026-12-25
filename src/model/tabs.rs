@@ -35,13 +35,15 @@ pub(crate) enum Kind {
     File(FileId),
     /// What the agents used ([`super::usage`]).
     Usage,
+    /// The talk with Capri.
+    Capri,
 }
 
 impl Kind {
     pub(crate) fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
-            Self::Settings | Self::Agents | Self::File(_) | Self::Usage => None,
+            Self::Settings | Self::Agents | Self::File(_) | Self::Usage | Self::Capri => None,
         }
     }
 
@@ -53,6 +55,7 @@ impl Kind {
             Self::Agents => "agents".to_owned(),
             Self::File(FileId(number)) => format!("{FILE_SLUG}{number}"),
             Self::Usage => "usage".to_owned(),
+            Self::Capri => "capri".to_owned(),
         }
     }
 
@@ -61,6 +64,7 @@ impl Kind {
             "settings" => Some(Self::Settings),
             "agents" => Some(Self::Agents),
             "usage" => Some(Self::Usage),
+            "capri" => Some(Self::Capri),
             _ => {
                 let number = |start| slug.strip_prefix(start)?.parse().ok();
                 let thread = number(THREAD_SLUG).map(|of| Self::Thread(ThreadId(of)));
@@ -632,6 +636,7 @@ mod tests {
             Kind::Agents,
             Kind::File(FileId(1)),
             Kind::Usage,
+            Kind::Capri,
         ] {
             assert_eq!(Kind::from_slug(&kind.slug()), Some(kind));
             assert_eq!(Kind::of(&kind.panel()), Some(kind));

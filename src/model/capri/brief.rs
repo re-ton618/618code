@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::fmt::Write;
 
-use super::{Exchange, GOES_ON, IN_MIND, MOST};
+use super::MOST;
+use super::talk::{self, GOES_ON, IN_MIND, KEPT, Words};
 use crate::TITLE;
 use crate::agent::{StepState, Tool, TurnOutcome};
 use crate::format;
@@ -21,6 +22,8 @@ const RECENT: Millis = 12 * 60 * 60_000;
 /// The most threads she is told of, and the most that are read for her.
 const THREADS: usize = 12;
 const READ: usize = 4;
+/// And of the archived ones, by name.
+const PUT_AWAY: usize = 6;
 /// How many turns that ended she is told of, of each.
 const TURNS: usize = 3;
 /// How much of the turn under way: what was said, and what was done.
@@ -104,8 +107,8 @@ pub(super) fn unread(model: &Model, now: Millis) -> Vec<ThreadId> {
     unread.map(|thread| thread.id).take(READ).collect()
 }
 
-/// All she is told with what the user `said`.
-pub(super) fn prompt(model: &Model, now: Millis, said: &str) -> String {
+/// All she is told with what the user `asks`.
+pub(super) fn prompt(model: &Model, now: Millis, asks: &str) -> String {
     let (threads, more) = of_interest(model, now);
     let mut to = String::new();
     about_her(&mut to, model);
@@ -115,23 +118,33 @@ pub(super) fn prompt(model: &Model, now: Millis, said: &str) -> String {
     for thread in threads {
         tell(&mut to, model, now, thread);
     }
+    put_away(&mut to, model, now);
     if more > 0 {
         let _ = writeln!(to, "({more} other threads are not listed here.)");
     }
-    let capri = &model.capri;
-    if let Some(last) = capri.earlier.last() {
+    let talk = &model.capri.talk;
+    let earlier = talk.earlier(now);
+    if let Some(last) = earlier.last() {
         let ago = format::elapsed(now - last.at);
         let _ = writeln!(
             to,
             "\nAn earlier talk of you two, {ago} ago. It is over: go back to it only if he does."
         );
-        exchanges(&mut to, &capri.earlier);
+        said(&mut to, earlier);
     }
-    if !capri.talk.is_empty() {
+    let so_far = talk.in_mind(now);
+    if !so_far.is_empty() {
         to.push_str("\nYour talk so far:\n");
-        exchanges(&mut to, &capri.talk);
+        said(&mut to, so_far);
+        // The talk goes on over a restart, which ends what a thread asked.
+        to.push_str(
+            "What you two said of a thread there was so then, and may be over: he may have \
+             answered it, or it ended. What each does and asks now is only what its <thread> \
+             above says. One with no <thread> above is gone from your list: say so, and do not \
+             take another for it.\n",
+        );
     }
-    let _ = write!(to, "\nHe says now: {said}");
+    let _ = write!(to, "\nHe says now: {asks}");
     to
 }
 
@@ -152,18 +165,22 @@ fn about_her(to: &mut String, model: &Model) {
          He reaches you from any app with Alt and the backtick, the key under Escape: once to \
          talk, again to send, and while you talk to cut you off and talk again. It is not held \
          down.{key} On Hyprland that key needs a line in Hyprland's own settings, which your page \
-         shows. Without the key: the button Talk to her on your page.\n\
+         shows. Without the key: the button Talk to her in your tab.\n\
          Two tones tell him where you are: a rising one once you listen, so he waits for it, and a \
          falling one once you heard him. A cell in the bottom bar shows it too.\n\
-         Your page is Capri in the settings: on and off, your model, {TITLE}'s volume, the key, \
-         and what you two said, with Start over to forget it. You cannot change any of it.\n\
+         Your tab is Capri, in the File menu: what you two said is there to read, the last {KEPT} \
+         things of it, and stays when the app closes. Forget all there erases it for good.\n\
+         Your page is Capri in the settings: on and off, your model, {TITLE}'s volume and the key. \
+         You cannot change any of it.\n\
          {TITLE}'s volume is at {} percent now. It is for your voice and tones, and nothing else \
          on his computer.\n\
          You think with {thinks}, and get the last turns of his threads with each question. What \
          turns his words into text is {hears}, chosen in the settings under Voice. Your voice is \
          made on his computer.\n\
          You listen for {} seconds at most. You remember the last {IN_MIND} exchanges. After {} \
-         hours of silence a new talk begins, and as the app closes all of it is forgotten.\n\
+         hours of silence a new talk begins, with only the end of the last one in your mind. \
+         Closing the app changes nothing of that. What is older you cannot look up: he can, in \
+         your tab.\n\
          You cannot yet speak up by yourself or pass anything on to a thread.\n\
          </you>",
         settings.volume,
@@ -172,9 +189,13 @@ fn about_her(to: &mut String, model: &Model) {
     );
 }
 
-fn exchanges(to: &mut String, all: &[Exchange]) {
-    for Exchange { asked, said, .. } in all {
-        let _ = writeln!(to, "He: {asked}\nYou: {said}");
+fn said(to: &mut String, entries: &[talk::Entry]) {
+    for entry in entries {
+        let _ = match &entry.words {
+            Words::Asked(words) => writeln!(to, "He: {}", cut(words, ANSWERED)),
+            Words::Said(words) => writeln!(to, "You: {}", cut(words, ANSWERED)),
+            Words::Failed(_) => writeln!(to, "(You could not answer that.)"),
+        };
     }
 }
 
@@ -248,6 +269,25 @@ fn tell(to: &mut String, model: &Model, now: Millis, thread: &Thread) {
     to.push_str("</thread>\n");
 }
 
+/// The archived threads that were at work lately. She is asked about one
+/// by its name all the same, and would take another for it.
+fn put_away(to: &mut String, model: &Model, now: Millis) {
+    let of_user = |of: &&Thread| of.archived && of.parent.is_none() && of.begun();
+    let mut all: Vec<_> = model.threads.values().filter(of_user).collect();
+    all.retain(|thread| now - thread.changed_at < RECENT);
+    all.sort_by_key(|thread| Reverse(thread.changed_at));
+    for thread in all.into_iter().take(PUT_AWAY) {
+        let (project, _) = select::works_in(model, thread.id);
+        let _ = writeln!(
+            to,
+            "<thread title=\"{}\" project=\"{project}\">\n\
+             He archived it: it does nothing and asks nothing any more. Tell of it only if he \
+             asks about it.\n</thread>",
+            thread.title
+        );
+    }
+}
+
 fn state(thread: &Thread) -> &'static str {
     match thread.status {
         Status::Running => "works",
@@ -255,7 +295,7 @@ fn state(thread: &Thread) -> &'static str {
         Status::AwaitsAnswer => "waits for him to answer a question",
         Status::Done => "is finished and he has not looked yet",
         Status::Failed { .. } => "has failed",
-        Status::Idle => "rests",
+        Status::Idle => "is at rest and asks him nothing",
     }
 }
 
@@ -369,7 +409,7 @@ fn step(to: &mut String, call: &ToolCall) {
 
 /// `text` in at most some `most` letters: how it begins and, twice as much,
 /// how it ends, where what came of it is.
-fn cut(text: &str, most: usize) -> Cow<'_, str> {
+pub(super) fn cut(text: &str, most: usize) -> Cow<'_, str> {
     let text = text.trim();
     let count = text.chars().count();
     if count <= most {

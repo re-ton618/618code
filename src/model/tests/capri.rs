@@ -2,8 +2,9 @@
 //! microphone, her model and her voice, and what she is told.
 
 use super::*;
+use crate::model::capri::talk::{GOES_ON, KEPT, SavedTalk, Talk, Words};
 use crate::model::capri::{
-    Cue, GIVES_UP, GOES_ON, MOST, Message as CapriMessage, Order, PATIENCE, Phase, phase,
+    Cue, GIVES_UP, MOST, Message as CapriMessage, Order, PATIENCE, Phase, phase,
 };
 use crate::model::settings::Message as SettingsMessage;
 use crate::model::voice::engines::{self, Ready};
@@ -81,6 +82,28 @@ fn ask(model: &mut Model, now: Millis, capture: u32, what: &str) -> String {
     prompt.expect("her model is asked")
 }
 
+/// All that was said, in a line each.
+fn talk(model: &Model) -> Vec<String> {
+    let talk = &model.capri.talk;
+    let rows = talk.numbers().map(|number| talk.row(number).unwrap());
+    let line = |words: Words| match words {
+        Words::Asked(words) => format!("> {words}"),
+        Words::Said(words) => words.to_string(),
+        Words::Failed(why) => format!("! {why}"),
+    };
+    rows.map(|row| line(row.entry.words)).collect()
+}
+
+/// A world that starts at `epoch` with what `model` keeps, whose own did at
+/// `began`, through what is written.
+fn next_run(model: &Model, began: Millis, epoch: Millis) -> Model {
+    let written = serde_json::to_string(&model.capri.talk.saved(began)).unwrap();
+    let kept: SavedTalk = serde_json::from_str(&written).unwrap();
+    let mut next = with_capri();
+    next.capri.talk = Talk::restored(kept, epoch);
+    next
+}
+
 #[test]
 fn a_press_listens_the_next_one_asks_and_the_answer_is_spoken() {
     let mut model = with_capri();
@@ -107,7 +130,10 @@ fn a_press_listens_the_next_one_asks_and_the_answer_is_spoken() {
     assert_eq!(phase(&model), Some(Phase::Speaking));
     spoken(&mut model, 2);
     assert_eq!(phase(&model), None);
-    assert_eq!(model.capri.talk.len(), 1);
+    assert_eq!(
+        talk(&model),
+        ["> What's up?", "All quiet, go kill your boss."]
+    );
     // None of it is in a thread's draft.
     assert!(
         model
@@ -154,9 +180,10 @@ fn what_goes_wrong_is_spoken_and_kept_to_read() {
     ask(&mut model, 0, 2, "What's up?");
     assert_eq!(trouble(&model).as_str(), "");
     let failed = CapriMessage::Answered(2, Err("Overloaded".into()));
-    assert!(capri(&mut model, 0, failed)[0].starts_with("say 3 I can't"));
-    assert_eq!(trouble(&model).as_str(), "Overloaded");
-    assert!(model.capri.talk.is_empty());
+    let failed = update(&mut model, 0, Message::Capri(failed)).effects;
+    assert!(failed.contains(&Effect::SaveTalk));
+    assert!(told(&failed)[0].starts_with("say 3 I can't"));
+    assert_eq!(talk(&model), ["> What's up?", "! Overloaded"]);
     let mute = CapriMessage::Spoken(3, Err("No speaker".into()));
     capri(&mut model, 0, mute);
     assert_eq!(trouble(&model).as_str(), "No speaker");
@@ -170,7 +197,7 @@ fn what_goes_wrong_is_spoken_and_kept_to_read() {
         CapriMessage::Answered(4, Err("Overloaded".into())),
     );
     assert_eq!(capri(&mut model, 0, CapriMessage::Hushed), ["hush"]);
-    assert_eq!(trouble(&model).as_str(), "Overloaded");
+    assert_eq!(talk(&model)[2..], ["> And now?", "! Overloaded"]);
 
     // Nor is an answer lost with the word before it.
     ask(&mut model, 0, 4, "Still there?");
@@ -268,6 +295,8 @@ fn she_neither_listens_nor_thinks_without_end() {
     assert_eq!(says[0], "hush");
     assert!(says[1].contains("I can't get my head straight"), "{says:?}");
     assert_eq!(answer(&mut model, GIVES_UP, 4, "Late."), [""; 0]);
+    let why = "! Her model did not answer in time.";
+    assert_eq!(talk(&model)[2..], ["> And now?", why]);
 }
 
 #[test]
@@ -308,6 +337,108 @@ fn a_talk_goes_on_until_nothing_was_said_for_hours() {
     assert!(!prompt.contains("Your talk so far"));
     capri(&mut model, GOES_ON, CapriMessage::Forgotten);
     assert!(!ask(&mut model, GOES_ON, 7, "Hey.").contains("Question"));
+}
+
+#[test]
+fn a_talk_goes_on_in_the_next_run_of_the_app() {
+    const EPOCH: Millis = 1_790_000_000_000;
+    let mut model = with_capri();
+    ask(&mut model, 5_000, 1, "How's login?");
+    answer(&mut model, 6_000, 1, "It passes.");
+    ask(&mut model, 7_000, 2, "And Redis?");
+    // The app closes before she answers that.
+    let restarted = EPOCH + HOUR;
+    let mut next = next_run(&model, EPOCH, restarted);
+    assert_eq!(
+        talk(&next),
+        ["> How's login?", "It passes.", "> And Redis?"]
+    );
+    let row = next.capri.talk.row(2).unwrap();
+    assert_eq!(row.entry.at, 7_000 - HOUR);
+    assert!(!row.begins && row.after_hers);
+    let prompt = ask(&mut next, 1_000, 1, "So?");
+    let so_far = "Your talk so far:\nHe: How's login?\nYou: It passes.\nHe: And Redis?\n";
+    assert!(prompt.contains(so_far), "{prompt}");
+    assert!(!prompt.contains("An earlier talk"));
+    // What a thread asked as they talked ended with the app: she once told
+    // of it as if it still waited.
+    let (_, after) = prompt.split_once("He: And Redis?\n").unwrap();
+    assert!(after.starts_with("What you two said of a thread there was so then"));
+    assert!(after.contains("One with no <thread> above is gone from your list"));
+
+    // Hours later it is another one, whichever run they passed in.
+    let mut next = next_run(&model, EPOCH, EPOCH + 5 * HOUR);
+    let prompt = ask(&mut next, 7_000, 1, "Hey.");
+    assert!(prompt.contains("An earlier talk of you two, 5h 00m ago."));
+    assert!(!prompt.contains("Your talk so far"));
+    let begins = |number| next.capri.talk.row(number).unwrap().begins;
+    assert_eq!([0, 1, 2, 3].map(begins), [true, false, false, true]);
+
+    // A run that never had her keeps loading.
+    let none: SavedTalk = serde_json::from_str("{}").unwrap();
+    assert!(Talk::restored(none, 0).is_empty());
+}
+
+#[test]
+fn an_entry_that_cannot_be_read_takes_no_other_with_it() {
+    let written = r#"{"entries":[{"at":1,"asked":"What's up?"},
+        {"at":2,"hummed":"La la."},{"at":3,"said":"All quiet."}]}"#;
+    let mut model = with_capri();
+    model.capri.talk = Talk::restored(serde_json::from_str(written).unwrap(), 0);
+    assert_eq!(talk(&model), ["> What's up?", "All quiet."]);
+}
+
+#[test]
+fn no_more_is_kept_or_told_than_there_is_room_for() {
+    let mut model = with_capri();
+    let long = "word ".repeat(10_000);
+    for at in 1..=KEPT as u32 {
+        ask(&mut model, 0, at, &format!("Question {at}."));
+        answer(&mut model, 0, 2 * at - 1, &long);
+        spoken(&mut model, 2 * at);
+    }
+    let kept = &model.capri.talk;
+    assert_eq!(kept.numbers(), 400..800);
+    assert_eq!(talk(&model)[0], "> Question 201.");
+    assert!(kept.row(399).is_none() && kept.row(400).unwrap().begins);
+    let written = serde_json::to_string(&kept.saved(0)).unwrap();
+    assert!(written.len() < 1_000_000, "{}", written.len());
+
+    let number = KEPT as u32 + 1;
+    let prompt = ask(&mut model, 0, number, "And now?");
+    let (_, so_far) = prompt.split_once("Your talk so far:").unwrap();
+    assert!(so_far.len() < 11_000, "{}", so_far.len());
+}
+
+#[test]
+fn a_question_without_an_answer_stays_in_the_talk() {
+    let mut model = with_capri();
+    ask(&mut model, 0, 1, "How's login?");
+    capri(
+        &mut model,
+        0,
+        CapriMessage::Answered(1, Err("Overloaded".into())),
+    );
+    // This one is cut off by the next.
+    ask(&mut model, 0, 2, "Try again.");
+    let prompt = ask(&mut model, 0, 3, "No, Redis.");
+    let so_far = "He: How's login?\n(You could not answer that.)\nHe: Try again.\n";
+    assert!(prompt.contains(so_far), "{prompt}");
+    // Why is for the user to read.
+    assert!(!prompt.contains("Overloaded"));
+}
+
+#[test]
+fn what_is_forgotten_gets_no_answer_and_is_not_kept() {
+    let mut model = with_capri();
+    ask(&mut model, 0, 1, "What's up?");
+    model.capri.talk.top = Some(0);
+    let forgotten = update(&mut model, 0, Message::Capri(CapriMessage::Forgotten));
+    assert!(forgotten.effects.contains(&Effect::SaveTalk));
+    assert_eq!(told(&forgotten.effects), ["hush"]);
+    answer(&mut model, 0, 1, "All quiet.");
+    assert!(model.capri.talk.is_empty() && model.capri.talk.top.is_none());
+    assert_eq!(talk(&next_run(&model, 0, 0)), [""; 0]);
 }
 
 /// What she is told of the thread called `title`.
@@ -356,6 +487,20 @@ fn she_is_told_what_each_thread_does_and_waits_for() {
     // No more than the last turns of sixty.
     let flaky = told_of(&prompt, "Flaky checkout test");
     assert_eq!(flaky.matches("He wrote:").count(), 3);
+}
+
+#[test]
+fn she_knows_by_name_what_was_archived_lately() {
+    let mut model = with_capri();
+    threads(&mut model, ThreadMessage::Archived(LOGIN));
+    let prompt = ask(&mut model, 2_000, 1, "What does login want?");
+    // Else she takes the request of another thread for its own.
+    let login = told_of(&prompt, "Fix login");
+    assert!(login.contains("He archived it: it does nothing and asks nothing any more."));
+    assert!(!login.contains("Agent:"), "{login}");
+    // Not for ever.
+    let prompt = ask(&mut model, 13 * HOUR, 2, "And now?");
+    assert!(!prompt.contains("Fix login"), "{prompt}");
 }
 
 #[test]
@@ -510,6 +655,7 @@ fn she_knows_how_she_is_set_now() {
     assert!(you.contains("Alt and the backtick") && !you.contains("it does nothing now"));
     assert!(you.contains("volume is at 20 percent now"), "{you}");
     assert!(you.contains("You think with Opus,") && you.contains("into text is Whisper Base,"));
+    assert!(you.contains("the last 400 things of it, and stays when the app closes."));
     assert!(
         you.contains("for 60 seconds at most. You remember the last 10 exchanges. After 3 hours")
     );

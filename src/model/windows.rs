@@ -469,7 +469,7 @@ impl Model {
                 let thread = self.threads.get(&id);
                 thread.is_none_or(|thread| thread.parent.is_none())
             }
-            Kind::Agents | Kind::Settings | Kind::Usage => true,
+            Kind::Agents | Kind::Settings | Kind::Usage | Kind::Capri => true,
         })
     }
 

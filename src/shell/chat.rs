@@ -21,9 +21,11 @@ mod subagent;
 mod tools;
 mod turn;
 
-pub(super) use prose::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE};
+pub(super) use entries::{spoken, users_words};
+pub(super) use prose::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, plain_prose};
 pub(super) use row::MONO;
 pub(super) use tools::{change_tint, sign, sign_color};
+pub(super) use turn::failed;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;

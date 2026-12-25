@@ -1,13 +1,14 @@
 //! What the app remembers between runs, through NSH's platform storage (a
 //! file in the app's data directory on the desktops): its settings, the
-//! layout of its windows, and its folders and threads. The conversations
-//! are OMP's to keep.
+//! layout of its windows, its folders and threads, and the talk with Capri.
+//! The conversations are OMP's to keep.
 
 use nsh_core::storage::Storage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Effort, Permission};
+use crate::agent::{Effort, Millis, Permission};
+use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
@@ -20,6 +21,7 @@ use crate::theme;
 pub(crate) const SETTINGS_KEY: &str = "618code.settings.v1";
 pub(crate) const LAYOUT_KEY: &str = "618code.layout.v1";
 pub(crate) const WORK_KEY: &str = "618code.work.v1";
+pub(crate) const TALK_KEY: &str = "618code.capri.v1";
 
 /// The settings that are kept. One added later takes its default, so
 /// earlier saves keep loading.
@@ -211,6 +213,15 @@ pub(crate) fn load_work() -> Work {
 
 pub(crate) fn save_work(work: &Work) {
     save(WORK_KEY, work);
+}
+
+/// What the user and Capri said, for a run that started at `epoch`.
+pub(crate) fn load_talk(epoch: Millis) -> Talk {
+    Talk::restored(load(TALK_KEY).unwrap_or_default(), epoch)
+}
+
+pub(crate) fn save_talk(talk: &Talk, epoch: Millis) {
+    save(TALK_KEY, &talk.saved(epoch));
 }
 
 /// What is kept under `key`; none where there is nothing or it cannot be

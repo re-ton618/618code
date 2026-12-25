@@ -260,6 +260,23 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
         )
 }
 
+/// Text that is no Markdown, laid out as [`prose`] is.
+pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
+    view()
+        .w_full()
+        .pl(px(MARK_COLUMN))
+        .pr(px(END_PADDING))
+        .py(px(PADDING_Y))
+        .child(
+            text(says)
+                .max_w(px(MEASURE))
+                .text_size(px(TEXT_SIZE))
+                .line_height(px(LINE_HEIGHT))
+                .select_text()
+                .text_color(move || theme().foreground),
+        )
+}
+
 fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     // A line that ends is meant to, as in any chat.
     let options = MarkdownOptions {

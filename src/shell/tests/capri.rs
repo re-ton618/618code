@@ -1,51 +1,71 @@
-//! Capri, from her page of Settings and the cell in the bar, with a
+//! Capri, from her tab, her page of Settings and the cell in the bar, with a
 //! stand-in for all she hears, thinks and speaks with.
 
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
-use nsh_testing::{DragOptions, MemoryStorage};
-use serde_json::json;
+use nsh_testing::{DragOptions, Headless, MemoryStorage};
+use serde_json::{Value, json};
 
 use super::voice::until_told;
 use super::{SOON, count, gone, seconds, start_on};
-use crate::storage::SETTINGS_KEY;
+use crate::storage::{SETTINGS_KEY, TALK_KEY};
 use crate::testing::Fake;
 
-#[test]
-fn a_talk_from_her_page_shows_in_the_bar_and_stays_to_be_read() {
-    let storage = MemoryStorage::new(None);
-    let fake = Arc::<Fake>::default();
+/// The app with her turned on and her tab open.
+fn her_tab(fake: &Arc<Fake>) -> (Headless, Arc<MemoryStorage>) {
+    let on = r#"{"volume":20,"capri":{"on":true}}"#;
+    let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), on.to_owned())]);
     let mut app = start_on(storage.clone(), fake.clone(), false);
-    app.press("label:Settings").unwrap();
-    app.press("label:Capri").unwrap();
-    app.wait_for("text:/^Opus, as in the default/").unwrap();
-    assert_eq!(count(&app, "label:Talk to her"), 0);
-    app.press("label:On").unwrap();
-    app.wait_for("label:Talk to her").unwrap();
-    seconds(&mut app, 1);
-    assert!(storage.entries()[SETTINGS_KEY].contains(r#""capri":{"on":true"#));
+    open(&mut app);
+    (app, storage)
+}
 
+fn open(app: &mut Headless) {
+    app.press("label:File").unwrap();
+    app.press("text:Capri").unwrap();
+    app.wait_for("role:tab >> text:Capri").unwrap();
+    app.wait_for("label:Talk to her").unwrap();
+}
+
+/// Asks her `what`, from the cell in her tab; the id of the prompt.
+fn ask(app: &mut Headless, fake: &Fake, what: &str) -> Value {
     app.press("label:Talk to her").unwrap();
     app.wait_for("label:Capri is about to listen").unwrap();
-    let start = until_told(&mut app, &fake, "dictation_start");
+    let start = until_told(app, fake, "dictation_start");
     let id = start["captureId"].clone();
     fake.says(json!({ "type": "dictation_state", "captureId": id, "state": "recording" }));
     app.wait_for("label:Capri is listening").unwrap();
     // The cell in the bar does what her key does.
     app.press("label:Capri is listening").unwrap();
-    until_told(&mut app, &fake, "dictation_stop");
-    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": "What's up?" }));
+    until_told(app, fake, "dictation_stop");
+    fake.says(json!({ "type": "dictation_end", "captureId": id, "text": what }));
     app.wait_for("label:Capri is thinking").unwrap();
-    let prompt = until_told(&mut app, &fake, "prompt");
+    let prompt = until_told(app, fake, "prompt");
     let asked = prompt["message"].as_str().unwrap();
-    assert!(asked.contains("Fix login") && asked.ends_with("What's up?"));
+    assert!(asked.contains("Fix login") && asked.ends_with(what));
+    prompt["id"].clone()
+}
 
+fn answers(fake: &Fake, id: &Value, says: &str) {
     fake.says(
         json!({ "type": "message_end", "message": { "role": "assistant",
-        "content": [{ "type": "text", "text": "All quiet." }] } }),
+        "content": [{ "type": "text", "text": says }] } }),
     );
-    fake.says(json!({ "type": "prompt_result", "id": prompt["id"], "status": "completed" }));
+    fake.says(json!({ "type": "prompt_result", "id": id, "status": "completed" }));
+}
+
+#[test]
+fn a_talk_is_had_and_read_in_her_tab_and_forgotten_on_a_second_press() {
+    let fake = Arc::<Fake>::default();
+    let (mut app, storage) = her_tab(&fake);
+    app.wait_for("text:/^Nothing was said yet/").unwrap();
+    assert_eq!(count(&app, "label:Forget all"), 0);
+    let id = ask(&mut app, &fake, "What's up?");
+    // What was heard shows before it is answered.
+    app.wait_for("text:What's up?").unwrap();
+    app.wait_for("label:Thinking. Press to stop").unwrap();
+    answers(&fake, &id, "All quiet.");
     app.wait_for("label:Capri is talking").unwrap();
     assert_eq!(fake.spoken(), ["All quiet."]);
     app.wait_for("text:All quiet.").unwrap();
@@ -56,9 +76,73 @@ fn a_talk_from_her_page_shows_in_the_bar_and_stays_to_be_read() {
     assert_eq!(fake.played()[2..], [400]);
     fake.has_played(2, None);
     gone(&mut app, "label:Capri is talking");
-    assert_eq!(count(&app, "text:What's up?"), 1);
-    app.press("label:Start over").unwrap();
+
+    app.hover("label:Forget all").unwrap();
+    app.press("label:Forget all").unwrap();
+    app.wait_for("text:Forget all?").unwrap();
+    app.hover("label:Talk to her").unwrap();
+    app.wait_for("text:Forget all").unwrap();
+    assert_eq!(count(&app, "text:All quiet."), 1);
+    app.press("label:Forget all").unwrap();
+    app.press("label:Forget all").unwrap();
     gone(&mut app, "text:All quiet.");
+    seconds(&mut app, 1);
+    assert!(!storage.entries()[TALK_KEY].contains("quiet"));
+}
+
+#[test]
+fn an_answer_that_comes_while_her_tab_is_closed_is_there_and_kept() {
+    let fake = Arc::<Fake>::default();
+    let (mut app, storage) = her_tab(&fake);
+    let id = ask(&mut app, &fake, "What's up?");
+    app.press_key("ctrl+shift+w").unwrap();
+    gone(&mut app, "role:tab >> text:Capri");
+    answers(&fake, &id, "All quiet.");
+    app.wait_for("label:Capri is talking").unwrap();
+    app.press("label:Capri is talking").unwrap();
+    open(&mut app);
+    app.wait_for("text:All quiet.").unwrap();
+
+    // Closed at once: what waits to be saved still is.
+    app.press_window_close("main").unwrap();
+    assert!(app.quit());
+    let mut app = start_on(storage, Arc::default(), false);
+    app.wait_for("text:What's up?").unwrap();
+    app.wait_for("text:All quiet.").unwrap();
+}
+
+#[test]
+fn a_question_that_gets_no_answer_says_why_under_it() {
+    let fake = Arc::<Fake>::default();
+    let (mut app, storage) = her_tab(&fake);
+    let id = ask(&mut app, &fake, "What's up?");
+    fake.says(
+        json!({ "type": "prompt_result", "id": id, "agentInvoked": true, "status": "error",
+            "error": { "message": "Overloaded", "retryable": true }, "sessionSettled": true }),
+    );
+    app.wait_for("text:Overloaded").unwrap();
+    app.wait_for("label:Capri is talking").unwrap();
+    assert!(fake.spoken()[0].starts_with("I can't get my head straight"));
+    seconds(&mut app, 1);
+    let mut app = start_on(storage, Arc::default(), false);
+    app.wait_for("text:What's up?").unwrap();
+    app.wait_for("text:Overloaded").unwrap();
+}
+
+#[test]
+fn her_page_turns_her_on_and_leads_to_her_tab() {
+    let storage = MemoryStorage::new(None);
+    let mut app = start_on(storage.clone(), Arc::default(), false);
+    app.press("label:Settings").unwrap();
+    app.press("label:Capri").unwrap();
+    app.wait_for("text:/^Opus, as in the default/").unwrap();
+    app.press("label:Open her tab").unwrap();
+    app.press("label:/^Capri is off/").unwrap();
+    app.press("label:On").unwrap();
+    seconds(&mut app, 1);
+    assert!(storage.entries()[SETTINGS_KEY].contains(r#""capri":{"on":true"#));
+    app.press("label:Open her tab").unwrap();
+    app.wait_for("label:Talk to her").unwrap();
 }
 
 #[test]

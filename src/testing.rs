@@ -744,12 +744,13 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let (fake, empty) = BENCHES.lock().unwrap()[bench].clone();
     let layout = storage::load_layout();
     let settings = storage::load_settings();
-    let model = if empty {
+    let mut model = if empty {
         let work = storage::load_work();
         Model::new(settings, &work, Store::epoch(), layout.as_ref())
     } else {
         model(settings, layout.as_ref())
     };
+    model.capri.talk = storage::load_talk(Store::epoch());
     let places = fake.places.lock().unwrap().clone();
     crate::root(model, fake.clone(), fake.clone(), fake, places)
 }
