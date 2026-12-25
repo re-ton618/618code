@@ -20,6 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const KILLED_IN: Duration = Duration::from_millis(500);
 const LOOKS_APART: Duration = Duration::from_millis(10);
 /// The most of a command line that is told.
+#[cfg(target_os = "linux")]
 const LONGEST_LINE: usize = 60;
 
 /// Ends the session of the shell that is process `leader`, all of its

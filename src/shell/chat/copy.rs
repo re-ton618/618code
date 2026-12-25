@@ -6,12 +6,19 @@ use std::time::Duration;
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
+use crate::shell::phone;
 use crate::ui::pressable;
 
 /// "Copied" fits: the cell stands still as it says so.
-const WIDTH: f32 = 60.0;
+fn width() -> f32 {
+    phone::size(60.0, 72.0)
+}
+
+fn text_size() -> f32 {
+    phone::size(10.0, 13.0)
+}
+
 const PATH_WIDTH: f32 = 84.0;
-const TEXT_SIZE: f32 = 10.0;
 const COPIED_SHOWN: Duration = Duration::from_millis(1600);
 
 /// Copies what `copies` gives as it is pressed, and says so for a moment.
@@ -20,7 +27,7 @@ pub(super) fn copy_cell(
     label: &'static str,
     copies: impl Fn() -> String + 'static,
 ) -> ButtonElement {
-    copying(label, "Copy", copies).w(px(WIDTH))
+    copying(label, "Copy", copies).w(px(width()))
 }
 
 /// The same for the path of what is shown.
@@ -64,7 +71,7 @@ fn cell(label: &'static str, says: Text, on_press: impl Fn() + 'static) -> Butto
         .accessibility_label(label)
         .on_press(on_press)
         .child(
-            says.text_size(px(TEXT_SIZE))
+            says.text_size(px(text_size()))
                 .text_color(move || theme().muted_foreground)
                 .group_hover(|s| s.text_color(move || theme().foreground)),
         )

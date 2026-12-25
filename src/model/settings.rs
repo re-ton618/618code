@@ -11,6 +11,7 @@ use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Limits, Permission};
 use crate::readable::{Unread, number};
+use crate::remote::Side;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -243,6 +244,31 @@ impl Figures {
     }
 }
 
+/// For how long a phone stays in touch with the computer, once the user looks at
+/// something else: only while it does is the user told what is new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum InTouch {
+    /// For as long as an agent is at work.
+    #[default]
+    WhileWorking,
+    Always,
+    /// Not at all.
+    WhileOpen,
+}
+
+impl InTouch {
+    pub(crate) const ALL: [Self; 3] = [Self::WhileWorking, Self::Always, Self::WhileOpen];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::WhileWorking => "While agents work",
+            Self::Always => "Always",
+            Self::WhileOpen => "Only while open",
+        }
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -333,7 +359,8 @@ impl Default for Alerts {
         Self {
             needs_you: true,
             failed: true,
-            finished: false,
+            // Who has only a phone at hand looks at nothing else meanwhile.
+            finished: Side::of_this_app() == Side::Phone,
             needs_you_sound: true,
             finished_sound: true,
         }
@@ -392,6 +419,8 @@ pub(crate) struct Settings {
     pub(crate) figures: Figures,
     /// What the bar under the workspace has.
     pub(crate) bar: Bar,
+    /// A phone's alone.
+    pub(crate) in_touch: InTouch,
     pub(crate) phones: Phones,
 }
 
@@ -425,6 +454,7 @@ impl Default for Settings {
             titles: true,
             figures: Figures::default(),
             bar: Bar::default(),
+            in_touch: InTouch::default(),
             phones: Phones::default(),
         }
     }
@@ -475,6 +505,7 @@ pub(crate) enum Message {
     WhenClosedChosen(WhenClosed),
     StayAwakeChosen(bool),
     AlertsChosen(Alerts),
+    InTouchChosen(InTouch),
     SendingChosen(Sending),
     /// A model is to write the threads' titles, or not.
     TitlesTurned(bool),
@@ -595,6 +626,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::AlertsChosen(alerts) => {
             settings.alerts = alerts;
+            vec![Effect::SaveSettings]
+        }
+        Message::InTouchChosen(of) => {
+            settings.in_touch = of;
             vec![Effect::SaveSettings]
         }
         Message::SendingChosen(sending) => {

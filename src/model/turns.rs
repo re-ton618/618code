@@ -127,6 +127,14 @@ pub(crate) fn answer(model: &Model, thread: ThreadId, end: EntryId) -> String {
         .unwrap_or_default()
 }
 
+/// The answer of the last turn that ended.
+pub(crate) fn last_answer(model: &Model, thread: ThreadId) -> String {
+    let of = model.threads.get(&thread);
+    let turn = of.and_then(|of| of.conversation.turns().last());
+    turn.map(|turn| answer(model, thread, turn.end))
+        .unwrap_or_default()
+}
+
 /// `text` without the blank lines around it. Its first line keeps its
 /// indent, which may make it code.
 fn without_blank_ends(text: &str) -> &str {

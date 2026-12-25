@@ -5,7 +5,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use super::strips::{PADDING_X, REMOVE_ICON_SIZE, STRIP_GAP, STRIP_HEIGHT, STRIP_TEXT_SIZE};
+use super::strips::{PADDING_X, STRIP_GAP, remove_icon_size, strip_height, strip_text_size};
 use crate::model::field::Message as FieldMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::shell::{Here, here};
@@ -45,7 +45,8 @@ pub(super) fn cells(thread: ThreadId, folded: Memo<Vec<Folded>>) -> impl IntoEle
             move || store.dispatch(Message::Field(message(thread, mark)))
         };
         let press = |icon, label, tone, message| {
-            chrome_button(icon, REMOVE_ICON_SIZE, label, tone, tell(message)).w(px(STRIP_HEIGHT))
+            chrome_button(icon, remove_icon_size(), label, tone, tell(message))
+                .w(px(strip_height()))
         };
         view()
             .h_full()
@@ -58,13 +59,13 @@ pub(super) fn cells(thread: ThreadId, folded: Memo<Vec<Folded>>) -> impl IntoEle
             .border_color(move || theme().border)
             .child(
                 text(mark.to_string())
-                    .text_size(px(STRIP_TEXT_SIZE))
+                    .text_size(px(strip_text_size()))
                     .line_height(px(MARK_HEIGHT))
                     .text_color(move || theme().primary),
             )
             .child(
                 text(move || paste.get().label)
-                    .text_size(px(STRIP_TEXT_SIZE))
+                    .text_size(px(strip_text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().foreground)
                     .tooltip(hint(move || paste.get().begins)),

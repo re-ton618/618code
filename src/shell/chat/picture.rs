@@ -14,16 +14,28 @@ use super::find::Place;
 use crate::markdown::{HERE, picture_address};
 use crate::model::pictures::{Large, Message as PictureMessage};
 use crate::model::{Message, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::store::Picture;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::hint;
 
 /// The tallest one is drawn: what is said around it stays in sight.
-const MOST_HEIGHT: f32 = 420.0;
+fn most_height() -> f32 {
+    phone::size(420.0, 560.0)
+}
+
+/// On a phone one this wide is as wide as the text.
+const WIDE: f32 = 160.0;
 const CAPTION_GAP: f32 = 4.0;
-const CAPTION_SIZE: f32 = 11.0;
-const CAPTION_LINE_HEIGHT: f32 = 16.0;
+
+fn caption_size() -> f32 {
+    phone::size(11.0, 13.0)
+}
+
+fn caption_line_height() -> f32 {
+    phone::size(16.0, 18.0)
+}
+
 /// What stands in the place of one that is not there, or not yet.
 const STRIP_PADDING_X: f32 = 10.0;
 const STRIP_PADDING_Y: f32 = 5.0;
@@ -110,7 +122,12 @@ fn drawn(
 ) -> impl IntoElement {
     let (width, height) = (of.width as f32, of.height as f32);
     let ratio = width / height;
-    let across = width.min(MOST_HEIGHT * ratio) + 2.0 * CHROME_BORDER_WIDTH;
+    let own = if phone::is_drawn() && width >= WIDE {
+        f32::MAX
+    } else {
+        width
+    };
+    let across = own.min(most_height() * ratio) + 2.0 * CHROME_BORDER_WIDTH;
     button()
         .w(px(across))
         .max_w(relative(1.0))
@@ -163,6 +180,6 @@ fn caption(content: &[Inline], place: Option<Place>) -> Text {
 }
 
 fn small(says: Text) -> Text {
-    says.text_size(px(CAPTION_SIZE))
-        .line_height(px(CAPTION_LINE_HEIGHT))
+    says.text_size(px(caption_size()))
+        .line_height(px(caption_line_height()))
 }

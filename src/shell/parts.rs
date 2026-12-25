@@ -4,6 +4,7 @@ use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
 use super::beat::beat;
+use super::phone;
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::{Model, Status};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
@@ -39,6 +40,7 @@ pub(super) fn dismiss(on_press: impl Fn() + 'static) -> ButtonElement {
             width.set(frame.size.height.0 + CHROME_BORDER_WIDTH);
         })
         .w(move || px(width.get()))
+        .min_h(px(phone::size(0.0, phone::CELL_HEIGHT)))
         // The strip has no height for a cell to be all of: it stretches to it.
         .h(Length::Auto)
         .self_stretch()

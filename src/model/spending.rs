@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::aside::News;
+use super::conversation::{EntryId, EntryKind};
 use super::thread::{Status, Thread};
 use super::{Effect, Millis, Model, ThreadId};
 use crate::agent::{Ability, Limits};
@@ -170,6 +171,22 @@ impl Model {
 }
 
 // Selects.
+
+/// What a thread cost in dollars, all in all, where all of it is there, and in
+/// its last turn; none where no turn of it cost anything that is known.
+pub(crate) fn cost(model: &Model, id: ThreadId) -> Option<(Option<f64>, f64)> {
+    let conversation = &model.threads.get(&id)?.conversation;
+    let costs = conversation
+        .iter()
+        .filter_map(|(_, entry)| match entry.kind {
+            EntryKind::TurnEnd { spent, .. } => Some(spent.cost),
+            _ => None,
+        });
+    let (all, last) = costs.fold((0.0, None), |(all, _), cost| (all + cost, Some(cost)));
+    let is_whole = conversation.first() == EntryId(0);
+    last.filter(|_| all > 0.0)
+        .map(|last| (is_whole.then_some(all), last))
+}
 
 /// What the thread of a composer is to tell of its limits.
 pub(crate) fn told(model: &Model, id: ThreadId) -> Option<Told> {

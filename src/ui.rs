@@ -34,10 +34,14 @@ pub(crate) use rows::{
 pub(crate) use scrollbar::use_app_scrollbars;
 pub(crate) use slider::percent_slider;
 
+use crate::shell::phone;
 use crate::theme as tokens;
 
 /// The text of a strip.
-const STRIP_TEXT_SIZE: f32 = 11.0;
+fn strip_text_size() -> f32 {
+    phone::size(11.0, 13.0)
+}
+
 /// A strip's inset: 10 across, 5 down.
 const STRIP_PADDING_X: f32 = 10.0;
 const STRIP_PADDING_Y: f32 = 5.0;
@@ -254,7 +258,7 @@ fn message(
         .role(AccessibilityRole::Text)
         .child(
             text(said)
-                .text_size(px(STRIP_TEXT_SIZE))
+                .text_size(px(strip_text_size()))
                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                 .text_color(color),
         )

@@ -5,8 +5,7 @@
 //! shade ([`shade`]).
 //!
 //! What the app logs is in the system's log under NSH's tag, `nsh`, and so is
-//! what the Java logs and why Rust panicked, as Android drops what a program
-//! prints: `scripts/android.sh log`.
+//! what the Java logs and why Rust panicked. What a program prints Android drops: `scripts/android.sh log`.
 
 mod scanner;
 mod shade;
@@ -18,15 +17,6 @@ use nsh_android::jni::sys::jobject;
 
 pub(crate) use scanner::{can_scan, scan};
 pub(crate) use shade::{notify, stay, take_back};
-
-/// Has the log tell of what panics. Called before the app draws anything.
-pub(crate) fn log_panics() {
-    let printed = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic| {
-        log::error!("618code: {panic}");
-        printed(panic);
-    }));
-}
 
 pub(crate) fn name() -> String {
     let asked = nsh_android::with_env(|env| {

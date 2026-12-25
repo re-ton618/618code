@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nsh_core::prelude::SharedString;
 
-use super::conversation::EntryKind;
+use super::conversation::{EntryId, EntryKind};
 use super::pace::{self, Early, Place};
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
@@ -310,11 +310,8 @@ pub(crate) enum Asks {
 }
 
 pub(crate) fn asks(model: &Model, id: ThreadId) -> Option<Asks> {
-    let thread = model.threads.get(&id)?;
-    if !thread.status.awaits_user() {
-        return None;
-    }
-    match &thread.conversation.get(thread.awaited()?)?.kind {
+    let asked = asks_at(model, id)?;
+    match &model.threads.get(&id)?.conversation.get(asked)?.kind {
         EntryKind::Approval { asked, .. } => Some(Asks::Approval {
             request: asked.request,
             always: asked.always,
@@ -329,6 +326,13 @@ pub(crate) fn asks(model: &Model, id: ThreadId) -> Option<Asks> {
         }),
         _ => None,
     }
+}
+
+/// The entry of that.
+pub(crate) fn asks_at(model: &Model, id: ThreadId) -> Option<EntryId> {
+    let thread = model.threads.get(&id)?;
+    let waits = thread.status.awaits_user();
+    waits.then(|| thread.awaited()).flatten()
 }
 
 /// How many lines the thread's edits added and removed, all in all.

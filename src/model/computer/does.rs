@@ -793,6 +793,12 @@ pub(crate) fn waiting(model: &Model, id: ThreadId) -> Vec<Waiting> {
         .collect()
 }
 
+/// Whether that is so of the message that shows as this entry.
+pub(crate) fn is_sending(model: &Model, id: ThreadId, entry: EntryId) -> bool {
+    let sending = waiting(model, id);
+    sending.iter().any(|act| act.entry == Some(entry))
+}
+
 /// Why the last thing the user did in the thread was not done, until they read
 /// it or do another.
 pub(crate) fn refused(model: &Model, id: ThreadId) -> Option<SharedString> {

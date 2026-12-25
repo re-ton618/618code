@@ -182,7 +182,7 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
 }
 
 /// Until when it is snoozed or, of the others, how long it is there.
-fn when_of(store: Store, shelf: Shelf, id: ThreadId) -> Memo<SharedString> {
+pub(in crate::shell) fn when_of(store: Store, shelf: Shelf, id: ThreadId) -> Memo<SharedString> {
     let clock = store.clock();
     if shelf == Shelf::Snoozed {
         let until = store.select(move |model| aside::snoozed_until(model, id));
