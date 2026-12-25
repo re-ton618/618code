@@ -2,7 +2,8 @@
 # Runs the app in a compositor without a screen, for screenshots: nothing
 # opens on the desktop, and the app's settings go to a throwaway folder. It
 # has no session bus, or its file dialogs would open on the desktop. The
-# agents it runs are real, and so are the folders they are given.
+# agents it runs are real, and so are the folders they are given. A message
+# gets to one only with the model for tests or a stand-in (scripts/agent.py).
 #
 # BUS=address gives it a session bus of your own, for the tray: one without
 # service folders, or what it asks for is started on the desktop.
@@ -41,8 +42,21 @@ app() {
   echo $! >"$dir/app.pid"
 }
 
+agent() { # NAME VARIABLE: what the app is to run for it, kept to the model for tests
+  local homes=$HOME/.local/share/tern/omp/bin:$HOME/.local/bin:$HOME/.pi/agent/bin:$HOME/.bun/bin:$HOME/.omp/bin
+  local real=${!2:-$(PATH=$PATH:$homes command -v "$1")}
+  # Of one that is not there the app has to tell.
+  [ -x "$real" ] || { echo "${real:-/nonexistent/$1}"; return; }
+  mkdir -p "$dir/bin"
+  printf '#!/bin/bash\nexec %q %q %q "$@"\n' "$root/scripts/agent.py" "$1" "$real" >"$dir/bin/$1"
+  chmod +x "$dir/bin/$1"
+  echo "$dir/bin/$1"
+}
+
 start() { # LOG: the app, in a process group of its own
   session
+  OMP_BIN=$(agent omp OMP_BIN) PI_BIN=$(agent pi PI_BIN)
+  export OMP_BIN PI_BIN
   WAYLAND_DISPLAY=$WAYLAND_DISPLAY SWAYSOCK=$SWAYSOCK GDK_BACKEND=wayland \
     XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" \
     XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state" DISPLAY= \
