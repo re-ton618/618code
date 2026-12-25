@@ -26,9 +26,7 @@ pub(super) fn page(thread: ThreadId) -> View {
                 .flex_1()
                 .min_h(px(0.0))
                 .keyboard_taps(KeyboardTaps::Handled)
-                .child(section("Folder"))
                 .child(folder(thread))
-                .child(section("With"))
                 .child(setup::rows(thread)),
         )
         .child(composer::composer(thread))
@@ -64,9 +62,11 @@ fn folder(thread: ThreadId) -> impl IntoElement {
             }
             view()
                 .w_full()
+                .child(section("Folder"))
                 .children(projects.into_iter().map(|(id, name)| {
                     pick(name, move || project.get() == Some(id), move || choose(id))
                 }))
+                .child(section("With"))
                 .into_element()
         }))
     })
