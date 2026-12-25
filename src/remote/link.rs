@@ -7,10 +7,27 @@
 //! types. It is told [`computer::Order`]s or [`phone::Order`]s, and tells
 //! [`computer::Event`]s or [`phone::Event`]s; both are channels, so the tests can
 //! be the other end themselves.
+//!
+//! [`door`] is the computer's end, where phones come in, and [`seek`] a phone's,
+//! which looks for its computer. What a connection carries is in [`frames`] and
+//! [`line`](self::line), what either is on the network with in [`net`].
+
+mod door;
+mod frames;
+mod line;
+mod net;
+mod seek;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use iroh::endpoint::SendStream;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use super::pairing::{self, Secret};
+use net::Net;
 
 /// How the two are in touch, for the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,6 +54,102 @@ pub(crate) struct Line<Order, Event> {
 pub(crate) trait Carrier: Send + Sync {
     fn computer(&self, data: PathBuf) -> Line<computer::Order, computer::Event>;
     fn phone(&self, data: PathBuf) -> Line<phone::Order, phone::Event>;
+}
+
+/// The most bytes of what is asked for or put, and how many of them are on their
+/// way at once: the rest waits.
+const MOST_FILE: usize = 40 * 1024 * 1024;
+const AT_ONCE: usize = 3;
+/// The streams a phone may have open: the line, and those, of which one may
+/// still end as the next begins.
+const MOST_STREAMS: u32 = 1 + 2 * AT_ONCE as u32;
+/// How long the network has to be left properly.
+const CLOSE_TIME: Duration = Duration::from_millis(1_500);
+/// How an answer beside the line begins: it is what was asked for, or why not.
+const GIVEN: u8 = 0;
+const NOT_GIVEN: u8 = 1;
+
+/// Answers on a stream beside the line.
+async fn answer(mut to: SendStream, what: Result<Vec<u8>, String>) {
+    let what = what.and_then(|bytes| {
+        let fits = bytes.len() <= MOST_FILE;
+        fits.then_some(bytes)
+            .ok_or_else(|| "It is too large for the phone.".to_owned())
+    });
+    let (first, bytes) = match what {
+        Ok(bytes) => (GIVEN, bytes),
+        Err(why) => (NOT_GIVEN, why.into_bytes()),
+    };
+    // Who asked may be gone.
+    if to.write_all(&[first]).await.is_ok() && to.write_all(&bytes).await.is_ok() {
+        let _ = to.finish();
+    }
+}
+
+fn digits(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn from_digits(text: &str) -> Option<Secret> {
+    let number = u128::from_str_radix(text, 16).ok()?;
+    (text.len() == 32).then_some(Secret(number.to_be_bytes()))
+}
+
+/// The real one.
+pub(crate) struct Iroh;
+
+impl Carrier for Iroh {
+    fn computer(&self, data: PathBuf) -> Line<computer::Order, computer::Event> {
+        on_a_thread(move |orders, events| door::run(data, Net::World, orders, events))
+    }
+
+    fn phone(&self, data: PathBuf) -> Line<phone::Order, phone::Event> {
+        on_a_thread(move |orders, events| seek::run(data, Net::World, orders, events))
+    }
+}
+
+/// Has `run` go on for as long as there is who gives it orders.
+fn on_a_thread<Order: Send + 'static, Event: Send + 'static>(
+    run: impl FnOnce(UnboundedReceiver<Order>, UnboundedSender<Event>) + Send + 'static,
+) -> Line<Order, Event> {
+    let (orders, to_do) = unbounded_channel();
+    let (tells, events) = unbounded_channel();
+    let thread = std::thread::Builder::new().name("link".to_owned());
+    if let Err(error) = thread.spawn(move || run(to_do, tells)) {
+        log::error!("the link to the phone did not start: {error}");
+    }
+    Line { orders, events }
+}
+
+/// Runs `session` in a runtime of its own, which is gone after it.
+fn in_a_runtime<T>(session: impl Future<Output = T>) -> Result<T, String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("link")
+        .enable_all()
+        .build()
+        .map_err(|error| format!("The link could not start: {error}."))?;
+    let came = runtime.block_on(session);
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    Ok(came)
+}
+
+/// What this computer is called, for the user of a phone.
+pub(crate) fn this_computer() -> String {
+    let system = || std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    let asked = || {
+        let said = std::process::Command::new("hostname").output().ok()?;
+        String::from_utf8(said.stdout).ok()
+    };
+    let name = std::env::var("COMPUTERNAME").ok().or_else(system);
+    let name = name.or_else(asked).unwrap_or_default();
+    // Without the network's name behind it.
+    let name = pairing::called(name.split('.').next().unwrap_or_default());
+    if name.is_empty() {
+        "Computer".to_owned()
+    } else {
+        name
+    }
 }
 
 /// On the computer: phones come in.
