@@ -325,6 +325,23 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             put.set(Some(nsh_core::time::now()));
         }
     };
+    // It tells where it is scrolled to, and not that it or what is in it got another
+    // size, by which its end can come into sight too: as the keyboard goes.
+    let sizes = Rc::new(Cell::new((0.0f32, 0.0f32)));
+    let resized = {
+        let (seen, hand) = (seen.clone(), hand.clone());
+        move |content: Option<f32>, height: Option<f32>| {
+            let was = sizes.get();
+            let (content, height) = (content.unwrap_or(was.0), height.unwrap_or(was.1));
+            sizes.set((content, height));
+            let known = content > 0.0 && height > 0.0;
+            let left = content - height - seen.get().offset;
+            if known && left <= END_ROOM && !follows.get_untracked() && hand.get() == Hand::Off {
+                scrolled(Place::End);
+            }
+        }
+    };
+    let grew = resized.clone();
     let (drags, throws, rests) = (hand.clone(), hand.clone(), let_go.clone());
     let stops_gliding = brought.clone();
 
@@ -340,6 +357,8 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
         .on_scroll_drag_end(move |_: &Point<Points>| let_go())
         .on_momentum_start(move |_: &Point<Points>| throws.set(Hand::Threw))
         .on_momentum_end(move |_: &Point<Points>| rests())
+        .on_content_size_change(move |size: &Size<Points>| grew(Some(size.height.0), None))
+        .on_layout(move |frame: &Bounds<Points>| resized(None, Some(frame.size.height.0)))
         .on_scroll(move |event: &ScrollEvent| {
             let now = Seen::of(event);
             let before = seen.replace(now);

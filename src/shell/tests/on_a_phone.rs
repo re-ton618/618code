@@ -150,6 +150,24 @@ fn a_finger_that_scrolls_up_stays_there_as_more_is_said() {
 }
 
 #[test]
+fn nothing_leads_to_the_latest_once_the_keyboard_went_and_all_of_it_shows() {
+    let mut app = thread(ASKS_TO_RUN);
+    let keyboard = |app: &mut Headless, height| {
+        app.set_environment("the keyboard", |environment| {
+            environment.keyboard_height = px(height);
+        })
+        .unwrap();
+    };
+    keyboard(&mut app, 420.0);
+    app.scroll("text:Gapless playback of Opus >> nth=1", px(-2000.0)).unwrap();
+    app.wait_for("label:Jump to latest").unwrap();
+    super::seconds(&mut app, 1);
+    keyboard(&mut app, 0.0);
+    app.wait_for_gone("label:Jump to latest", super::SOON)
+        .unwrap();
+}
+
+#[test]
 fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     let cache = testing::Folder::new("picked", &[("there", "")]);
     let root = testing::phone_root(Arc::default(), false, |_| {});
