@@ -239,6 +239,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let Some(thread) = model.threads.get_mut(&id) else {
                 return Reach::Nothing.into();
             };
+            // What waits for its subagents, which go too, would never be sent.
+            thread.unqueue_all();
             thread.archived = true;
             thread.aside = None;
             thread.aside_at = now;
@@ -474,7 +476,8 @@ impl Model {
     /// Sends the message that waited longest, if nothing keeps it.
     pub(super) fn go_on(&mut self, now: Millis, id: ThreadId) -> Option<Effect> {
         let thread = self.threads.get(&id)?;
-        if thread.queue.is_empty() || !thread.can_go_on() {
+        // A wait may end after the thread was archived.
+        if thread.archived || thread.queue.is_empty() || !thread.can_go_on() {
             return None;
         }
         let chosen = thread.desk.setup.permission;

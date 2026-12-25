@@ -363,7 +363,7 @@ impl Model {
         let turns = &self.last_turns.turns;
         let is_gone = |id: &ThreadId| self.threads.get(id).is_none_or(|of| of.archived);
         let gone = turns.keys().copied().filter(is_gone);
-        let steps = select::listed(self).filter_map(|thread| {
+        let steps = select::own(self).filter_map(|thread| {
             let step = match turns.get(&thread.id) {
                 Some(turn) => turn.step(thread),
                 None => thread.status.in_turn().then_some(Step::Began),
@@ -529,7 +529,7 @@ impl Model {
             let other = select::folder(self, other);
             other.is_some_and(|other| is_within(&other, &folder) || is_within(&folder, &other))
         };
-        select::listed(self)
+        select::own(self)
             .filter(|other| other.id != id)
             .filter(|other| meets(other.id))
             .map(|other| other.id)

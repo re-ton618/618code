@@ -2,6 +2,7 @@
 //! are the system's, in milliseconds, and are shown as the user's clock and
 //! calendar have them.
 
+use chrono::offset::LocalResult;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Weekday};
 use nsh_core::prelude::SharedString;
 
@@ -28,8 +29,18 @@ pub(crate) fn first_pick(clock: Millis) -> (NaiveDate, NaiveTime) {
 pub(crate) fn at(day: NaiveDate, time: NaiveTime) -> Option<Millis> {
     let said = day.and_time(time);
     let mut tries = [said, said + TimeDelta::hours(1)].into_iter();
-    let time = tries.find_map(|said| Local.from_local_datetime(&said).earliest())?;
+    let time = tries.find_map(|said| first(Local.from_local_datetime(&said)))?;
     Some(time.timestamp_millis())
+}
+
+/// The first of the times a clock says something at: they come in either
+/// order.
+fn first<Tz: TimeZone>(times: LocalResult<DateTime<Tz>>) -> Option<DateTime<Tz>> {
+    match times {
+        LocalResult::None => None,
+        LocalResult::Single(only) => Some(only),
+        LocalResult::Ambiguous(one, other) => Some(one.min(other)),
+    }
 }
 
 /// The times that are offered, each with its name: "An hour · 15:20".
@@ -98,6 +109,20 @@ mod tests {
         // On a Monday it is the next one.
         let monday = names(on(28, 8, 0)).pop().unwrap();
         assert_eq!(monday, "Monday \u{b7} 4 Jan, 09:00");
+    }
+
+    #[test]
+    fn of_an_hour_that_comes_twice_it_is_the_first() {
+        let at = |offset: i32| {
+            let zone = chrono::FixedOffset::west_opt(offset * 3_600).unwrap();
+            zone.with_ymd_and_hms(2027, 11, 7, 1, 30, 0).unwrap()
+        };
+        // New York, as its clocks go back.
+        let (summer, winter) = (at(4), at(5));
+        for times in [(summer, winter), (winter, summer)] {
+            let times = LocalResult::Ambiguous(times.0, times.1);
+            assert_eq!(first(times), Some(summer));
+        }
     }
 
     #[test]

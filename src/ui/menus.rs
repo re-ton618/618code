@@ -87,6 +87,20 @@ pub(crate) fn menu_title(says: &'static str) -> View {
         .child(tag(says.to_uppercase()).text_size(px(TITLE_TEXT_SIZE)))
 }
 
+/// A line that only says something, in the color of `color`.
+pub(crate) fn menu_note(says: &'static str, color: impl Fn() -> AdaptiveColor + 'static) -> View {
+    view()
+        .h(px(ROW_HEIGHT))
+        .justify_center()
+        .px(px(ROW_PADDING))
+        .child(
+            text(says)
+                .text_size(px(ROW_TEXT_SIZE))
+                .number_of_lines(1)
+                .text_color(color),
+        )
+}
+
 /// The line between groups of a menu's rows.
 pub(crate) fn menu_divider() -> MenuSeparatorElement {
     menu_separator()

@@ -4,7 +4,7 @@ use nsh_core::prelude::SharedString;
 
 use super::settings::ProfileId;
 use super::tabs::Kind;
-use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, WindowId};
+use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, WindowId, select};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ProjectId(pub(crate) u32);
@@ -149,6 +149,11 @@ pub(crate) fn archived(model: &Model, id: ProjectId) -> usize {
 pub(crate) fn can_remove(model: &Model, id: ProjectId) -> bool {
     let mut listed = model.threads.values().filter(|thread| !thread.archived);
     !listed.any(|thread| thread.desk.project == id)
+}
+
+/// Whether the sidebar lists nothing under the project.
+pub(crate) fn looks_empty(model: &Model, id: ProjectId) -> bool {
+    !select::listed(model).any(|thread| thread.desk.project == id)
 }
 
 impl Model {

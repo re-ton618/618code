@@ -24,8 +24,8 @@ use crate::model::{Message, ProjectId, Status, ThreadId};
 use crate::store::Store;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{
-    Icon, Popup, Tone, accent_button, anchored_popup, caption, chrome_button, hint, menu_row,
-    pressable, strip, subject_menu, tag,
+    Icon, Popup, Tone, accent_button, anchored_popup, caption, chrome_button, hint, menu_divider,
+    menu_note, menu_row, pressable, strip, subject_menu, tag,
 };
 
 const PADDING: f32 = 10.0;
@@ -195,6 +195,11 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
             rows.child(menu_row(label, move || {
                 store.dispatch(Message::Projects(ProjectMessage::Removed(id)));
             }))
+        } else if store.peek(|model| projects::looks_empty(model, id)) {
+            rows.child(menu_divider()).child(menu_note(
+                "It has settled or snoozed threads, so it stays.",
+                || theme().muted_foreground,
+            ))
         } else {
             rows
         }

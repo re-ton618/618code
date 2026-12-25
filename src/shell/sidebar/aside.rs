@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use super::{
     COUNT_TEXT_SIZE, HEADER_HEIGHT, LINE_SIZE, MARK_GAP, PADDING, ROW_HEIGHT, TITLE_SIZE,
-    draft_mark, fold_cell,
+    draft_mark, fold_cell, waiting_count,
 };
 use crate::model::aside::{self, Message as AsideMessage, Shelf, times};
 use crate::model::tabs::Kind;
@@ -35,10 +35,12 @@ pub(super) fn shelf(shelf: Shelf) -> View {
     let on_it = store.select(move |model| aside::shelved(model, window, shelf));
     let folded = computed(move || on_it.with(|of| of.folded));
     let count = computed(move || on_it.with(|of| of.count));
+    let waiting = computed(move || on_it.with(|of| of.waiting));
     let more = computed(move || on_it.with(|of| of.count - of.threads.len()));
     let press = move || store.dispatch(Message::Aside(AsideMessage::ShelfPressed(shelf)));
     let name = computed(move || SharedString::from(shelf.label()));
-    let header = fold_cell(folded, name, press).child(
+    let waits = when(move || waiting.get() > 0, move || waiting_count(waiting));
+    let header = fold_cell(folded, name, press).child(waits).child(
         caption(
             move || SharedString::from(count.get().to_string()),
             COUNT_TEXT_SIZE,

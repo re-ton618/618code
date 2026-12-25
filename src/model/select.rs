@@ -107,7 +107,15 @@ pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
         .collect()
 }
 
-/// The threads that are the user's own, and not out of the way.
+/// The threads that are the user's own and not archived, out of the way or
+/// not: those that may be at work.
+pub(super) fn own(model: &Model) -> impl Iterator<Item = &super::Thread> {
+    let all = model.threads.values();
+    all.filter(|thread| thread.parent.is_none() && !thread.archived)
+}
+
+/// Those of them that are to be seen. What is out of the way may be at work
+/// all the same.
 pub(super) fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.is_listed())

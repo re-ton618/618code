@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use nsh_testing::{Headless, MemoryStorage};
+use serde_json::json;
 
 use super::agents::{AUDIO, app, chunk, send};
 use super::clock::{BEGAN, HOUR, set};
@@ -140,4 +141,81 @@ fn an_unsent_message_is_marked_once_its_thread_is_left() {
     app.press("role:tab >> text:Agents").unwrap();
     seconds(&mut app, 1);
     assert_eq!(marks(&app), 2);
+}
+
+fn asks(fake: &Fake) {
+    fake.says(json!({
+        "type": "extension_ui_request", "id": "r1", "method": "select", "approval": true,
+        "title": "Allow tool: bash\nCommand: make all",
+        "options": ["Approve", "Approve bash for this session", "Deny"],
+    }));
+}
+
+const STAYS: &str = "text:It needs you now, so it stays.";
+
+#[test]
+fn one_that_asks_while_it_is_put_away_stays_and_the_menu_says_so() {
+    let (mut app, fake) = app(false);
+    send(&mut app, &fake, AUDIO, "Go on");
+    app.right_click(&row(AUDIO)).unwrap();
+    app.wait_for("text:Settle").unwrap();
+    assert_eq!(count(&app, STAYS), 0);
+    asks(&fake);
+    app.wait_for(STAYS).unwrap();
+    app.press("text:Settle").unwrap();
+    gone(&mut app, STAYS);
+    app.wait_for("text:3 waiting").unwrap();
+    assert_eq!(count(&app, "label:Expand Settled"), 0);
+
+    // As it was seen to ask it goes, and the shelf tells that it waits.
+    choose(&mut app, AUDIO, "Settle");
+    app.wait_for("label:Expand Settled >> text:1 waiting")
+        .unwrap();
+    app.wait_for("text:2 waiting").unwrap();
+}
+
+#[test]
+fn one_that_asks_while_its_time_is_picked_stays_and_the_panel_says_so() {
+    let (mut app, fake) = app(false);
+    send(&mut app, &fake, AUDIO, "Go on");
+    app.right_click(&row(AUDIO)).unwrap();
+    app.press("text:Snooze").unwrap();
+    app.press("text:Pick a time\u{2026}").unwrap();
+    app.wait_for("text:Back tomorrow, 09:00").unwrap();
+    asks(&fake);
+    app.wait_for(STAYS).unwrap();
+    app.press("label:Snooze").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(count(&app, STAYS), 1);
+    app.press("label:Cancel").unwrap();
+    gone(&mut app, STAYS);
+    assert_eq!(count(&app, "label:Expand Snoozed"), 0);
+}
+
+#[test]
+fn a_folder_that_looks_empty_says_why_it_cannot_be_removed() {
+    let (mut app, _) = app(false);
+    let titles = ["Merge notes edited offline", "Release notes for 2.4"];
+    let menu = |app: &mut Headless| {
+        app.right_click("label:Collapse fieldnotes").unwrap();
+        app.wait_for("text:Add a folder\u{2026}").unwrap();
+    };
+    let why = "text:It has settled or snoozed threads, so it stays.";
+    for title in titles {
+        choose(&mut app, title, "Settle");
+        gone(&mut app, &row(title));
+    }
+    menu(&mut app);
+    app.wait_for(why).unwrap();
+    assert_eq!(count(&app, "text:/^Remove this folder/"), 0);
+    app.press_key("escape").unwrap();
+    gone(&mut app, why);
+    app.press("label:Expand Settled").unwrap();
+    for title in titles {
+        choose(&mut app, &format!("Open {title}"), "Archive");
+        gone(&mut app, &format!("label:Open {title}"));
+    }
+    menu(&mut app);
+    app.wait_for("text:Remove this folder and 2 archived threads")
+        .unwrap();
 }

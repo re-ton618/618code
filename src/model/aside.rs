@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::tabs::Kind;
 use super::thread::{Known, Thread};
-use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId};
+use super::{Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId};
 use super::{chrome, subagents};
 use crate::agent::{Event, TurnOutcome};
 
@@ -89,6 +89,30 @@ impl Thread {
     }
 }
 
+/// What there was to see of a thread as the user began to put it away: what
+/// it asked, and whether it was at work. What it asks after that is not to
+/// go out of sight with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Seen {
+    asked: Option<EntryId>,
+    works: bool,
+}
+
+impl Seen {
+    fn of(thread: &Thread) -> Self {
+        let waits = thread.status.awaits_user();
+        Self {
+            asked: waits.then(|| thread.awaited()).flatten(),
+            works: thread.status.in_turn(),
+        }
+    }
+
+    /// Whether the thread asked something since, or failed.
+    fn is_past(self, thread: &Thread) -> bool {
+        Self::of(thread).asked > self.asked || self.works && thread.status.failed()
+    }
+}
+
 /// A list of threads that are out of the way, in the order they are at the
 /// end of the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,18 +150,19 @@ pub(crate) struct State {
     /// The shelves whose threads the sidebar lists.
     unfolded: BTreeSet<Shelf>,
     /// The thread the user picks a time for, and in which window.
-    picking: Option<(WindowId, ThreadId)>,
+    picking: Option<(WindowId, ThreadId, Seen)>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    Settled(ThreadId),
+    /// Neither is done to one that needs the user since it was [`Seen`] so.
+    Settled(ThreadId, Seen),
     /// Until this time of the system's clock.
-    Snoozed(ThreadId, Millis),
+    Snoozed(ThreadId, Millis, Seen),
     /// The user wants it in the lists again, wherever it is.
     BroughtBack(ThreadId),
     /// A time of the user's own is to be picked, in this window.
-    Picking(WindowId, ThreadId),
+    Picking(WindowId, ThreadId, Seen),
     PickingEnded,
     /// The system's clock is here, and some snooze is over.
     Due(Millis),
@@ -147,11 +172,8 @@ pub(crate) enum Message {
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
-        Message::Settled(id) => model.put_aside(now, id, Aside::Settled).into(),
-        Message::Snoozed(id, until) => {
-            model.aside.picking = None;
-            model.put_aside(now, id, Aside::Snoozed(until)).into()
-        }
+        Message::Settled(id, seen) => model.put_aside(now, id, Aside::Settled, seen),
+        Message::Snoozed(id, until, seen) => model.put_aside(now, id, Aside::Snoozed(until), seen),
         Message::BroughtBack(id) => {
             let mut effects = model.bring_back(id);
             if let Some(thread) = model.threads.get_mut(&id) {
@@ -160,8 +182,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             }
             effects.into()
         }
-        Message::Picking(window, id) => {
-            model.aside.picking = Some((window, id));
+        Message::Picking(window, id, seen) => {
+            model.aside.picking = Some((window, id, seen));
             Reach::Model.into()
         }
         Message::PickingEnded => {
@@ -185,11 +207,14 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 
 impl Model {
     /// Its tabs close, and those of its subagents: they are a part of it.
-    fn put_aside(&mut self, now: Millis, id: ThreadId, why: Aside) -> Vec<Effect> {
-        let own = |thread: &&mut Thread| thread.parent.is_none() && !thread.archived;
-        let Some(thread) = self.threads.get_mut(&id).filter(own) else {
-            return Vec::new();
+    fn put_aside(&mut self, now: Millis, id: ThreadId, why: Aside, seen: Seen) -> Outcome {
+        let can = |thread: &&mut Thread| {
+            thread.parent.is_none() && !thread.archived && !seen.is_past(thread)
         };
+        let Some(thread) = self.threads.get_mut(&id).filter(can) else {
+            return Reach::Nothing.into();
+        };
+        self.aside.picking = None;
         thread.aside = Some(why);
         thread.aside_at = now;
         let mut effects = vec![Effect::SaveWork];
@@ -197,7 +222,7 @@ impl Model {
             effects.extend(self.close_everywhere(Kind::Thread(of)));
         }
         effects.extend(self.close_everywhere(Kind::Thread(id)));
-        effects
+        effects.into()
     }
 
     /// An archived thread is in the lists again, as the one used last. No tab
@@ -244,10 +269,22 @@ pub(crate) fn since(model: &Model, id: ThreadId) -> Millis {
     model.threads.get(&id).map_or(0, |thread| thread.aside_at)
 }
 
-/// The thread a time is picked for in `window`.
-pub(crate) fn picking(model: &Model, window: WindowId) -> Option<ThreadId> {
-    let (at, thread) = model.aside.picking?;
-    (at == window).then_some(thread)
+/// What there is to see of the thread now, for [`Message::Settled`] and the
+/// like.
+pub(crate) fn seen(model: &Model, id: ThreadId) -> Seen {
+    model.threads.get(&id).map(Seen::of).unwrap_or_default()
+}
+
+/// Whether the thread needs the user since then, and stays.
+pub(crate) fn stays(model: &Model, id: ThreadId, seen: Seen) -> bool {
+    let thread = model.threads.get(&id);
+    thread.is_some_and(|thread| seen.is_past(thread))
+}
+
+/// The thread a time is picked for in `window`, and as what it was seen.
+pub(crate) fn picking(model: &Model, window: WindowId) -> Option<(ThreadId, Seen)> {
+    let (at, thread, seen) = model.aside.picking?;
+    (at == window).then_some((thread, seen))
 }
 
 /// Whether every thread there is, and there are some, is out of the way.
@@ -266,6 +303,9 @@ pub(crate) fn recent(model: &Model) -> impl Iterator<Item = ThreadId> {
 pub(crate) struct Shelved {
     /// How many are on it or, while something is searched for, were found.
     pub(crate) count: usize,
+    /// How many of those wait for the user, while it is folded: nothing else
+    /// tells of what they had asked before.
+    pub(crate) waiting: usize,
     pub(crate) folded: bool,
     /// The ones to list.
     pub(crate) threads: Vec<ThreadId>,
@@ -288,7 +328,10 @@ pub(crate) fn shelved(model: &Model, window: WindowId, shelf: Shelf) -> Shelved 
     });
     let count = on_it.len();
     let folded = query.is_none() && !model.aside.unfolded.contains(&shelf);
+    let mut waiting = 0;
     if folded {
+        let waits = |thread: &&&Thread| thread.status.awaits_user();
+        waiting = on_it.iter().filter(waits).count();
         on_it.clear();
     }
     on_it.sort_by_key(|thread| {
@@ -301,6 +344,7 @@ pub(crate) fn shelved(model: &Model, window: WindowId, shelf: Shelf) -> Shelved 
     on_it.truncate(MOST);
     Shelved {
         count,
+        waiting,
         folded,
         threads: on_it.into_iter().map(|thread| thread.id).collect(),
     }

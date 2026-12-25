@@ -2,7 +2,7 @@
 //! said in a thread is its agent's to keep: here is what names it there.
 
 use nsh_core::prelude::SharedString;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::aside::Aside;
 use super::last_turn::{self, SavedTurn};
@@ -64,12 +64,22 @@ struct SavedThread {
     /// The one that has the conversation.
     #[serde(default)]
     agent: Agent,
-    #[serde(default)]
+    /// A kind that is not known, of a later version, is none.
+    #[serde(default, deserialize_with = "known")]
     aside: Option<Aside>,
     /// When it was put out of the way or archived, by the system's clock;
     /// none in saves of before that was kept.
     #[serde(default)]
     aside_at: Option<i64>,
+    /// A turn went on: if that is still so in the next run, the end of the
+    /// app cut it.
+    #[serde(default)]
+    in_turn: bool,
+}
+
+fn known<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Aside>, D::Error> {
+    let saved = serde_json::Value::deserialize(saved)?;
+    Ok(serde_json::from_value(saved).unwrap_or_default())
 }
 
 impl Work {
@@ -117,8 +127,10 @@ impl Work {
             thread.title = text(&saved.title);
             thread.context_used = saved.context_used;
             thread.archived = saved.archived;
-            // It may have ended while the app was closed.
-            thread.aside = saved.aside.filter(|of| !of.is_over(epoch));
+            // It may have ended while the app was closed, and a turn that was
+            // cut is to be seen.
+            let stays = |of: &Aside| !saved.in_turn && !of.is_over(epoch);
+            thread.aside = saved.aside.filter(stays);
             thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
@@ -183,6 +195,7 @@ impl Model {
                 agent: setup.agent,
                 aside: thread.aside,
                 aside_at: Some(thread.aside_at + epoch),
+                in_turn: thread.status.in_turn(),
             }
         });
         Work {

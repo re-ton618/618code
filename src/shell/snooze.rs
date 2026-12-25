@@ -18,8 +18,9 @@ use nsh_base::{
 };
 use nsh_core::prelude::*;
 
+use super::thread_menu::STAYS;
 use super::{Here, here};
-use crate::model::aside::{self, Message as AsideMessage, times};
+use crate::model::aside::{self, Message as AsideMessage, Seen, times};
 use crate::model::{Message, ThreadId, select};
 use crate::store::Store;
 use crate::theme as tokens;
@@ -59,12 +60,12 @@ pub(super) fn picker() -> impl IntoElement {
         .store
         .select(move |model| aside::picking(model, here.window));
     dynamic(move || {
-        let thread = thread.get()?;
-        Some(untracked(|| panel(here, thread).into_element()))
+        let (thread, seen) = thread.get()?;
+        Some(untracked(|| panel(here, thread, seen).into_element()))
     })
 }
 
-fn panel(Here { store, .. }: Here, thread: ThreadId) -> impl IntoElement {
+fn panel(Here { store, .. }: Here, thread: ThreadId, seen: Seen) -> impl IntoElement {
     let tell = move |message| store.dispatch(Message::Aside(message));
     let close = move || tell(AsideMessage::PickingEnded);
     let (day, time) = times::first_pick(Store::epoch());
@@ -78,9 +79,10 @@ fn panel(Here { store, .. }: Here, thread: ThreadId) -> impl IntoElement {
         let until = until.get().filter(|&until| until > now)?;
         Some(times::said(until, now))
     });
+    let stays = store.select(move |model| aside::stays(model, thread, seen));
     let snooze = move || {
         if let (Some(until), true) = (until.get_untracked(), later.get_untracked().is_some()) {
-            tell(AsideMessage::Snoozed(thread, until));
+            tell(AsideMessage::Snoozed(thread, until, seen));
         }
     };
     let title = store.peek(|model| select::line(model, thread).title);
@@ -140,6 +142,7 @@ fn panel(Here { store, .. }: Here, thread: ThreadId) -> impl IntoElement {
             .child(label_column_row("Time").border_t_1().child(clock_time))
             .child(dynamic(move || {
                 Some(match later.get() {
+                    _ if stays.get() => warning_strip(STAYS),
                     Some(later) => strip(format!("Back {later}")),
                     None => warning_strip("That time is over. Pick a later one."),
                 })

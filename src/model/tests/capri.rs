@@ -510,8 +510,8 @@ fn what_is_out_of_the_way_is_no_business_of_hers() {
     let put = |model: &mut Model, message| {
         update(model, 0, Message::Aside(message));
     };
-    put(&mut model, AsideMessage::Settled(LOGIN));
-    put(&mut model, AsideMessage::Snoozed(OPUS, HOUR));
+    aside::settle(&mut model, LOGIN);
+    aside::snooze(&mut model, OPUS, HOUR);
     let prompt = ask(&mut model, 0, 1, "What's up?");
     // Asked for one of them, she once told of the next best thread as if it
     // were that: she knows their names, and that alone.
