@@ -173,6 +173,20 @@ fn about_her(to: &mut String, model: &Model) {
         Some(false) => " The system did not give the app that key, so it does nothing now.",
         _ => "",
     };
+    let long_note = if settings.capri.tells {
+        "but as one finished you speak in its place"
+    } else {
+        "one long note as one finished"
+    };
+    let by_herself = if settings.capri.tells {
+        "As a thread finishes you say so by yourself, in a few words, as he turned that on. Not of \
+         threads he muted, nor of what a thread's own helpers do. That a thread needs him or \
+         failed you do not say by yourself. He turns it off on your page. Apart from that you \
+         speak only when he talks to you."
+    } else {
+        "You speak only when he talks to you. He can have you say by yourself that a thread \
+         finished: that is on your page, and off now."
+    };
     let _ = writeln!(
         to,
         "<you>\n\
@@ -195,14 +209,15 @@ fn about_her(to: &mut String, model: &Model) {
          waits for him. An archived one he has to restore first. You cannot start, stop, settle \
          or archive a thread, change its model, permission or profile, or run a command of the \
          app.\n\
-         You speak only when he talks to you.\n\
+         {by_herself}\n\
          Your tab is Capri, in the File menu: what you two said is there to read, the last {KEPT} \
          things of it, and stays when the app closes. Forget all there erases it for good.\n\
-         Your page is Capri in the settings: on and off, your model and the key. {TITLE}'s volume is in the settings under Notifications. You \
+         Your page is Capri in the settings: on and off, your model, the key, and whether you \
+         tell of finished threads. {TITLE}'s volume is in the settings under Notifications. You \
          cannot change any of it.\n\
          {TITLE}'s volume is at {} percent now. It is for your voice and tones and the two sounds \
          that tell him of his threads, and nothing else on his computer. Those are not you: two \
-         short knocks as a thread needs him or failed, one long note as one finished.\n\
+         short knocks as a thread needs him or failed, {long_note}.\n\
          You think with {thinks}, and get the last turns of his threads with each question. What \
          turns his words into text is {hears}, chosen in the settings under Voice. Your voice is \
          made on his computer.\n\

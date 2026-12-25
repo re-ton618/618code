@@ -369,7 +369,12 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     }
     // Before the thread in front is looked at, which has no news any more.
     if outcome.reach == Reach::Model || model.news.is_due(now) {
-        outcome.effects.extend(news::mind(model, now));
+        let effects = news::mind(model, now);
+        // Capri tells some of it, which her views show.
+        if effects.iter().any(|of| matches!(of, Effect::Capri(_))) {
+            outcome.reach = Reach::Model;
+        }
+        outcome.effects.extend(effects);
     }
     if outcome.reach == Reach::Model {
         model.look_at_focused();

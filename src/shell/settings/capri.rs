@@ -42,6 +42,13 @@ pub(super) fn page() -> View {
              says what goes to which thread, and sends it once she has: her key stops it before. \
              She allows nothing and answers no thread for you.",
         )))
+        .child(section_title("Finished threads"))
+        .child(tells_row())
+        .child(lined(strip(
+            "She speaks up as one finishes, in place of the sound: that the project is done, and \
+             a few words more where the result matters. Threads you mute are left out. It takes one \
+             short call of her model each time, and none where a thread only answered.",
+        )))
         .child(when(on, || {
             view()
                 .w_full()
@@ -62,6 +69,16 @@ fn on_row() -> View {
     let turn = move |on| store.dispatch(Message::Settings(SettingsMessage::CapriTurned(on)));
     let of = move |label, there| choice(label, move || on.get() == there, move || turn(there));
     label_column_row("Capri")
+        .child(of("On", true))
+        .child(of("Off", false))
+}
+
+fn tells_row() -> View {
+    let Here { store, .. } = here();
+    let on = store.select(|model| model.settings.capri.tells);
+    let turn = move |on| store.dispatch(Message::Settings(SettingsMessage::CapriTellsChosen(on)));
+    let of = move |label, there| choice(label, move || on.get() == there, move || turn(there));
+    label_column_row("Tell me")
         .child(of("On", true))
         .child(of("Off", false))
 }

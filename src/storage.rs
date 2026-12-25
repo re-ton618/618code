@@ -89,6 +89,7 @@ struct SavedCapri {
     on: bool,
     /// The selector of her model.
     model: String,
+    tells: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -219,6 +220,7 @@ pub(crate) fn load_settings() -> Settings {
         capri: Capri {
             on: saved.capri.on,
             model: saved.capri.model.into(),
+            tells: saved.capri.tells,
         },
         when_closed: saved.when_closed,
         stay_awake: saved.stay_awake,
@@ -272,6 +274,7 @@ pub(crate) fn save_settings(settings: &Settings) -> Kept {
             capri: SavedCapri {
                 on: settings.capri.on,
                 model: settings.capri.model.to_string(),
+                tells: settings.capri.tells,
             },
             when_closed: settings.when_closed,
             stay_awake: settings.stay_awake,

@@ -694,4 +694,9 @@ fn she_knows_how_she_is_set_now() {
     let you = about(&ask(&mut model, 0, 2, "And now?"));
     assert!(you.contains("at 65 percent now") && you.contains("You think with Gemini Flash,"));
     assert!(you.contains("The system did not give the app that key"));
+    assert!(you.contains("one long note as one finished.") && you.contains("and off now."));
+    let tells = SettingsMessage::CapriTellsChosen(true);
+    update(&mut model, 0, Message::Settings(tells));
+    let you = about(&ask(&mut model, 0, 3, "Do you tell me what finished?"));
+    assert!(you.contains("you say so by yourself") && !you.contains("one long note"));
 }

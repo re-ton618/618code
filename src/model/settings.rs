@@ -290,6 +290,8 @@ pub(crate) struct Capri {
     /// The selector of the model she thinks with; empty for a profile's
     /// ([`super::capri::lends`]).
     pub(crate) model: SharedString,
+    /// She tells of threads that finished without being asked.
+    pub(crate) tells: bool,
 }
 
 /// What tells the user what is new in the threads ([`super::news`]).
@@ -451,6 +453,8 @@ pub(crate) enum Message {
     /// This is to show under an answer, or not.
     FigureTurned(Figure, bool),
     BarChanged(bar::Change),
+    /// Capri is to tell of finished threads by herself, or not.
+    CapriTellsChosen(bool),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -569,6 +573,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             vec![Effect::SaveSettings]
         }
         Message::BarChanged(change) => return bar::update(settings, change),
+        Message::CapriTellsChosen(tells) => {
+            settings.capri.tells = tells;
+            vec![Effect::SaveSettings]
+        }
     };
     effects.into()
 }

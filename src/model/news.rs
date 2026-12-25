@@ -1,6 +1,7 @@
 //! What of the threads is worth telling a user who looks at something else:
 //! that one needs them, failed or finished. This alone decides it, whatever
-//! tells it: the system's notifications and the app's sounds.
+//! tells it: the system's notifications, the app's sounds, and Capri where the
+//! user has her tell of what finished.
 //!
 //! [`mind`] looks at the threads after every change and notices what is new
 //! by the entry that says so, so nothing is news twice. It waits a moment
@@ -24,7 +25,9 @@
 //!
 //! What was told is over once the user looks at the thread or it goes on:
 //! its notification goes, and a sound that waited is not made. Sounds wait
-//! while Capri has something to do or a microphone is open.
+//! while Capri has something to do or a microphone is open, and so does what
+//! she is to tell, which takes the place of the sound. What finishes at about
+//! the same time she tells in one go.
 
 use std::collections::BTreeMap;
 
@@ -50,6 +53,8 @@ const GOES_ON: Millis = 1_000;
 /// and they did not come back to it.
 const BEHIND: Millis = 100;
 const STAYS_OPEN: Millis = 10_000;
+/// How long Capri waits for what else finishes, to tell it in one go.
+const GATHERS: Millis = 1_500;
 /// How long one sound does for what comes after it.
 const TOGETHER: Millis = 3_000;
 /// The longest a sound lasts, with the time it takes to begin.
@@ -102,6 +107,8 @@ struct Told {
     to_sound: bool,
     /// The last sound was of this too.
     sounded: bool,
+    /// Capri is still to tell it, from this time on.
+    to_say: Option<Millis>,
 }
 
 /// Something that waits to be told.
@@ -198,6 +205,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Vec<Effect> {
     let mut effects = model.look();
     model.notice(now);
     effects.extend(model.tell_due(now));
+    effects.extend(model.have_told(now));
     effects.extend(model.sound(now));
     effects.extend(model.news.wake(now));
     effects
@@ -214,6 +222,15 @@ impl State {
         self.waits.remove(&thread);
     }
 
+    /// Capri was to tell of these and did not come to it.
+    pub(super) fn tell_again(&mut self, threads: &[ThreadId]) {
+        for id in threads {
+            if let Some(told) = self.told.get_mut(id) {
+                told.to_say = Some(0);
+            }
+        }
+    }
+
     /// Asks to be called as the next of what waits is due. What waits for
     /// something else than the time is looked at with every change.
     fn wake(&mut self, now: Millis) -> Option<Effect> {
@@ -221,7 +238,10 @@ impl State {
         let to_sound = self.told.values().any(|told| told.to_sound);
         let sound = self.sounded.filter(|_| to_sound);
         let times = self.waits.values().map(|waiting| waiting.due);
-        let times = times.chain(sound.map(|(_, at)| at + TOGETHER));
+        let to_say = self.told.values().filter_map(|told| told.to_say);
+        let times = times
+            .chain(to_say)
+            .chain(sound.map(|(_, at)| at + TOGETHER));
         let next = times.filter(|due| *due > now).min()?;
         if self.wakes.is_some_and(|at| at <= next) {
             return None;
@@ -377,19 +397,21 @@ impl Model {
             }
             self.news.waits.remove(&id);
             let alerts = self.settings.alerts;
+            let she_says = news.kind == Kind::Finished && she_tells(self);
             let told = Told {
                 news,
                 in_front: self.news.front == Some(id),
                 noted: alerts.notifies(news.kind),
-                to_sound: alerts.sounds(news.kind),
+                to_sound: alerts.sounds(news.kind) && !she_says,
                 sounded: false,
+                to_say: she_says.then_some(now + GATHERS),
             };
             if told.noted
                 && let Some(notice) = self.write(id, news)
             {
                 effects.push(Effect::News(Order::Show(notice)));
             }
-            if told.noted || told.to_sound {
+            if told.noted || told.to_sound || she_says {
                 self.news.told.insert(id, told);
             }
         }
@@ -404,9 +426,33 @@ impl Model {
         subagents::busy(self, id, now)
     }
 
+    /// Has Capri tell of all that finished since the last time, once she may.
+    fn have_told(&mut self, now: Millis) -> Vec<Effect> {
+        let told = || self.news.told.iter();
+        let is_due = told().any(|(_, told)| told.to_say.is_some_and(|at| at <= now));
+        if !is_due || !self.is_quiet() {
+            return Vec::new();
+        }
+        let of = told().filter(|(_, told)| told.to_say.is_some());
+        let threads: Vec<_> = of.map(|(&id, _)| id).collect();
+        for told in self.news.told.values_mut() {
+            told.to_say = None;
+        }
+        // It may be turned off since.
+        if !she_tells(self) {
+            return Vec::new();
+        }
+        self.tell_finished(now, threads)
+    }
+
+    /// Whether nobody speaks, neither to the app nor in it.
+    fn is_quiet(&self) -> bool {
+        self.capri.rests() && !self.voice.hears()
+    }
+
     /// Makes one sound for all that was told since the last, once it may.
     fn sound(&mut self, now: Millis) -> Option<Effect> {
-        let quiet = self.capri.rests() && !self.voice.hears();
+        let quiet = self.is_quiet();
         let alerts = self.settings.alerts;
         let state = &mut self.news;
         if !quiet {
@@ -482,6 +528,18 @@ pub(crate) fn has_shown(model: &Model) -> bool {
 
 pub(crate) fn is_muted(model: &Model, id: ThreadId) -> bool {
     model.threads.get(&id).is_some_and(|thread| thread.muted)
+}
+
+/// Whether Capri tells of what finished, in place of the sound.
+fn she_tells(model: &Model) -> bool {
+    model.settings.capri.on && model.settings.capri.tells
+}
+
+/// Whether Capri is still to tell that the thread finished: it did, and the
+/// user has not looked since.
+pub(super) fn has_finished(model: &Model, id: ThreadId) -> bool {
+    let told = model.news.told.get(&id);
+    she_tells(model) && told.is_some_and(|told| told.news.kind == Kind::Finished)
 }
 
 /// Whether news of the thread are the user's to hear.

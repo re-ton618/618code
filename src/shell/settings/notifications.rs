@@ -39,7 +39,8 @@ pub(super) fn page() -> View {
         .child(switch("Finished", |of| &mut of.finished_sound))
         .child(lined(strip(
             "Two short knocks as a thread needs you or failed, one long note as one finished. \
-             They wait while Capri is busy or a microphone is open.",
+             They wait while Capri is busy or a microphone is open. The long one is not made \
+             where Capri tells what finished, which is on her page.",
         )))
         .child(section_title(format!("{TITLE}'s volume")))
         .child(volume_row())

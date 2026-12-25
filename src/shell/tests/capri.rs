@@ -183,9 +183,14 @@ fn her_page_turns_her_on_and_leads_to_her_tab() {
     app.wait_for("text:/^Opus, as in the default/").unwrap();
     app.press("label:Open her tab").unwrap();
     app.press("label:/^Capri is off/").unwrap();
-    app.press("label:On").unwrap();
+    app.press("label:On >> nth=0").unwrap();
     seconds(&mut app, 1);
-    assert!(storage.entries()[SETTINGS_KEY].contains(r#""capri":{"on":true"#));
+    let kept = |of: &str| storage.entries()[SETTINGS_KEY].contains(of);
+    // She speaks up by herself only where that is asked for too.
+    assert!(kept(r#""capri":{"on":true,"model":"","tells":false}"#));
+    app.press("label:On >> nth=1").unwrap();
+    seconds(&mut app, 1);
+    assert!(kept(r#""tells":true"#));
     app.press("label:Open her tab").unwrap();
     app.wait_for("label:Talk to her").unwrap();
 }
