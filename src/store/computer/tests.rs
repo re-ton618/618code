@@ -1,6 +1,7 @@
 //! A phone's app on a line that the test is the other end of, with no more on
 //! its screen than the model says.
 
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 
 use nsh_core::platform::{Network, NetworkKind};
@@ -21,6 +22,9 @@ use crate::remote::wire::{Act, Said, ToPhone};
 use crate::store::Picture;
 use crate::testing::{Fake, Folder};
 use crate::ui::button;
+
+/// How long what the disk or a thread has to do may take.
+const SOON: Duration = Duration::from_secs(5);
 
 /// The other end.
 struct Far {
@@ -167,6 +171,23 @@ impl Phone {
     fn orders(&mut self) -> Vec<LineOrder> {
         self.app.run_for(Duration::from_millis(100)).unwrap();
         std::iter::from_fn(|| self.far.orders.try_recv().ok()).collect()
+    }
+
+    /// The picture that is asked for, once it was looked for on the phone, which
+    /// takes its time on a computer that is busy.
+    fn asks(&mut self) -> (u64, u32) {
+        let (orders, found) = (&mut self.far.orders, Cell::new(None));
+        let orders = RefCell::new(orders);
+        let is_asked = |_: &nsh_testing::Screen| {
+            let new = std::iter::from_fn(|| orders.borrow_mut().try_recv().ok());
+            found.set(found.get().or_else(|| asked(new.collect())));
+            found.get().is_some()
+        };
+        let took = self
+            .app
+            .wait_until("a picture is asked for", SOON, is_asked);
+        took.unwrap();
+        found.get().unwrap()
     }
 }
 
@@ -406,19 +427,19 @@ fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
     phone.tells(all());
     phone.app.press("label:Open").unwrap();
     phone.tells([says(&["One."], false)]);
-    let (number, _) = asked(phone.orders()).expect("it is asked for");
+    let (number, _) = phone.asks();
     phone.tells([Event::Given(number, Ok(png(4)))]);
     phone.app.wait_for("text:picture 0: 4 x 3").unwrap();
 
     // Another text has another one at the same address, also as it is written.
     phone.tells([says(&["One.", "Two"], true)]);
-    let (number, entry) = asked(phone.orders()).expect("it is asked for");
+    let (number, entry) = phone.asks();
     assert_eq!(entry, 1);
     phone.tells([Event::Given(number, Ok(png(6)))]);
     phone.app.wait_for("text:picture 1: 6 x 3").unwrap();
     // The one it ends with may be another still, and is there until that is.
     phone.tells([says(&["One.", "Two."], false)]);
-    let (number, entry) = asked(phone.orders()).expect("it is asked for");
+    let (number, entry) = phone.asks();
     assert_eq!(entry, 1);
     assert_eq!(
         phone
@@ -444,5 +465,5 @@ fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
     assert_eq!(asked(phone.orders()), None);
     // The computer started again and has another text under that number.
     phone.tells([says(&["One.", "Else."], false)]);
-    assert_eq!(asked(phone.orders()).map(|(_, entry)| entry), Some(1));
+    assert_eq!(phone.asks().1, 1);
 }
