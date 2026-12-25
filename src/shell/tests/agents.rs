@@ -258,10 +258,9 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
     app.type_text("label:Message", "Hello there").unwrap();
     app.press("label:Send").unwrap();
     app.wait_for("role:tab >> text:Hello there").unwrap();
-    assert_eq!(
-        fake.args(),
-        "--mode rpc-ui --approval-mode always-ask --model acme/one --thinking high"
-    );
+    let args = fake.args();
+    assert!(args.starts_with("--mode rpc-ui --approval-mode always-ask"));
+    assert!(args.ends_with("--model acme/one --thinking high"));
     fake.is_ready("acme/one");
     seconds(&mut app, 1);
     assert!(storage.entries()[WORK_KEY].contains(r#""session":"s-1""#));
@@ -309,4 +308,31 @@ fn an_agent_that_is_gone_says_why_and_can_be_tried_again() {
         fake.started() == 2
     })
     .unwrap();
+}
+
+#[test]
+fn what_works_with_more_access_than_was_chosen_since_is_said_to_until_it_ends() {
+    let (mut app, fake) = app(false);
+    let choose = |app: &mut Headless, permission: &str| {
+        app.type_text("label:Message", "/permission").unwrap();
+        app.press("label:Send").unwrap();
+        app.press(&format!("label:{permission}")).unwrap();
+        gone(app, "label:Models");
+    };
+    app.press(&format!("label:{AUDIO}")).unwrap();
+    choose(&mut app, "Full access");
+    let prompt = send(&mut app, &fake, AUDIO, "Go on");
+    // Before it one told its commands.
+    let its = fake.started() - 1;
+    choose(&mut app, "Ask first");
+    let still = "text:What works here now still has full access, until it ends.";
+    app.wait_for(still).unwrap();
+    assert!(!fake.ended(its));
+    fake.says(result(&prompt));
+    gone(&mut app, still);
+    assert!(fake.ended(its));
+    // At rest there is nothing to say.
+    choose(&mut app, "Full access");
+    seconds(&mut app, 1);
+    assert_eq!(count(&app, still), 0);
 }

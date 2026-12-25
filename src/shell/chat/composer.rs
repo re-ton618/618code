@@ -37,6 +37,7 @@ use self::limit::limit;
 use self::strips::{attached, queue};
 use super::compact::{self, compact};
 use super::menus;
+use crate::agent::Permission;
 use crate::model::aim;
 use crate::model::hints as offered;
 use crate::model::keybinds::Action;
@@ -108,8 +109,12 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let costs = store.select(move |model| spending::told(model, thread).is_some());
     // Where what is typed goes: the placeholder is gone by then.
     let goes = store.select(move |model| aim::line(model, thread));
+    let outlived = store.select(move |model| subagents::outlived(model, thread));
     let small = computed(move || {
-        let tells = speaks.get() || costs.get() || goes.with(Option::is_some);
+        let tells = speaks.get()
+            || costs.get()
+            || goes.with(Option::is_some)
+            || outlived.with(Option::is_some);
         let used = pointed.get() || written.get() || setup.is_open() || tells;
         compacts.get() && !used
     });
@@ -161,6 +166,14 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .duration(OPENS_MS)
         .ease_out()
         .children(hints(thread, begins))
+        .child(dynamic(move || {
+            let still = match outlived.get()? {
+                Permission::Full => "has full access",
+                Permission::Edit | Permission::Ask => "edits without asking",
+            };
+            let says = format!("What works here now still {still}, until it ends.");
+            Some(strip(says).border_b_1().border_color(border))
+        }))
         .child(when(waits, move || {
             strip("Sent once the subagents are done, as the permission or the limit changed.")
                 .border_b_1()

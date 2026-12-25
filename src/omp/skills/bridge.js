@@ -33,7 +33,7 @@ import { setCommandConfigValuesEnabled } from "@oh-my-pi/pi-coding-agent/config/
 import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent";
 import { parseFrontmatter } from "@oh-my-pi/pi-utils/frontmatter";
 
-import { attempt, editServers, editSettings, read, same } from "./splices.js";
+import { attempt, editServers, editSettings, leads, read, same } from "./splices.js";
 
 const OFF = "disabledExtensions";
 const ON = "enabledExtensions";
@@ -308,18 +308,18 @@ async function turn(folder, request) {
   }
   if (!folder) throw new Error("There is no folder to change it for.");
   if (on) {
-    if (item.native && item.inFolder) await editServers(item.path, enabled(item, true));
-    await editSettings(now.ownConfig, lists(OFF), []);
+    if (item.native && item.inFolder) await editServers(item.path, enabled(item, true), folder);
+    await editSettings(now.ownConfig, lists(OFF), [], now.all, folder);
     const left = (await look(folder)).off;
     const still = ids.filter((of) => left.includes(of));
-    if (still.length) await editSettings(now.ownConfig, [], still.map((of) => [ON, of]), now.all);
+    if (still.length) await editSettings(now.ownConfig, [], still.map((of) => [ON, of]), now.all, folder);
   } else if (item.native && item.inFolder) {
-    await editServers(item.path, enabled(item, false));
+    await editServers(item.path, enabled(item, false), folder);
   } else {
     if (now.all[ON].includes(id)) {
       throw new Error(`${now.config} keeps it on for every folder, under ${ON}. Take it out there first.`);
     }
-    await editSettings(now.ownConfig, lists(ON), [[OFF, id]], now.all);
+    await editSettings(now.ownConfig, lists(ON), [[OFF, id]], now.all, folder);
   }
 }
 
@@ -339,7 +339,7 @@ async function remove(folder, request) {
   const { item } = await find(folder, request);
   if (!item.removable) throw new Error(`${item.name} was not added in OMP, so it is not removed here.`);
   if (item.kind === "server") {
-    await editServers(item.path, [[["mcpServers", item.name], undefined]]);
+    await editServers(item.path, [[["mcpServers", item.name], undefined]], item.inFolder ? folder : undefined);
     return undefined;
   }
   if (!same(item.removable, request.goes)) {
@@ -378,6 +378,7 @@ async function addSkill(folder, { from, scope }) {
   }
   if (of.isDirectory()) await fits(source);
   const root = path.join(scope === "all" ? now.agentDir : path.join(folder, ".omp"), "skills");
+  await leads(root, scope === "all" ? undefined : folder);
   const at = path.join(root, name);
   if (at === source || at.startsWith(source + path.sep)) throw new Error("It is there already.");
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -425,7 +426,7 @@ async function addServer(folder, { name, server: given, scope }) {
   await editServers(at, (text) => {
     if (text.mcpServers?.[name]) throw new Error(`There is a server called ${name} there already.`);
     return [[["mcpServers", name], server]];
-  });
+  }, scope === "all" ? undefined : folder);
 }
 
 /** Starts a server that is on here, asks it for its tools and lets it go. */
@@ -477,8 +478,9 @@ function withoutSecrets(said, configs) {
 const DO = { list: () => {}, turn, remove, addSkill, addServer, check };
 
 async function answer(request) {
-  // Without a folder it is only what holds for all: there is none in OMP's own.
-  const folder = request.folder || (await Settings.loadReadOnly({ cwd: os.tmpdir() })).getAgentDir();
+  // Without a folder it is only what holds for all: there is none in OMP's own,
+  // which this is asked for from where nothing is.
+  const folder = request.folder || (await Settings.loadReadOnly({ cwd: process.cwd() })).getAgentDir();
   if (!(await fs.stat(folder).catch(() => null))?.isDirectory()) throw new Error(`${folder} is not there.`);
   const came = await DO[request.do](folder, request);
   if (request.do === "check") return { checked: came };

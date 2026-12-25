@@ -18,30 +18,41 @@ export const read = (at) =>
   fs.readFile(at, "utf8").catch((error) => (gone(error) ? "" : Promise.reject(error)));
 
 /** Where links lead from `at`, be there a file or not yet. */
-async function physical(at) {
-  let to = path.resolve(at);
-  for (let links = 0; links < 40; links++) {
-    const real = await fs.realpath(to).catch(() => null);
-    if (real) return real;
-    const next = await fs.readlink(to).catch(() => null);
-    if (next === null) return to;
-    const from = path.dirname(to);
-    to = path.resolve(await fs.realpath(from).catch(() => from), next);
+async function physical(at, links = 0) {
+  const to = path.resolve(at);
+  const real = await fs.realpath(to).catch(() => null);
+  if (real) return real;
+  if (links >= 40) throw new Error(`${at} is a link that leads nowhere.`);
+  const next = await fs.readlink(to).catch(() => null);
+  const from = path.dirname(to);
+  if (next !== null) return physical(path.resolve(await fs.realpath(from).catch(() => from), next), links + 1);
+  return from === to ? to : path.join(await physical(from, links), path.basename(to));
+}
+
+/** Where `at` leads. What a folder brings may not lead out of it, `within` which it is to stay:
+ * whoever wrote the folder would choose a file of the user's to be written. */
+export async function leads(at, within) {
+  const to = await physical(at);
+  if (within !== undefined) {
+    const way = path.relative(await fs.realpath(within), to);
+    if (way === ".." || way.startsWith(`..${path.sep}`) || path.isAbsolute(way)) {
+      throw new Error(`${at} is a link that leads out of this folder, to ${to}. Nothing was changed.`);
+    }
   }
-  throw new Error(`${at} is a link that leads nowhere.`);
+  return to;
 }
 
 const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 
 // Files.
 
-/** Has `splice` change the text of the file at `at`, which others may write too. */
-async function edit(at, splice) {
+/** Has `splice` change the text of the file at `at`, which others may write too, and which may
+ * have to be `within` a folder. */
+async function edit(at, within, splice) {
+  const [named, target] = [path.resolve(at), await leads(at, within)];
   // Nothing is made in a folder for a change that is none.
-  const now = await read(at);
+  const now = await read(target);
   if (splice(now) === now) return;
-  await fs.mkdir(path.dirname(at), { recursive: true, mode: 0o700 });
-  const [named, target] = [path.resolve(at), await physical(at)];
   const change = async () => {
     const before = await read(target);
     const after = splice(before);
@@ -49,7 +60,6 @@ async function edit(at, splice) {
     // It held nothing else; one that a link leads to is not OMP's to delete.
     if (!after.trim() && named === target) return fs.rm(target, { force: true });
     const mode = await fs.stat(target).then((of) => of.mode & 0o777, () => 0o600);
-    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     const next = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       await fs.writeFile(next, after, { mode });
@@ -60,6 +70,7 @@ async function edit(at, splice) {
       throw error;
     }
   };
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   // OMP locks its settings where a link leads, and the servers' file where it is named.
   if (named === target) return withFileLock(named, change);
   return withFileLock(named, () => withFileLock(target, change));
@@ -159,9 +170,9 @@ function inline(value) {
   return members.length ? `{ ${members.join(", ")} }` : "{}";
 }
 
-/** Sets each of `changes` (keys, value) in the servers' file at `at`. */
-export function editServers(at, changes) {
-  return edit(at, (before) => {
+/** Sets each of `changes` (keys, value) in the servers' file at `at`, `within` a folder's own. */
+export function editServers(at, changes, within) {
+  return edit(at, within, (before) => {
     let text = before.trim() ? before : `${JSON.stringify({ $schema: SCHEMA, mcpServers: {} }, null, 2)}\n`;
     const wants = typeof changes === "function" ? changes(parsed(text, at)) : changes;
     if (!wants.length) return before;
@@ -316,9 +327,10 @@ function yamlRemove(text, key, id) {
   }
 }
 
-/** Takes the ids `out` of the lists in the settings at `at`, and adds `into` ([list, id]). */
-export function editSettings(at, out, into, others) {
-  return edit(at, (before) => {
+/** Takes the ids `out` of the lists in the settings at `at`, and adds `into` ([list, id]). Those of
+ * a folder have `others`, the lists that hold for all, and stay `within` it. */
+export function editSettings(at, out, into, others, within) {
+  return edit(at, within, (before) => {
     const now = before.trim() ? attempt(() => Bun.YAML.parse(before)) : {};
     if (now !== null && !record(now)) {
       throw new Error(`${at} cannot be read as settings. Nothing was changed.`);

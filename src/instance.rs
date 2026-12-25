@@ -271,7 +271,7 @@ fn open_lock(folder: &Path) -> io::Result<File> {
 /// reach the socket either, whatever the system makes of that one's own
 /// rights.
 #[cfg(unix)]
-fn make_private(folder: &Path) -> io::Result<()> {
+pub(crate) fn make_private(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     const OWN: u32 = 0o700;
     fs::DirBuilder::new()
@@ -282,7 +282,7 @@ fn make_private(folder: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn make_private(folder: &Path) -> io::Result<()> {
+pub(crate) fn make_private(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 

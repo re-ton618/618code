@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::context::Asking;
 use super::process::{Ends, Frame, Line};
-use super::{HEARD, Link, Omp, STATE, power, spending};
-use crate::agent::{Agent, Event, Limits, Millis, Permission, ThreadId, TurnOutcome, TurnSetup};
+use super::{HEARD, Link, Omp, STATE, approvals, power, spending};
+use crate::agent::{Agent, Event, Limits, Millis, ThreadId, TurnOutcome, TurnSetup};
 use crate::agents::Heard;
 use crate::instance;
 
@@ -29,13 +29,7 @@ impl Omp {
                 && of.limits == setup.limits
         };
         match self.links.get_mut(&thread) {
-            Some(link) if !fits(link) => {
-                // The one after it begins as it is gone.
-                link.pipe = None;
-                let session = link.setup.session.take();
-                link.setup = setup.clone();
-                link.setup.session = link.setup.session.take().or(session);
-            }
+            Some(link) if !fits(link) => link.gives_way(setup.clone()),
             Some(_) => {}
             None => {
                 let link = self.start(now, thread, setup.clone())?;
@@ -43,6 +37,63 @@ impl Omp {
             }
         }
         Ok(self.links.get_mut(&thread).expect("it has one now"))
+    }
+
+    /// The user chose what the thread may do without asking. A process that has
+    /// more goes once nothing works in it, at once where nothing does.
+    pub(super) fn permit(
+        &mut self,
+        now: Millis,
+        thread: ThreadId,
+        setup: TurnSetup,
+        tell: &mut impl FnMut(Event),
+    ) {
+        let Some(link) = self.links.get_mut(&thread) else {
+            return tell(Event::RunsWith(None));
+        };
+        let has_more = link.setup.permission > setup.permission;
+        if !has_more {
+            link.lowered = None;
+            // It may go on with what woke it after all.
+            return link.go_on();
+        }
+        if link.pipe.is_none() {
+            // The next one is still to begin.
+            link.setup.permission = setup.permission;
+        } else {
+            link.lowered = Some(setup);
+        }
+        tell(link.runs_with());
+        self.settle(now, thread, tell);
+    }
+
+    /// Lets go of a process that has more access than it may have, once nothing
+    /// works in it. Where something woke the agent meanwhile, another goes on
+    /// with that.
+    pub(super) fn settle(&mut self, now: Millis, thread: ThreadId, tell: &mut impl FnMut(Event)) {
+        let Some(link) = self.links.get_mut(&thread) else {
+            return;
+        };
+        if link.lowered.is_none() {
+            return;
+        }
+        // What an agent left running and is told of by itself is waited for. It
+        // is no more once that woke it: a server would never end.
+        let works = !link.is_free() || (link.busy && !link.resumes);
+        let subagents = self.subagents.get(&thread);
+        if works || !subagents.is_none_or(|of| of.are_done(now)) {
+            return;
+        }
+        let Some(setup) = link.lowered.take() else {
+            return;
+        };
+        if link.resumes {
+            link.gives_way(setup);
+            tell(link.runs_with());
+        } else {
+            self.links.remove(&thread);
+            tell(Event::RunsWith(None));
+        }
     }
 
     /// A process of the thread, or the link of one that begins once it is known
@@ -85,7 +136,7 @@ impl Omp {
         let pipe = self.programs.start(
             &setup.folder,
             &[
-                launch(&setup),
+                launch(&setup)?,
                 spending::args(setup.limits, spent),
                 power::args(),
             ]
@@ -138,6 +189,7 @@ impl Omp {
                     steering: ended.steering,
                     side: ended.side,
                     local: ended.local,
+                    resumes: ended.resumes,
                     wants_past,
                     asking: if asks { Asking::Soon } else { Asking::No },
                     ..link
@@ -151,10 +203,12 @@ impl Omp {
                 if wants_past {
                     tell(Event::Remembered(Err(why.clone())));
                 }
-                if ended.turn.is_some() {
-                    if ended.waiting.is_some() {
-                        tell(Event::NotTaken);
-                    }
+                if ended.resumes {
+                    tell(Event::Woke);
+                } else if ended.waiting.is_some() {
+                    tell(Event::NotTaken);
+                }
+                if ended.turn.is_some() || ended.resumes {
                     ended.gives_up(tell);
                     tell(Event::TurnEnded(TurnOutcome::Failed(why)));
                 }
@@ -163,19 +217,32 @@ impl Omp {
     }
 }
 
+impl Link {
+    /// Another process is to take its place, with `setup`: that begins as this
+    /// one is gone.
+    fn gives_way(&mut self, setup: TurnSetup) {
+        self.pipe = None;
+        self.lowered = None;
+        let session = self.setup.session.take();
+        self.setup = setup;
+        self.setup.session = self.setup.session.take().or(session);
+    }
+
+    fn runs_with(&self) -> Event {
+        Event::RunsWith(Some((self.setup.permission, self.setup.limits)))
+    }
+}
+
 /// What a process is started with.
-fn launch(setup: &TurnSetup) -> Vec<String> {
-    let permission = match setup.permission {
-        Permission::Ask => "always-ask",
-        Permission::Edit => "write",
-        Permission::Full => "yolo",
-    };
-    let mut args = vec!["--mode", "rpc-ui", "--approval-mode", permission];
+fn launch(setup: &TurnSetup) -> Result<Vec<String>, String> {
+    let mut args = vec!["--mode".to_owned(), "rpc-ui".to_owned()];
+    args.extend(approvals::args(setup.permission)?);
+    let mut add = |more: &[&str]| args.extend(more.iter().map(|arg| (*arg).to_owned()));
     if !setup.model.is_empty() {
-        args.extend(["--model", &setup.model, "--thinking", setup.effort.slug()]);
+        add(&["--model", &setup.model, "--thinking", setup.effort.slug()]);
     }
     if let Some(session) = &setup.session {
-        args.extend(["--session-id", session]);
+        add(&["--session-id", session]);
     }
-    args.into_iter().map(str::to_owned).collect()
+    Ok(args)
 }

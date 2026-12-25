@@ -270,6 +270,8 @@ impl Pi {
             | Command::Subagent { .. }
             | Command::TellContext(_)
             | Command::Title
+            // It has one permission.
+            | Command::Permit(_)
             | Command::Side(_) => {}
             Command::Leave => {
                 if let Some(mut link) = self.links.remove(&thread) {

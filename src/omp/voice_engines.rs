@@ -10,16 +10,14 @@
 pub(crate) mod downloads;
 mod known;
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::{env, fs, io};
+use std::path::Path;
 
 use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
 use self::known::Known;
 use super::offers::written;
+use super::own::{folder, write};
 use super::process::{Installed, PROGRAM, Programs, last_words};
 use crate::model::settings::{ANY_LANGUAGE, Server, Voice};
 use crate::model::voice::engines::{
@@ -52,28 +50,6 @@ fn own_precision() -> Value {
     json!({ "tinyModelDtype": "default" })
 }
 
-/// Where the files for OMP are.
-static FOLDER: OnceLock<PathBuf> = OnceLock::new();
-
-/// The files for OMP go into `folder` from now on, the app's own.
-pub(crate) fn keep_files_in(folder: &Path) {
-    // Every app there is in this process has the same one.
-    let _ = FOLDER.set(folder.join("voice"));
-}
-
-#[cfg(not(test))]
-fn folder() -> PathBuf {
-    let kept = FOLDER.get().cloned();
-    kept.unwrap_or_else(|| env::temp_dir().join(format!("618code-voice-{}", std::process::id())))
-}
-
-/// One for all tests, which go on side by side: none of them can clear it,
-/// nor have it in a folder that goes as it ends.
-#[cfg(test)]
-fn folder() -> PathBuf {
-    env::current_dir().unwrap().join("target/618code-voice")
-}
-
 /// The arguments and the environment of a process that listens as `voice`
 /// says. It asks the system for the microphone and writes files: not on the
 /// UI's thread.
@@ -83,7 +59,7 @@ pub(crate) fn launch(voice: &Voice) -> Result<Launch, String> {
         let name = &voice.microphone;
         connected(name, &printed.unwrap_or_default())?;
     }
-    launch_in(&folder(), voice)
+    launch_in(&folder()?, voice)
 }
 
 /// Whether the microphone the system calls `name` is among those `printed`.
@@ -169,70 +145,6 @@ fn extension(server: &Server) -> String {
         name = json!(YOUR_SERVER),
         id = json!(server.provider()),
     )
-}
-
-/// Writes the file for nobody but the user to read, and tells where it is.
-/// OMP follows the file as it changes, so it changes at once or not at all.
-pub(super) fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
-    let failed = |error: io::Error| format!("The settings for OMP cannot be written: {error}");
-    let at = folder.join(name);
-    if fs::read_to_string(&at).is_ok_and(|now| now == contents) {
-        return Ok(at.to_string_lossy().into_owned());
-    }
-    // Two may be at it at once.
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    let next = folder.join(format!("{name}.{}.{count}", std::process::id()));
-    private_folder(folder)
-        .and_then(|()| private_file(&next, contents))
-        .and_then(|()| fs::rename(&next, &at))
-        .map_err(failed)?;
-    Ok(at.to_string_lossy().into_owned())
-}
-
-/// Writes a file for OMP that has nothing to do with speech.
-pub(super) fn keep(name: &str, contents: &str) -> Result<String, String> {
-    write(&folder(), name, contents)
-}
-
-/// Where a file of this name goes that only the app is to read.
-pub(super) fn file(name: &str) -> Result<PathBuf, String> {
-    let folder = folder();
-    private_folder(&folder)
-        .map_err(|error| format!("{} cannot be made: {error}", folder.display()))?;
-    Ok(folder.join(name))
-}
-
-#[cfg(unix)]
-fn private_folder(folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700).create(folder)
-}
-
-#[cfg(unix)]
-fn private_file(at: &Path, contents: &str) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut options = fs::OpenOptions::new();
-    let mut file = options
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(at)?;
-    file.write_all(contents.as_bytes())
-}
-
-/// Elsewhere what is under the user's folder is the user's alone.
-#[cfg(not(unix))]
-fn private_folder(folder: &Path) -> io::Result<()> {
-    fs::create_dir_all(folder)
-}
-
-#[cfg(not(unix))]
-fn private_file(at: &Path, contents: &str) -> io::Result<()> {
-    fs::write(at, contents)
 }
 
 /// Asks OMP which engines there are. It waits for the answer.

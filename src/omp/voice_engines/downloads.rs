@@ -19,7 +19,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::known::{self, Known};
-use super::{LOCAL, PRECISION, folder, own_precision, write};
+use super::{LOCAL, PRECISION, own_precision};
+use crate::omp::own;
 use crate::omp::process::Programs;
 
 /// The device, and what OMP calls the worker for it.
@@ -45,7 +46,7 @@ pub(crate) fn download(omp: &dyn Programs, selector: &str) -> Result<(), String>
         "modelRoles": { "dictation": selector, "speech": NO_VOICE },
         "retry": { "fallbackChains": { "dictation": [], "speech": [] } },
     });
-    let env = with(&write(&folder(), "download.yml", &settings.to_string())?);
+    let env = with(&own::keep("download.yml", &settings.to_string())?);
     let ran = omp.run(&["setup", "speech"], &env, "")?;
     // It has the engine in memory now, up to 800 MB for a quarter of an hour
     // and for nobody: what listens has another worker.
@@ -77,7 +78,7 @@ pub(super) fn is_there(omp: &dyn Programs, id: &str) -> bool {
         "modelRoles": { "dictation": format!("{LOCAL}/{id}") },
         "retry": { "fallbackChains": { "dictation": [] } },
     });
-    let ran = write(&folder(), &format!("ask-{id}.yml"), &settings.to_string())
+    let ran = own::keep(&format!("ask-{id}.yml"), &settings.to_string())
         .and_then(|overlay| omp.run(&["setup", "speech", "--json"], &with(&overlay), ""));
     // It fails where the one that speaks is missing, and prints both.
     let told = ran.map(|ran| serde_json::from_str::<Value>(&ran.printed).unwrap_or_default());

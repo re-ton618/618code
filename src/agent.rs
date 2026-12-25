@@ -240,6 +240,10 @@ pub(crate) enum Command {
     /// an agent that answers them ([`Ability::AskOnSide`]). What comes of it is
     /// told as [`Event::Side`].
     Side(SideOrder),
+    /// The user chose what it may do without asking, and it was given something
+    /// else. Less than that binds at once: nothing begins with more any more, and
+    /// what works with it is told of ([`Event::RunsWith`]).
+    Permit(TurnSetup),
     /// The user is done with the thread.
     Leave,
     /// It is to tell what fills the model's context, of an agent that can
@@ -325,6 +329,10 @@ pub(crate) enum Event {
     Titled(SharedString),
     /// The model it runs, by its selector, where it was given none.
     ModelNamed(SharedString),
+    /// What its process may do without asking, and cost, as that is less from
+    /// now on: what still works in it has that until it ends. None as there is
+    /// none any more: the next one gets what is chosen then.
+    RunsWith(Option<(Permission, Limits)>),
     /// The answer to [`Command::Remember`], or why there is none.
     Remembered(Result<Vec<Past>, SharedString>),
     /// What can be typed after a slash in the thread's folder, each time

@@ -15,7 +15,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::Heard;
 use crate::omp::process::Programs;
-use crate::omp::{sound, voice_engines};
+use crate::omp::{own, sound};
 
 /// Whose voice she has, of those OMP has on this computer.
 const VOICE: &str = "delia";
@@ -138,7 +138,7 @@ fn make(
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     // Another copy of the app may speak too.
     let name = format!("say-{}-{number}.wav", std::process::id());
-    let file = Scratch(voice_engines::file(&name)?);
+    let file = Scratch(own::file(&name)?);
     let (at, out) = (file.0.clone(), file.0.to_string_lossy().into_owned());
     let heard = heard.clone();
     let makes = programs.begin(

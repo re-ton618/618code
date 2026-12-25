@@ -7,18 +7,19 @@ use super::commands::answers;
 use crate::agent::{Effort, Offered};
 use crate::model::catalog::Catalog;
 use crate::omp::offers::written;
+use crate::omp::own;
 use crate::omp::process::Programs;
 
 /// Asks Pi for all it offers. It waits for the answers.
 pub(crate) fn catalog(pi: &dyn Programs) -> Result<Catalog, String> {
     // Not needed for the models to be of use.
     let version = pi.ask(&["--version"]).unwrap_or_default();
-    let home = std::env::home_dir().unwrap_or_default();
+    let folder = own::nowhere()?;
     let asks = [
         json!({ "id": "state", "type": "get_state" }),
         json!({ "id": "models", "type": "get_available_models" }),
     ];
-    let [state, models] = answers(pi, &home.to_string_lossy(), asks)?;
+    let [state, models] = answers(pi, &folder.to_string_lossy(), asks)?;
     let models = models["models"].as_array().into_iter().flatten();
     let models: Vec<Offered> = models.filter_map(offer).collect();
     if models.is_empty() {

@@ -164,10 +164,9 @@ fn asked(events: &[Event]) -> RequestId {
 fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
     let mut bench = Bench::new();
     assert!(bench.prompt(setup()).is_empty());
-    assert_eq!(
-        bench.fake.args(),
-        "--mode rpc-ui --approval-mode always-ask --model acme/one --thinking high"
-    );
+    let args = bench.fake.args();
+    assert!(args.starts_with("--mode rpc-ui --approval-mode always-ask --config "));
+    assert!(args.ends_with(" --model acme/one --thinking high"));
     let first = [
         "negotiate_protocol",
         "set_event_filter",

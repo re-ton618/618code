@@ -198,6 +198,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             thread.limits_are(setup.limits);
             thread.desk.setup = setup;
             effects.extend(model.go_on(now, target));
+            effects.extend(model.permit(target));
             effects.push(Effect::SaveWork);
             effects
         }
@@ -221,9 +222,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if let Some(desk) = model.desk_mut(target) {
                 desk.setup.permission = permission;
             }
-            model
-                .go_on(now, target)
-                .into_iter()
+            let next = model.go_on(now, target);
+            let binds = model.permit(target);
+            next.into_iter()
+                .chain(binds)
                 .chain([Effect::SaveWork])
                 .collect()
         }
@@ -310,6 +312,14 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     .know(of.desk.project, of.desk.setup.agent, slashes)
                 {
                     reach = Reach::Model;
+                }
+                continue;
+            }
+            Event::RunsWith(runs_with) => {
+                of.still_runs_with(runs_with);
+                reach = Reach::Model;
+                if let Some(effect) = model.go_on(at, thread) {
+                    effects.extend([effect, Effect::SaveWork]);
                 }
                 continue;
             }
@@ -660,6 +670,16 @@ impl Model {
             (setup.permission, setup.limits) = given;
         }
         Some(setup)
+    }
+
+    /// Has the agent of the thread keep to what was just chosen, where it has
+    /// more or was told already that it is to have less.
+    fn permit(&self, id: ThreadId) -> Option<Effect> {
+        let thread = self.threads.get(&id)?;
+        let (given, _) = thread.runs_with?;
+        let binds = given > thread.desk.setup.permission || thread.outlives;
+        let setup = self.setup(id).filter(|_| binds)?;
+        Some(order(id, Command::Permit(setup)))
     }
 
     /// Asks the agent for what was said in the thread before.

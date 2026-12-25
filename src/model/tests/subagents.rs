@@ -1,7 +1,7 @@
 //! The agents a thread's own hands work to.
 
 use super::*;
-use crate::agent::{News, Permission, Spent, SubagentOrder, Task};
+use crate::agent::{Limits, News, Permission, Spent, SubagentOrder, Task};
 use crate::files::Found;
 use crate::model::chrome::{self, Group};
 use crate::model::folders::{Message as FolderMessage, Part};
@@ -422,4 +422,58 @@ fn a_message_need_not_wait_for_them_under_the_same_permission_or_if_they_may_end
     let end = SettingsMessage::SubagentsChosen(RunningSubagents::End);
     let ended = update(&mut model, 1_000, Message::Settings(end));
     assert_eq!(prompted(&ended), [("Next", Permission::Full)]);
+}
+
+/// Whether the agent is told to keep to this permission from now on.
+fn binds(outcome: &Outcome, permission: Permission) -> bool {
+    outcome.effects.iter().any(|effect| match effect {
+        Effect::Order(Order {
+            thread: LOGIN,
+            command: Command::Permit(setup),
+        }) => setup.permission == permission,
+        _ => false,
+    })
+}
+
+#[test]
+fn less_than_an_agent_has_is_told_at_once_and_what_works_with_more_is_said_to() {
+    let mut model = permission_changed();
+    let has = |permission| Event::RunsWith(Some((permission, Limits::default())));
+    // It has less than was chosen: that waits for the next message.
+    assert!(!binds(
+        &choose(&mut model, Permission::Full),
+        Permission::Full
+    ));
+    assert!(binds(&choose(&mut model, Permission::Ask), Permission::Ask));
+    assert_eq!(subagents::outlived(&model, LOGIN), None);
+    report(&mut model, LOGIN, [has(Permission::Edit)]);
+    let outlived = |model: &Model| subagents::outlived(model, LOGIN);
+    assert_eq!(outlived(&model), Some(Permission::Edit));
+    // Given back, it is told that too, and nothing is said any more.
+    let back = choose(&mut model, Permission::Edit);
+    assert!(binds(&back, Permission::Edit));
+    assert_eq!(outlived(&model), None);
+
+    choose(&mut model, Permission::Ask);
+    report(&mut model, LOGIN, [has(Permission::Edit)]);
+    assert_eq!(prompted(&say(&mut model, LOGIN, "Next")), []);
+    // With the process gone there is nothing to wait for.
+    let gone = report(&mut model, LOGIN, [Event::RunsWith(None)]);
+    assert_eq!(prompted(&gone), [("Next", Permission::Ask)]);
+    // That one is told late is not of the one that began since.
+    report(&mut model, LOGIN, [Event::RunsWith(None)]);
+    let end = Event::TurnEnded(TurnOutcome::Finished);
+    report(&mut model, LOGIN, [end]);
+    choose(&mut model, Permission::Full);
+    hand(&mut model, "Other");
+    assert_eq!(prompted(&say(&mut model, LOGIN, "Then")), []);
+}
+
+#[test]
+fn a_profile_that_may_do_less_binds_as_a_permission_does() {
+    let mut model = permission_changed();
+    let profile = model.settings.profiles[0].id;
+    assert_eq!(model.settings.profiles[0].permission, Permission::Ask);
+    let chosen = threads(&mut model, ThreadMessage::ProfileChosen(LOGIN, profile));
+    assert!(binds(&chosen, Permission::Ask));
 }

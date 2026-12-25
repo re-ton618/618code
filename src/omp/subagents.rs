@@ -28,6 +28,7 @@ use super::calls::{Called, called};
 use super::process::{Line, Pipe};
 use super::{Numbers, history, spent};
 use crate::agent::{Event, Millis, News, Past, SubagentOrder, Task, TurnOutcome};
+use crate::model::subagents::TAKEN_IN;
 
 /// What the ids of the commands begin with whose answers matter, before the
 /// name of the one that is asked for its past, and the number of a message.
@@ -44,6 +45,8 @@ pub(super) struct Subagents {
     folder: SharedString,
     /// The process tells all that they say and do.
     events: bool,
+    /// When the last of them ended.
+    ended_at: Option<Millis>,
     /// The messages on their way, by the ids of their commands, and to whom.
     telling: BTreeMap<String, (String, SharedString)>,
 }
@@ -125,6 +128,12 @@ impl Subagents {
     /// Whether one of them works.
     pub(super) fn work(&self) -> bool {
         self.by_name.values().any(|of| of.ended.is_none())
+    }
+
+    /// Whether none of them works, and the thread's agent took in what came of
+    /// them.
+    pub(super) fn are_done(&self, now: Millis) -> bool {
+        !self.work() && self.ended_at.is_none_or(|at| now - at >= TAKEN_IN)
     }
 
     pub(super) fn order(
@@ -217,6 +226,7 @@ impl Subagents {
                         };
                         of.end(name, outcome, tell);
                         of.ask(name, moment);
+                        self.ended_at = Some(moment.now);
                     }
                 }
                 self.listen(moment);
@@ -323,6 +333,7 @@ impl Subagents {
             let why = "Its process ended.".into();
             tell(news(&name, News::Refused { text, why }));
         }
+        self.ended_at = None;
         for (name, of) in &mut self.by_name {
             of.end(name, outcome.clone(), tell);
             of.asked = 0;

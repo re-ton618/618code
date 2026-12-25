@@ -1,7 +1,8 @@
 //! The links in what an agent writes: which there are, and what a press on
 //! one does. Those to the web and to mail open in the user's own programs.
 //! Any other, a path in the project before all, is no link here but the text
-//! it has: nothing else is ever opened on an agent's word.
+//! it has: nothing else is ever opened on an agent's word. A picture from the
+//! web is a link to it, whatever this NSH could get.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -13,6 +14,8 @@ use nsh_base::text_view::{
 use nsh_core::open_url::check_url;
 use nsh_core::prelude::*;
 use nsh_core::time;
+
+use crate::markdown::in_place_of;
 
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 /// Pressed again so soon, a link was pressed twice at once, as a word is to
@@ -59,7 +62,7 @@ fn leads_out(address: &str) -> bool {
 
 fn keep_in_block(block: &mut Block) {
     match block {
-        Block::Paragraph { content, .. } | Block::Heading { content, .. } => keep(content),
+        Block::Paragraph { content, .. } | Block::Heading { content, .. } => keep(content, false),
         Block::Blockquote { children, .. } => children.iter_mut().for_each(keep_in_block),
         Block::List { items, .. } => {
             let children = items.iter_mut().flat_map(|item| &mut item.children);
@@ -67,20 +70,21 @@ fn keep_in_block(block: &mut Block) {
         }
         Block::Table(table) => {
             let cells = table.rows.iter_mut().flatten().chain(&mut table.head);
-            cells.for_each(|cell| keep(&mut cell.content));
+            cells.for_each(|cell| keep(&mut cell.content, false));
         }
         Block::Details {
             summary, children, ..
         } => {
-            keep(summary);
+            keep(summary, false);
             children.iter_mut().for_each(keep_in_block);
         }
         _ => {}
     }
 }
 
-/// Keeps the links that lead out, and of the others what they say.
-fn keep(inlines: &mut Vec<Inline>) {
+/// Keeps the links that lead out, and of the others what they say. A picture
+/// from the web is a link, unless it is `linked` to something already.
+fn keep(inlines: &mut Vec<Inline>, linked: bool) {
     let mut kept = Vec::with_capacity(inlines.len());
     for mut inline in inlines.drain(..) {
         match &mut inline {
@@ -92,11 +96,28 @@ fn keep(inlines: &mut Vec<Inline>) {
             | Inline::TextStyle { content, .. }
             | Inline::Superscript { content }
             | Inline::Subscript { content }
-            | Inline::Small { content } => keep(content),
-            // No link is in another.
-            Inline::Link { url, content, .. } if !leads_out(url) => {
-                kept.append(content);
-                continue;
+            | Inline::Small { content } => keep(content, linked),
+            Inline::Link { url, content, .. } => {
+                let is_link = leads_out(url);
+                keep(content, linked || is_link);
+                if !is_link {
+                    kept.append(content);
+                    continue;
+                }
+            }
+            Inline::Image(image) => {
+                if let Some(says) = in_place_of(image) {
+                    let says = Inline::text(says);
+                    inline = if linked || !leads_out(&image.src) {
+                        says
+                    } else {
+                        Inline::Link {
+                            url: image.src.clone(),
+                            title: None,
+                            content: vec![says],
+                        }
+                    };
+                }
             }
             _ => {}
         }
@@ -115,6 +136,7 @@ mod tests {
         let mut found = Vec::new();
         let mut look = vec![serde_json::to_value(&document).unwrap()];
         while let Some(value) = look.pop() {
+            assert_ne!(value["type"], "image", "{text}");
             if value["type"] == "link" {
                 found.push(value["url"].as_str().unwrap().to_owned());
             }
@@ -169,6 +191,39 @@ mod tests {
         ] {
             let (found, _) = links(text);
             assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_from_the_web_is_a_link_to_it() {
+        for (text, address, says) in [
+            ("![a](https://a.b/c.png)", Some("https://a.b/c.png"), "a"),
+            ("![](HTTP://a.b/c)", Some("HTTP://a.b/c"), "HTTP://a.b/c"),
+            (
+                "<img src=\"https://a.b/c\" alt=\"a\">",
+                Some("https://a.b/c"),
+                "a",
+            ),
+            (
+                "[![a](https://a.b/c)](https://d.e)",
+                Some("https://d.e"),
+                "a",
+            ),
+            (
+                "[**![a](https://a.b/c)**](a.rs)",
+                Some("https://a.b/c"),
+                "a",
+            ),
+            ("| ![a](https://a.b/c) |\n| - |", Some("https://a.b/c"), "a"),
+            ("![a](//a.b/c)", None, "a"),
+            ("![a](ftp://a.b/c)", None, "a"),
+        ] {
+            let (found, plain) = links(text);
+            assert_eq!(found.first().map(String::as_str), address, "{text}");
+            assert_eq!((found.len() <= 1, plain.trim()), (true, says), "{text}");
+            // It is found by that, too, and marked there.
+            let whole = crate::markdown::plain_all(text);
+            assert_eq!(whole.trim(), says, "{text}");
         }
     }
 

@@ -220,6 +220,8 @@ pub(crate) struct Thread {
     /// The permission and the limits its agent was last given, if it was told
     /// anything yet. Others take a new process.
     pub(super) runs_with: Option<(Permission, Limits)>,
+    /// Something still works with more access than was chosen since.
+    pub(super) outlives: bool,
     /// The user allowed something for as long as its process lives: more than
     /// the permission says goes unasked.
     pub(super) allowed_always: bool,
@@ -295,6 +297,7 @@ impl Thread {
             desk,
             aim_before: None,
             runs_with: None,
+            outlives: false,
             allowed_always: false,
             runs_on: None,
             queue: Vec::new(),
@@ -340,6 +343,17 @@ impl Thread {
         // Another takes another process.
         self.allowed_always &= self.runs_with == runs_with;
         self.runs_with = runs_with;
+        self.outlives = false;
+    }
+
+    /// Its agent told what works in it still has, or that nothing does.
+    pub(super) fn still_runs_with(&mut self, runs_with: Option<(Permission, Limits)>) {
+        let chosen = self.desk.setup.permission;
+        // One that was begun since is not the one that is gone.
+        if runs_with.is_some() || self.runs_with.is_some_and(|(given, _)| given > chosen) {
+            self.runs_with = runs_with;
+        }
+        self.outlives = self.runs_with.is_some_and(|(given, _)| given > chosen);
     }
 
     /// Nothing of its own keeps what waits to be sent.
@@ -757,6 +771,7 @@ impl Thread {
             | Event::LimitNear
             | Event::LimitReached { .. }
             | Event::Subagent { .. }
+            | Event::RunsWith(_)
             | Event::ContextTold(_) => {
                 return Reach::Nothing;
             }

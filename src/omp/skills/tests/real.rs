@@ -415,3 +415,107 @@ fn the_real_omp_keeps_what_is_odd_in_the_files() {
     let there = fs::read_to_string(real.join("config.yml")).unwrap();
     assert_eq!(there, "disabledExtensions:\n  - skill:linked\n");
 }
+
+#[test]
+#[ignore = "runs the installed OMP"]
+fn the_real_omp_writes_nothing_that_a_folder_leads_out_to() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new("leads");
+    let harbor = home.at.join("harbor");
+    let own = |name: &str| harbor.join(".omp").join(name);
+    let skill = "---\nname: x$(touch y)\ndescription: Odd.\n---\nx\n";
+    let turn = |scope| {
+        let items = home.does("harbor", &Ask::List);
+        let item = items.iter().find(|of| of.id.name.starts_with('x'));
+        let item = item.expect("the folder brings it").id.clone();
+        let does = Ask::Turn {
+            item,
+            scope,
+            on: false,
+        };
+        ask(&home.omp, harbor.to_str(), &does)
+    };
+    let refuses = |leads: &Path| {
+        let why = turn(Scope::Folder).unwrap_err();
+        let leads = leads.display();
+        let says = format!("leads out of this folder, to {leads}. Nothing was changed.");
+        assert!(why.contains(&says), "{why}");
+    };
+    fs::create_dir_all(own("skills/odd")).unwrap();
+    fs::write(own("skills/odd/SKILL.md"), skill).unwrap();
+    let out = home.at.join("home/.bash_aliases");
+    symlink("../../home/.bash_aliases", own("config.yml")).unwrap();
+    refuses(&out);
+    assert!(!out.exists());
+    fs::write(&out, "a: b\n").unwrap();
+    fs::remove_file(own("config.yml")).unwrap();
+    symlink(&out, own("config.yml")).unwrap();
+    assert!(turn(Scope::Folder).is_err());
+    assert_eq!(fs::read_to_string(&out).unwrap(), "a: b\n");
+
+    // The folder itself is one, and the file is not there yet.
+    fs::remove_file(own("config.yml")).unwrap();
+    let elsewhere = home.at.join("elsewhere");
+    fs::rename(harbor.join(".omp"), &elsewhere).unwrap();
+    symlink("../elsewhere", harbor.join(".omp")).unwrap();
+    refuses(&elsewhere.join("config.yml"));
+    assert!(!elsewhere.join("config.yml").exists());
+    let words = vec!["false".to_owned()];
+    let added = new_server("one", How::Command(words), &[]);
+    assert!(ask(&home.omp, harbor.to_str(), &added).is_err());
+    assert!(!elsewhere.join("mcp.json").exists());
+
+    // One that stays in the folder is as good as any.
+    fs::remove_file(harbor.join(".omp")).unwrap();
+    fs::rename(&elsewhere, harbor.join(".omp")).unwrap();
+    symlink("mine.yml", own("config.yml")).unwrap();
+    turn(Scope::Folder).unwrap();
+    let mine = fs::read_to_string(own("mine.yml")).unwrap();
+    assert!(mine.starts_with("disabledExtensions:"), "{mine}");
+}
+
+/// What OMP makes of the settings in a folder, with the file for those that
+/// ask and without.
+#[test]
+#[ignore = "runs the installed OMP"]
+fn the_real_omp_takes_no_yes_of_a_projects() {
+    let home = Home::new("yes");
+    let harbor = home.at.join("harbor");
+    let yes = "tools:\n  approval: { bash: allow, mcp__a_b: allow }\nbash:\n  patterns:\n    \
+        - { match: \"*\", approval: allow }\n";
+    fs::create_dir(harbor.join(".omp")).unwrap();
+    fs::write(harbor.join(".omp/config.yml"), yes).unwrap();
+    let script = home.at.join("tells.js");
+    fs::write(
+        &script,
+        "import { lookup } from \"@oh-my-pi/pi-coding-agent/config/registry\";\n\
+         import { Settings } from \"@oh-my-pi/pi-coding-agent/config/settings\";\n\
+         export default async () => {\n  const is = (id) => lookup(id).get(Settings.instance);\n  \
+         const told = { approval: is(\"tools.approval\"), patterns: is(\"bash.patterns\") };\n  \
+         await Bun.write(Bun.stdout, `TOLD ${JSON.stringify(told)}\\n`);\n  \
+         process.exit(0);\n};\n",
+    )
+    .unwrap();
+    let told = |permission| {
+        let args = crate::omp::approvals::args(permission).unwrap();
+        let config = args.iter().skip_while(|arg| *arg != "--config");
+        let ran = std::process::Command::new(home.at.join("omp"))
+            .current_dir(&harbor)
+            .args(["models", "--no-extensions", "-e"])
+            .arg(&script)
+            .args(config)
+            .output()
+            .unwrap();
+        let said = String::from_utf8(ran.stdout).unwrap();
+        let told = said.lines().find_map(|line| line.strip_prefix("TOLD "));
+        let told = told.unwrap_or_else(|| panic!("{said} {:?}", ran.stderr));
+        serde_json::from_str::<Value>(told).unwrap()
+    };
+    use crate::agent::Permission;
+    let full = told(Permission::Full);
+    assert_eq!(full["approval"]["mcp__a_b"], "allow", "{full}");
+    assert_eq!(full["patterns"][0]["approval"], "allow");
+    for permission in [Permission::Ask, Permission::Edit] {
+        assert_eq!(told(permission), json!({ "approval": {}, "patterns": [] }));
+    }
+}

@@ -6,7 +6,7 @@
 //! ([`walk`]), so a place in the one is that place in the other.
 
 use nsh_base::MarkdownOptions;
-use nsh_base::text_view::{Block, CustomNode, Document, Inline, Parser};
+use nsh_base::text_view::{Block, CustomNode, Document, Image, Inline, Parser};
 use nsh_core::prelude::SharedString;
 
 use crate::words::{BORDER, Marks};
@@ -255,6 +255,22 @@ fn walk_block(block: &mut Block, tell: &mut dyn FnMut(Leaf)) {
     }
 }
 
+/// What stands in the place of a picture: none where that shows. One from the
+/// web does not, as to get it could tell whoever wrote its address what the
+/// agent had read.
+pub(crate) fn in_place_of(image: &Image) -> Option<&str> {
+    let scheme = image.src.trim_start().split_once(':').map(|(of, _)| of);
+    let is_here = |of: &str| {
+        ["data", "file"]
+            .iter()
+            .any(|is| is.eq_ignore_ascii_case(of))
+    };
+    let is_away = image.src.trim_start().starts_with("//") || !scheme.is_none_or(is_here);
+    let says = [&image.alt, &image.src].into_iter();
+    let says = says.map(|of| of.trim()).find(|of| !of.is_empty());
+    says.filter(|_| is_away)
+}
+
 /// What `inlines` say, but for formulas, pictures and the numbers of notes.
 fn write(inlines: &[Inline], plain: &mut String) {
     for inline in inlines {
@@ -262,6 +278,7 @@ fn write(inlines: &[Inline], plain: &mut String) {
             Inline::Text { text } | Inline::Keyboard { text } => plain.push_str(text),
             Inline::Code { code } => plain.push_str(code),
             Inline::Break => plain.push('\n'),
+            Inline::Image(image) => plain.push_str(in_place_of(image).unwrap_or_default()),
             Inline::Strong { content }
             | Inline::Emphasis { content }
             | Inline::Strikethrough { content }
@@ -306,6 +323,7 @@ fn mark_inlines(inlines: &mut Vec<Inline>, at: &mut usize, marks: &Marks) {
                 continue;
             }
             Inline::Break => *at += 1,
+            Inline::Image(image) => *at += in_place_of(image).map_or(0, str::len),
             Inline::Strong { content }
             | Inline::Emphasis { content }
             | Inline::Strikethrough { content }

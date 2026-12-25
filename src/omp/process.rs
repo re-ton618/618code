@@ -24,7 +24,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
-use super::{sessions, sound};
+use super::{own, sessions, sound};
 use crate::programs;
 
 /// A program an agent is, on whichever computer: the first of its name on the
@@ -113,7 +113,8 @@ pub(crate) trait Programs: Send + Sync {
     ) -> Result<Box<dyn Pipe>, String>;
 
     /// Runs it with `args`, with `env` besides what the app was started
-    /// with, and gives it `input`. It waits for its end.
+    /// with, and gives it `input`. It waits for its end. As all runs that
+    /// are for no project, it is where nothing is ([`own::nowhere`]).
     fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String>;
 
     /// What it prints when it is run with `args`. It waits for that.
@@ -201,6 +202,15 @@ pub(crate) enum Line {
 /// The program on this computer.
 pub(crate) struct Installed(pub(crate) &'static Program);
 
+impl Installed {
+    /// A run that has nothing to do with any project.
+    fn anywhere(&self, args: &[&str]) -> Result<Command, String> {
+        let mut command = Command::new(self.0.at()?);
+        command.args(args).current_dir(own::nowhere()?);
+        Ok(command)
+    }
+}
+
 impl Programs for Installed {
     fn path(&self) -> Option<String> {
         Some(self.0.at().ok()?.to_string_lossy().into_owned())
@@ -227,8 +237,8 @@ impl Programs for Installed {
 
     fn run(&self, args: &[&str], env: &[(String, String)], input: &str) -> Result<Ran, String> {
         let failed = |error| format!("{} did not start: {error}", self.0.name);
-        let mut child = Command::new(self.0.at()?)
-            .args(args)
+        let mut child = self
+            .anywhere(args)?
             .envs(env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -250,15 +260,16 @@ impl Programs for Installed {
     }
 
     fn ask_within(&self, args: &[&str], patience: Duration) -> Result<String, String> {
-        let mut command = Command::new(self.0.at()?);
-        command.args(args);
-        printed_within(command, self.0.name, patience)
+        printed_within(self.anywhere(args)?, self.0.name, patience)
     }
 
     fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {
-        let mut command = Command::new(self.0.at()?);
-        command.args(args);
-        Ok(Box::new(begin(command, self.0.name, input.into(), ended)?))
+        Ok(Box::new(begin(
+            self.anywhere(args)?,
+            self.0.name,
+            input.into(),
+            ended,
+        )?))
     }
 
     fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String> {
@@ -713,6 +724,33 @@ mod tests {
         let hangs = ask("sleep 60; sleep 60");
         assert_eq!(hangs, Err("sh did not answer.".to_owned()));
         assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_for_no_project_is_where_nothing_is() {
+        let pwd = Program {
+            name: "pwd",
+            file: "pwd",
+            named_by: "",
+            homes: &[],
+            sessions: PathBuf::new,
+            found: OnceLock::from(PathBuf::from("/usr/bin/env")),
+        };
+        let pwd = Installed(Box::leak(Box::new(pwd)));
+        let nowhere = own::nowhere().unwrap();
+        let nowhere = Ok(format!("{}\n", nowhere.display()));
+        assert_eq!(pwd.ask(&["pwd"]), nowhere);
+        assert_eq!(pwd.ask_within(&["pwd"], Duration::from_secs(10)), nowhere);
+        let (says, ended) = channel();
+        let here = [
+            "sh",
+            "-c",
+            "test -z \"$(ls -A)\" && case $PWD in *nowhere) ;; *) exit 1; esac",
+        ];
+        let run = pwd.begin(&here, "", Box::new(move |how| drop(says.send(how))));
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(Ok(())));
+        drop(run);
     }
 
     /// One that does not care that its input ended, and has started another.

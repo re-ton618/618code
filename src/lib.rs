@@ -95,6 +95,7 @@ pub fn App() -> impl IntoElement {
 /// The app, once its data is its own.
 fn begin(ours: instance::Ours) -> impl IntoElement {
     if let Some(data) = data_dir() {
+        omp::own::keep_in(&data);
         omp::power::keep_in(&data, awake::CAN);
         omp::titles::tidy(&data);
     }

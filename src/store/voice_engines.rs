@@ -21,9 +21,6 @@ const LOOKS: Duration = Duration::from_millis(500);
 impl Store {
     /// Looks which engines there are, for a microphone that shows.
     pub(super) fn find_engines(&self) {
-        if let Some(folder) = data_dir() {
-            voice_engines::keep_files_in(&folder);
-        }
         if self.peek(|model| model.settings.voice.on || model.settings.capri.on) {
             self.tell_engines(EngineMessage::Wanted);
         }

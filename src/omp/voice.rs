@@ -14,6 +14,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::own;
 use super::process::{Ends, Frame, Line, Pipe, Programs};
 use super::voice_engines::{self, Launch};
 use crate::agent::Millis;
@@ -258,7 +259,7 @@ impl Dictation {
         let run = self.run;
         let heard = self.heard.clone();
         // It has nothing to do with any project.
-        let folder = std::env::temp_dir();
+        let folder = own::nowhere()?;
         let pipe = self.programs.start(
             &folder.to_string_lossy(),
             &launch.args,
@@ -413,6 +414,9 @@ mod tests {
         assert_eq!(bench.news(), [(1, ended("And so.", None))]);
         assert_eq!(bench.told(), ["dictation_start"]);
         assert_eq!(bench.fake.started(), 1);
+        // Not where others could put code for OMP to run.
+        let nowhere = own::nowhere().unwrap();
+        assert_eq!(bench.fake.folder(), nowhere.to_str().unwrap());
         bench.fake.says(end("3", "On."));
         assert_eq!(bench.news(), [(3, ended("On.", None))]);
     }

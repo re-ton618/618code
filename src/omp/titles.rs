@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use super::context::Asking;
 use super::local::Local;
 use super::process::{Ends, Frame, Line, Programs};
-use super::voice_engines::write;
+use super::own::write;
 use super::{Link, power};
 use crate::agent::Event;
 

@@ -19,15 +19,14 @@
 //! What a server is given goes over the input of the process, and never comes
 //! back: OMP tells only the names.
 
-use std::path::Path;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use nsh_core::prelude::SharedString;
 use serde_json::{Map, Value, json};
 
+use super::own;
 use super::process::{Ends, Frame, Line, Programs};
-use super::voice_engines;
 use crate::model::skills::typed::typed;
 use crate::model::skills::{
     Ask, Check, Goes, How, Item, ItemId, Kind, NewServer, Scope, Told, Why,
@@ -50,12 +49,12 @@ const NOT_LOADED: &str = "Failed to load extension";
 /// Has OMP do what is asked, in `folder` or, without one, for all. It waits
 /// for the answer.
 pub(crate) fn ask(omp: &dyn Programs, folder: Option<&str>, ask: &Ask) -> Result<Told, String> {
-    voice_engines::keep("splices.js", SPLICES)?;
-    let script = voice_engines::keep("skills.js", BRIDGE)?;
+    own::keep("splices.js", SPLICES)?;
+    let script = own::keep("skills.js", BRIDGE)?;
     let args = ["models", "--no-extensions", "-e", &script].map(str::to_owned);
     // Not in the folder itself: a process of OMP's moves settings it cannot
     // read out of the way as it starts, and this is only to look.
-    let at = Path::new(&script).parent().unwrap_or(Path::new("/"));
+    let at = own::nowhere()?;
     let (says, heard) = channel();
     let process = omp.start(
         &at.to_string_lossy(),

@@ -17,12 +17,12 @@ use super::tabs::Kind;
 use super::thread::{Desk, Draft, Known, Thread};
 use super::threads::order;
 use super::{Effect, Millis, Model, Reach, Status, ThreadId};
-use crate::agent::{Command, Event, News, Spent, SubagentOrder, Task};
+use crate::agent::{Command, Event, News, Permission, Spent, SubagentOrder, Task};
 use crate::plain;
 
 /// How long after one ended its thread's agent has surely taken in what came
 /// of it: OMP wakes it after a second.
-const TAKEN_IN: Millis = 3_000;
+pub(crate) const TAKEN_IN: Millis = 3_000;
 
 /// Whether the subagents of a thread still need its agent's process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +273,14 @@ pub(crate) fn task_line(model: &Model, id: ThreadId) -> SharedString {
 /// Why one of them did not get what is in its field.
 pub(crate) fn refused(model: &Model, id: ThreadId) -> Option<SharedString> {
     model.threads.get(&id)?.parent.as_ref()?.refused.clone()
+}
+
+/// What the agent of a thread still has of an access that was taken from it:
+/// what it had, for as long as something works with that.
+pub(crate) fn outlived(model: &Model, id: ThreadId) -> Option<Permission> {
+    let thread = model.threads.get(&id)?;
+    let (given, _) = thread.runs_with.filter(|_| thread.outlives)?;
+    (given > thread.desk.setup.permission).then_some(given)
 }
 
 /// How one that no longer works ended, in a word.

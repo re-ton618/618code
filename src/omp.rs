@@ -11,6 +11,7 @@
 //! which waits until the old one has let go of the session: two processes
 //! that write to one make two of it.
 
+mod approvals;
 mod asking;
 mod calls;
 pub(crate) mod capri;
@@ -22,6 +23,7 @@ mod home;
 mod links;
 mod local;
 pub(crate) mod offers;
+pub(crate) mod own;
 pub(crate) mod power;
 pub(crate) mod process;
 mod reading;
@@ -117,6 +119,10 @@ const PAGES: &str = "pages";
 /// How much room there is after that.
 const ROOM: &str = "room";
 const STOP: &str = "stop";
+/// Ends what it began by itself, with more access than it may have now.
+const CUT: &str = "cut";
+/// Has the next process go on with that.
+const RESUME: &str = "resume";
 
 pub(crate) struct Omp {
     programs: Arc<dyn Programs>,
@@ -156,6 +162,12 @@ struct Link {
     local: Option<Local>,
     /// It made room, and is asked how much.
     room: Option<Room>,
+    /// What it is to run with, which is less than it may do now: another takes
+    /// its place once nothing works in it any more.
+    lowered: Option<TurnSetup>,
+    /// Something woke the agent that it is to go on with, but not in this
+    /// process, or not yet.
+    resumes: bool,
     /// It is to be asked for the past.
     wants_past: bool,
     /// The messages of the past told so far, while they come.
@@ -240,6 +252,8 @@ impl Omp {
                 let id = format!("prompt-{}", self.numbers.next());
                 match self.link(now, thread, &setup) {
                     Ok(link) => {
+                        // It answers that with what woke it in mind.
+                        link.resumes = false;
                         link.calls.clear();
                         link.complaint = None;
                         link.turn = Some(Turn::Prompted(id.clone()));
@@ -322,6 +336,7 @@ impl Omp {
                 }
             }
             Command::Side(order) => self.side(now, thread, order, &mut tell),
+            Command::Permit(setup) => self.permit(now, thread, setup, &mut tell),
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
                     link.stop(now, &mut tell);
@@ -374,6 +389,7 @@ impl Omp {
                 } else {
                     link.said(now, &said, self.epoch, &mut self.numbers, &mut tell);
                 }
+                self.settle(now, thread, &mut tell);
             }
             Frame::Gone(complaint) => {
                 let mut link = self.links.remove(&thread).expect("it was there");
@@ -385,6 +401,9 @@ impl Omp {
                     let begun = self.start(now, thread, link.setup.clone());
                     self.follow(thread, link, begun, &mut tell);
                     return;
+                }
+                if link.lowered.is_some() {
+                    tell(Event::RunsWith(None));
                 }
                 let why = SharedString::from(link.complaint.take().unwrap_or(complaint));
                 subagents.gone(&TurnOutcome::Failed(why.clone()), &mut tell);
@@ -433,6 +452,16 @@ impl Omp {
                     });
                 }
             }
+        }
+        let lowered = self.links.iter().filter(|(_, link)| link.lowered.is_some());
+        for thread in lowered.map(|(&thread, _)| thread).collect::<Vec<_>>() {
+            self.settle(now, thread, &mut |event| {
+                reports.push(Report {
+                    thread,
+                    at: now,
+                    event,
+                });
+            });
         }
         let subagents = &self.subagents;
         self.links.retain(|thread, link| {
@@ -495,6 +524,8 @@ impl Link {
             taken: false,
             local: None,
             room: None,
+            lowered: None,
+            resumes: false,
             wants_past: false,
             past: None,
             calls: HashMap::new(),
@@ -523,11 +554,15 @@ impl Link {
 
     /// Whether it could go without anyone missing it.
     fn rests(&self) -> bool {
+        !self.busy && self.is_free()
+    }
+
+    /// The same, but for what its agent left running.
+    fn is_free(&self) -> bool {
         self.pipe.is_some()
             && self.turn.is_none()
             && !self.wants_past
             && self.past.is_none()
-            && !self.busy
             && self.asking == Asking::No
             && self.side_rest()
     }
@@ -544,6 +579,10 @@ impl Link {
             self.send(json!({ "id": PAST, "type": "get_entries" }));
         }
         let Some(Message { setup, .. }) = &self.waiting else {
+            if self.lowered.is_none() && std::mem::take(&mut self.resumes) {
+                self.busy = true;
+                self.send(json!({ "id": RESUME, "type": "resume" }));
+            }
             return self.send_steers();
         };
         let (model, effort) = (setup.model.clone(), setup.effort);
@@ -650,6 +689,12 @@ impl Link {
                 return;
             }
             _ if self.muted => return,
+            // What woke it is written down: the next process goes on with it.
+            "agent_start" if self.turn.is_none() && self.lowered.is_some() => {
+                (self.busy, self.resumes) = (true, true);
+                self.send(json!({ "id": CUT, "type": "abort" }));
+                return;
+            }
             "agent_start" => {
                 self.begins(now, tell);
                 (self.busy, self.taken) = (true, true);
@@ -809,6 +854,7 @@ impl Link {
                 }
             }
             STOP => self.stopped(now, tell),
+            CUT | RESUME => {}
             PARTS => self.parts_answered(said, tell),
             // It goes on after that.
             TITLE => {}

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use self::speech::Speech;
+use super::own;
 use super::process::{Ends, Frame, Line, Pipe, Programs};
 use super::sound;
 use crate::agent::{Effort, Millis};
@@ -157,7 +158,7 @@ impl Capri {
         let run = self.run;
         let heard = self.heard.clone();
         // It has nothing to do with any project.
-        let folder = std::env::temp_dir();
+        let folder = own::nowhere()?;
         let pipe = self.programs.start(
             &folder.to_string_lossy(),
             &args,
