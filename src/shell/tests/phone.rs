@@ -44,6 +44,13 @@ const ASKS_TO_RUN: &str = "thread-2";
 const ASKS_WHICH: &str = "thread-4";
 const RESTS: &str = "thread-10";
 
+/// The page of a thread of the test world.
+fn thread(tab: &str) -> Headless {
+    let mut app = phone(tab, Arc::default(), |_| {});
+    app.wait_for("label:Message").unwrap();
+    app
+}
+
 fn typed(app: &Headless) -> String {
     let typed = app.screen().input_text("label:Message").unwrap();
     typed.unwrap_or_default().to_owned()
@@ -51,7 +58,7 @@ fn typed(app: &Headless) -> String {
 
 #[test]
 fn enter_is_a_new_line_and_the_cell_sends() {
-    let mut app = phone(RESTS, Arc::default(), |_| {});
+    let mut app = thread(RESTS);
     app.type_text("label:Message", "Tidy up").unwrap();
     app.press_key("enter").unwrap();
     app.type_text("label:Message", "the logs").unwrap();
@@ -69,7 +76,7 @@ fn enter_is_a_new_line_and_the_cell_sends() {
 #[test]
 fn a_turn_is_stopped_from_the_bar_and_from_the_box() {
     for at in [0, 1] {
-        let mut app = phone(RUNS, Arc::default(), |_| {});
+        let mut app = thread(RUNS);
         app.press(&format!("label:Stop >> nth={at}")).unwrap();
         app.wait_for("text:Stopped").unwrap();
         app.wait_for_gone("label:Stop", super::SOON).unwrap();
@@ -78,7 +85,7 @@ fn a_turn_is_stopped_from_the_bar_and_from_the_box() {
 
 #[test]
 fn a_message_to_a_thread_that_works_goes_the_other_way_by_a_long_press() {
-    let mut app = phone(RUNS, Arc::default(), |_| {});
+    let mut app = thread(RUNS);
     app.type_text("label:Message", "Then the docs").unwrap();
     app.long_press("label:Steer").unwrap();
     app.wait_for("text:NEXT").unwrap();
@@ -95,7 +102,7 @@ fn an_approval_waits_over_the_box_and_is_given_there() {
         ("label:Always", "label:/^Allowed cargo test/"),
         ("label:Deny", "label:/^Denied cargo test/"),
     ] {
-        let mut app = phone(ASKS_TO_RUN, Arc::default(), |_| {});
+        let mut app = thread(ASKS_TO_RUN);
         app.wait_for("text:Wants to run a command").unwrap();
         // The conversation tells of it too.
         app.wait_for("label:/^Asks cargo test/").unwrap();
@@ -108,13 +115,13 @@ fn an_approval_waits_over_the_box_and_is_given_there() {
 
 #[test]
 fn a_question_is_answered_by_a_row_or_in_words() {
-    let mut app = phone(ASKS_WHICH, Arc::default(), |_| {});
+    let mut app = thread(ASKS_WHICH);
     app.press("label:Error at once").unwrap();
     app.wait_for("label:Answered Error at once").unwrap();
     app.wait_for_gone("label:Wait up to a second", super::SOON)
         .unwrap();
 
-    let mut app = phone(ASKS_WHICH, Arc::default(), |_| {});
+    let mut app = thread(ASKS_WHICH);
     app.type_text("label:Message", "Neither, drop it").unwrap();
     app.press("label:Send").unwrap();
     app.wait_for("label:Answered Neither, drop it").unwrap();
@@ -123,7 +130,7 @@ fn a_question_is_answered_by_a_row_or_in_words() {
 #[test]
 fn a_finger_that_scrolls_up_stays_there_as_more_is_said() {
     // One with a long past.
-    let mut app = phone("thread-8", Arc::default(), |_| {});
+    let mut app = thread("thread-8");
     app.wait_for("label:Message").unwrap();
     assert_eq!(count(&app, "label:Jump to latest"), 0);
     let list = "text:Flaky checkout test >> nth=1";
@@ -146,6 +153,7 @@ fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     config.cache.location = nsh_engine::CacheLocation::Dir(cache.to_path_buf());
     config.viewport = SCREEN;
     let mut app = Headless::start(config).unwrap();
+    app.wait_for("label:Message").unwrap();
     app.on_pick(|_| {
         ["door.png", "../../key.png"]
             .map(|name| PickedFile::new(name, "image/png", vec![1, 2, 3].into()))

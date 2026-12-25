@@ -235,7 +235,12 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                 .on_text_selection_change(move |event: &TextSelectionEvent| {
                     selected.replace(event.text.clone().into());
                 })
-                .child(subject_menu(answer, menu)),
+                // Held by a finger, text has the menu of the phone's own.
+                .child(if phone::is_drawn() {
+                    answer.into_element()
+                } else {
+                    subject_menu(answer, menu).into_element()
+                }),
         )
 }
 

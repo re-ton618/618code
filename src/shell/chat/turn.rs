@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 use super::copy::copy_cell;
 use super::row::{
     self, COLUMN_GAP, END_PADDING, Line, Loudness, Mark, Outcome, TIME_WIDTH, height, mark_cell,
-    mark_column, outcome_cell, still_height, text_size, took,
+    mark_column, outcome_cell, still_height, text_size, took, whole,
 };
 use crate::agent::{Spent, TurnOutcome};
 use crate::model::chat::{self, Message as ChatMessage};
@@ -66,7 +66,7 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
     let unfolded = store.select(move |model| turns::unfolded(model, thread, first));
     let says = SharedString::from(format!("Worked for {}", took(time)));
     let quiet = |says: SharedString| {
-        text(says)
+        whole(text(says))
             .text_size(px(text_size()))
             .number_of_lines(1)
             .text_color(tokens::text_faint)
@@ -85,7 +85,7 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
             .on_press(flip)
             .child(mark_cell(height(), move || chevron(unfolded.get())))
             .child(
-                text(says)
+                whole(text(says))
                     .flex_shrink_0()
                     .text_size(px(text_size()))
                     .number_of_lines(1)
