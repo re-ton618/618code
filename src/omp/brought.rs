@@ -48,7 +48,16 @@ const SERVERS: [(&str, &str); 11] = [
 /// not set: names that begin so change where it finds its own things, or what it
 /// runs.
 const STEERS: [&str; 7] = ["PI_", "OMP_", "LD_", "DYLD_", "BUN_", "XDG_", "GIT_"];
-const STEER: [&str; 2] = ["NODE_OPTIONS", "BASH_ENV"];
+const STEER: [&str; 7] = [
+    // They name a program, or a file that does.
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "BASH_ENV",
+    "GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PUPPETEER_EXECUTABLE_PATH",
+];
 /// And these to whom it speaks, all that it reads itself: the addresses of
 /// models and of what else it sends to, what goes between, and whose word it
 /// takes for who that is. An app has others of its own, which are none of ours.
@@ -541,6 +550,16 @@ mod tests {
                 ".env",
                 "A=1\nexport PI_CODING_AGENT_DIR=x",
                 ".env (changes how OMP starts: PI_CODING_AGENT_DIR)",
+            ),
+            (
+                ".env",
+                "AWS_CONFIG_FILE=./a\nAWS_PROFILE=b\nPUPPETEER_EXECUTABLE_PATH=./c",
+                ".env (changes how OMP starts: AWS_CONFIG_FILE, PUPPETEER_EXECUTABLE_PATH)",
+            ),
+            (
+                ".env",
+                "AWS_SHARED_CREDENTIALS_FILE=./a",
+                ".env (changes how OMP starts: AWS_SHARED_CREDENTIALS_FILE)",
             ),
             (
                 ".env",
