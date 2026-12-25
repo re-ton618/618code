@@ -30,7 +30,9 @@ pub(super) fn mark_column() -> f32 {
 }
 
 /// What is right of the last column.
-pub(super) const END_PADDING: f32 = 12.0;
+pub(super) fn end_padding() -> f32 {
+    phone::size(12.0, phone::PADDING)
+}
 
 /// A row that is pressed, without its line.
 pub(super) fn height() -> f32 {
@@ -214,7 +216,7 @@ pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
         .h(px(height))
         .flex_row()
         .items_center()
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .child(mark_cell(height, move || mark.get()))
         .child(verb)
         .child(

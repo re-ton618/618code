@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use super::find::marked;
 use super::prose::{self, code_line_height, code_text_size};
-use super::row::{self, END_PADDING, Line, Loudness, MONO, Mark, Outcome, Time, mark_column};
+use super::row::{self, Line, Loudness, MONO, Mark, Outcome, Time, end_padding, mark_column};
 use crate::agent::{Change, FileDiff, Tool};
 use crate::model::computer;
 use crate::model::conversation::{CallState, Entry, EntryKind, ToolCall};
@@ -240,7 +240,7 @@ pub(super) fn command(
         view()
             .w_full()
             .pl(px(prose::left()))
-            .pr(px(END_PADDING))
+            .pr(px(end_padding()))
             .py(px(PADDING_Y))
             .child(prose::as_printed(marked(says, marks))),
     )
@@ -300,7 +300,7 @@ pub(super) fn diffs(files: &[FileDiff], most: f32) -> View {
                             caption(file.path.clone(), path_text_size())
                                 .w_full()
                                 .pl(px(mark_column()))
-                                .pr(px(END_PADDING))
+                                .pr(px(end_padding()))
                                 .py(px(PATH_PADDING_Y))
                                 .text_color(move || theme().muted_foreground),
                         )
@@ -373,7 +373,7 @@ fn diff(diff: &FileDiff, most: f32) -> Scroll {
         view()
             .h(px(code_line_height()))
             .flex_row()
-            .pr(px(END_PADDING))
+            .pr(px(end_padding()))
             .bg(change_tint(line.change))
             .child(
                 cell(line.text.clone())

@@ -29,7 +29,10 @@ fn row_height() -> f32 {
     phone::size(30.0, phone::CELL_HEIGHT)
 }
 
-const PADDING: f32 = 10.0;
+fn padding() -> f32 {
+    phone::size(10.0, phone::PADDING)
+}
+
 const GAP: f32 = 8.0;
 
 fn text_size() -> f32 {
@@ -288,7 +291,7 @@ fn line(row: Memo<Option<Row>>, chosen: Memo<bool>) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(GAP))
-        .px(px(PADDING))
+        .px(px(padding()))
         // The keyboard stays in the field.
         .focusable(false)
         .accessibility_label(move || {

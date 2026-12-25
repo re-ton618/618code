@@ -18,7 +18,7 @@ use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId, WindowId, unkept};
 use crate::shell::{Here, here};
-use crate::theme as tokens;
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, accent_button, caption, chrome_button, pressable};
 
 const GAP: f32 = 10.0;
@@ -29,7 +29,8 @@ const ADD_ICON_SIZE: f32 = 16.0;
 pub(super) fn page(was: Stored<f32>) -> View {
     let here = here();
     let Here { store, window } = here;
-    let sections = store.select(move |model| chrome::sections(model, window));
+    let sections =
+        store.select(move |model| chrome::used_last_first(model, chrome::sections(model, window)));
     let shelves = store.select(move |model| shelves(model, window));
     let searches = store.select(move |model| chrome::searches(model, window));
     let waits = store.select(move |model| {
@@ -64,6 +65,8 @@ pub(super) fn page(was: Stored<f32>) -> View {
                 .element_ref(&list)
                 .flex_1()
                 .min_h(px(0.0))
+                // The line of its last row is under that of the cell that follows.
+                .mb(px(-CHROME_BORDER_WIDTH))
                 .keyboard_taps(KeyboardTaps::Handled)
                 .on_scroll(move |event: &ScrollEvent| {
                     was.replace(event.offset.y.0);
@@ -120,6 +123,8 @@ fn nothing(model: &Model, window: WindowId) -> Option<SharedString> {
 #[derive(Debug, Clone, PartialEq)]
 enum Trouble {
     Refused(SharedString),
+    /// It is not there, and what is on its way to it.
+    Away(SharedString),
     Says(SharedString),
 }
 
@@ -137,7 +142,7 @@ fn whats_wrong(model: &Model) -> Option<Trouble> {
                 count => format!("The {count} things you did reach it once it is back."),
             };
             let says = format!("{why}. {told}");
-            Some(Trouble::Says(says.into()))
+            Some(Trouble::Away(says.into()))
         }
         _ => {
             let is_behind = computer::is_behind(model).map(Into::into);
@@ -152,6 +157,7 @@ fn trouble() -> impl IntoElement {
     dynamic(move || {
         let wrong = wrong.get()?;
         Some(untracked(|| match wrong {
+            Trouble::Away(says) => note(says).bg(move || theme().card).into_element(),
             Trouble::Says(says) => warning(says).into_element(),
             Trouble::Refused(says) => view()
                 .w_full()

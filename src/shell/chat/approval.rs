@@ -9,9 +9,9 @@ use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
 
 use super::find::in_line;
-use super::row::{self, END_PADDING, Line, Loudness, Mark, Outcome, mark_cell, mark_column};
+use super::row::{self, Line, Loudness, Mark, Outcome, end_padding, mark_cell, mark_column};
 use super::{prose, tools};
-use crate::agent::{ApprovalRequest, Decision, Question, RequestId, Tool};
+use crate::agent::{ApprovalRequest, Decision, Question, RequestId};
 use crate::model::chrome;
 use crate::model::conversation::{Answer, Entry, EntryKind};
 use crate::model::find::in_a_line;
@@ -121,26 +121,12 @@ fn wish(
     asked: &ApprovalRequest,
     down: Option<ReadSignal<f32>>,
 ) -> View {
-    let wants = match &asked.tool {
-        Tool::Command { .. } => "Wants to run a command",
-        Tool::Read { .. } => "Wants to read a file",
-        Tool::Search { .. } => "Wants to search",
-        Tool::Edit(files) if files.len() > 1 => "Wants to edit files",
-        Tool::Edit(_) => "Wants to edit a file",
-        Tool::Write(_) => "Wants to write a file",
-        Tool::Other { .. } => "Wants to use a tool",
-        Tool::Brought(_) => "This folder brings code of its own",
-    };
-    let target = match &asked.tool {
-        Tool::Other { name, about } if !about.is_empty() => format!("{name}\n{about}").into(),
-        Tool::Brought(brought) => brought.files.clone(),
-        tool => tool.target(),
-    };
+    let (wants, target) = chrome::wants(&asked.tool);
     let reason = Some(asked.reason.clone()).filter(|reason| !reason.is_empty());
     let strip = waiting(ago, wants.into(), reason);
     let about = prose::printed(move || target.clone())
         .pl(px(mark_column()))
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .pb(px(PADDING_Y))
         .text_color(move || theme().foreground);
     let files = asked.tool.files();
@@ -291,7 +277,7 @@ fn waiting(
             view()
                 .w_full()
                 .flex_row()
-                .pr(px(END_PADDING))
+                .pr(px(end_padding()))
                 .child(mark_cell(row::still_height(), || {
                     Mark::Of(Icon::Warning, Loudness::Waiting)
                 }))
@@ -317,7 +303,7 @@ fn waiting(
                         .h(px(row::still_height()))
                         .flex_shrink_0()
                         .justify_center()
-                        .ml(px(END_PADDING))
+                        .ml(px(end_padding()))
                         .child(
                             caption(move || ago.get(), ago_size())
                                 .tabular_nums()

@@ -1,9 +1,10 @@
 //! A thread in the list: its title and since when, and under them what it does
-//! or the last line it said. One that waits is tinted yellow, one that finished
-//! green, and what rests has no mark. A long press opens its menu
+//! or the last line it said, where there is one. One that waits is tinted yellow,
+//! one that finished green, and what rests has no mark. A long press opens its menu
 //! ([`menu::of_thread`]).
 
 use nsh_base::{ButtonElement, button, theme};
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use crate::model::aside::{self, Message as AsideMessage};
@@ -21,6 +22,7 @@ const PADDING_Y: f32 = 8.0;
 /// Between a title and what comes after it, and between the two lines.
 const GAP: f32 = 8.0;
 const LINE_GAP: f32 = 3.0;
+pub(super) const LINE_HEIGHT: f32 = 1.35;
 const MARK_SIZE: f32 = 13.0;
 const ICON_SIZE: f32 = 16.0;
 
@@ -113,6 +115,7 @@ pub(super) fn first_line(
 
 pub(super) fn second_line(says: Memo<SharedString>) -> Text {
     text(move || says.get())
+        .line_height(LineHeight::Multiple(LINE_HEIGHT))
         .text_size(px(SMALL_SIZE))
         .number_of_lines(1)
 }
@@ -124,15 +127,22 @@ pub(super) fn row(id: ThreadId) -> View {
     let title = move || line.with(|line: &ThreadLine| line.title.clone());
     let status = computed(move || line.with(|line| line.status));
     let last = store.last_line(id);
+    let typed = store.select(move |model| select::typed_first(model, id));
     let says = computed(move || {
         let doing = line.with(|line| line.doing.clone());
-        if status.get().in_turn() || status.get().failed() {
-            return doing;
+        if let Some(typed) = typed.get() {
+            return typed;
         }
-        Some(last.get())
-            .filter(|last| !last.is_empty())
-            .unwrap_or(doing)
+        match status.get() {
+            // That it rests is told by its color.
+            Status::Idle => last.get(),
+            Status::Done => Some(last.get())
+                .filter(|last| !last.is_empty())
+                .unwrap_or(doing),
+            _ => doing,
+        }
     });
+    let some = computed(move || says.with(|says| !says.is_empty()));
     let done = computed(move || status.get() == Status::Done);
     let waits = computed(move || status.get().awaits_user());
 
@@ -151,11 +161,13 @@ pub(super) fn row(id: ThreadId) -> View {
         id,
         view()
             .child(first_line(id, named, status, Some(store.time_of(id))))
-            .child(second_line(says).text_color(move || match status.get() {
-                Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
-                Status::Failed { .. } => theme().destructive,
-                Status::Done => tokens::success(),
-                _ => theme().muted_foreground,
+            .child(when(some, move || {
+                second_line(says).text_color(move || match status.get() {
+                    Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
+                    Status::Failed { .. } => theme().destructive,
+                    Status::Done => tokens::success(),
+                    _ => theme().muted_foreground,
+                })
             })),
     )
     .accessibility_label(title)

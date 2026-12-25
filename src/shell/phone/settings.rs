@@ -79,7 +79,7 @@ fn computer() -> View {
         (Some(way), _) => reached(way),
         (None, State::Away(_)) => format!("Offline since {}", since.get()).into(),
         (None, State::Refused) => "Not paired any more".into(),
-        (None, _) => "Looking for it\u{2026}".into(),
+        (None, _) => "Connecting\u{2026}".into(),
     });
     let data = computed(move || {
         let Way { sent, came, .. } = way.get().unwrap_or_default();
@@ -207,7 +207,10 @@ fn look() -> View {
     let theme_name = store.select(|model| SharedString::from(model.settings.theme.label()));
     let themes = move || {
         let chosen = store.peek(|model| model.settings.theme);
-        view().children(Id::ALL.map(|id| {
+        // The chosen one first: there are many.
+        let mut all = Id::ALL.to_vec();
+        all.sort_by_key(|&id| id != chosen);
+        view().children(all.into_iter().map(|id| {
             choice(id.label(), id == chosen, move || {
                 here.dispatch(Message::Settings(SettingsMessage::ThemeChosen(id)));
             })

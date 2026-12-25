@@ -3,7 +3,7 @@
 //! ([`crate::shell::chat`]); what a finger needs larger is so there.
 //!
 //! ```text
-//! │ ‹ │ Fix the login            │ ■ │ ⋯ │  52
+//! │ ‹ │ Fix the login            │⚠ 3│ ⋯ │  52
 //! │   │ Running 1m 23s · harbor  │   │   │
 //! │ the conversation                      │
 //! │ what waits: about it, Allow once …    │
@@ -14,7 +14,7 @@ use nsh_base::theme;
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::bar::{State, back_cell, bar, icon_cell, state};
+use super::bar::{State, back_cell, bar, icon_cell, next_cell, state};
 use super::menu::{self, row};
 use super::rows::tells;
 use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, setup};
@@ -24,22 +24,29 @@ use crate::model::{Message, Model, Status, ThreadId, select, spending, subagents
 use crate::shell::chat::{self, approval};
 use crate::shell::parts::quiet_color;
 use crate::shell::{Here, here};
-use crate::ui::Icon;
+use crate::ui::{Icon, strip};
 
 /// How tall the line under the title is, to its letters: what hangs under them
 /// is not to be cut.
 const SMALL_LINE: f32 = 1.35;
 /// How tall the page is before it is laid out.
 const DOWN: f32 = 700.0;
+/// In a shorter one, as over the keyboard of a phone that lies on its side, the
+/// message box has the room of the bar.
+const WITH_BAR: f32 = 200.0;
 
 pub(super) fn page(thread: ThreadId) -> View {
     let down = signal(DOWN);
+    let tall = computed(move || down.get() >= WITH_BAR);
     view()
         .flex_1()
         .min_h(px(0.0))
         .on_layout(move |frame: &Bounds<Points>| down.set(frame.size.height.0))
-        .child(the_bar(thread))
-        .child(chat::said(thread, true, || view().flex_1().into_element()))
+        .child(when(tall, move || the_bar(thread)))
+        .child(chat::said(thread, true, || {
+            let says = view().flex_1().child(strip("Nothing said yet."));
+            says.into_element()
+        }))
         .child(approval::waits(thread, down.read_only()))
         .child(composer::composer(thread))
 }
@@ -52,8 +59,8 @@ fn the_bar(thread: ThreadId) -> View {
     let status = computed(move || line.with(|line| line.status));
     // Without the computer nobody knows how it goes on.
     let away = store.select(|model| match state(model) {
-        State::Threads(_) => None,
-        State::Looking => Some("Looking for the computer\u{2026}"),
+        State::Threads { .. } => None,
+        State::Looking => Some("Connecting\u{2026}"),
         State::Away(_) => Some("Offline"),
         State::Refused => Some("Not paired"),
     });
@@ -119,20 +126,19 @@ fn the_bar(thread: ThreadId) -> View {
                     .text_color(move || theme().muted_foreground),
                 ),
         );
-    let runs = computed(move || status.get().in_turn());
-    let stop = move || here.dispatch(Message::Threads(ThreadMessage::Stopped(thread)));
     let sheet = menu::sheet();
     bar()
         .child(back_cell())
         .child(title)
-        .child(when(runs, move || icon_cell(Icon::Stop, "Stop", stop)))
+        .child(next_cell(thread))
         .child(icon_cell(Icon::More, "What to do with it", move || {
             let title = line.with_untracked(|line| line.title.clone());
             sheet.open(title, move || rows(here, thread));
         }))
 }
 
-/// The menu of the thread: its last answer to take along, how it is put out of
+/// The menu of the thread: the turn to stop, which the message box does while
+/// nothing is typed there, its last answer to take along, how it is put out of
 /// the way, what it runs with and what that came to.
 fn rows(here: Here, thread: ThreadId) -> View {
     let store = here.store;
@@ -148,7 +154,10 @@ fn rows(here: Here, thread: ThreadId) -> View {
             move || tells(name, computed(move || value.get().unwrap_or_default())),
         )
     };
+    let runs = store.peek(|model| select::status(model, thread).in_turn());
+    let stop = move || here.dispatch(Message::Threads(ThreadMessage::Stopped(thread)));
     view()
+        .when(runs, |rows| rows.child(row("Stop", stop)))
         .when(answered, |rows| {
             rows.child(row("Copy the last answer", copy))
         })

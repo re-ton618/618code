@@ -6,6 +6,7 @@ use chrono::{DateTime, Datelike, Local};
 use nsh_core::prelude::SharedString;
 
 use crate::agent::Millis;
+use crate::remote::FROM_PHONES;
 
 const SECOND: Millis = 1_000;
 const MINUTE: Millis = 60 * SECOND;
@@ -183,10 +184,15 @@ pub(crate) fn path(path: &str) -> SharedString {
     }
 }
 
-/// The name of the file at `path`.
+/// The name of the file at `path`: for one that a phone sent, without what the
+/// computer put before the name it had there.
 pub(crate) fn file_name(path: &str) -> SharedString {
-    let name = Path::new(path).file_name().and_then(|name| name.to_str());
-    name.unwrap_or(path).to_owned().into()
+    let at = Path::new(path);
+    let name = at.file_name().and_then(|name| name.to_str());
+    let name = name.unwrap_or(path);
+    let is_sent = at.parent().is_some_and(|of| of.ends_with(FROM_PHONES));
+    let own = is_sent.then(|| name.split_once('-')).flatten();
+    own.map_or(name, |(_, own)| own).to_owned().into()
 }
 
 /// The first line of what is said, cut to `most` characters.
@@ -217,6 +223,12 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn a_file_from_a_phone_is_called_what_it_is_there() {
+        assert_eq!(file_name("/data/from-phones/e689-my-cat.png"), "my-cat.png");
+        assert_eq!(file_name("/home/me/my-cat.png"), "my-cat.png");
+    }
 
     #[test]
     fn a_span_has_its_day_only_where_that_is_another() {

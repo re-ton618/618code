@@ -44,6 +44,9 @@ pub(crate) enum Side {
 /// folder of its own, beside the one it is paired with.
 const PHONE: &str = "CODE618_PHONE";
 
+/// Where the files that phones send go, in the computer's data folder.
+pub(crate) const FROM_PHONES: &str = "from-phones";
+
 impl Side {
     pub(crate) fn of_this_app() -> Self {
         let phone = cfg!(target_os = "android") || std::env::var_os(PHONE).is_some();

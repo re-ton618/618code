@@ -12,7 +12,7 @@ use super::folders;
 use super::settings::{InTouch, ProfileId};
 use super::side_questions;
 use super::tabs::Kind;
-use super::thread::Status;
+use super::thread::{Status, one_line};
 use super::windows::{Region, Window};
 use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, computer, subagents};
 use crate::agent::{Agent, Permission};
@@ -183,6 +183,14 @@ pub(crate) fn draft(model: &Model, id: ThreadId) -> String {
         .desk(id)
         .map(|desk| desk.draft.text.clone())
         .unwrap_or_default()
+}
+
+/// What is typed in a thread in which nothing was said yet, in one line: that
+/// is all there is to know it by.
+pub(crate) fn typed_first(model: &Model, id: ThreadId) -> Option<SharedString> {
+    let thread = model.threads.get(&id).filter(|thread| !thread.begun())?;
+    let typed = one_line(&thread.desk.draft.in_short());
+    (!typed.is_empty()).then(|| typed.into())
 }
 
 /// Whether the message box of the thread holds something unsent while no

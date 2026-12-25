@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 
 use super::prose;
 use super::row::{
-    self, END_PADDING, Line, Loudness, Mark, Outcome, columns, mark_column, still_height,
+    self, Line, Loudness, Mark, Outcome, columns, end_padding, mark_column, still_height,
 };
 use crate::model::capri::talk::Went;
 use crate::theme as tokens;
@@ -79,7 +79,7 @@ pub(in crate::shell) fn passed_on(to: SharedString, words: SharedString, went: W
             view()
                 .w_full()
                 .pl(px(mark_column()))
-                .pr(px(END_PADDING))
+                .pr(px(end_padding()))
                 .pb(px(PADDING_BOTTOM))
                 .child(
                     says(words)

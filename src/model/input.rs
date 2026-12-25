@@ -5,6 +5,7 @@ use nsh_core::element::Placement;
 use nsh_core::geometry::{Axis, Points, Size};
 use nsh_core::keymap::{Key, Keystroke, Modifiers, When};
 
+use super::chrome::{self, Group};
 use super::keybinds::{APPLE, Action};
 use super::settings::ProfileId;
 use super::tabs::{Direction, Kind, Message as TabMessage, Tile};
@@ -77,10 +78,13 @@ impl Model {
         let message = match action {
             Action::NewThread => return self.start(now, window, None, None),
             Action::NextWaiting => {
-                let Some(next) = self.next_waiting(focus.and_then(Kind::thread)) else {
-                    return Vec::new();
+                let others = chrome::others(self, focus.and_then(Kind::thread));
+                return match others {
+                    Some(of) if of.group == Group::Waiting => {
+                        self.shown_by_key(window, Kind::Thread(of.next))
+                    }
+                    _ => Vec::new(),
                 };
-                return self.shown_by_key(window, Kind::Thread(next));
             }
             Action::FocusComposer => return self.focus_composer(now, window, focus),
             Action::Dictate => return self.speak_by_key(now, window, focus),
@@ -245,20 +249,6 @@ impl Model {
             Some(thread) => vec![Effect::FocusComposer(thread)],
             None => self.start(now, window, None, None),
         }
-    }
-
-    /// The thread that has waited for the user the longest, or the next one
-    /// after `after` when that waits too: pressed again and again, the key
-    /// goes through all of them.
-    fn next_waiting(&self, after: Option<ThreadId>) -> Option<ThreadId> {
-        let mut waiting: Vec<_> = select::listed(self)
-            .filter(|thread| thread.status.awaits_user())
-            .map(|thread| (thread.changed_at, thread.id))
-            .collect();
-        waiting.sort_unstable();
-        let at = waiting.iter().position(|&(_, id)| Some(id) == after);
-        let next = at.map_or(0, |at| (at + 1) % waiting.len());
-        waiting.get(next).map(|&(_, id)| id)
     }
 }
 

@@ -25,6 +25,7 @@ use crate::model::phones::{self, MayCome, Message as PhoneMessage, Order, Shown}
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{EntryId, Message, Model, ProjectId, ThreadId, select};
 use crate::pictures;
+use crate::remote::FROM_PHONES;
 use crate::remote::link::computer::{Event, Order as LineOrder};
 use crate::remote::link::{Carrier, Line, this_computer};
 use crate::remote::pairing::{Key, Phone, Secret, called};
@@ -44,9 +45,7 @@ const MOST_BYTES: usize = 600 * 1024;
 /// The same where a relay passes it on: the public ones let some 47 KB through a
 /// second, and the user is not to wait longer than for the text around it.
 const MOST_RELAYED: usize = 160 * 1024;
-/// Where the line puts the files that phones send, in the app's data folder, and
-/// how long they stay: a thread may be told of one again.
-const FROM_PHONES: &str = "from-phones";
+/// How long the files that phones send stay: a thread may be told of one again.
 const FILES_KEEP: Duration = Duration::from_hours(30 * 24);
 /// How long a code may take to be there, for who asks from outside.
 const CODE_TAKES: Duration = Duration::from_secs(20);

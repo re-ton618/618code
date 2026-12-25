@@ -58,7 +58,8 @@ fn shown(of: &Large) -> View {
         let to = if is_large.get() { 1.0 } else { TAPPED };
         reach.zoom_to(to, Some(at.position), true);
     };
-    let image = view().on_press(tap).child(
+    // As wide as the room, or a tall one would be at its left.
+    let image = view().w_full().items_center().on_press(tap).child(
         image(of.file.clone())
             .label(of.says.clone())
             .w(move || px(own.0 * scale.get()))
