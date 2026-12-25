@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! │ ‹ │ Fix the login            │ ■ │ ⋯ │  52
-//! │   │ harbor · Running 1m 23s  │   │   │
+//! │   │ Running 1m 23s · harbor  │   │   │
 //! │ the conversation                      │
 //! │ what waits: about it, Allow once …    │
 //! │ the message box                       │
@@ -26,6 +26,9 @@ use crate::shell::parts::quiet_color;
 use crate::shell::{Here, here};
 use crate::ui::Icon;
 
+/// How tall the line under the title is, to its letters: what hangs under them
+/// is not to be cut.
+const SMALL_LINE: f32 = 1.35;
 /// How tall the page is before it is laid out.
 const DOWN: f32 = 700.0;
 
@@ -73,8 +76,7 @@ fn the_bar(thread: ThreadId) -> View {
     };
     let small = |says: Text| {
         says.text_size(px(SMALL_SIZE))
-            // What hangs under the line is not to be cut.
-            .line_height(LineHeight::Multiple(1.35))
+            .line_height(LineHeight::Multiple(SMALL_LINE))
             .max_font_size_multiplier(BAR_TEXT_MOST)
             .number_of_lines(1)
     };
@@ -92,23 +94,29 @@ fn the_bar(thread: ThreadId) -> View {
                 .font_weight(FontWeight::SEMIBOLD)
                 .number_of_lines(1),
         )
+        // The folder's name is there whole or not at all: where it has no room
+        // it goes to a second line, which is out of sight.
         .child(
             view()
                 .w_full()
+                .h(move || px(SMALL_SIZE * SMALL_LINE * font_scale().min(BAR_TEXT_MOST)))
                 .flex_row()
+                .flex_wrap()
+                .overflow_hidden()
                 .child(
-                    small(text(move || line.with(|line| line.project.clone())))
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .text_color(move || theme().muted_foreground),
+                    small(text(does))
+                        .max_w(relative(1.0))
+                        .flex_shrink_0()
+                        .tabular_nums()
+                        .text_color(color),
                 )
                 .child(
                     small(text(move || {
-                        SharedString::from(format!(" \u{b7} {}", does()))
+                        let project = line.with(|line| line.project.clone());
+                        SharedString::from(format!(" \u{b7} {project}"))
                     }))
                     .flex_shrink_0()
-                    .tabular_nums()
-                    .text_color(color),
+                    .text_color(move || theme().muted_foreground),
                 ),
         );
     let runs = computed(move || status.get().in_turn());

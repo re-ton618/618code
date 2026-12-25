@@ -5,9 +5,15 @@ use std::sync::Arc;
 use nsh_core::picker::PickedFile;
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, MemoryStorage};
+use serde_json::{Value, json};
 
 use super::{config_of, count};
 use crate::model::Model;
+use crate::model::computer::State;
+use crate::remote::docs::{Change, fields};
+use crate::remote::link::phone::Event;
+use crate::remote::pairing::{Computer, Key, Place};
+use crate::remote::wire::{Said, ToPhone};
 use crate::storage::LAYOUT_KEY;
 use crate::testing::{self, Fake};
 
@@ -169,4 +175,72 @@ fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     app.wait_for("label:Stop").unwrap();
     app.wait_for("text:door.png").unwrap();
     assert_eq!(count(&app, "label:Remove file"), 0);
+}
+
+/// A document the computer tells.
+fn is(name: &str, set: Value) -> ToPhone {
+    ToPhone::Is(vec![Change {
+        name: name.to_owned(),
+        set: fields(&set),
+        ..Change::default()
+    }])
+}
+
+/// All that was said in the first thread.
+fn said(changes: u64, kinds: &[Value]) -> ToPhone {
+    let entry = |kind| serde_json::from_value(json!({ "at": 1_799_999_000_000_i64, "kind": kind }));
+    let entries = (0..).zip(kinds.iter().map(|kind| entry(kind).unwrap()));
+    ToPhone::Said(Said {
+        thread: 1,
+        length: kinds.len() as u32,
+        changes,
+        anew: true,
+        entries: entries.collect(),
+        ..Said::default()
+    })
+}
+
+#[test]
+fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
+    let fake = Arc::<Fake>::default();
+    let mut app = phone(RUNS, fake.clone(), |model| {
+        let mut state = State::default();
+        state.paired = Some(Computer {
+            key: Key([1; 32]),
+            name: "tower".to_owned(),
+            place: Place::default(),
+        });
+        model.computer = Some(state);
+    });
+    app.wait_for("label:Message").unwrap();
+    let setup = json!({ "profile": 3, "agent": "omp", "model": "a/opus", "effort": "medium",
+        "permission": "ask" });
+    let user = |text: &str| json!({ "user": { "text": text } });
+    let agent = |text: &str| json!({ "assistant": { "text": text, "streaming": false } });
+    let end = json!({ "turn_end": { "outcome": "finished", "took": 5, "spent": {} } });
+    fake.computer_tells(Event::Came);
+    for told in [
+        ToPhone::Hello {
+            app: "0.1.0".into(),
+            name: "tower".into(),
+            speaks: 1,
+            run: 7,
+        },
+        is("project/0", json!({ "folder": "/nowhere/harbor" })),
+        is(
+            "thread/1",
+            json!({ "project": 0, "title": "Fix login", "setup": setup, "status": "idle",
+                "begun": true }),
+        ),
+        ToPhone::Whole,
+        said(3, &[user("Fix it."), agent("It is mended."), end.clone()]),
+    ] {
+        fake.computer_tells(Event::Told(told));
+    }
+    app.wait_for("text:It is mended.").unwrap();
+
+    let anew = [user("Fix it."), user("Are you there?"), agent("Yes."), end];
+    fake.computer_tells(Event::Told(said(4, &anew)));
+    app.wait_for("text:Yes.").unwrap();
+    app.wait_for("text:Are you there?").unwrap();
 }
