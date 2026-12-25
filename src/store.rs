@@ -406,7 +406,11 @@ impl Store {
                 entries.find(|(_, entry)| matches!(entry.kind, EntryKind::Assistant { .. }))?;
             Some(id)
         });
+        let told = self.select(move |model| model::computer::says(model, thread));
         computed(move || {
+            if let Some(told) = told.get() {
+                return told;
+            }
             if let Some(entry) = written.get() {
                 store.revision(thread, entry).get();
             }

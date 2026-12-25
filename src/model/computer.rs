@@ -665,7 +665,7 @@ pub(crate) fn earlier(model: &Model, id: ThreadId) -> Earlier {
 
 /// The last line the thread's agent said, where what was said in it is not told
 /// here.
-pub(super) fn says(model: &Model, id: ThreadId) -> Option<SharedString> {
+pub(crate) fn says(model: &Model, id: ThreadId) -> Option<SharedString> {
     let of = model.computer.as_ref()?;
     let says = of.says.get(&id).filter(|_| of.open != Some(id))?;
     Some(says.clone())

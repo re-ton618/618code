@@ -10,6 +10,7 @@ mod capri;
 mod keybinds;
 mod layout;
 mod notifications;
+pub(super) mod phone;
 mod picker;
 mod profiles;
 mod skills;
@@ -65,6 +66,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Background => background::page(),
                 Category::Notifications => notifications::page(),
                 Category::Skills => skills::page(),
+                Category::Phone => phone::page(),
             });
             scroll().flex_1().min_h(px(0.0)).child(page).into_element()
         }));

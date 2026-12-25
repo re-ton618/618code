@@ -95,6 +95,12 @@ fn Pocket(props: PocketProps) -> impl IntoElement {
         .child(text(move || waits.get()))
         .child(text(move || format!("says: {}", says.get())))
         .child(press(
+            "Scan",
+            vec![Message::Computer(ComputerMessage::CodeGiven(
+                code().to_string(),
+            ))],
+        ))
+        .child(press(
             "Open",
             vec![Message::Windows(WindowMessage::Show(WindowId::MAIN, tab))],
         ))
@@ -124,8 +130,6 @@ impl Phone {
         });
         let mut config = EngineConfig::new(root);
         config.storage = Some(storage);
-        let own = vec!["code618".to_owned()];
-        config.links = nsh_core::url_scheme::AppLinks::new(own, Vec::new());
         let began = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         config.clock = Clock::manual(began);
         let mut app = Headless::start(config).unwrap();
@@ -152,6 +156,18 @@ fn desk() -> Computer {
         key: Key([7; 32]),
         name: "Desk".into(),
         place: Place::default(),
+    }
+}
+
+fn code() -> Code {
+    // Any key that is one.
+    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
+    Code {
+        computer: Computer {
+            key: Key(*key.as_bytes()),
+            ..desk()
+        },
+        secret: Secret([1; 16]),
     }
 }
 
@@ -182,21 +198,13 @@ fn number_of(orders: &[LineOrder]) -> Option<u64> {
 }
 
 #[test]
-fn a_phone_is_paired_by_a_link_and_a_message_outlives_the_app_that_had_no_line() {
+fn a_phone_is_paired_by_a_code_and_a_message_outlives_the_app_that_had_no_line() {
     let storage = MemoryStorage::new(None);
     let mut phone = Phone::start(storage.clone());
     // Nothing is on the network before there is a computer.
     assert!(phone.orders().is_empty());
-    // Any key that is one.
-    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
-    let code = Code {
-        computer: Computer {
-            key: Key(*key.as_bytes()),
-            ..desk()
-        },
-        secret: Secret([1; 16]),
-    };
-    phone.app.send_url_scheme(&code.to_string());
+    let code = code();
+    phone.app.press("label:Scan").unwrap();
     let orders = phone.orders();
     assert!(
         matches!(&orders[..], [LineOrder::Pair(of, _)] if *of == code),

@@ -188,7 +188,8 @@ impl State {
     pub(super) fn starts_over(&mut self) {
         self.puts = None;
         for act in &mut self.acts {
-            act.told = false;
+            // What could not be put as the line went is no refusal.
+            (act.told, act.tries) = (false, 0);
         }
     }
 
