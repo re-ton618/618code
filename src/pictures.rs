@@ -9,10 +9,6 @@
 //! What is there is a picture only by its first bytes, whatever it is called,
 //! and only as a file: a pipe or a device is not even opened.
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the app on the phone asks for it, and is to come")
-)]
 pub(crate) mod small;
 
 use std::fs::{self, File};

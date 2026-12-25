@@ -528,7 +528,8 @@ fn keep(into: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
     folder.create(into)?;
     let mut random = [0; 6];
-    getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+    let failed = |error: getrandom::Error| std::io::Error::other(error.to_string());
+    getrandom::fill(&mut random).map_err(failed)?;
     let prefix = super::digits(&random);
     let half = into.join(format!("{prefix}.part"));
     let path = into.join(format!("{prefix}-{}", cleaned(name)));

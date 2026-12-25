@@ -155,7 +155,7 @@ impl Pair {
     }
 
     fn tells(&mut self) -> Vec<ToPhone> {
-        let told = self.telling.tell(KEY, &self.model, EPOCH);
+        let told = self.telling.tell(KEY, &self.model, EPOCH, false);
         self.take(told)
     }
 
@@ -358,6 +358,11 @@ fn a_phone_nobody_looks_at_is_told_only_what_may_be_news() {
     );
     assert!(pair.phone.thread(FLAKY).unwrap().archived);
 
+    // What they do there is told whole all the same.
+    let told = pair.telling.tell(KEY, &pair.model, EPOCH, true);
+    pair.take(told);
+    let login = pair.phone.thread(LOGIN).unwrap();
+    assert_eq!(login.setup.effort, Effort::High);
     // As they look again it has the rest.
     pair.looks(Some(LOGIN), true);
     pair.tells();

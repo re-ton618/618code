@@ -665,7 +665,7 @@ impl Desk {
 
     /// The phone is told what is new, and then this.
     fn tells(&mut self, then: Vec<ToPhone>) -> Vec<Order> {
-        let mut all = self.telling.tell(KEY, &self.model, THERE);
+        let mut all = self.telling.tell(KEY, &self.model, THERE, true);
         all.extend(then);
         let line = serde_json::to_string(&all).unwrap();
         let all: Vec<ToPhone> = serde_json::from_str(&line).unwrap();
