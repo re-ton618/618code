@@ -3,6 +3,8 @@
 //! run with now. That is so of a permission and of limits: OMP has them from
 //! its start on.
 
+use std::path::Path;
+
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,7 +12,7 @@ use serde_json::{Value, json};
 use super::context::Asking;
 use super::guard::Way;
 use super::process::{Ends, Frame, Line};
-use super::{HEARD, Link, Omp, STATE, approvals, guard, power, spending};
+use super::{HEARD, Link, Omp, STATE, approvals, guard, power, spending, told};
 use crate::agent::{Agent, Event, Limits, Millis, ThreadId, Trust, TurnOutcome, TurnSetup};
 use crate::agents::Heard;
 use crate::instance;
@@ -172,7 +174,8 @@ impl Omp {
         std::thread::spawn(move || {
             let spent = session.map(|of| spending::of_subagents(&programs.sessions(), &of));
             let way = match looks {
-                true => guard::way(&*programs, &folder, trust.as_ref(), of.permission),
+                true => guard::way(&*programs, &folder, trust.as_ref(), of.permission)
+                    .map(|way| way.with(told::args(Path::new(&folder)))),
                 false => Ok(Way::plain(&folder)),
             };
             let spent = spent.unwrap_or_default();

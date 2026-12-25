@@ -23,6 +23,7 @@ mod links;
 mod message;
 mod news;
 mod pi;
+mod pictures;
 mod run;
 mod skills_page;
 mod subagents;

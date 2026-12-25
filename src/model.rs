@@ -52,6 +52,7 @@ pub(crate) mod news;
 pub(crate) mod outside;
 pub(crate) mod pace;
 pub(crate) mod pasted;
+pub(crate) mod pictures;
 pub(crate) mod projects;
 pub(crate) mod recall;
 pub(crate) mod saved;
@@ -122,6 +123,7 @@ pub(crate) struct Model {
     pub(crate) skills: skills::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
+    pub(crate) pictures: pictures::State,
     pub(crate) background: background::State,
     pub(crate) search: search::State,
     pub(crate) aside: aside::State,
@@ -175,6 +177,7 @@ pub(crate) enum Message {
     Outside(outside::Message),
     Context(context::Message),
     Unkept(unkept::Message),
+    Pictures(pictures::Message),
 }
 
 /// What an update asks the store to do.
@@ -356,6 +359,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
+        Message::Pictures(message) => pictures::update(model, message),
     };
     for mind in [trust::mind, voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -442,6 +446,7 @@ impl Model {
             last_turns: work.last_turns(epoch),
             skills: skills::State::default(),
             opening: None,
+            pictures: pictures::State::default(),
             background: background::State::default(),
             search: search::State::default(),
             aside: aside::State::default(),

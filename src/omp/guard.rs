@@ -60,6 +60,14 @@ impl Way {
             args: Vec::new(),
         }
     }
+
+    /// With these arguments too, once it goes.
+    pub(super) fn with(mut self, more: Vec<String>) -> Self {
+        if let Self::Goes { args, .. } = &mut self {
+            args.extend(more);
+        }
+        self
+    }
 }
 
 /// What the user is asked of a folder that brings the `files`.

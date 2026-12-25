@@ -40,6 +40,7 @@ mod limits;
 mod model_list;
 mod open_tab;
 mod parts;
+mod picture;
 mod run_command;
 mod settings;
 mod sidebar;
@@ -227,6 +228,7 @@ fn root(id: WindowId) -> impl IntoElement {
     #[cfg(not(target_os = "macos"))]
     let root = root.child(window_frame::resize_edges());
     root.child(open_tab::open_tab())
+        .child(picture::picture())
         .child(leaving::leaving())
         .child(snooze::picker())
 }

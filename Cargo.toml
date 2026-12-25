@@ -20,6 +20,9 @@ nsh-core = "=0.11.0"
 # in the chat, so that both look alike. `term` draws a terminal and emulates it.
 nsh-base = { version = "=0.11.0", default-features = false, features = ["editor", "highlight", "term"] }
 base64 = "0.23"
+# Reads the pictures in an agent's answers, and makes them small enough for a
+# phone (`src/pictures.rs`). NSH has it too.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # The time of day in the user's time zone, which `std` does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -42,7 +45,8 @@ rustix = { version = "1.1", default-features = false, features = ["event", "fs",
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger = "0.11"
 
-# `svg` draws the icons. Nothing else of the platforms' optional parts
+# `svg` draws the icons. Linux alone needs to be told to show WebP too, which an
+# agent's picture may be. Nothing else of the platforms' optional parts
 # (updater, network, WebView, media, shaders) is linked: what reaches the
 # network is OMP, in processes of its own.
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -52,7 +56,7 @@ nsh-platform-windows = { version = "=0.11.0", default-features = false, features
 nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg", "webp"] }
 
 [dev-dependencies]
 nsh-engine = { version = "=0.11.0", default-features = false }
