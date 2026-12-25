@@ -137,16 +137,19 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         )
         .into_element(),
     });
-    users_words(says, files, store.ago(move || at.get()))
+    users_words(says, files, move || at.get())
 }
 
 /// The strip of what the user `says`, wherever that is, and of the `files`
-/// that go with it.
+/// that go with it. How long ago that was, which was `at` then, is at its
+/// end or, pointed at, the time.
 pub(in crate::shell) fn users_words(
     says: impl IntoElement,
     files: Memo<Vec<SharedString>>,
-    ago: Memo<SharedString>,
+    at: impl Fn() -> Millis + Copy + 'static,
 ) -> View {
+    let Here { store, .. } = here();
+    let (ago, moment) = (store.ago(at), store.moment(at));
     let file = |path: SharedString| {
         view()
             .tooltip(hint(format::path(&path)))
@@ -169,6 +172,7 @@ pub(in crate::shell) fn users_words(
     let above = SAID_PADDING_Y - (ROW_HEIGHT - prose::LINE_HEIGHT) / 2.0;
     let in_line = move |cell: View| cell.mt(px(above));
     view()
+        .group()
         .w_full()
         .flex_row()
         .bg(move || theme().card)
@@ -211,10 +215,21 @@ pub(in crate::shell) fn users_words(
                 .flex_shrink_0()
                 .justify_center()
                 .ml(px(END_PADDING))
+                // The longer of the two has its room at all times, so that
+                // nothing moves as one takes the other's place.
                 .child(
-                    caption(move || ago.get(), AGO_SIZE)
-                        .tabular_nums()
-                        .text_color(tokens::text_faint),
+                    when_said(moment)
+                        .opacity(0.0)
+                        .group_hover(|s| s.opacity(1.0)),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .right(px(0.0))
+                        .h(px(ROW_HEIGHT))
+                        .justify_center()
+                        .group_hover(|s| s.opacity(0.0))
+                        .child(when_said(ago)),
                 ),
         ))
 }
@@ -282,6 +297,12 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
                 ends.clone()
             }
         }))
+}
+
+fn when_said(says: Memo<SharedString>) -> Text {
+    caption(move || says.get(), AGO_SIZE)
+        .tabular_nums()
+        .text_color(tokens::text_faint)
 }
 
 /// What the agent thought, folded to a row that shows where it is.

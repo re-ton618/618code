@@ -120,9 +120,10 @@ pub(super) fn end(thread: ThreadId, id: EntryId) -> View {
     end.child(figures(thread, id))
 }
 
-/// What the turn took, the first figure the one that is missed most: those
-/// a narrow pane has no room for are left out from the end. With what it
-/// changed it unfolds the files. At its end the answer can be copied.
+/// When the turn ended and what it took, the first figure the one that is
+/// missed most: those a narrow pane has no room for are left out from the
+/// end. With what it changed it unfolds the files. At its end the answer can
+/// be copied.
 fn figures(thread: ThreadId, id: EntryId) -> View {
     let Here { store, .. } = here();
     let ended = store.peek(|model| {
@@ -147,23 +148,24 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     let timed = work.is_some();
     let changed = work.map(|work| work.changed).unwrap_or_default();
     let changes = !changed.is_empty();
-    let mut says = Vec::new();
-    if stopped {
-        says.push("Stopped".into());
-    }
-    if !timed {
-        says.push(took(time));
-    }
-    says.extend(told(spent));
-    if changes {
-        says.push(counted(changed.len(), "file", "files"));
-    }
-    // With nothing else to say, it says the time all the same.
-    if says.is_empty() {
-        says.push(took(time));
-    }
+    let files = changes.then(|| counted(changed.len(), "file", "files"));
+    let moment = store.moment(move || at);
+    // It changes as a day ends, and the time is no longer today's.
+    let says = computed(move || {
+        let mut says: Vec<SharedString> = Vec::new();
+        if stopped {
+            says.push("Stopped".into());
+        }
+        if !timed {
+            says.push(took(time));
+        }
+        says.push(moment.get());
+        says.extend(told(spent));
+        says.extend(files.clone());
+        says
+    });
 
-    let label = SharedString::from(format!("Turn: {}", says.join(", ")));
+    let label = move || says.with(|says| SharedString::from(format!("Turn: {}", says.join(", "))));
     let ended = hint(format!("Ended {}", store.date(at)));
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let mark = view()
@@ -180,20 +182,19 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
         .flex_row()
         .flex_wrap()
         .overflow_hidden()
-        .children(
-            says.into_iter()
-                .enumerate()
-                .map(|(at, says)| {
-                    // That it was stopped is more than a figure.
-                    let loudness = if stopped && at == 0 {
-                        Loudness::Quiet
-                    } else {
-                        Loudness::Faint
-                    };
-                    figure(says, at == 0).text_color(move || loudness.color())
-                })
-                .collect::<Vec<_>>(),
-        );
+        .child(dynamic(move || {
+            let says = says.get().into_iter().enumerate();
+            says.map(|(at, says)| {
+                // That it was stopped is more than a figure.
+                let loudness = if stopped && at == 0 {
+                    Loudness::Quiet
+                } else {
+                    Loudness::Faint
+                };
+                figure(says, at == 0).text_color(move || loudness.color())
+            })
+            .collect::<Vec<_>>()
+        }));
     let row = view()
         .w_full()
         .h(px(ROW_HEIGHT + tokens::CHROME_BORDER_WIDTH))

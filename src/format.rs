@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local};
 use nsh_core::prelude::SharedString;
 
 use crate::agent::Millis;
@@ -63,9 +63,29 @@ pub(crate) fn left(time: Millis) -> SharedString {
 /// A time of the system's clock, in milliseconds, as the user's clock and
 /// calendar have it: "22 Dec 2026, 14:32".
 pub(crate) fn date(time: Millis) -> SharedString {
-    DateTime::from_timestamp_millis(time)
-        .map(|time| time.with_timezone(&Local))
-        .map(|time| time.format("%-d %b %Y, %H:%M").to_string())
+    written(local(time), "%-d %b %Y, %H:%M")
+}
+
+/// The same in short: the time of day alone where it is `now`'s day, and
+/// the year only where it is another. "14:32", "22 Dec, 14:32".
+pub(crate) fn moment(time: Millis, now: Millis) -> SharedString {
+    let (time, now) = (local(time), local(now));
+    let pattern = if time.map(|time| time.date_naive()) == now.map(|now| now.date_naive()) {
+        "%H:%M"
+    } else if time.map(|time| time.year()) == now.map(|now| now.year()) {
+        "%-d %b, %H:%M"
+    } else {
+        "%-d %b %Y, %H:%M"
+    };
+    written(time, pattern)
+}
+
+fn local(time: Millis) -> Option<DateTime<Local>> {
+    DateTime::from_timestamp_millis(time).map(|time| time.with_timezone(&Local))
+}
+
+fn written(time: Option<DateTime<Local>>, pattern: &str) -> SharedString {
+    time.map(|time| time.format(pattern).to_string())
         .unwrap_or_default()
         .into()
 }
@@ -181,6 +201,25 @@ mod tests {
             assert_eq!(until(time).as_str(), until_text);
         }
         assert_eq!(elapsed(-5).as_str(), "0s");
+    }
+
+    #[test]
+    fn a_moment_has_its_day_and_year_only_where_those_are_not_todays() {
+        let at = |year, month, day, hour, minute| {
+            let time = Local.with_ymd_and_hms(year, month, day, hour, minute, 0);
+            time.unwrap().timestamp_millis()
+        };
+        let time = at(2026, 12, 31, 23, 59);
+        for (now, says) in [
+            (time, "23:59"),
+            (at(2026, 12, 31, 0, 0), "23:59"),
+            (at(2026, 12, 30, 23, 59), "31 Dec, 23:59"),
+            (at(2027, 1, 1, 0, 0), "31 Dec 2026, 23:59"),
+            // The same day of another year is another day.
+            (at(2027, 12, 31, 23, 59), "31 Dec 2026, 23:59"),
+        ] {
+            assert_eq!(moment(time, now).as_str(), says);
+        }
     }
 
     #[test]

@@ -289,7 +289,11 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
         ] },
     }));
     app.wait_for("text:Hi.").unwrap();
-    app.wait_for("label:/^Turn: .*, 40 in, 12 out$/").unwrap();
+    // Both are told as of when they were, and not as of now.
+    app.wait_for("label:/^Turn: 0.0s, \\d+ \\w+ 19\\d\\d, \\d\\d:\\d\\d, 40 in, 12 out$/")
+        .unwrap();
+    app.wait_for("text:/^\\d+ \\w+ 19\\d\\d, \\d\\d:\\d\\d$/")
+        .unwrap();
 }
 
 #[test]

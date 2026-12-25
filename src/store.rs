@@ -98,8 +98,7 @@ pub(crate) struct Store {
     wakefulness: Stored<background::Wakefulness>,
     /// Whether the last download of a speech engine still goes on.
     downloads: Stored<Arc<AtomicBool>>,
-    began: Instant,
-    /// When that was, in milliseconds of the system's clock.
+    /// When the app started, in milliseconds of the system's clock.
     epoch: Millis,
     /// The time, once a second.
     clock: Signal<Millis>,
@@ -215,7 +214,6 @@ impl Store {
             looked: stored(HashMap::new()),
             wakefulness: stored(background::Wakefulness::new(awake)),
             downloads: stored(Arc::default()),
-            began: nsh_core::time::now(),
             epoch,
             clock: signal(0),
             windows: stored(HashMap::new()),
@@ -321,11 +319,11 @@ impl Store {
     }
 
     /// Now, for what a press needs of it. What shows a time follows
-    /// [`Self::elapsed`] or [`Self::ago`].
+    /// [`Self::elapsed`] or [`Self::ago`]. It is the system's clock and not
+    /// an [`Instant`], which stands still while the computer sleeps: what
+    /// came after would be told as of hours before.
     pub(crate) fn now(&self) -> Millis {
-        nsh_core::time::now()
-            .saturating_duration_since(self.began)
-            .as_millis() as Millis
+        Self::epoch() - self.epoch
     }
 
     /// The time, which goes on once a second.
@@ -361,6 +359,12 @@ impl Store {
     pub(crate) fn span(&self, from: Millis, to: Option<Millis>) -> SharedString {
         let of = |at| self.epoch + at;
         format::span(of(from), to.map(of), of(self.now()))
+    }
+
+    /// The time of day it was at `at`, with the day where that is not today.
+    pub(crate) fn moment(&self, at: impl Fn() -> Millis + 'static) -> Memo<SharedString> {
+        let Self { clock, epoch, .. } = *self;
+        computed(move || format::moment(epoch + at(), epoch + clock.get()))
     }
 
     /// How long the thread runs, to the second, or roughly how long ago it

@@ -124,7 +124,7 @@ fn entry(of: Row) -> View {
     let words = match of.entry.words {
         Words::Asked(words) => {
             let files = computed(Vec::new);
-            users_words(spoken(words), files, store.ago(move || at))
+            users_words(spoken(words), files, move || at)
         }
         Words::Said(words) => plain_prose(words),
         Words::Failed(why) => failed(why),

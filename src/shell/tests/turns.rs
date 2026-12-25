@@ -59,7 +59,7 @@ fn a_turn_folds_as_it_ends_and_unfolds_where_it_is() {
     seconds(&mut app, 1);
     assert!(!app.shows("Jump to latest"), "it is at its end still");
     app.wait_for("text:30 steps").unwrap();
-    app.wait_for("label:Turn: 20k in, 150 out, $0.08, 92% cached")
+    app.wait_for("label:/^Turn: \\d\\d:\\d\\d, 20k in, 150 out, \\$0.08, 92% cached$/")
         .unwrap();
     app.press("label:Copy answer >> nth=1").unwrap();
     assert_eq!(app.screen().clipboard(), Some("It is **built**."));
@@ -127,7 +127,7 @@ fn what_came_of_a_turn_that_failed_is_never_folded() {
     let mut app = open(&[7]);
     app.wait_for("label:Retry").unwrap();
     app.wait_for("text:/The provider is overloaded/").unwrap();
-    // Nothing is known of what it took but the time.
-    app.wait_for("label:Turn: 0.0s").unwrap();
+    // Nothing is known of it but when it ended.
+    app.wait_for("label:/^Turn: .*\\d\\d:\\d\\d$/").unwrap();
     assert_eq!(count(&app, "label:Read src/auth/callback.ts"), 0);
 }
