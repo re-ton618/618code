@@ -13,6 +13,7 @@ use tokio::time::timeout;
 
 use super::Way;
 use super::frames::{self, Ended, Frame, MOST, Own};
+use super::net::{DIRECT_WINDOW, RELAYED_WINDOW};
 
 /// Why a connection was closed, as its other end reads it. The phone is not let
 /// in, or not any more:
@@ -193,6 +194,8 @@ pub(super) struct Gauge {
     told: Option<(Way, Instant)>,
     /// What this line had carried as it was looked at last.
     seen: Seen,
+    /// Which way this line takes in as much at once as is good for.
+    window_for: Option<bool>,
     /// When something came last.
     heard_at: Option<Instant>,
 }
@@ -210,6 +213,7 @@ impl Gauge {
     pub(super) fn begins(&mut self) {
         self.told = None;
         self.seen = Seen::default();
+        self.window_for = None;
         self.heard_at = None;
     }
 
@@ -252,6 +256,14 @@ impl Gauge {
             self.heard_at = Some(now);
         }
         let way = self.way;
+        if self.window_for != Some(way.direct) {
+            self.window_for = Some(way.direct);
+            connection.set_receive_window(if way.direct {
+                DIRECT_WINDOW
+            } else {
+                RELAYED_WINDOW
+            });
+        }
         let tells = self.told.is_none_or(|(told, at)| {
             let bytes = way.sent + way.came - told.sent - told.came;
             let slower = way.takes.abs_diff(told.takes) > 10 + told.takes / 5;

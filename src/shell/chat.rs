@@ -18,7 +18,7 @@ mod entries;
 mod find;
 mod links;
 mod local;
-mod menus;
+pub(super) mod menus;
 mod passed_on;
 mod picture;
 mod prose;

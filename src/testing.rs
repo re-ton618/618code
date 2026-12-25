@@ -373,7 +373,7 @@ pub(crate) struct Fake {
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
     /// That of the line to a phone's computer.
-    to_computer: Mutex<Option<Box<dyn Any + Send>>>,
+    to_computer: Mutex<Option<ToComputer>>,
     /// How the user's phones are as the app starts.
     pub(crate) phones: Mutex<phones::State>,
 }
@@ -382,6 +382,12 @@ pub(crate) struct Fake {
 pub(crate) struct Far {
     pub(crate) orders: UnboundedReceiver<computer::Order>,
     pub(crate) events: UnboundedSender<computer::Event>,
+}
+
+/// The other end of the line from a phone to its computer.
+struct ToComputer {
+    _orders: UnboundedReceiver<link::phone::Order>,
+    tells: UnboundedSender<link::phone::Event>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -568,7 +574,10 @@ impl Carrier for Fake {
     fn phone(&self, _: PathBuf) -> link::Line<link::phone::Order, link::phone::Event> {
         let (orders, told) = unbounded_channel();
         let (tells, events) = unbounded_channel::<link::phone::Event>();
-        *self.to_computer.lock().unwrap() = Some(Box::new((told, tells)));
+        *self.to_computer.lock().unwrap() = Some(ToComputer {
+            _orders: told,
+            tells,
+        });
         link::Line { orders, events }
     }
 }
@@ -776,6 +785,12 @@ impl Fake {
         let processes = self.processes.lock().unwrap();
         let last = processes.last().expect("one was started");
         std::mem::take(&mut last.told.lock().unwrap().lines)
+    }
+
+    /// The computer of the phone this is on tells it this.
+    pub(crate) fn computer_tells(&self, event: link::phone::Event) {
+        let line = self.to_computer.lock().unwrap();
+        line.as_ref().unwrap().tells.send(event).unwrap();
     }
 
     /// The last process says this.

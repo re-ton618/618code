@@ -16,7 +16,7 @@ use crate::model::aside::{self, Shelf};
 use crate::model::chrome::{self, Group, Message as ChromeMessage, Section};
 use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Model, WindowId, unkept};
+use crate::model::{Message, Model, ThreadId, WindowId, unkept};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, accent_button, caption, chrome_button, pressable};
@@ -76,7 +76,7 @@ pub(super) fn page(was: Stored<f32>) -> View {
                 .child(each(
                     sections,
                     |section: &Section| section.project,
-                    |section, _| folder(section),
+                    move |section, _| folder(section, waits),
                 ))
                 .child(each(
                     shelves,
@@ -170,13 +170,12 @@ fn trouble() -> impl IntoElement {
 }
 
 /// A folder: its header, which folds its threads away and begins one, and
-/// their rows.
-fn folder(section: ReadSignal<Section>) -> View {
+/// their rows but for those of `above`, which are listed before all folders.
+fn folder(section: ReadSignal<Section>, above: Memo<Vec<ThreadId>>) -> View {
     let Here { store, window } = here();
     let id = section.with_untracked(|section| section.project);
     let name = computed(move || section.with(|section| section.name.clone()));
     let folded = computed(move || section.with(|section| section.folded));
-    let waiting = computed(move || section.with(|section| section.waiting));
     let press = move || store.dispatch(Message::Chrome(ChromeMessage::ProjectPressed(id)));
     let start = move || {
         store.dispatch(Message::Threads(ThreadMessage::Started {
@@ -188,7 +187,7 @@ fn folder(section: ReadSignal<Section>) -> View {
     view()
         .w_full()
         .child(
-            header(folded, name, waiting, press).child(
+            header(folded, name, None, press).child(
                 chrome_button(
                     Icon::Add,
                     ADD_ICON_SIZE,
@@ -202,18 +201,22 @@ fn folder(section: ReadSignal<Section>) -> View {
             ),
         )
         .child(each(
-            move || section.with(|section| section.threads.clone()),
+            move || {
+                let mut threads = section.with(|section| section.threads.clone());
+                above.with(|above| threads.retain(|thread| !above.contains(thread)));
+                threads
+            },
             |thread| *thread,
             move |thread, _| row::row(thread.get_untracked()),
         ))
 }
 
 /// The header of a folder or a shelf, whose cell folds what is under it away
-/// and counts who waits there meanwhile.
+/// and counts who is `waiting` there meanwhile, where nothing else tells.
 fn header(
     folded: Memo<bool>,
     name: Memo<SharedString>,
-    waiting: Memo<usize>,
+    waiting: Option<Memo<usize>>,
     on_press: impl Fn() + 'static,
 ) -> View {
     let chevron = |icon: Icon| icon.view(CHEVRON_SIZE).text_color(tokens::text_faint);
@@ -241,18 +244,20 @@ fn header(
                         .number_of_lines(1)
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(when(
-                    move || waiting.get() > 0,
-                    move || {
-                        caption(
-                            move || SharedString::from(format!("{} waiting", waiting.get())),
-                            SMALL_SIZE,
-                        )
-                        .max_font_size_multiplier(BAR_TEXT_MOST)
-                        .flex_shrink_0()
-                        .text_color(tokens::warning)
-                    },
-                )),
+                .children(waiting.map(|waiting| {
+                    when(
+                        move || waiting.get() > 0,
+                        move || {
+                            caption(
+                                move || SharedString::from(format!("{} waiting", waiting.get())),
+                                SMALL_SIZE,
+                            )
+                            .max_font_size_multiplier(BAR_TEXT_MOST)
+                            .flex_shrink_0()
+                            .text_color(tokens::warning)
+                        },
+                    )
+                })),
         )
 }
 

@@ -2,6 +2,7 @@
 //! with the one being written, files and long pastes.
 
 use nsh_base::theme;
+use nsh_core::ResizeMode;
 use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
 
@@ -11,7 +12,9 @@ use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::model::{computer, steering};
+use crate::pictures::is_called_one;
 use crate::shell::chat::compact::one_line;
+use crate::shell::chat::row::whole;
 use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
@@ -45,6 +48,8 @@ pub(super) fn remove_icon_size() -> f32 {
 /// The most messages that show waiting; the rest scroll.
 const MOST_QUEUED: f32 = 4.0;
 const FILE_WIDTH: f32 = 180.0;
+/// A picture that goes with a message from a phone.
+const THUMBNAIL: f32 = 32.0;
 
 /// A message that is sent, and not said yet.
 #[derive(Clone, PartialEq)]
@@ -167,7 +172,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                     .text_color(tokens::text_faint),
             )
             .child(
-                text(move || waits.get().says)
+                whole(text(move || waits.get().says))
                     .flex_1()
                     .min_w(px(0.0))
                     .text_size(px(strip_text_size()))
@@ -238,13 +243,23 @@ pub(super) fn attached(thread: ThreadId) -> AnyElement {
             .pl(px(PADDING_X))
             .border_r_1()
             .border_color(move || theme().border)
-            .child(
+            .child(dynamic(move || {
+                let (_, path) = file.get();
+                // There a picture is known by how it looks, not by its name.
+                if phone::is_drawn() && is_called_one(&path) {
+                    return image(path)
+                        .w(px(THUMBNAIL))
+                        .h(px(THUMBNAIL))
+                        .object_fit(ResizeMode::Cover)
+                        .into_element();
+                }
                 Icon::Attach
                     .view(remove_icon_size())
-                    .text_color(tokens::text_faint),
-            )
+                    .text_color(tokens::text_faint)
+                    .into_element()
+            }))
             .child(
-                text(move || format::file_name(&file.get().1))
+                whole(text(move || format::file_name(&file.get().1)))
                     .min_w(px(0.0))
                     .text_size(px(strip_text_size()))
                     .number_of_lines(1)

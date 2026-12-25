@@ -28,7 +28,7 @@ pub(super) fn shelf(shelf: Shelf) -> View {
     let press = move || store.dispatch(Message::Aside(AsideMessage::ShelfPressed(shelf)));
     view()
         .w_full()
-        .child(header(folded, name, waiting, press))
+        .child(header(folded, name, Some(waiting), press))
         .child(each(
             move || on_it.with(|of| of.threads.clone()),
             |thread| *thread,
