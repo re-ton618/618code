@@ -9,7 +9,7 @@ use crate::model::aside;
 use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::{Status, ThreadId};
-use crate::shell::parts::{quiet_color, status_mark};
+use crate::shell::parts::{mark_column, quiet_color};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Popup, bar_popup, chrome_cell, hint, pressable, section_title};
@@ -148,7 +148,7 @@ pub(super) fn row(
             popup.close();
             here.show(Kind::Thread(id));
         })
-        .child(status_mark(move || status.get()))
+        .child(mark_column(move || status.get()))
         .child(
             view()
                 .flex_1()

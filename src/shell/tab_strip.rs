@@ -1,5 +1,5 @@
-//! The header of a tab group: its tabs, each with the mark of its thread, a
-//! menu and a close cell.
+//! The header of a tab group: its tabs, each with the mark of its thread
+//! while that is at work or needs a look, a menu and a close cell.
 
 use std::cell::Cell;
 
@@ -17,7 +17,7 @@ use crate::model::side_questions;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
-use crate::model::{Message, WindowId};
+use crate::model::{Message, Status, WindowId};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, MenuRows, Tone, chrome_button, hint, menu_divider, menu_row, subject_menu};
 
@@ -55,17 +55,20 @@ pub(super) fn tab_bar(style: StyleRefinement) -> StyleRefinement {
 
 /// What a tab shows; it owns its right edge. The one its group shows
 /// takes the body's `background` and is in the text color, the rest stay
-/// `card` and muted. Which pane has the focus is the pane's to show.
+/// `card` and muted. A thread that finished and was not looked at has its
+/// title in the success color. Which pane has the focus is the pane's to show.
 pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
     let Here { store, window } = here;
     let tabs = move |message| here.dispatch(Message::Windows(WindowMessage::Tabs(window, message)));
     let title = store.select(move |model| select::tab_title(model, kind));
 
+    let status = store.select(move |model| {
+        let thread = kind.thread();
+        thread.map_or(Status::Idle, |thread| select::status(model, thread))
+    });
+
     let mark = match kind {
-        Kind::Thread(thread) => {
-            let status = store.select(move |model| select::status(model, thread));
-            Some(status_mark(move || status.get()).into_element())
-        }
+        Kind::Thread(_) => Some(status_mark(move || status.get()).into_element()),
         Kind::File(id) => {
             let view = store.peek(|model| folders::open(model, id).map(|open| open.view));
             let icon = match view {
@@ -98,7 +101,9 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
                 .text_size(px(TAB_TEXT_SIZE))
                 .number_of_lines(1)
                 .text_color(move || {
-                    if shown {
+                    if status.get() == Status::Done {
+                        tokens::success()
+                    } else if shown {
                         theme().foreground
                     } else {
                         theme().muted_foreground

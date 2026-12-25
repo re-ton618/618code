@@ -266,6 +266,11 @@ pub(crate) fn loud_warning_tint() -> AdaptiveColor {
     warning().opacity(LOUD_TINT)
 }
 
+/// The fill of what finished and was not looked at.
+pub(crate) fn finished_tint() -> AdaptiveColor {
+    success().opacity(TINT)
+}
+
 /// The fill of what failed.
 pub(crate) fn failed_tint() -> AdaptiveColor {
     theme().destructive.opacity(TINT)

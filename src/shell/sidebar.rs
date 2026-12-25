@@ -1,11 +1,13 @@
 //! The thread sidebar: every thread, by project, and there by what it is to
 //! the user now ([`chrome::Group`]). What waits for the user is to be seen
 //! from across the room: its row is tinted and says what it asks or, while
-//! its project is folded away, is counted in the project's header. (Its
+//! its project is folded away, is counted in the project's header. What
+//! finished is tinted too, more quietly, until it was looked at. (Its
 //! frame, its width and whether it shows are [`super`]'s.) What is out of
 //! the way comes after all projects ([`aside`]).
 
 mod aside;
+mod quick;
 
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
@@ -30,7 +32,7 @@ use crate::ui::{
 };
 
 const PADDING: f32 = 10.0;
-/// Between a row's mark and its title, and a header's.
+/// Between a title and the marks after it, and a header's chevron and name.
 const MARK_GAP: f32 = 8.0;
 /// A project's header, and a thread's row, their lines included.
 const HEADER_HEIGHT: f32 = 29.0;
@@ -344,9 +346,11 @@ fn marks(id: ThreadId) -> [AnyElement; 2] {
     ]
 }
 
-/// A thread: its mark, its title with how long it is at it, and under them
-/// what it does, or asks. What finished and was not looked at stands out
-/// from what is at rest.
+/// A thread: its title with how long it is at it, before that a mark while
+/// it is at work or needs a look, and under them what it does, or asks. What
+/// finished and was not looked at stands out from what is at rest by its
+/// colors alone. The cells that put one at rest away ([`quick`]) lie over the
+/// end of the second line, whose text makes room for them.
 fn row(id: ThreadId) -> impl IntoElement {
     let here = here();
     let Here { store, .. } = here;
@@ -358,6 +362,17 @@ fn row(id: ThreadId) -> impl IntoElement {
     let focused = here.focused();
     let chosen = computed(move || focused.get() == Some(kind));
     let waits = computed(move || status.get().awaits_user());
+    let done = computed(move || status.get() == Status::Done);
+
+    let pointed = signal(false);
+    let has_keyboard = signal(false);
+    let me = element_ref();
+    me.on_focus_in(move || has_keyboard.set(true));
+    me.on_focus_out(move || has_keyboard.set(false));
+    let offers = computed(move || {
+        let looked_at = chosen.get() || pointed.get() || has_keyboard.get();
+        !status.get().in_turn() && (done.get() || looked_at)
+    });
 
     let title = text(of(|line| line.title.clone()))
         .flex_1()
@@ -365,7 +380,7 @@ fn row(id: ThreadId) -> impl IntoElement {
         .text_size(px(TITLE_SIZE))
         .number_of_lines(1)
         .style_when(
-            move || waits.get() || status.get() == Status::Done,
+            move || waits.get() || done.get(),
             |s| s.font_weight(FontWeight::SEMIBOLD),
         )
         .text_color(move || {
@@ -386,20 +401,47 @@ fn row(id: ThreadId) -> impl IntoElement {
     }))
     .text_size(px(LINE_SIZE))
     .number_of_lines(1)
+    .mr(move || px(if offers.get() { quick::ROOM } else { 0.0 }))
     .text_color(move || match status.get() {
         Status::AwaitsApproval | Status::AwaitsAnswer => tokens::warning(),
         Status::Failed { .. } => theme().destructive,
+        Status::Done => tokens::success(),
         _ => theme().muted_foreground,
     });
 
-    let row = button()
+    let open = button().w_full().h_full().justify_center().px(px(PADDING));
+    let open = pressable!(open, card)
+        .selected(chosen)
+        .accessibility_label(of(|line| line.title.clone()))
+        .tooltip(hint(of(|line| {
+            format!("{}\n{} \u{b7} {}", line.title, line.agent, line.doing).into()
+        })))
+        .on_press(move || here.show(kind))
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(MARK_GAP))
+                .child(title)
+                .children(marks(id))
+                .child(status_mark(move || status.get()))
+                .child(
+                    text(move || time.get())
+                        .flex_shrink_0()
+                        .text_size(px(LINE_SIZE))
+                        .number_of_lines(1)
+                        .tabular_nums()
+                        .text_color(move || quiet_color(status.get())),
+                ),
+        )
+        .child(said);
+    let row = view()
+        .element_ref(&me)
         .w_full()
         .h(px(ROW_HEIGHT))
         .flex_shrink_0()
-        .flex_row()
-        .items_center()
-        .gap(px(MARK_GAP))
-        .px(px(PADDING))
+        .relative()
         .border_b_1()
         .border_color(move || theme().border)
         .style_when(chosen, |s| s.bg(tokens::chosen_tint))
@@ -407,37 +449,17 @@ fn row(id: ThreadId) -> impl IntoElement {
         .style_when(
             move || waits.get() && !chosen.get(),
             |s| s.bg(tokens::loud_warning_tint),
-        );
-    let row = pressable!(row, card)
-        .selected(chosen)
-        .accessibility_label(of(|line| line.title.clone()))
-        .tooltip(hint(of(|line| {
-            format!("{}\n{} \u{b7} {}", line.title, line.agent, line.doing).into()
-        })))
-        .on_press(move || here.show(kind))
-        .child(status_mark(move || status.get()))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(MARK_GAP))
-                        .child(title)
-                        .children(marks(id))
-                        .child(
-                            text(move || time.get())
-                                .flex_shrink_0()
-                                .text_size(px(LINE_SIZE))
-                                .number_of_lines(1)
-                                .tabular_nums()
-                                .text_color(move || quiet_color(status.get())),
-                        ),
-                )
-                .child(said),
-        );
+        )
+        .style_when(
+            move || done.get() && !chosen.get(),
+            |s| s.bg(tokens::finished_tint),
+        )
+        // Under the cells too, which lie beside what is pressed.
+        .transition_colors()
+        .hover(|s| s.bg(move || theme().card))
+        .on_mouse_enter(move |_: &MouseEvent| pointed.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| pointed.set(false))
+        .child(open)
+        .child(when(offers, move || quick::cells(here, id)));
     subject_menu(row, thread_menu(here, id))
 }

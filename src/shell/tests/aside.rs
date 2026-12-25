@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::agents::{AUDIO, app, chunk, send};
 use super::clock::{BEGAN, HOUR, set};
-use super::{count, gone, seconds, start_on};
+use super::{bounds, count, gone, seconds, start_on};
 use crate::storage::WORK_KEY;
 use crate::testing::Fake;
 
@@ -39,6 +39,55 @@ fn a_settled_thread_goes_to_the_end_of_the_sidebar_and_is_taken_back() {
     app.wait_for(&row("Fix login")).unwrap();
     gone(&mut app, "label:Collapse Settled");
     app.wait_for("text:3 running").unwrap();
+}
+
+/// The cell called `label` in the row of `title`: the one under its time.
+fn cell_of(app: &Headless, title: &str, label: &str) -> Option<usize> {
+    let row = bounds(app, &row(title));
+    let cells = 0..count(app, &format!("label:{label}"));
+    cells.into_iter().find(|at| {
+        let cell = bounds(app, &format!("label:{label} >> nth={at}"));
+        row.contains(&cell.center())
+    })
+}
+
+#[test]
+fn a_finished_thread_is_settled_or_archived_from_its_row_and_nothing_opens() {
+    let (mut app, _) = app(false);
+    let blinks = "Cover art blinks during a scan";
+    let tabs = count(&app, "role:tab");
+    for (title, label, shelf) in [
+        (CHART, "Settle", "Settled"),
+        (blinks, "Archive", "Archived"),
+    ] {
+        let at = cell_of(&app, title, label).expect("it is offered");
+        app.press(&format!("label:{label} >> nth={at}")).unwrap();
+        gone(&mut app, &row(title));
+        app.wait_for(&format!("label:Expand {shelf}")).unwrap();
+    }
+    assert_eq!(count(&app, "role:tab"), tabs);
+    assert_eq!(count(&app, &format!("role:tab >> text:{blinks}")), 0);
+}
+
+#[test]
+fn a_thread_at_rest_has_no_mark_and_is_put_away_from_its_row_once_pointed_at() {
+    let (mut app, _) = app(false);
+    let marks = |app: &Headless, title: &str| count(app, &format!("{} >> role:image", row(title)));
+    assert_eq!(marks(&app, AUDIO), 0);
+    assert_eq!(marks(&app, CHART), 0);
+    assert_eq!(marks(&app, "Fix login"), 1);
+
+    let title = |app: &Headless| bounds(app, &format!("{} >> text:{AUDIO}", row(AUDIO)));
+    let before = title(&app);
+    assert_eq!(cell_of(&app, AUDIO, "Settle"), None);
+    app.hover(&row(AUDIO)).unwrap();
+    assert!(cell_of(&app, AUDIO, "Settle").is_some());
+    assert!(cell_of(&app, AUDIO, "Archive").is_some());
+    assert_eq!(title(&app), before);
+    // One in a turn is not put away by a slip.
+    app.hover(&row("Fix login")).unwrap();
+    assert_eq!(cell_of(&app, "Fix login", "Settle"), None);
+    assert_eq!(cell_of(&app, AUDIO, "Settle"), None);
 }
 
 #[test]

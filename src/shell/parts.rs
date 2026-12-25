@@ -32,36 +32,47 @@ pub(super) fn keys(model: &Model, action: Action) -> SharedString {
     keys.map_or_else(SharedString::default, |keys| keys.label(OS, APPLE).into())
 }
 
-/// The mark of a thread's status, as wide for each so that titles line up:
-/// a live square while it runs, a warning while it waits for the user, a
-/// tick while what it finished is news, a cross where it failed, and a
-/// quiet square at rest.
-pub(super) fn status_mark(status: impl Fn() -> Status + 'static) -> View {
+/// The mark of a thread that is at work or needs a look: a live square while
+/// it runs, a warning while it waits for the user, a cross where it failed.
+/// One at rest has none, and takes no room for it: that it finished is told
+/// by colors.
+pub(super) fn status_mark(status: impl Fn() -> Status + 'static) -> impl IntoElement {
     let status = computed(status);
-    view()
-        .w(px(MARK_SIZE))
-        .h(px(MARK_SIZE))
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .role(AccessibilityRole::Image)
-        .label(move || SharedString::from(status.get().label()))
-        .child(dynamic(move || match status.get() {
+    dynamic(move || {
+        let status = status.get();
+        let mark = match status {
             Status::Running => live_square().into_element(),
             Status::AwaitsApproval | Status::AwaitsAnswer => Icon::Warning
                 .view(MARK_SIZE)
                 .text_color(tokens::warning)
                 .into_element(),
-            Status::Done => Icon::Check
-                .view(MARK_SIZE)
-                .text_color(tokens::success)
-                .into_element(),
             Status::Failed { .. } => Icon::Close
                 .view(MARK_SIZE)
                 .text_color(move || theme().destructive)
                 .into_element(),
-            Status::Idle => square().bg(tokens::text_faint).into_element(),
-        }))
+            Status::Idle | Status::Done => return None,
+        };
+        Some(
+            view()
+                .w(px(MARK_SIZE))
+                .h(px(MARK_SIZE))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .role(AccessibilityRole::Image)
+                .label(status.label())
+                .child(mark),
+        )
+    })
+}
+
+/// A [`status_mark`] in a column of its own, for rows that line up whether
+/// or not they have one.
+pub(super) fn mark_column(status: impl Fn() -> Status + 'static) -> View {
+    view()
+        .w(px(MARK_SIZE))
+        .flex_shrink_0()
+        .child(status_mark(status))
 }
 
 /// The mark of anything that goes on. It fades and comes back, or stands
