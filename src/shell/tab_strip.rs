@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use nsh_core::{RevealOptions, ScrollAlignment};
 
 use super::Here;
-use super::parts::{MARK_SIZE, STRIP_HEIGHT, status_mark};
+use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, status_mark};
 use crate::model::folders::{self, View as FileView};
 use crate::model::keybinds::Action;
 use crate::model::select;
@@ -22,14 +22,11 @@ use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, MenuRows, Tone, chrome_button, hint, menu_divider, menu_row, subject_menu};
 
 /// A tab, its right edge included.
-const TAB_WIDTH: f32 = 160.0;
+const TAB_WIDTH: f32 = 168.0;
 const TAB_PADDING: f32 = 12.0;
 const TAB_TEXT_SIZE: f32 = 11.0;
 /// Between a thread's mark and its title.
 const MARK_GAP: f32 = 7.0;
-/// The tab's inline close cell.
-const CLOSE_WIDTH: f32 = 24.0;
-const CLOSE_ICON_SIZE: f32 = 10.0;
 /// How far from the pointer a dragged tab's name follows it.
 const PREVIEW_OFFSET: f32 = 14.0;
 /// The longest a window's name gets in a menu.
@@ -141,12 +138,12 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
         .child(
             chrome_button(
                 Icon::Close,
-                CLOSE_ICON_SIZE,
+                BAR_ICON_SIZE,
                 "Close tab",
                 Tone::Danger,
                 move || tabs(TabMessage::Close(kind)),
             )
-            .w(px(CLOSE_WIDTH)),
+            .w(px(STRIP_HEIGHT)),
         );
     subject_menu(tab, move |rows| menu(here, kind, rows))
 }
@@ -239,7 +236,7 @@ fn called(id: WindowId, title: Option<SharedString>) -> SharedString {
 pub(super) fn unzoom(Here { store, window }: Here) -> impl IntoElement {
     chrome_button(
         Icon::Maximize,
-        CLOSE_ICON_SIZE,
+        BAR_ICON_SIZE,
         "Show all panes",
         Tone::Accent,
         move || store.press(window, Action::Zoom),

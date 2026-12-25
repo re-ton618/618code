@@ -5,16 +5,15 @@
 use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
-use super::strips::REMOVE_ICON_SIZE;
 use crate::agent::Limits;
 use crate::format;
 use crate::model::spending::{self, Told};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId};
-use crate::shell::parts::BAR_CELL_WIDTH;
+use crate::shell::parts::dismiss;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, accent_button, button, chrome_button, hint, strip};
+use crate::ui::{accent_button, button, strip};
 
 pub(super) fn limit(thread: ThreadId) -> AnyElement {
     let Here { store, .. } = here();
@@ -60,15 +59,8 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                         ),
                         None => format!("This thread cost over {warn}."),
                     };
-                    let close = chrome_button(
-                        Icon::Close,
-                        REMOVE_ICON_SIZE,
-                        "Dismiss",
-                        Tone::Quiet,
-                        move || send(ThreadMessage::LimitPutAway(thread)),
-                    );
-                    let close = close.w(px(BAR_CELL_WIDTH)).tooltip(hint("Dismiss"));
-                    row().child(says(what)).child(cell(close))
+                    let put_away = move || send(ThreadMessage::LimitPutAway(thread));
+                    row().child(says(what)).child(dismiss(put_away))
                 }
                 Told::Reached { stop, raise } => {
                     let what = format!(

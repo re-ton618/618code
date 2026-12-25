@@ -6,14 +6,13 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use super::found::{self, Found, results};
-use super::{MORE_ICON_SIZE, MORE_WIDTH};
 use crate::model::Message;
 use crate::model::chrome::{self, Message as ChromeMessage};
 use crate::model::search::Message as SearchMessage;
 use crate::model::tabs::Kind;
 use crate::shell::Here;
-use crate::shell::parts::BAR_ICON_SIZE;
-use crate::theme as tokens;
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, Typing, chrome_button, selection};
 
 /// The cell, its edges included, where there is room for it.
@@ -160,7 +159,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
     let clear = when(searches, move || {
         chrome_button(
             Icon::Close,
-            MORE_ICON_SIZE,
+            BAR_ICON_SIZE,
             "Clear the search",
             Tone::Quiet,
             move || {
@@ -168,8 +167,8 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
                 store.search(window).focus();
             },
         )
-        .w(px(MORE_WIDTH))
-        // To the cell's edge, over its inset.
+        // The search has the edge. It ends there, over the inset.
+        .w(px(BAR_CELL_WIDTH - CHROME_BORDER_WIDTH))
         .mr(px(-PADDING))
     });
     let shown = computed(move || searches.get() && !dismissed.get());

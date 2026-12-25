@@ -102,10 +102,11 @@ fn panel(Here { store, .. }: Here, thread: ThreadId, seen: Seen) -> impl IntoEle
         })
         .previous_accessibility_label("Previous month")
         .next_accessibility_label("Next month")
-        .header_class("h-9 flex-row border-b border-border")
+        .header_class("h-[37px] flex-row border-b border-border")
         .row_class("h-8 flex-row")
         .item_class(
-            "group h-full flex-1 items-center justify-center hover:bg-card active:bg-border \
+            // The arrows are square; the days share their row.
+            "group h-full min-w-9 items-center justify-center hover:bg-card active:bg-border \
              text-foreground selected:bg-primary/10 selected:text-primary disabled:opacity-40",
         )
         .render_item(item);
