@@ -495,7 +495,7 @@ fn a_profiles_model_is_what_the_next_thread_begins_with() {
     app.press("label:Settings").unwrap();
     app.press("label:Profiles").unwrap();
     // The first profile's.
-    app.press("label:Opus >> nth=0").unwrap();
+    app.press("label:OMP \u{b7} Opus >> nth=0").unwrap();
     app.wait_for("text:Sonnet").unwrap();
     app.press("text:Sonnet").unwrap();
     app.press("label:New thread").unwrap();

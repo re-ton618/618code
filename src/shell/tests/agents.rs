@@ -316,8 +316,8 @@ fn what_works_with_more_access_than_was_chosen_since_is_said_to_until_it_ends() 
     let choose = |app: &mut Headless, permission: &str| {
         app.type_text("label:Message", "/permission").unwrap();
         app.press("label:Send").unwrap();
-        app.press(&format!("label:{permission}")).unwrap();
-        gone(app, "label:Models");
+        app.press(&format!("text:{permission}")).unwrap();
+        gone(app, "text:Accept edits");
     };
     app.press(&format!("label:{AUDIO}")).unwrap();
     choose(&mut app, "Full access");
