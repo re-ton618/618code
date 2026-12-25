@@ -35,6 +35,10 @@
       "android.permission.ACCESS_WIFI_STATE",
       "android.permission.WAKE_LOCK"
     ],
+    "features": [
+      { "name": "android.hardware.camera", "required": false },
+      { "name": "android.hardware.camera.autofocus", "required": false }
+    ],
     "libraries": [
       "android/phone.jar",
       "android/sounds.aar"

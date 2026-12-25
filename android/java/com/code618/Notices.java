@@ -27,6 +27,8 @@ public final class Notices {
                 .setContentText(says)
                 .setStyle(new Notification.BigTextStyle().bigText(says))
                 .setShowWhen(true)
+                // Else Android folds several into one, and a press on that opens no thread.
+                .setGroup(name)
                 .setAutoCancel(true)
                 .setContentIntent(Shade.opens(context, name))
                 .build());
