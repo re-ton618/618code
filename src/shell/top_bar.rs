@@ -1,8 +1,9 @@
 //! The window's title bar: the File menu, the thread sidebar's toggle and a
 //! new thread on the left, the search centered, the folder sidebar's toggle,
-//! Settings and the window buttons on the right.
+//! the phones, Settings and the window buttons on the right.
 
 mod found;
+mod phone;
 mod search;
 
 use nsh_base::{button, theme};
@@ -25,7 +26,7 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Region;
 use crate::model::{Message, select};
 use crate::ui::{
-    Icon, Tone, bar_menu, cell_label, chrome_button, chrome_glyph, chrome_text_glyph, glyph,
+    Icon, Popup, Tone, bar_menu, cell_label, chrome_button, chrome_glyph, chrome_text_glyph, glyph,
     menu_choice, menu_divider, menu_row, menu_title, pressable,
 };
 
@@ -60,6 +61,7 @@ pub(super) fn top_bar() -> impl IntoElement {
             width.set(frame.size.width.0);
         }
     };
+    let phones = Popup::new();
     let place = computed(move || Place::of(bar.get(), leading.get(), trailing.get()));
 
     let first = view()
@@ -68,7 +70,7 @@ pub(super) fn top_bar() -> impl IntoElement {
         .flex_shrink_0()
         .on_layout(measure(leading))
         .child(traffic_lights_room())
-        .child(file_menu(here))
+        .child(file_menu(here, phones))
         .child(
             sidebar_toggle(here, Region::Threads)
                 .border_r_1()
@@ -86,6 +88,7 @@ pub(super) fn top_bar() -> impl IntoElement {
                 .border_l_1()
                 .border_color(border),
         )
+        .child(phone::cell(phones))
         .child(
             chrome_button(
                 Icon::Settings,
@@ -156,16 +159,16 @@ fn sidebar_toggle(Here { store, window }: Here, region: Region) -> View {
 }
 
 /// File: what else the window's cells and keys do, by name.
-fn file_menu(here: Here) -> impl IntoElement {
+fn file_menu(here: Here, phones: Popup) -> impl IntoElement {
     bar_menu(
         chrome_text_glyph("File")
             .border_r_1()
             .border_color(move || theme().border),
-        move || file_rows(here),
+        move || file_rows(here, phones),
     )
 }
 
-fn file_rows(here: Here) -> Vec<AnyElement> {
+fn file_rows(here: Here, phones: Popup) -> Vec<AnyElement> {
     let Here { store, window } = here;
     let (composer, sidebar, folder) = store.peek(|model| {
         let shows = |region| select::shows_sidebar(model, window, region);
@@ -197,6 +200,7 @@ fn file_rows(here: Here) -> Vec<AnyElement> {
     rows.push(menu_row(folder, move || store.press(window, Action::ToggleFolder)).into_element());
     rows.push(menu_row("Agents", move || here.show(Kind::Agents)).into_element());
     rows.push(menu_row("Usage", move || here.show(Kind::Usage)).into_element());
+    rows.push(menu_row("Phone", move || phones.open()).into_element());
     rows.push(menu_row("Settings", move || here.show(Kind::Settings)).into_element());
     rows.push(menu_row("Capri", move || here.show(Kind::Capri)).into_element());
     rows.push(menu_divider().into_element());

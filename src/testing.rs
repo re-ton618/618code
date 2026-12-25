@@ -17,7 +17,7 @@ use std::time::Duration;
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::Computer;
 use crate::agent::{
@@ -32,6 +32,7 @@ use crate::instance::Calls;
 use crate::ledger::Places;
 use crate::model::Model;
 use crate::model::catalog::{Asked, Catalog, Offers};
+use crate::model::phones;
 use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
@@ -40,9 +41,10 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
-use crate::storage;
+use crate::remote::link::{self, Carrier, computer};
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
+use crate::{shell, storage};
 
 const MINUTE: Millis = 60_000;
 const HOUR: Millis = 60 * MINUTE;
@@ -366,8 +368,26 @@ pub(crate) struct Fake {
     pub(crate) sessions: Mutex<PathBuf>,
     /// What its app is asked from outside.
     pub(crate) calls: Mutex<Option<Calls>>,
+    /// The other end of the line to the user's phones, once that runs.
+    pub(crate) line: Mutex<Option<Far>>,
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
+    /// That of the line to a phone's computer.
+    to_computer: Mutex<Option<ToComputer>>,
+    /// How the user's phones are as the app starts.
+    pub(crate) phones: Mutex<phones::State>,
+}
+
+/// The network and the phones, as the app has them before it.
+pub(crate) struct Far {
+    pub(crate) orders: UnboundedReceiver<computer::Order>,
+    pub(crate) events: UnboundedSender<computer::Event>,
+}
+
+/// The other end of the line from a phone to its computer.
+struct ToComputer {
+    _orders: UnboundedReceiver<link::phone::Order>,
+    tells: UnboundedSender<link::phone::Event>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -533,6 +553,32 @@ impl Editors for Fake {
         let opened = format!("{} {path}", editor.name);
         self.opened.lock().unwrap().push(opened);
         Ok(())
+    }
+}
+
+impl Carrier for Fake {
+    fn computer(&self, _: PathBuf) -> link::Line<computer::Order, computer::Event> {
+        let (orders, told) = unbounded_channel();
+        let (events, hears) = unbounded_channel();
+        *self.line.lock().unwrap() = Some(Far {
+            orders: told,
+            events,
+        });
+        link::Line {
+            orders,
+            events: hears,
+        }
+    }
+
+    /// Nobody is at its other end.
+    fn phone(&self, _: PathBuf) -> link::Line<link::phone::Order, link::phone::Event> {
+        let (orders, told) = unbounded_channel();
+        let (tells, events) = unbounded_channel::<link::phone::Event>();
+        *self.to_computer.lock().unwrap() = Some(ToComputer {
+            _orders: told,
+            tells,
+        });
+        link::Line { orders, events }
     }
 }
 
@@ -741,6 +787,12 @@ impl Fake {
         std::mem::take(&mut last.told.lock().unwrap().lines)
     }
 
+    /// The computer of the phone this is on tells it this.
+    pub(crate) fn computer_tells(&self, event: link::phone::Event) {
+        let line = self.to_computer.lock().unwrap();
+        line.as_ref().unwrap().tells.send(event).unwrap();
+    }
+
     /// The last process says this.
     pub(crate) fn says(&self, said: Value) {
         self.says_from(self.started() - 1, said);
@@ -899,7 +951,16 @@ impl Drop for Folder {
 
 /// What each app of the tests runs on, by its number: an app is made on a
 /// thread of its own, of plain data.
-static BENCHES: Mutex<Vec<(Arc<Fake>, bool)>> = Mutex::new(Vec::new());
+static BENCHES: Mutex<Vec<Bench>> = Mutex::new(Vec::new());
+
+#[derive(Clone)]
+struct Bench {
+    fake: Arc<Fake>,
+    /// It begins with what is kept, not with the test world.
+    empty: bool,
+    /// It is laid out for a phone, and begins with its model changed so.
+    phone: Option<fn(&mut Model)>,
+}
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub(crate) struct TestAppProps {
@@ -909,9 +970,27 @@ pub(crate) struct TestAppProps {
 /// The root of an app on the test world or, `empty`, on what is kept, with
 /// `fake` in OMP's place.
 pub(crate) fn root(fake: Arc<Fake>, empty: bool) -> nsh_engine::Root {
+    on(Bench {
+        fake,
+        empty,
+        phone: None,
+    })
+}
+
+/// The same laid out for a phone, with `change` made to the model it begins
+/// with.
+pub(crate) fn phone_root(fake: Arc<Fake>, empty: bool, change: fn(&mut Model)) -> nsh_engine::Root {
+    on(Bench {
+        fake,
+        empty,
+        phone: Some(change),
+    })
+}
+
+fn on(what: Bench) -> nsh_engine::Root {
     let mut benches = BENCHES.lock().unwrap();
     let bench = benches.len() as u32;
-    benches.push((fake, empty));
+    benches.push(what);
     nsh_engine::Root::new::<TestApp>(move || TestAppProps {
         bench: bench.into(),
     })
@@ -920,7 +999,7 @@ pub(crate) fn root(fake: Arc<Fake>, empty: bool) -> nsh_engine::Root {
 #[component]
 pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let bench = props.bench.get_untracked() as usize;
-    let (fake, empty) = BENCHES.lock().unwrap()[bench].clone();
+    let Bench { fake, empty, phone } = BENCHES.lock().unwrap()[bench].clone();
     let layout = storage::load_layout();
     let settings = storage::load_settings();
     let epoch = Store::epoch();
@@ -931,6 +1010,10 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         model(settings, layout.as_ref())
     };
     model.capri.talk = storage::load_talk(epoch);
+    model.phones = std::mem::take(&mut fake.phones.lock().unwrap());
+    if model.phones.paired.is_empty() {
+        model.phones.paired = storage::load_phones();
+    }
     let places = fake.places.lock().unwrap().clone();
     let missing = || {
         Arc::new(Fake {
@@ -947,10 +1030,17 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let computer = Computer {
         editors: fake.clone(),
         shells: fake.clone(),
+        carrier: fake.clone(),
         awake: fake,
         places,
     };
-    crate::root(model, epoch, reached, computer, calls)
+    let Some(change) = phone else {
+        return crate::root(model, epoch, reached, computer, calls).into_element();
+    };
+    shell::phone::draw_here();
+    change(&mut model);
+    let store = crate::provided(model, epoch, reached, computer, calls);
+    shell::phone::app(store).into_element()
 }
 
 /// The words for a decision, as OMP offers them.

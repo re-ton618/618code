@@ -274,7 +274,12 @@ fn walk_block(block: &mut Block, tell: &mut dyn FnMut(Leaf)) {
 /// or, where it does not, by its address. One from the web shows no other way,
 /// as to get it could tell whoever wrote its address what the agent had read.
 pub(crate) fn says_of(image: &Image) -> &str {
-    let (says, address) = (image.alt.trim(), image.src.trim());
+    shows(&image.alt, &image.src)
+}
+
+/// The same of a picture at `address` that `says` what it shows.
+pub(crate) fn shows<'a>(says: &'a str, address: &'a str) -> &'a str {
+    let (says, address) = (says.trim(), address.trim());
     if !says.is_empty() || !is_address(address) {
         return if says.is_empty() { address } else { says };
     }
@@ -364,6 +369,41 @@ fn apart(content: Vec<Inline>, align: ColumnAlign) -> Vec<Block> {
         blocks.push(paragraph(words));
     }
     blocks
+}
+
+/// Whether a picture may be in `text`, at one look: most have none.
+pub(crate) fn may_show(text: &str) -> bool {
+    ["![", "<img", "<IMG"]
+        .iter()
+        .any(|begins| text.contains(begins))
+}
+
+/// The addresses of the pictures of this computer that `text` shows, each once.
+/// One among words is told of too, though that is not drawn.
+pub(crate) fn pictures(text: &str) -> Vec<String> {
+    fn take(inlines: &[Inline], to: &mut Vec<String>) {
+        for inline in inlines {
+            match inline {
+                Inline::Image(image) if is_address(&image.src) && !to.contains(&image.src) => {
+                    to.push(image.src.clone());
+                }
+                Inline::Link { content, .. } => take(content, to),
+                _ => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for stretch in stretches(text, false) {
+        if let Stretch::Prose(text) = stretch {
+            let mut document = Parser::new().options(options()).markdown(&text);
+            walk(&mut document, &mut |leaf| {
+                if let Leaf::Words(inlines) = leaf {
+                    take(inlines, &mut all);
+                }
+            });
+        }
+    }
+    all
 }
 
 /// Where the picture is that `node` stands for.
@@ -605,6 +645,14 @@ mod tests {
             assert!(!cut.contains("]: /") || cut.contains(".png"), "{cut}");
         }
         assert_eq!(cut(written, true), [written]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_text_are_told_as_they_are_drawn() {
+        let text = "So:\n![a](/a.png)\n\n- ![b][x]\n- <img src=\"c.png\">\n\n\
+            [![d](/d%20e.png)](/d.png)\n\n![a](/a.png) ![w](https://a.b/c.png)\n\n[x]: ~/b.png\n\n\
+            ```\n![no](/no.png)\n```";
+        assert_eq!(pictures(text), ["/a.png", "~/b.png", "c.png", "/d%20e.png"]);
     }
 
     #[test]

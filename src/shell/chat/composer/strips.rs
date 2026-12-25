@@ -2,31 +2,57 @@
 //! with the one being written, files and long pastes.
 
 use nsh_base::theme;
+use nsh_core::ResizeMode;
+use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
 
 use super::pastes;
 use crate::format;
-use crate::model::steering;
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId};
+use crate::model::{computer, steering};
+use crate::pictures::is_called_one;
 use crate::shell::chat::compact::one_line;
-use crate::shell::{Here, here};
+use crate::shell::chat::row::whole;
+use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
 
-pub(super) const PADDING_X: f32 = 10.0;
-pub(super) const STRIP_HEIGHT: f32 = 28.0;
-pub(super) const STRIP_TEXT_SIZE: f32 = 11.0;
+pub(super) fn padding_x() -> f32 {
+    phone::size(10.0, phone::PADDING)
+}
+
+pub(super) fn strip_height() -> f32 {
+    phone::size(28.0, phone::CELL_HEIGHT)
+}
+
+pub(super) fn strip_text_size() -> f32 {
+    phone::size(11.0, 14.0)
+}
+
 pub(super) const STRIP_GAP: f32 = 8.0;
-const TAG_SIZE: f32 = 9.0;
+
+fn tag_size() -> f32 {
+    phone::size(9.0, 12.0)
+}
+
 /// All tags take the same room, with what is around them.
-const TAG_WIDTH: f32 = 50.0;
+fn tag_width() -> f32 {
+    phone::size(50.0, 72.0)
+}
+
 const TAG_SPACING: f32 = 0.8;
-pub(super) const REMOVE_ICON_SIZE: f32 = 10.0;
+
+pub(super) fn remove_icon_size() -> f32 {
+    phone::size(10.0, 14.0)
+}
+
 /// The most messages that show waiting; the rest scroll.
 const MOST_QUEUED: f32 = 4.0;
 const FILE_WIDTH: f32 = 180.0;
+/// A picture that goes with a message from a phone.
+const THUMBNAIL: f32 = 32.0;
 
 /// A message that is sent, and not said yet.
 #[derive(Clone, PartialEq)]
@@ -34,6 +60,8 @@ struct Waits {
     number: u32,
     says: SharedString,
     how: How,
+    /// The computer does not have it yet.
+    sending: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -48,12 +76,15 @@ fn waiting(model: &Model, thread: ThreadId) -> Vec<Waits> {
     let Some(of) = model.threads.get(&thread) else {
         return Vec::new();
     };
+    let sending = computer::waiting(model, thread);
+    let is_sending = |number| sending.iter().any(|act| act.queued == Some(number));
     let steered = of.steered.iter().map(|steered| Waits {
         number: steered.message.id,
         says: says(&steered.message.draft),
         how: How::Steers {
             taken_back: steered.taken_back,
         },
+        sending: is_sending(steered.message.id),
     });
     let queued = of.queue.iter().enumerate().map(|(at, queued)| Waits {
         number: queued.id,
@@ -62,6 +93,7 @@ fn waiting(model: &Model, thread: ThreadId) -> Vec<Waits> {
             next: at == 0,
             can_steer: steering::queued_can_steer(model, thread, queued.id),
         },
+        sending: is_sending(queued.id),
     });
     steered.chain(queued).collect()
 }
@@ -74,10 +106,11 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
     let some = computed(move || waiting.with(|waiting| !waiting.is_empty()));
     let row = move |waits: ReadSignal<Waits>, _: ReadSignal<usize>| {
         let how = computed(move || waits.get().how);
+        let sending = computed(move || waits.get().sending);
         let send = move |message| store.dispatch(Message::Threads(message));
         let cell = |icon, label, tone, on_press: Box<dyn Fn()>| {
-            chrome_button(icon, REMOVE_ICON_SIZE, label, tone, on_press)
-                .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+            chrome_button(icon, remove_icon_size(), label, tone, on_press)
+                .w(px(strip_height() + CHROME_BORDER_WIDTH))
                 .border_l_1()
                 .border_color(move || theme().border)
         };
@@ -97,10 +130,10 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                         "On its way"
                     };
                     let told = text(where_it_is)
-                        .text_size(px(STRIP_TEXT_SIZE))
+                        .text_size(px(strip_text_size()))
                         .number_of_lines(1)
                         .flex_shrink_0()
-                        .px(px(PADDING_X))
+                        .px(px(padding_x()))
                         .text_color(tokens::text_faint);
                     let take_back = move || send(ThreadMessage::TakenBack(thread, number));
                     let back = cell(Icon::Close, "Take back", Tone::Danger, Box::new(take_back));
@@ -127,36 +160,44 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
         };
         view()
             .w_full()
-            .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+            .h(px(strip_height() + CHROME_BORDER_WIDTH))
             .flex_shrink_0()
             .flex_row()
             .items_center()
             .border_b_1()
             .border_color(move || theme().border)
             .child(
-                caption(tag, TAG_SIZE)
+                caption(tag, tag_size())
                     .letter_spacing(AbsoluteLength::from(px(TAG_SPACING)))
                     .flex_shrink_0()
-                    .w(px(TAG_WIDTH))
-                    .pl(px(PADDING_X))
+                    .w(px(tag_width()))
+                    .pl(px(padding_x()))
                     .text_color(tokens::text_faint),
             )
             .child(
-                text(move || waits.get().says)
+                whole(text(move || waits.get().says))
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(STRIP_TEXT_SIZE))
+                    .text_size(px(strip_text_size()))
                     .number_of_lines(1)
+                    .pr(px(STRIP_GAP))
                     .text_color(move || theme().muted_foreground)
                     .tooltip(hint(move || waits.get().says)),
             )
+            .child(when(sending, || {
+                caption("Sending\u{2026}", tag_size())
+                    .flex_shrink_0()
+                    .px(px(padding_x()))
+                    .text_color(tokens::text_faint)
+            }))
             .child(dynamic(cells))
     };
     when(some, move || {
         scroll()
+            .keyboard_taps(KeyboardTaps::Always)
             .w_full()
             .flex_shrink_0()
-            .max_h(px(MOST_QUEUED * (STRIP_HEIGHT + CHROME_BORDER_WIDTH)))
+            .max_h(px(MOST_QUEUED * (strip_height() + CHROME_BORDER_WIDTH)))
             .child(each(waiting, |waits: &Waits| waits.number, row))
     })
     .into_element()
@@ -203,18 +244,28 @@ pub(super) fn attached(thread: ThreadId) -> AnyElement {
             .flex_row()
             .items_center()
             .gap(px(STRIP_GAP))
-            .pl(px(PADDING_X))
+            .pl(px(padding_x()))
             .border_r_1()
             .border_color(move || theme().border)
-            .child(
+            .child(dynamic(move || {
+                let (_, path) = file.get();
+                // There a picture is known by how it looks, not by its name.
+                if phone::is_drawn() && is_called_one(&path) {
+                    return image(path)
+                        .w(px(THUMBNAIL))
+                        .h(px(THUMBNAIL))
+                        .object_fit(ResizeMode::Cover)
+                        .into_element();
+                }
                 Icon::Attach
-                    .view(REMOVE_ICON_SIZE)
-                    .text_color(tokens::text_faint),
-            )
+                    .view(remove_icon_size())
+                    .text_color(tokens::text_faint)
+                    .into_element()
+            }))
             .child(
-                text(move || format::file_name(&file.get().1))
+                whole(text(move || format::file_name(&file.get().1)))
                     .min_w(px(0.0))
-                    .text_size(px(STRIP_TEXT_SIZE))
+                    .text_size(px(strip_text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().foreground)
                     .tooltip(hint(move || format::path(&file.get().1))),
@@ -222,19 +273,20 @@ pub(super) fn attached(thread: ThreadId) -> AnyElement {
             .child(
                 chrome_button(
                     Icon::Close,
-                    REMOVE_ICON_SIZE,
+                    remove_icon_size(),
                     "Remove file",
                     Tone::Danger,
                     detach,
                 )
-                .w(px(STRIP_HEIGHT)),
+                .w(px(strip_height())),
             )
     };
     when(some, move || {
         scroll()
+            .keyboard_taps(KeyboardTaps::Always)
             .horizontal()
             .w_full()
-            .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+            .h(px(strip_height() + CHROME_BORDER_WIDTH))
             .flex_shrink_0()
             .border_b_1()
             .border_color(move || theme().border)

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::tabs::Kind;
 use super::thread::{Abreast, Known, Thread};
 use super::{Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId};
-use super::{chrome, side_questions, subagents};
+use super::{chrome, phones, side_questions, subagents};
 use crate::agent::{Event, TurnOutcome};
 
 /// The most threads a shelf lists: a search finds the others.
@@ -245,7 +245,11 @@ impl Model {
         thread.abreast = Abreast::Unsure;
         self.recent.retain(|&other| other != id);
         self.recent.insert(0, id);
-        vec![Effect::SaveWork]
+        // On a phone it may be before the user already.
+        let is_read = thread.known != Known::Unread;
+        let reads = phones::looked_at(self).any(|at| at == id) && !is_read;
+        let reads = reads.then(|| self.read(id)).flatten();
+        reads.into_iter().chain([Effect::SaveWork]).collect()
     }
 }
 

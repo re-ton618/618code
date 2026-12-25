@@ -11,6 +11,7 @@ use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Limits, Permission};
 use crate::readable::{Unread, number};
+use crate::remote::Side;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,6 +254,31 @@ impl Figures {
     }
 }
 
+/// For how long a phone stays in touch with the computer, once the user looks at
+/// something else: only while it does is the user told what is new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum InTouch {
+    /// For as long as an agent is at work.
+    #[default]
+    WhileWorking,
+    Always,
+    /// Not at all.
+    WhileOpen,
+}
+
+impl InTouch {
+    pub(crate) const ALL: [Self; 3] = [Self::WhileWorking, Self::Always, Self::WhileOpen];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::WhileWorking => "While agents work",
+            Self::Always => "Always",
+            Self::WhileOpen => "Only while open",
+        }
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -304,6 +330,27 @@ pub(crate) struct Capri {
     pub(crate) tells: bool,
 }
 
+/// How the user's phones reach the app ([`super::phones`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Phones {
+    /// Those that are paired may come in, and one more may be.
+    pub(crate) on: bool,
+    /// The computer does not go to sleep while one is paired.
+    pub(crate) awake: bool,
+    /// The address of the user's own relay; empty for the public ones.
+    pub(crate) relay: SharedString,
+}
+
+impl Default for Phones {
+    fn default() -> Self {
+        Self {
+            on: true,
+            awake: true,
+            relay: SharedString::default(),
+        }
+    }
+}
+
 /// What tells the user what is new in the threads ([`super::news`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -322,7 +369,8 @@ impl Default for Alerts {
         Self {
             needs_you: true,
             failed: true,
-            finished: false,
+            // Who has only a phone at hand looks at nothing else meanwhile.
+            finished: Side::of_this_app() == Side::Phone,
             needs_you_sound: true,
             finished_sound: true,
         }
@@ -381,6 +429,9 @@ pub(crate) struct Settings {
     pub(crate) figures: Figures,
     /// What the bar under the workspace has.
     pub(crate) bar: Bar,
+    /// A phone's alone.
+    pub(crate) in_touch: InTouch,
+    pub(crate) phones: Phones,
 }
 
 impl Default for Settings {
@@ -413,6 +464,8 @@ impl Default for Settings {
             titles: true,
             figures: Figures::default(),
             bar: Bar::default(),
+            in_touch: InTouch::default(),
+            phones: Phones::default(),
         }
     }
 }
@@ -467,6 +520,7 @@ pub(crate) enum Message {
     WhenClosedChosen(WhenClosed),
     StayAwakeChosen(bool),
     AlertsChosen(Alerts),
+    InTouchChosen(InTouch),
     SendingChosen(Sending),
     /// A model is to write the threads' titles, or not.
     TitlesTurned(bool),
@@ -475,6 +529,11 @@ pub(crate) enum Message {
     BarChanged(bar::Change),
     /// Capri is to tell of finished threads by herself, or not.
     CapriTellsChosen(bool),
+    /// Phones may come in, or not.
+    PhonesTurned(bool),
+    PhonesAwakeChosen(bool),
+    /// The relay at this address, or the public ones for none.
+    PhonesRelayChosen(SharedString),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -584,6 +643,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             settings.alerts = alerts;
             vec![Effect::SaveSettings]
         }
+        Message::InTouchChosen(of) => {
+            settings.in_touch = of;
+            vec![Effect::SaveSettings]
+        }
         Message::SendingChosen(sending) => {
             settings.sending = sending;
             vec![Effect::SaveSettings]
@@ -599,6 +662,19 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::BarChanged(change) => return bar::update(settings, change),
         Message::CapriTellsChosen(tells) => {
             settings.capri.tells = tells;
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesTurned(on) => {
+            settings.phones.on = on;
+            model.phones.turned(now);
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesAwakeChosen(awake) => {
+            settings.phones.awake = awake;
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesRelayChosen(relay) => {
+            settings.phones.relay = relay;
             vec![Effect::SaveSettings]
         }
     };

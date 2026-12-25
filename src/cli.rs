@@ -30,11 +30,14 @@ use self::args::{Asks, Command};
 use self::print::Told;
 use crate::app::APP_ID;
 use crate::instance::client::{self, Failed};
-use crate::instance::said::{List, One, Outcome, Request, Sent, State, Whole, Why};
+use crate::instance::said::{List, One, Outcome, Pairing, Request, Sent, State, Whole, Why};
 
 /// The longest text that is read to be sent, in bytes. The app takes a line of
 /// a megabyte, in which some letters are longer.
 const LONGEST: u64 = 1024 * 1024;
+
+/// How long a code may take to be there.
+const CODE_TAKES: Duration = Duration::from_secs(30);
 
 /// What the command ends with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +214,14 @@ fn carry_out(command: Command) -> Result<Told, Trouble> {
             Told::Sent(sent?)
         }
         Command::Wait { thread, limit } => wait(data, thread, limit)?,
+        Command::Pair => {
+            // The way out of the network is looked for first. The app gives up
+            // before this does.
+            let until = Instant::now() + CODE_TAKES;
+            let hangs = || Trouble::from(Failed::Hangs);
+            let paired = client::wait::<Pairing>(data, &Request::Pair, Some(until))?;
+            Told::Pairing(paired.ok_or_else(hangs)?)
+        }
     })
 }
 

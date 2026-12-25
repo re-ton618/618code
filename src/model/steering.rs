@@ -56,6 +56,19 @@ pub(crate) struct Steered {
     refused: bool,
 }
 
+impl Steered {
+    /// One that a phone was told of.
+    pub(super) fn told(taken_back: bool, message: Queued) -> Self {
+        Self {
+            message,
+            at: 0,
+            told_at: 0,
+            taken_back,
+            refused: false,
+        }
+    }
+}
+
 /// One of the last run of the app that is in the draft of this one, as it was
 /// not known whether the agent had it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,7 +198,8 @@ impl Thread {
     /// All that would be gone with the app, as it is typed or was sent.
     pub(super) fn unsent(&self) -> Draft {
         let steered = self.steered.iter().filter(|of| !of.taken_back);
-        let waiting = steered.map(|of| &of.message).chain(&self.queue);
+        let steered = steered.map(|of| &of.message);
+        let waiting = self.returned.iter().chain(steered).chain(&self.queue);
         let waiting = waiting.map(|message| &message.draft);
         let began = self.began_with.iter().map(|(_, draft)| draft);
         let unsent = self.not_taken.iter().chain(began).chain(waiting).cloned();

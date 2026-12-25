@@ -70,7 +70,7 @@ fn panel(of: Large) -> impl IntoElement {
 }
 
 fn bar(of: &Large) -> View {
-    let (file, path) = (of.file.clone(), of.file.clone());
+    let (file, path) = (of.named.clone(), of.named.clone());
     // The system goes by the name of a file: by any other it could be run.
     let opens = is_called_one(&file);
     let open = move || {

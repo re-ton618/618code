@@ -139,6 +139,7 @@ impl Store {
     }
 }
 
-fn name(thread: ThreadId) -> String {
+/// What the notification of this thread goes by.
+pub(crate) fn name(thread: ThreadId) -> String {
     format!("{NAME}{}", thread.0)
 }

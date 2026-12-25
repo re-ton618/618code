@@ -64,6 +64,10 @@ pub(crate) enum Icon {
     ChevronLeft,
     /// A bell with a line through it.
     Muted,
+    /// Three squares in a row: what more there is to do.
+    More,
+    /// A phone, held upright.
+    Phone,
     /// A shield with a question mark in it.
     AskFirst,
     /// A lock that is open.
@@ -126,6 +130,10 @@ impl Icon {
             Self::Muted => {
                 r#"<path d="M9 5a5 5 0 0 1 8 4v6l2 2M15 17H5l2-2V9M10 21h4M3 3l18 18"/>"#
             }
+            Self::More => {
+                r#"<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" fill="currentColor" stroke="none"/>"#
+            }
+            Self::Phone => r#"<path d="M6 2h12v20H6zM11 18h2"/>"#,
             Self::AskFirst => {
                 r#"<path d="M12 2 3 5v7c0 5 4 8.500 9 10 5-1.500 9-5 9-10V5z"/><path d="M9.500 9a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .9-1 1.900M12 16.700v.01" stroke-width="1.700"/>"#
             }

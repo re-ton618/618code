@@ -14,7 +14,7 @@ use nsh_core::RevealOptions;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-use super::row::{Line, MARK_COLUMN};
+use super::row::{Line, mark_column};
 use crate::model::find::{self, Message as FindMessage, Part, Told};
 use crate::model::turns::Row;
 use crate::model::{EntryId, Message, ThreadId};
@@ -230,7 +230,7 @@ fn open_strip(thread: ThreadId, told: Memo<Told>) -> View {
         .border_color(border)
         .child(
             view()
-                .w(px(MARK_COLUMN))
+                .w(px(mark_column()))
                 .flex_shrink_0()
                 .items_center()
                 .child(

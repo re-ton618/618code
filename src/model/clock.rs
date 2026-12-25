@@ -14,6 +14,10 @@ use super::{Millis, Model, Outcome};
 impl Model {
     /// The system's clock was set `by` this much later.
     pub(super) fn clock_set(&mut self, by: Millis) -> Outcome {
+        if self.computer.is_some() {
+            self.computers_clock_set(by);
+            return Vec::new().into();
+        }
         for thread in self.threads.values_mut() {
             thread.changed_at = moved(thread.changed_at, by);
             thread.aside_at = moved(thread.aside_at, by);

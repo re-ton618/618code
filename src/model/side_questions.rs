@@ -142,9 +142,10 @@ pub(crate) fn of(model: &Model, about: ThreadId) -> Option<ThreadId> {
 }
 
 /// Whether something can be asked about the thread: its agent answers beside
-/// it, and there is something to ask about.
+/// it, and there is something to ask about. A phone does not show the answers.
 pub(crate) fn can_ask(model: &Model, about: ThreadId) -> bool {
     let thread = model.threads.get(&about);
+    let thread = thread.filter(|_| model.computer.is_none());
     thread.is_some_and(|of| {
         of.parent.is_none() && of.begun() && of.desk.setup.agent.can(Ability::AskOnSide)
     })

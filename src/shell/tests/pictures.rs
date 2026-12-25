@@ -7,11 +7,13 @@ use image::{ImageFormat, RgbImage};
 use nsh_core::MountItem;
 use nsh_core::file_dialog::FileRequest;
 use nsh_core::prelude::*;
-use nsh_testing::Headless;
+use nsh_testing::{Headless, MemoryStorage};
+use serde_json::json;
 
 use super::agents::{AUDIO, FRAME, app, chunk, result, send};
 use super::folder::wait_for_git;
-use super::{bounds, count, gone, seconds};
+use super::{bounds, count, gone, seconds, start_with};
+use crate::storage::WORK_KEY;
 use crate::testing::{Fake, Folder};
 
 const SHOT: &str = "label:Open The sign-in page";
@@ -165,4 +167,92 @@ fn an_address_is_not_looked_at_before_it_is_whole() {
         fake.says(chunk("\n\nDone."));
         comes(&mut app, SHOT);
     }
+}
+
+/// The widths of the pictures in the thread, from its top.
+fn widths(app: &Headless) -> Vec<f32> {
+    let nodes = app.screen().count(SHOT).unwrap();
+    let width = |at| bounds(app, &format!("{SHOT} >> nth={at}")).size.width.0;
+    (0..nodes).map(|at| width(at) - 2.0).collect()
+}
+
+/// What the agent keeps of a conversation: this many answers that say `text`.
+fn session(answers: usize, text: &str) -> String {
+    let mut lines = vec![json!({
+        "type": "session", "version": 3, "id": "s-1", "timestamp": "2026-12-24T23:41:55.652Z",
+        "cwd": "/home/me/app",
+    })];
+    let says = |role: &str, text: &str, at: usize| {
+        let parent = at.checked_sub(1).map(|at| format!("e{at}"));
+        let mut message = json!({
+            "role": role, "content": [{ "type": "text", "text": text }],
+            "timestamp": 1_798_155_716_000_i64 + at as i64,
+        });
+        if role == "assistant" {
+            message["stopReason"] = "stop".into();
+        }
+        json!({
+            "type": "message", "id": format!("e{at}"), "parentId": parent,
+            "timestamp": "2026-12-24T23:41:56.256Z", "message": message,
+        })
+    };
+    for at in 0..answers {
+        lines.push(says("user", "Draw it", at * 2));
+        lines.push(says("assistant", text, at * 2 + 1));
+    }
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+#[test]
+fn an_answer_keeps_its_picture_whatever_is_drawn_under_that_name_later() {
+    let (folder, shows) = with_picture("shown-kept", 60, 30);
+    let file = "-app/2026_s-1.jsonl";
+    let sessions = Folder::new("shown-kept-sessions", &[(file, &session(0, ""))]);
+    let data = Folder::new("shown-kept-data", &[("a", "")]);
+    let work = json!({
+        "projects": [{ "id": 0, "folder": "/home/me/app" }], "next_thread": 9,
+        "threads": [{
+            "id": 1, "title": "Charts", "project": 0, "profile": 0, "agent": "omp",
+            "model": "acme/one", "effort": "low", "permission": "full", "session": "s-1",
+            "changed_at": 1_798_155_825_000_i64, "archived": false,
+        }],
+    });
+    let storage = MemoryStorage::new([(WORK_KEY.to_owned(), work.to_string())]);
+    let start = |fake: &Arc<Fake>| {
+        *fake.sessions.lock().unwrap() = sessions.to_path_buf();
+        let files = Some(data.to_path_buf());
+        let mut app = start_with(storage.clone(), fake.clone(), true, files);
+        app.press("label:/^Charts/").unwrap();
+        app.wait_for("label:Message").unwrap();
+        app
+    };
+    let fake = Arc::new(Fake::default());
+    let mut app = start(&fake);
+    for (turn, width) in [60, 90, 120].into_iter().enumerate() {
+        put(&folder, width, 30);
+        app.type_text("label:Message", "Draw it").unwrap();
+        app.press("label:Send").unwrap();
+        wait_for_git(&mut app, "its agent", |_| fake.started() == 1);
+        fake.is_ready("acme/one");
+        let prompt = std::cell::RefCell::new(None);
+        wait_for_git(&mut app, "the message", |_| {
+            let told = Fake::prompt(&fake.told());
+            *prompt.borrow_mut() = told;
+            prompt.borrow().is_some()
+        });
+        fake.says(chunk(&shows));
+        // It is taken as it is written, and once more as that is whole.
+        wait_for_git(&mut app, "its picture", |app| widths(app).len() == turn + 1);
+        put(&folder, width + 5, 30);
+        fake.says(result(&prompt.take().unwrap()));
+        let expected = [65.0, 95.0, 125.0][..=turn].to_vec();
+        wait_for_git(&mut app, "the last of it", |app| widths(app) == expected);
+    }
+    std::fs::remove_file(folder.join("shot.png")).unwrap();
+    app.quit_request().unwrap();
+    drop(app);
+    std::fs::write(sessions.join(file), session(3, &shows)).unwrap();
+    let mut app = start(&Arc::default());
+    let all = [65.0, 95.0, 125.0];
+    wait_for_git(&mut app, "what was drawn", |app| widths(app) == all);
 }

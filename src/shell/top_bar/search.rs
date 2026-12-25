@@ -38,12 +38,16 @@ pub(super) struct Place {
 
 impl Place {
     /// In the middle of a bar `bar` wide, or as near to it as its `leading`
-    /// and `trailing` cells leave it room.
+    /// and `trailing` cells leave it room. What is left beside it and too
+    /// small for a cell is its own: two edges that close look like a mistake.
     pub(super) fn of(bar: f32, leading: f32, trailing: f32) -> Self {
         let room = (bar - leading - trailing).max(0.0);
         let width = WIDTH.min(room);
         let centered = ((bar - width) / 2.0).round() - leading;
         let before = centered.clamp(0.0, room - width);
+        let sliver = |left: f32| if left < BAR_CELL_WIDTH { left } else { 0.0 };
+        let (first, last) = (sliver(before), sliver(room - before - width));
+        let (before, width) = (before - first, first + width + last);
         Self {
             before,
             width,
@@ -228,6 +232,9 @@ mod tests {
         assert_eq!(Place::of(1422.0, 240.0, 80.0), place(321.0, 300.0, false));
         // The middle would be over the cells before it.
         assert_eq!(Place::of(700.0, 240.0, 80.0), place(0.0, 300.0, false));
+        // No sliver stays beside it, on either side.
+        assert_eq!(Place::of(625.0, 240.0, 80.0), place(0.0, 305.0, true));
+        assert_eq!(Place::of(800.0, 240.0, 80.0), place(0.0, 310.0, false));
         assert_eq!(Place::of(542.0, 240.0, 80.0), place(0.0, 222.0, true));
         assert_eq!(Place::of(200.0, 240.0, 80.0), place(0.0, 0.0, true));
     }

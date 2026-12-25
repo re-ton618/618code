@@ -19,9 +19,13 @@ mod hints;
 #[cfg(unix)]
 mod kept;
 mod keyboard;
+mod line;
 mod links;
 mod message;
 mod news;
+mod on_a_phone;
+mod phone;
+mod phone_frame;
 mod pi;
 mod pictures;
 mod run;
@@ -79,7 +83,15 @@ fn config(
     empty: bool,
     files: Option<PathBuf>,
 ) -> EngineConfig {
-    let mut config = EngineConfig::new(testing::root(fake, empty));
+    config_of(testing::root(fake, empty), storage, files)
+}
+
+fn config_of(
+    root: nsh_engine::Root,
+    storage: Arc<MemoryStorage>,
+    files: Option<PathBuf>,
+) -> EngineConfig {
+    let mut config = EngineConfig::new(root);
     config.data_dir = files;
     config.viewport = WINDOW;
     config.environment.os = nsh_core::platform::Os::Linux;

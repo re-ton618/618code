@@ -5,9 +5,9 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::find;
-use super::prose::{self, CODE_LINE_HEIGHT};
+use super::prose::{self, code_line_height};
 use super::row::{self, Line, Loudness, Mark, Outcome};
-use super::tools::{self, MOST_HEIGHT, PADDING_Y};
+use super::tools::{self, PADDING_Y, most_height};
 use crate::format;
 use crate::model::conversation::EntryKind;
 use crate::model::find::Part;
@@ -16,7 +16,9 @@ use crate::shell::{Here, here};
 use crate::ui::Icon;
 
 /// More lines than show at once have a row over them that folds them.
-const MOST_LINES: usize = ((MOST_HEIGHT - 2.0 * PADDING_Y) / CODE_LINE_HEIGHT) as usize;
+fn most_lines() -> usize {
+    ((most_height() - 2.0 * PADDING_Y) / code_line_height()) as usize
+}
 
 pub(super) fn printed(thread: ThreadId, id: EntryId) -> View {
     let Here { store, .. } = here();
@@ -27,7 +29,7 @@ pub(super) fn printed(thread: ThreadId, id: EntryId) -> View {
     let marks = find::marks(thread, id, Part::Text(0));
     let body = move || tools::command(says, computed(|| false), marks).into_element();
     let count = says.with_untracked(|says| says.lines().count());
-    if count <= MOST_LINES {
+    if count <= most_lines() {
         return view().w_full().child(body());
     }
     let line = computed(move || Line {

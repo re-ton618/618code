@@ -7,6 +7,7 @@ mod passed_on;
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
+use serde::{Deserialize, Serialize};
 
 use super::aim::{Aim, Aimed};
 use super::aside::Aside;
@@ -24,6 +25,7 @@ use crate::agent::{
     Permission, PlanStep, Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
     TurnSetup,
 };
+use crate::format;
 
 /// The title of a thread nothing was said in.
 pub(crate) const UNTITLED: &str = "New thread";
@@ -34,7 +36,8 @@ const WRITTEN_TITLE_LENGTH: usize = 80;
 /// How often a model is asked for one: where none came by then, none will.
 const TITLES_ASKED: u8 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Status {
     #[default]
     Idle,
@@ -110,6 +113,8 @@ pub(crate) struct Draft {
     pub(crate) recalled: Option<Recalled>,
     /// The user had Capri pass it on.
     pub(crate) through_capri: bool,
+    /// They wrote it on a phone: it is typed again there and not here.
+    pub(crate) from_phone: bool,
     /// What the text is meant for.
     pub(crate) aim: Aimed,
 }
@@ -250,6 +255,9 @@ pub(crate) struct Thread {
     pub(crate) queue: Vec<Queued>,
     /// What is on its way into the turn that runs, as it was sent.
     pub(crate) steered: Vec<Steered>,
+    /// What was written on a phone and is not to be sent any more, until it is in
+    /// the message box there.
+    pub(crate) returned: Vec<Queued>,
     /// What was on its way as the app ended, and is typed again.
     pub(super) typed_again: Vec<TypedAgain>,
     /// The user stopped the turn while something was: it ends once the agent
@@ -327,6 +335,7 @@ impl Thread {
             runs_on: None,
             queue: Vec::new(),
             steered: Vec::new(),
+            returned: Vec::new(),
             typed_again: Vec::new(),
             stopping: false,
             next_queued: 0,
@@ -466,8 +475,9 @@ impl Thread {
         if self.limit == Some(CameTo::Limit) {
             self.waits_at_limit();
         }
-        // It is no news.
+        // It is no news, and its pictures are what they were by now.
         self.seen();
+        drop(self.conversation.take_pictured());
         self.changed_at = changed_at;
     }
 
@@ -503,8 +513,8 @@ impl Thread {
             id, parent, title, titled, title_written, title_asked, titles_asked,
             session, known, status, doing, turn_began, turns_begun, woke_by_itself,
             spent, changed_at, context_used, archived, muted, desk, aim_before,
-            abreast, outlives, allowed_always, runs_on, queue, steered, typed_again,
-            stopping, typed, began_with, of_folder, passed_on, not_taken, limit,
+            abreast, outlives, allowed_always, runs_on, queue, steered, returned,
+            typed_again, stopping, typed, began_with, of_folder, passed_on, not_taken, limit,
             came_to_limit, cost, outgrew, limited, view, aside, aside_at, filled
         }
     }
@@ -571,8 +581,8 @@ impl Thread {
         self.queue.push(queued);
     }
 
-    /// What waited to be sent goes back to the composer, before what is
-    /// typed there.
+    /// What waited to be sent goes back to the composer it was written in, before
+    /// what is typed there.
     pub(super) fn unqueue_all(&mut self) {
         let waited = std::mem::take(&mut self.queue);
         self.type_before(waited);
@@ -586,6 +596,9 @@ impl Thread {
     }
 
     fn type_before(&mut self, messages: Vec<Queued>) {
+        let messages = messages.into_iter();
+        let (there, messages): (Vec<_>, Vec<_>) = messages.partition(|of| of.draft.from_phone);
+        self.returned.extend(there);
         if messages.is_empty() {
             return;
         }
@@ -649,6 +662,18 @@ impl Thread {
     /// ([`super::aim`]).
     pub(crate) fn asks(&self) -> Option<&Question> {
         self.questions().next()
+    }
+
+    /// Whether what is called so still waits for the user.
+    pub(super) fn is_asked(&self, request: RequestId) -> bool {
+        let mut awaited = self.all_awaited();
+        let of_folder = self.of_folder.iter().any(|asked| asked.request == request);
+        of_folder
+            || awaited.any(|kind| match kind {
+                EntryKind::Approval { asked, .. } => asked.request == request,
+                EntryKind::Question { asked, .. } => asked.request == request,
+                _ => false,
+            })
     }
 
     /// The user decided what was asked for; whether it was still open.
@@ -998,7 +1023,7 @@ impl Thread {
     /// Takes a title that a model wrote for it; whether that is news. One that
     /// works for another, or is about it, is called after that.
     pub(super) fn take_title(&mut self, title: &str) -> bool {
-        let title = title_of(&visible(title), WRITTEN_TITLE_LENGTH);
+        let title = title_of(&format::visible(title), WRITTEN_TITLE_LENGTH);
         let known = self.title_written && self.title == title;
         if self.parent.is_some() || title.is_empty() || known {
             return false;
@@ -1071,17 +1096,6 @@ pub(super) fn wish(tool: &Tool) -> String {
 /// Text of several lines as one.
 pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A model's `text` in one line, without what cannot be seen or would turn the
-/// text around it.
-fn visible(text: &str) -> String {
-    let is_seen = |letter: &char| {
-        !matches!(letter, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
-            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
-    let spaced = |letter: char| if letter.is_control() { ' ' } else { letter };
-    one_line(&text.chars().filter(is_seen).map(spaced).collect::<String>())
 }
 
 /// The first line of `text`, cut at a word where it has more than `most`

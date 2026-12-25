@@ -15,20 +15,32 @@ use super::copy::copy_cell;
 use super::find::{self, Place};
 use super::links;
 use super::picture::Pictures;
-use super::row::{END_PADDING, MARK_COLUMN, MONO};
+use super::row::{MONO, end_padding, mark_column};
 use crate::markdown::{self, Code, HERE, PICTURE, Stretch, stretches};
 use crate::model::conversation::EntryKind;
 use crate::model::find::Part as Within;
 use crate::model::{EntryId, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::theme as tokens;
 use crate::ui::{MenuRows, caption, menu_row, subject_menu};
 use crate::words::Marks;
 
 /// The widest a line of prose gets: past it the eye loses the next line.
 const MEASURE: f32 = 760.0;
-pub(super) const TEXT_SIZE: f32 = 13.0;
-pub(super) const LINE_HEIGHT: f32 = 20.0;
+
+pub(super) fn text_size() -> f32 {
+    phone::size(13.0, 15.0)
+}
+
+pub(super) fn line_height() -> f32 {
+    phone::size(20.0, 23.0)
+}
+
+/// Where it begins: a phone has no room to leave before it.
+pub(super) fn left() -> f32 {
+    phone::size(mark_column(), end_padding())
+}
+
 const PADDING_Y: f32 = 12.0;
 const BLOCK_GAP: f32 = 10.0;
 const HEADING_SIZES: [(Part, f32); 6] = [
@@ -43,19 +55,41 @@ const LIST_GAP: f32 = 4.0;
 const LIST_INDENT: f32 = 18.0;
 const TASK_BOX: f32 = 11.0;
 const QUOTE_PADDING: f32 = 12.0;
-const TABLE_TEXT_SIZE: f32 = 11.0;
-const TABLE_LINE_HEIGHT: f32 = 16.0;
 const TABLE_PADDING_X: f32 = 10.0;
 const TABLE_PADDING_Y: f32 = 5.0;
-pub(in crate::shell) const CODE_TEXT_SIZE: f32 = 11.0;
-pub(in crate::shell) const CODE_LINE_HEIGHT: f32 = 17.0;
-/// Code in a line of text, a little smaller than it: monospaced letters
-/// look larger.
-const INLINE_CODE_SIZE: f32 = 11.5;
 const CODE_PADDING_X: f32 = 10.0;
 const CODE_PADDING_Y: f32 = 8.0;
-const CODE_HEADER_HEIGHT: f32 = 26.0;
-const CODE_HEADER_TEXT_SIZE: f32 = 10.0;
+
+pub(in crate::shell) fn code_text_size() -> f32 {
+    phone::size(11.0, 12.5)
+}
+
+pub(in crate::shell) fn code_line_height() -> f32 {
+    phone::size(17.0, 19.0)
+}
+
+/// Code in a line of text, a little smaller than it: monospaced letters
+/// look larger.
+fn inline_code_size() -> f32 {
+    phone::size(11.5, 13.5)
+}
+
+fn table_text_size() -> f32 {
+    phone::size(11.0, 13.0)
+}
+
+fn table_line_height() -> f32 {
+    phone::size(16.0, 19.0)
+}
+
+/// The cell that copies the code is in it.
+fn code_header_height() -> f32 {
+    phone::size(26.0, phone::CELL_HEIGHT)
+}
+
+fn code_header_text_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
 
 /// The 618 look of a text view: square, its lines one point, its text the
 /// app's. Provided over the whole conversation.
@@ -63,8 +97,8 @@ pub(super) fn parts() -> TextViewParts {
     let parts = TextViewParts::new()
         .part(Part::Root, |s| {
             s.gap(px(BLOCK_GAP))
-                .text_size(px(TEXT_SIZE))
-                .line_height(px(LINE_HEIGHT))
+                .text_size(px(text_size()))
+                .line_height(px(line_height()))
         })
         .part(Part::Blockquote, |s| {
             s.gap(px(BLOCK_GAP))
@@ -78,11 +112,11 @@ pub(super) fn parts() -> TextViewParts {
         .part(Part::ListItemContent, |s| s.gap(px(LIST_GAP)))
         .part(Part::TaskMarker, |s| {
             s.size(px(TASK_BOX))
-                .mt(px((LINE_HEIGHT - TASK_BOX) / 2.0))
+                .mt(px((line_height() - TASK_BOX) / 2.0))
                 .rounded(px(0.0))
         })
         .part(Part::Code, |s| {
-            s.text_size(px(INLINE_CODE_SIZE))
+            s.text_size(px(inline_code_size()))
                 .bg(move || theme().muted)
                 .rounded(px(0.0))
         })
@@ -96,21 +130,23 @@ pub(super) fn parts() -> TextViewParts {
         })
         .part(Part::Image, |s| s.rounded(px(0.0)))
         .part(Part::Table, |s| {
-            s.text_size(px(TABLE_TEXT_SIZE))
-                .line_height(px(TABLE_LINE_HEIGHT))
+            s.text_size(px(table_text_size()))
+                .line_height(px(table_line_height()))
         })
         .part(Part::TableHead, |s| s.bg(move || theme().card))
         .part(Part::TableCell, |s| {
             s.px(px(TABLE_PADDING_X)).py(px(TABLE_PADDING_Y))
         })
-        .part(Part::TableHeaderCell, |s| s.text_size(px(TABLE_TEXT_SIZE)))
+        .part(Part::TableHeaderCell, |s| {
+            s.text_size(px(table_text_size()))
+        })
         // Its frame is drawn by whoever shows the code.
         .part(Part::CodeBlock, |s| {
             s.rounded(px(0.0))
                 .border(px(0.0))
                 .bg(move || AdaptiveColor::TRANSPARENT)
-                .text_size(px(CODE_TEXT_SIZE))
-                .line_height(px(CODE_LINE_HEIGHT))
+                .text_size(px(code_text_size()))
+                .line_height(px(code_line_height()))
         })
         .part(Part::CodeBlockCode, |s| {
             s.px(px(CODE_PADDING_X)).py(px(CODE_PADDING_Y))
@@ -119,7 +155,9 @@ pub(super) fn parts() -> TextViewParts {
         .into_iter()
         .fold(parts, |parts, (part, size)| {
             parts.part(part, move |s| {
-                s.text_size(px(size)).line_height(px(LINE_HEIGHT))
+                let line = line_height();
+                let size = phone::size(size, size + 2.0);
+                s.text_size(px(size)).line_height(px(line))
             })
         })
 }
@@ -175,9 +213,9 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                         });
                         when(
                             move || marks.with(Marks::is_empty),
-                            move || markdown(thread, move || text.get()),
+                            move || markdown((thread, id), move || text.get()),
                         )
-                        .otherwise(move || marked(thread, text, marks))
+                        .otherwise(move || marked((thread, id), text, marks))
                         .into_element()
                     }
                 },
@@ -185,8 +223,8 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
     );
     view()
         .w_full()
-        .pl(px(MARK_COLUMN))
-        .pr(px(END_PADDING))
+        .pl(px(left()))
+        .pr(px(end_padding()))
         .py(px(PADDING_Y))
         // The menu is asked for within what can be selected, or the system's
         // comes first.
@@ -198,7 +236,12 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                 .on_text_selection_change(move |event: &TextSelectionEvent| {
                     selected.replace(event.text.clone().into());
                 })
-                .child(subject_menu(answer, menu)),
+                // Held by a finger, text has the menu of the phone's own.
+                .child(if phone::is_drawn() {
+                    answer.into_element()
+                } else {
+                    subject_menu(answer, menu).into_element()
+                }),
         )
 }
 
@@ -206,36 +249,41 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
 pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
     view()
         .w_full()
-        .pl(px(MARK_COLUMN))
-        .pr(px(END_PADDING))
+        .pl(px(left()))
+        .pr(px(end_padding()))
         .py(px(PADDING_Y))
         .child(
             text(says)
                 .max_w(px(MEASURE))
-                .text_size(px(TEXT_SIZE))
-                .line_height(px(LINE_HEIGHT))
+                .text_size(px(text_size()))
+                .line_height(px(line_height()))
                 .select_text()
                 .text_color(move || theme().foreground),
         )
 }
 
-fn markdown(thread: ThreadId, text: impl Fn() -> SharedString + 'static) -> TextViewElement {
+/// `of` is the thread, and the entry the text is of.
+fn markdown(of: (ThreadId, EntryId), text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     let read = links::reader(markdown::options());
-    dressed(thread, text_view().document(move || read(text())))
+    dressed(of, text_view().document(move || read(text())))
 }
 
 /// The same with what is looked for marked.
-fn marked(thread: ThreadId, text: Memo<SharedString>, marks: Memo<Marks>) -> TextViewElement {
+fn marked(
+    of: (ThreadId, EntryId),
+    text: Memo<SharedString>,
+    marks: Memo<Marks>,
+) -> TextViewElement {
     let read = links::reader(markdown::options());
     let marked = text_view().document(move || {
         let document = read(text.get());
         marks.with(|marks| markdown::mark(document, marks))
     });
-    dressed(thread, marked)
+    dressed(of, marked)
 }
 
-fn dressed(thread: ThreadId, view: TextViewElement) -> TextViewElement {
-    let (pictures, place) = (Pictures::of(thread), use_context::<Place>());
+fn dressed((thread, entry): (ThreadId, EntryId), view: TextViewElement) -> TextViewElement {
+    let (pictures, place) = (Pictures::of(thread, entry), use_context::<Place>());
     view.options(markdown::options())
         .render_custom(move |node: &CustomNode| match node.name.as_str() {
             PICTURE => pictures.draw(node).into_element(),
@@ -264,7 +312,7 @@ fn in_marks(node: &CustomNode, place: Option<Place>) -> AnyElement {
         // The only other one, code.
         _ => text(node.text.clone())
             .font_family(MONO)
-            .text_size(px(INLINE_CODE_SIZE))
+            .text_size(px(inline_code_size()))
             .into_element(),
     }
 }
@@ -324,7 +372,7 @@ fn code_block(shown: Memo<Shown>) -> View {
         .child(
             view()
                 .w_full()
-                .h(px(CODE_HEADER_HEIGHT))
+                .h(px(code_header_height()))
                 .flex_row()
                 .items_center()
                 .select_none()
@@ -339,7 +387,7 @@ fn code_block(shown: Memo<Shown>) -> View {
                                 _ => shown.code.language.clone(),
                             })
                         },
-                        CODE_HEADER_TEXT_SIZE,
+                        code_header_text_size(),
                     )
                     .flex_1()
                     .min_w(px(0.0))
@@ -361,8 +409,8 @@ pub(super) fn printed(output: impl Fn() -> SharedString + 'static) -> Text {
 /// `text` in the look of that.
 pub(super) fn as_printed(text: Text) -> Text {
     text.font_family(MONO)
-        .text_size(px(CODE_TEXT_SIZE))
-        .line_height(LineHeight::from(px(CODE_LINE_HEIGHT)))
+        .text_size(px(code_text_size()))
+        .line_height(LineHeight::from(px(code_line_height())))
         .select_text()
         .text_color(move || theme().muted_foreground)
 }

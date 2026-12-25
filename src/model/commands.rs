@@ -139,7 +139,9 @@ pub(crate) enum Message {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Wanted(thread) => {
-            let Some(of) = model.desk(thread).map(|of| (of.project, of.setup.agent)) else {
+            // A phone was told, or will be.
+            let of = model.desk(thread).filter(|_| model.computer.is_none());
+            let Some(of) = of.map(|of| (of.project, of.setup.agent)) else {
                 return Reach::Nothing.into();
             };
             let (project, agent) = of;
@@ -188,7 +190,7 @@ impl Model {
         match name {
             NEW | CLEAR => return self.begin_another(now, id, rest),
             STOP => {
-                let mut effects = self.stop(now, id);
+                let mut effects = threads::update(self, now, ThreadMessage::Stopped(id)).effects;
                 effects.push(Effect::SaveWork);
                 return effects;
             }
@@ -371,7 +373,11 @@ pub(super) fn asked(mut draft: Draft) -> Draft {
 /// follows it; none where that makes it a message, which only begins like
 /// one.
 pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
-    let text = commanded(model, thread)?.desk.draft.whole();
+    own_of(model, thread, &commanded(model, thread)?.desk.draft.whole())
+}
+
+/// The same of a `text` that is not typed there.
+pub(super) fn own_of(model: &Model, thread: ThreadId, text: &str) -> Option<(String, String)> {
     let (name, rest) = command_in(text.trim_start());
     let rest = rest.trim();
     let few = !rest.contains('\n') && rest.split_whitespace().count() <= FEW;
@@ -456,6 +462,10 @@ pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Opti
         (name, rest) = command_in(text);
     }
     let desk = model.desk(thread)?;
+    if name == ASIDE && model.computer.is_some() {
+        let why = "Questions on the side can only be asked at the computer.";
+        return Some(Refusal::For(why.into()));
+    }
     if name == ASIDE
         && !side_questions::can_ask(model, thread)
         && desk.setup.agent.can(Ability::AskOnSide)
@@ -507,6 +517,12 @@ pub(super) fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option
 }
 
 // Selects.
+
+/// All that was told of any folder.
+pub(super) fn known(model: &Model) -> impl Iterator<Item = (ProjectId, Agent, &Slashes)> {
+    let known = model.commands.known.iter();
+    known.map(|(&(project, agent), slashes)| (project, agent, slashes))
+}
 
 /// Whether what the agent of the thread knows is still to be told.
 pub(super) fn is_asked(model: &Model, thread: ThreadId) -> bool {

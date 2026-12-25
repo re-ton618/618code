@@ -8,17 +8,18 @@
 //!
 //! What is there is a picture only by its first bytes, whatever it is called,
 //! and only as a file: a pipe or a device is not even opened.
+//!
+//! An agent draws one file over and over under the same name. So what an answer
+//! shows is a copy, in a folder for that one place of that one answer, under a
+//! name that is another as soon as the picture is ([`take`]): NSH keeps what it
+//! read under a name.
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the app on the phone asks for it, and is to come")
-)]
 pub(crate) mod small;
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, Cursor, Read, Seek};
+use std::io::{self, BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -34,6 +35,11 @@ pub(crate) const TOLD: &str = "The user reads your answers in 618code, an app th
 /// The largest file that is read, and the most pixels a picture may have.
 const MOST_BYTES: u64 = 30 * 1024 * 1024;
 const MOST_PIXELS: u64 = 60_000_000;
+/// How long the copies are kept, and how much there is of them at the most.
+const KEEPS: Duration = Duration::from_hours(30 * 24);
+const MOST_KEPT: u64 = 1 << 30;
+/// How one is called that is not whole yet.
+const PART: &str = "part";
 /// Enough of a file to tell what it is.
 const FIRST_BYTES: usize = 12;
 
@@ -75,36 +81,168 @@ fn scheme(address: &str) -> Option<&str> {
     is_one.then_some(scheme)
 }
 
-/// Looks for the picture at `address` in a text of a thread that works in
-/// `folder`; says why where there is none. One that is in the text itself is
-/// kept in `keeps`. It reads files: not for the UI's thread.
-pub(crate) fn look(
+/// Copies the picture at `address`, in a text of a thread that works in
+/// `folder`, into `keeps`, in the place of what was there; says why where there
+/// is none. Without a folder to keep it in it is the file itself. It reads
+/// files: not for the UI's thread, and one at a time for a folder.
+pub(crate) fn take(
     address: &str,
     folder: Option<&Path>,
     keeps: Option<&Path>,
 ) -> Result<Found, String> {
-    let address = address.trim();
-    if scheme(address).is_some_and(|of| of.eq_ignore_ascii_case("data")) {
-        let (bytes, format) = within(address)?;
-        let (width, height) = size(Cursor::new(&bytes), format)?;
-        let file = keep(&bytes, format, keeps)?;
-        return Ok(Found {
-            file,
-            width,
-            height,
-        });
+    if is_data(address) {
+        let keeps = keeps.ok_or("no folder to keep the picture in")?;
+        return put(&within(address.trim())?, keeps);
     }
-    let places = places(address, folder, std::env::home_dir().as_deref());
+    let places = places(address.trim(), folder, std::env::home_dir().as_deref());
+    let there = places.into_iter().find(|at| at.exists());
+    let file = there.ok_or(NOT_THERE)?;
+    let found = found(file)?.0;
+    let Some(keeps) = keeps else {
+        return Ok(found);
+    };
+    kept_as(keeps, |part| fs::copy(&found.file, part).map(drop))
+}
+
+/// The same with a picture that is these `bytes`.
+pub(crate) fn put(bytes: &[u8], keeps: &Path) -> Result<Found, String> {
+    kept_as(keeps, |part| fs::write(part, bytes))
+}
+
+/// The picture that was taken into this folder, if one was.
+pub(crate) fn kept(keeps: &Path) -> Option<Found> {
+    let files = fs::read_dir(keeps).ok()?.flatten().map(|of| of.path());
+    let mut files = files.filter(|file| file.extension().is_some_and(|end| end != PART));
+    found(files.next()?).ok().map(|(found, _)| found)
+}
+
+/// The file that is meant by `address`, there or not; none for one that is no
+/// file.
+pub(crate) fn named(address: &str, folder: Option<&Path>) -> Option<PathBuf> {
+    if is_data(address) {
+        return None;
+    }
+    let places = places(address.trim(), folder, std::env::home_dir().as_deref());
     let there = places.iter().find(|at| at.exists());
-    let file = there.ok_or(NOT_THERE)?.clone();
+    there.or(places.first()).cloned()
+}
+
+fn is_data(address: &str) -> bool {
+    scheme(address.trim()).is_some_and(|of| of.eq_ignore_ascii_case("data"))
+}
+
+/// Looks at the picture in a file.
+fn found(file: PathBuf) -> Result<(Found, ImageFormat), String> {
     let (mut reads, format) = open(&file)?;
     reads.rewind().map_err(|error| why(&error))?;
     let (width, height) = size(BufReader::new(reads), format)?;
-    Ok(Found {
+    let found = Found {
         file,
         width,
         height,
-    })
+    };
+    Ok((found, format))
+}
+
+/// Has the one picture in `keeps` be what `writes` puts in a file, called by
+/// what is in it. It is there as a whole or not at all, and what is no picture
+/// leaves the one before it.
+fn kept_as(keeps: &Path, writes: impl FnOnce(&Path) -> io::Result<()>) -> Result<Found, String> {
+    let unkept = |error: io::Error| format!("picture cannot be kept: {error}");
+    let part = keeps.join(PART).with_extension(PART);
+    fs::create_dir_all(keeps)
+        .and_then(|()| writes(&part))
+        .map_err(unkept)?;
+    let kept = found(part.clone()).and_then(|(found, format)| {
+        let name = digest(&part).map_err(|error| why(&error))?;
+        let file = keeps.join(name).with_extension(format.extensions_str()[0]);
+        fs::rename(&part, &file).map_err(unkept)?;
+        Ok(Found { file, ..found })
+    });
+    match &kept {
+        Ok(kept) => {
+            let others = fs::read_dir(keeps).into_iter().flatten().flatten();
+            for other in others.map(|of| of.path()).filter(|at| *at != kept.file) {
+                delete(&other);
+            }
+        }
+        Err(_) => delete(&part),
+    }
+    kept
+}
+
+/// What a file is called by what is in it.
+fn digest(file: &Path) -> io::Result<String> {
+    let mut reads = File::open(file)?;
+    let mut digest = Sha256::new();
+    let mut bytes = vec![0; 1 << 16];
+    loop {
+        match reads.read(&mut bytes)? {
+            0 => return Ok(in_letters(&digest.finalize())),
+            read => digest.update(&bytes[..read]),
+        }
+    }
+}
+
+/// What the folder is called for what is known as `place`.
+pub(crate) fn folder_of(place: &str) -> String {
+    in_letters(&Sha256::digest(place.as_bytes()))
+}
+
+fn in_letters(digest: &[u8]) -> String {
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn delete(file: &Path) {
+    if let Err(error) = fs::remove_file(file) {
+        log::warn!("618code: {} stays: {error}", file.display());
+    }
+}
+
+/// Deletes the pictures in the folders of `all` that are old, and the oldest of
+/// those that are too much.
+pub(crate) fn tidy(all: &Path) {
+    tidy_to(all, SystemTime::now(), MOST_KEPT);
+}
+
+fn tidy_to(all: &Path, now: SystemTime, most: u64) {
+    // There is none before the first picture.
+    let Ok(folders) = fs::read_dir(all) else {
+        return;
+    };
+    let mut kept = Vec::new();
+    for folder in folders.flatten().map(|of| of.path()) {
+        let Ok(files) = fs::read_dir(&folder) else {
+            // Of a version before this one, which had no folders.
+            delete(&folder);
+            continue;
+        };
+        let known = kept.len();
+        for file in files.flatten() {
+            if let Ok(about) = file.metadata()
+                && let Ok(at) = about.modified()
+            {
+                kept.push((at, about.len(), file.path()));
+            }
+        }
+        if kept.len() == known {
+            // One that something was put in just now stays.
+            let _ = fs::remove_dir(&folder);
+        }
+    }
+    // The last ones first.
+    kept.sort_unstable_by(|one, other| other.cmp(one));
+    let mut size = 0;
+    for (at, length, file) in kept {
+        size += length;
+        let age = now.duration_since(at).unwrap_or_default();
+        if age > KEEPS || size > most {
+            delete(&file);
+        }
+    }
 }
 
 /// Whether the system would open the file as the picture it is: it goes by the
@@ -233,7 +371,7 @@ fn size(reads: impl io::BufRead + Seek, format: ImageFormat) -> Result<(u32, u32
 }
 
 /// The picture that is in its address.
-fn within(address: &str) -> Result<(Vec<u8>, ImageFormat), String> {
+fn within(address: &str) -> Result<Vec<u8>, String> {
     let (about, data) = address.split_once(',').ok_or(NO_PICTURE)?;
     let about = about.to_ascii_lowercase();
     if !about.starts_with("data:image/") || !about.ends_with(";base64") {
@@ -243,33 +381,9 @@ fn within(address: &str) -> Result<(Vec<u8>, ImageFormat), String> {
     if data.len() as u64 / 4 * 3 > MOST_BYTES {
         return Err(TOO_LARGE.to_owned());
     }
-    let bytes = BASE64_STANDARD.decode(data).map_err(|_| UNREADABLE)?;
-    let format = format(&bytes).ok_or(NO_PICTURE)?;
-    Ok((bytes, format))
-}
-
-/// Puts a picture in a file of its own in `folder`. What an earlier run of the
-/// app put there goes before the first one of this run.
-fn keep(bytes: &[u8], format: ImageFormat, folder: Option<&Path>) -> Result<PathBuf, String> {
-    static TIDIED: Once = Once::new();
-    let folder = folder.ok_or("no folder to keep the picture in")?;
-    TIDIED.call_once(|| {
-        // There is none yet, as a rule.
-        let _ = fs::remove_dir_all(folder);
-    });
-    let digest = Sha256::digest(bytes);
-    let name: String = digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let file = folder.join(name).with_extension(format.extensions_str()[0]);
-    // The same one may be in two threads: it is there as a whole or not at all.
-    let next = file.with_extension(format!("{:?}", std::thread::current().id()));
-    fs::create_dir_all(folder)
-        .and_then(|()| fs::write(&next, bytes))
-        .and_then(|()| fs::rename(&next, &file))
-        .map_err(|error| format!("picture cannot be kept: {error}"))?;
-    Ok(file)
+    BASE64_STANDARD
+        .decode(data)
+        .map_err(|_| UNREADABLE.to_owned())
 }
 
 #[cfg(test)]

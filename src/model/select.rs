@@ -9,12 +9,12 @@ use super::catalog;
 use super::chrome::Group;
 use super::conversation::EntryKind;
 use super::folders;
-use super::settings::ProfileId;
+use super::settings::{InTouch, ProfileId};
 use super::side_questions;
 use super::tabs::Kind;
-use super::thread::Status;
+use super::thread::{Status, one_line};
 use super::windows::{Region, Window};
-use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
+use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, computer, subagents};
 use crate::agent::{Agent, Permission};
 use crate::{format, plain};
 
@@ -109,6 +109,25 @@ pub(crate) fn counts(model: &Model) -> Counts {
     counts
 }
 
+/// How many threads are at work while a phone is to stay in touch though the user
+/// looks at something else; none while it is not.
+pub(crate) fn stays_in_touch(model: &Model) -> Option<usize> {
+    model.computer.as_ref()?.paired.as_ref()?;
+    let at_work = own(model).filter(|of| of.status.in_turn()).count();
+    let stays = match model.settings.in_touch {
+        InTouch::WhileWorking => at_work > 0,
+        InTouch::Always => true,
+        InTouch::WhileOpen => false,
+    };
+    stays.then_some(at_work)
+}
+
+/// Whether the phone is to stay in touch for no longer than an agent works.
+pub(crate) fn rests_with_the_agents(model: &Model) -> bool {
+    let paired = |of: &super::computer::State| of.paired.is_some();
+    model.settings.in_touch == InTouch::WhileWorking && model.computer.as_ref().is_some_and(paired)
+}
+
 /// The threads by project, as the sidebar lists them: the projects in
 /// their order, the threads of each by their [`Group`] and in it as they
 /// were begun, so that a row only moves as its thread's state changes.
@@ -128,14 +147,14 @@ pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
 
 /// The threads that are the user's own and not archived, out of the way or
 /// not: those that may be at work.
-pub(super) fn own(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn own(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.parent.is_none() && !thread.archived)
 }
 
 /// Those of them that are to be seen. What is out of the way may be at work
 /// all the same.
-pub(super) fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn listed(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.is_listed())
 }
@@ -170,6 +189,14 @@ pub(crate) fn draft(model: &Model, id: ThreadId) -> String {
         .desk(id)
         .map(|desk| desk.draft.text.clone())
         .unwrap_or_default()
+}
+
+/// What is typed in a thread in which nothing was said yet, in one line: that
+/// is all there is to know it by.
+pub(crate) fn typed_first(model: &Model, id: ThreadId) -> Option<SharedString> {
+    let thread = model.threads.get(&id).filter(|thread| !thread.begun())?;
+    let typed = one_line(&thread.desk.draft.in_short());
+    (!typed.is_empty()).then(|| typed.into())
 }
 
 /// Whether the message box of the thread holds something unsent while no
@@ -276,9 +303,14 @@ pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
 /// overview of it. It grows as text streams in: read it with
 /// [`crate::store::Store::last_line`], which follows that.
 pub(crate) fn last_line(model: &Model, id: ThreadId) -> SharedString {
-    let Some(thread) = model.threads.get(&id) else {
-        return SharedString::default();
-    };
+    if let Some(says) = computer::says(model, id) {
+        return says;
+    }
+    let thread = model.threads.get(&id);
+    thread.map(last_line_of).unwrap_or_default()
+}
+
+pub(super) fn last_line_of(thread: &Thread) -> SharedString {
     thread
         .conversation
         .iter()

@@ -11,7 +11,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::composer;
-use super::row::{END_PADDING, MARK_COLUMN, ROW_HEIGHT, ROW_TEXT_SIZE};
+use super::row::{self, end_padding, mark_column};
 use crate::model::chat::Message as ChatMessage;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
@@ -130,10 +130,10 @@ fn task(thread: ThreadId) -> View {
     let row = move || {
         let row = button()
             .w_full()
-            .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
+            .h(px(row::height() + CHROME_BORDER_WIDTH))
             .flex_row()
             .items_center()
-            .pr(px(END_PADDING))
+            .pr(px(end_padding()))
             .border_b_1()
             .border_color(border);
         pressable!(row, card)
@@ -141,7 +141,7 @@ fn task(thread: ThreadId) -> View {
             .on_press(move || store.dispatch(Message::Chat(ChatMessage::TaskFlipped(thread))))
             .child(
                 view()
-                    .w(px(MARK_COLUMN))
+                    .w(px(mark_column()))
                     .flex_shrink_0()
                     .items_center()
                     .child(dynamic(chevron)),
@@ -150,7 +150,7 @@ fn task(thread: ThreadId) -> View {
                 text(move || line.get())
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(row::text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),
             )
@@ -164,10 +164,10 @@ fn task(thread: ThreadId) -> View {
             .border_color(border)
             .child(
                 text(move || task.with(|task| task.whole.clone()))
-                    .pl(px(MARK_COLUMN))
-                    .pr(px(END_PADDING))
+                    .pl(px(mark_column()))
+                    .pr(px(end_padding()))
                     .py(px(TASK_PADDING_Y))
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(row::text_size()))
                     .line_height(px(TASK_LINE_HEIGHT))
                     .select_text()
                     .text_color(move || theme().foreground),
@@ -213,7 +213,7 @@ fn under(thread: ThreadId) -> View {
                         text(move || SharedString::from(unsent.get()))
                             .px(px(PADDING))
                             .py(px(TASK_PADDING_Y))
-                            .text_size(px(ROW_TEXT_SIZE))
+                            .text_size(px(row::text_size()))
                             .line_height(px(TASK_LINE_HEIGHT))
                             .select_text()
                             .text_color(move || theme().foreground),

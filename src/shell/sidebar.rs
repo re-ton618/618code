@@ -9,6 +9,8 @@
 mod aside;
 mod quick;
 
+pub(super) use aside::when_of;
+
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 

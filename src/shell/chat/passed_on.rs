@@ -10,7 +10,9 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::prose;
-use super::row::{END_PADDING, Line, Loudness, MARK_COLUMN, Mark, Outcome, ROW_TEXT_SIZE, columns};
+use super::row::{
+    self, Line, Loudness, Mark, Outcome, columns, end_padding, mark_column, still_height,
+};
 use crate::model::capri::talk::Went;
 use crate::theme as tokens;
 use crate::ui::Icon;
@@ -33,7 +35,7 @@ pub(super) fn mark() -> View {
         )
         .child(
             text("Through Capri")
-                .text_size(px(ROW_TEXT_SIZE))
+                .text_size(px(row::text_size()))
                 .number_of_lines(1)
                 .text_color(tokens::text_faint),
         )
@@ -72,23 +74,23 @@ pub(in crate::shell) fn passed_on(to: SharedString, words: SharedString, went: W
         .bg(move || theme().card)
         .border_b_1()
         .border_color(move || theme().border)
-        .child(columns(computed(move || line.clone())))
+        .child(columns(computed(move || line.clone()), still_height()))
         .child(
             view()
                 .w_full()
-                .pl(px(MARK_COLUMN))
-                .pr(px(END_PADDING))
+                .pl(px(mark_column()))
+                .pr(px(end_padding()))
                 .pb(px(PADDING_BOTTOM))
                 .child(
                     says(words)
-                        .text_size(px(prose::TEXT_SIZE))
-                        .line_height(px(prose::LINE_HEIGHT))
+                        .text_size(px(prose::text_size()))
+                        .line_height(px(prose::line_height()))
                         .text_color(move || theme().foreground),
                 )
                 .children(why.map(|why| {
                     says(why)
                         .pt(px(MARK_GAP))
-                        .text_size(px(ROW_TEXT_SIZE))
+                        .text_size(px(row::text_size()))
                         .text_color(move || theme().muted_foreground)
                 })),
         )

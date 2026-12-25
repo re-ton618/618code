@@ -7,8 +7,8 @@ use nsh_core::prelude::*;
 
 use super::copy::copy_cell;
 use super::row::{
-    self, COLUMN_GAP, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, Outcome, ROW_HEIGHT,
-    ROW_TEXT_SIZE, TIME_WIDTH, mark_cell, outcome_cell, took,
+    self, COLUMN_GAP, Line, Loudness, Mark, Outcome, TIME_WIDTH, end_padding, height, mark_cell,
+    mark_column, outcome_cell, still_height, text_size, took, whole,
 };
 use crate::agent::{Spent, TurnOutcome};
 use crate::model::chat::{self, Message as ChatMessage};
@@ -18,13 +18,18 @@ use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::turns::{self, ChangedFile, Work};
 use crate::model::{EntryId, Message, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::speed::Speed;
 use crate::ui::{Icon, accent_button, hint, pressable};
 use crate::{format, theme as tokens};
 
-const FAILED_LINE_HEIGHT: f32 = 16.0;
-const CELLS_HEIGHT: f32 = 32.0;
+fn failed_line_height() -> f32 {
+    phone::size(16.0, 20.0)
+}
+
+fn cells_height() -> f32 {
+    phone::size(32.0, 48.0)
+}
 
 /// Lines added and removed in all of `files`.
 fn lines(files: &[ChangedFile]) -> Outcome {
@@ -56,13 +61,19 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
     let Work {
         took: time,
         steps,
+        said,
         changed,
     } = work;
+    // It only answered, and was told more before its turn was over.
+    let done = match steps {
+        0 => counted(said, "answer", "answers"),
+        _ => counted(steps, "step", "steps"),
+    };
     let unfolded = store.select(move |model| turns::unfolded(model, thread, first));
     let says = SharedString::from(format!("Worked for {}", took(time)));
     let quiet = |says: SharedString| {
-        text(says)
-            .text_size(px(ROW_TEXT_SIZE))
+        whole(text(says))
+            .text_size(px(text_size()))
             .number_of_lines(1)
             .text_color(tokens::text_faint)
     };
@@ -70,7 +81,7 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
         .w_full()
         .flex_row()
         .items_center()
-        .h(px(ROW_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+        .h(px(height() + tokens::CHROME_BORDER_WIDTH))
         .border_b_1()
         .border_color(move || theme().border)
         .style_when(unfolded, |s| s.bg(move || theme().card));
@@ -78,24 +89,22 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
         pressable!(row, card)
             .accessibility_label(says.clone())
             .on_press(flip)
-            .child(mark_cell(move || chevron(unfolded.get())))
+            .child(mark_cell(height(), move || chevron(unfolded.get())))
             .child(
-                text(says)
+                whole(text(says))
                     .flex_shrink_0()
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),
             )
-            .child(
-                quiet(counted(steps, "step", "steps"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .ml(px(COLUMN_GAP)),
-            )
+            .child(quiet(done).flex_1().min_w(px(0.0)).ml(px(COLUMN_GAP)))
             .when(!changed.is_empty(), |row| {
                 row.child(quiet(counted(changed.len(), "file", "files")).ml(px(COLUMN_GAP)))
                     // In the column the other rows have theirs in.
-                    .child(outcome_cell(lines(&changed)).mr(px(END_PADDING + TIME_WIDTH)))
+                    .child(
+                        outcome_cell(lines(&changed))
+                            .mr(px(phone::size(end_padding() + TIME_WIDTH, end_padding()))),
+                    )
             }),
     )
 }
@@ -185,16 +194,17 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     });
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let mark = view()
-        .w(px(MARK_COLUMN))
+        .w(px(mark_column()))
         .flex_shrink_0()
         .when(changes, |cell| {
-            cell.child(mark_cell(move || chevron(unfolded.get())))
+            cell.child(mark_cell(height(), move || chevron(unfolded.get())))
         });
     // What does not fit goes to a second line, which is out of sight.
     let figures = view()
         .flex_1()
         .min_w(px(0.0))
-        .h(px(ROW_HEIGHT))
+        .h(px(height()))
+        .pr(px(end_padding()))
         .flex_row()
         .flex_wrap()
         .overflow_hidden()
@@ -213,7 +223,7 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
         }));
     let row = view()
         .w_full()
-        .h(px(ROW_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+        .h(px(height() + tokens::CHROME_BORDER_WIDTH))
         .flex_row()
         .border_b_1()
         .border_color(move || theme().border);
@@ -305,8 +315,9 @@ fn figure(says: SharedString, first: bool) -> Text {
         format!(" \u{b7} {says}").into()
     };
     text(says)
-        .text_size(px(ROW_TEXT_SIZE))
-        .line_height(px(ROW_HEIGHT))
+        .text_size(px(text_size()))
+        // It is as tall as its row, which does not grow with the system's text.
+        .line_height(move || px(height() / font_scale()))
         .number_of_lines(1)
         .flex_shrink_0()
         .tabular_nums()
@@ -357,18 +368,20 @@ pub(in crate::shell) fn failed(why: SharedString) -> View {
     view()
         .w_full()
         .flex_row()
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .bg(tokens::failed_tint)
         .border_b_1()
         .border_color(move || theme().border)
-        .child(mark_cell(|| Mark::Of(Icon::Close, Loudness::Bad)))
+        .child(mark_cell(still_height(), || {
+            Mark::Of(Icon::Close, Loudness::Bad)
+        }))
         .child(
             text(why)
                 .flex_1()
                 .min_w(px(0.0))
-                .py(px((ROW_HEIGHT - FAILED_LINE_HEIGHT) / 2.0))
-                .text_size(px(ROW_TEXT_SIZE))
-                .line_height(px(FAILED_LINE_HEIGHT))
+                .py(px((still_height() - failed_line_height()) / 2.0))
+                .text_size(px(text_size()))
+                .line_height(px(failed_line_height()))
                 .select_text()
                 .text_color(move || theme().destructive),
         )
@@ -383,7 +396,7 @@ fn can_retry(thread: ThreadId, why: SharedString, prompt: Draft) -> View {
     view().w_full().child(failed(why)).child(
         view()
             .w_full()
-            .h(px(CELLS_HEIGHT + tokens::CHROME_BORDER_WIDTH))
+            .h(px(cells_height() + tokens::CHROME_BORDER_WIDTH))
             .flex_row()
             .bg(move || theme().card)
             .border_b_1()

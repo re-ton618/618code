@@ -23,6 +23,8 @@ Usage: 618code                          Start the app, or show it if it runs
        618code wait THREAD              Wait until it and its subagents are done,
                                         or it needs you
        618code open [THREAD]            Show the app, or a thread in it
+       618code pair                     Print a code that pairs a phone, once
+                                        and within ten minutes
 
 THREAD is a number from the list, or how a title begins.
 
@@ -37,8 +39,8 @@ Options:
 Only you allow, deny and answer, in the app: a message to a thread that waits
 for that is refused. So is one that begins with a / command, but for skills.
 An agent that uses this cannot write to its own thread, nor to one that may do
-more without asking, nor bring the app in front. What it writes says that it is
-an agent's.
+more without asking, nor bring the app in front, nor pair a phone. What it
+writes says that it is an agent's.
 
 Exit codes:
   0  Done. wait: the thread finished, or is at rest
@@ -82,6 +84,7 @@ pub(super) enum Command {
     Open {
         thread: Option<String>,
     },
+    Pair,
 }
 
 /// Whether the process was started for a command, and not to be the app. A
@@ -155,7 +158,7 @@ pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
     no_option(way.is_some() && name != "send", "--steer or --queue")?;
     no_option(limit.is_some() && name != "wait", TIMEOUT)?;
     let more = match name.as_str() {
-        "list" => thread.is_some(),
+        "list" | "pair" => thread.is_some(),
         "send" => words.next().is_some(),
         _ => text.is_some(),
     };
@@ -172,6 +175,7 @@ pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
             limit,
         },
         "open" => Command::Open { thread },
+        "pair" => Command::Pair,
         "" => return Err(Trouble::usage("There is no command.")),
         _ => return Err(Trouble::usage(format!("There is no command {name}."))),
     };
@@ -260,6 +264,7 @@ mod tests {
         for wrong in [
             &["lsit"][..],
             &["list", "harbor"],
+            &["pair", "5"],
             &["send"],
             &["send", "5", "Fix", "it"],
             &["send", "5", "Go", "--steer", "--queue"],

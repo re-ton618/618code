@@ -6,6 +6,7 @@ use chrono::{DateTime, Datelike, Local};
 use nsh_core::prelude::SharedString;
 
 use crate::agent::Millis;
+use crate::remote::FROM_PHONES;
 
 const SECOND: Millis = 1_000;
 const MINUTE: Millis = 60 * SECOND;
@@ -141,6 +142,15 @@ pub(crate) fn count(number: u64) -> SharedString {
     .into()
 }
 
+/// How much data it is: "812 bytes", "34.2 KB", "1.5 MB".
+pub(crate) fn bytes(count: u64) -> String {
+    match count {
+        0..1_000 => format!("{count} bytes"),
+        1_000..1_000_000 => format!("{:.1} KB", count as f64 / 1e3),
+        _ => format!("{:.1} MB", count as f64 / 1e6),
+    }
+}
+
 /// An amount of dollars, to the cent.
 pub(crate) fn dollars(amount: f64) -> SharedString {
     if amount < 0.01 {
@@ -174,10 +184,15 @@ pub(crate) fn path(path: &str) -> SharedString {
     }
 }
 
-/// The name of the file at `path`.
+/// The name of the file at `path`: for one that a phone sent, without what the
+/// computer put before the name it had there.
 pub(crate) fn file_name(path: &str) -> SharedString {
-    let name = Path::new(path).file_name().and_then(|name| name.to_str());
-    name.unwrap_or(path).to_owned().into()
+    let at = Path::new(path);
+    let name = at.file_name().and_then(|name| name.to_str());
+    let name = name.unwrap_or(path);
+    let is_sent = at.parent().is_some_and(|of| of.ends_with(FROM_PHONES));
+    let own = is_sent.then(|| name.split_once('-')).flatten();
+    own.map_or(name, |(_, own)| own).to_owned().into()
 }
 
 /// The first line of what is said, cut to `most` characters.
@@ -191,11 +206,29 @@ pub(crate) fn one_line(said: &str, most: usize) -> String {
     }
 }
 
+/// What a model or another device calls something, in one line: without what cannot
+/// be seen or would turn the text around it.
+pub(crate) fn visible(text: &str) -> String {
+    let is_seen = |letter: &char| {
+        !matches!(letter, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let spaced = |letter: char| if letter.is_control() { ' ' } else { letter };
+    let seen: String = text.chars().filter(is_seen).map(spaced).collect();
+    seen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn a_file_from_a_phone_is_called_what_it_is_there() {
+        assert_eq!(file_name("/data/from-phones/e689-my-cat.png"), "my-cat.png");
+        assert_eq!(file_name("/home/me/my-cat.png"), "my-cat.png");
+    }
 
     #[test]
     fn a_span_has_its_day_only_where_that_is_another() {

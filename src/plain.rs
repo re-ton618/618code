@@ -2,11 +2,14 @@
 
 use nsh_core::prelude::SharedString;
 
+use crate::markdown;
+
 /// The longest a line gets. No row shows more, so one that grows past it,
 /// as an agent writes it, is not drawn again.
 const MOST_LETTERS: usize = 240;
 
-/// `line` without the marks in it: of code, of emphasis and of links.
+/// `line` without the marks in it: of code, of emphasis, of links and of
+/// pictures, which are what they show.
 pub(crate) fn unmarked(line: &str) -> SharedString {
     let mut plain = String::with_capacity(line.len().min(4 * MOST_LETTERS));
     let mut left = MOST_LETTERS;
@@ -29,8 +32,18 @@ pub(crate) fn unmarked(line: &str) -> SharedString {
                 before = letter;
                 continue;
             }
+            '!' if !in_code && after == '[' => {
+                if let Some((says, address, end)) = link(rest) {
+                    let shows = unmarked(markdown::shows(says, address));
+                    plain.push_str(&shows);
+                    left = left.saturating_sub(shows.len());
+                    rest = &rest[end..];
+                    before = ')';
+                    continue;
+                }
+            }
             '[' if !in_code => {
-                if let Some((says, end)) = link(from) {
+                if let Some((says, _, end)) = link(from) {
                     plain.push_str(&unmarked(says));
                     left = left.saturating_sub(says.len());
                     rest = &from[end..];
@@ -51,11 +64,12 @@ pub(crate) fn unmarked(line: &str) -> SharedString {
     plain.into()
 }
 
-/// What the link that `text` begins with says, and where it ends.
-fn link(text: &str) -> Option<(&str, usize)> {
+/// What the link that `text` begins with says, where it leads, and where it
+/// ends.
+fn link(text: &str) -> Option<(&str, &str, usize)> {
     let says = text.find("](")?;
     let end = says + text[says..].find(')')?;
-    Some((&text[1..says], end + 1))
+    Some((&text[1..says], &text[says + 2..end], end + 1))
 }
 
 /// The last line of `text` that is a sentence of its own, else its last
@@ -125,6 +139,8 @@ mod tests {
             ("`2 ** 3` and 3*4 and 5 * 6", "2 ** 3 and 3*4 and 5 * 6"),
             ("See [the `docs`](https://nsh.dev).", "See the docs."),
             ("An [entry] of a list[0]", "An [entry] of a list[0]"),
+            ("![The `door`](/tmp/a.png)", "The door"),
+            ("![](/tmp/a.png) and !important", "a.png and !important"),
         ] {
             assert_eq!(unmarked(line).as_str(), text);
         }

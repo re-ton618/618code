@@ -574,7 +574,8 @@ fn at_half_a_screen_nothing_overlaps() {
         let (search, search_end) = across(&app, "label:Search threads");
         assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
         assert!(search_end <= across(&app, "label:Show files and changes").0);
-        assert!(search_end - search >= 200.0);
+        let wide = search_end - search;
+        assert!(wide >= 175.0, "the search is {wide} wide at {width}");
         assert!(across(&app, "label:Stop").1 <= width - 8.0);
     }
 

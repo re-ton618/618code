@@ -35,6 +35,8 @@ pub(crate) struct Work {
     pub(crate) took: Millis,
     /// Everything the agent did but what it said in between.
     pub(crate) steps: usize,
+    /// How often it said something in between.
+    pub(crate) said: usize,
     pub(crate) changed: Vec<ChangedFile>,
 }
 
@@ -55,7 +57,7 @@ pub(crate) fn rows(model: &Model, thread: ThreadId) -> Vec<Row> {
         return rows;
     };
     let entries = |from: EntryId, to: EntryId| (from.0..to.0).map(|at| Row::Entry(EntryId(at)));
-    let mut next = EntryId(0);
+    let mut next = thread.conversation.first();
     for turn in thread.conversation.turns() {
         rows.extend(entries(next, turn.first));
         let done = thread.conversation.between(turn.first, turn.answer);
@@ -103,6 +105,7 @@ pub(crate) fn work(model: &Model, thread: ThreadId, first: EntryId) -> Option<Wo
     Some(Work {
         took,
         steps: of_agent().filter(is_step).count(),
+        said: of_agent().filter(|entry| !is_step(entry)).count(),
         changed: changed(done),
     })
 }
@@ -124,6 +127,14 @@ pub(crate) fn answer(model: &Model, thread: ThreadId, end: EntryId) -> String {
         .threads
         .get(&thread)
         .and_then(said)
+        .unwrap_or_default()
+}
+
+/// The answer of the last turn that ended.
+pub(crate) fn last_answer(model: &Model, thread: ThreadId) -> String {
+    let of = model.threads.get(&thread);
+    let turn = of.and_then(|of| of.conversation.turns().last());
+    turn.map(|turn| answer(model, thread, turn.end))
         .unwrap_or_default()
 }
 

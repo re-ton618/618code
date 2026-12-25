@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nsh_core::prelude::SharedString;
 
-use super::conversation::EntryKind;
+use super::conversation::{EntryId, EntryKind};
 use super::pace::{self, Early, Place};
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, news, search, select, skills};
-use crate::agent::{Ability, RequestId, Usage, UsageWindow};
+use crate::agent::{Ability, RequestId, Tool, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
 pub(crate) const NEARLY_USED: f32 = 0.8;
@@ -41,11 +41,12 @@ pub(crate) enum Category {
     Background,
     Notifications,
     Skills,
+    Phone,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
@@ -55,6 +56,7 @@ impl Category {
         Self::Capri,
         Self::Keybinds,
         Self::Notifications,
+        Self::Phone,
         Self::Background,
         Self::About,
     ];
@@ -72,6 +74,7 @@ impl Category {
             Self::Background => "Background",
             Self::Notifications => "Notifications",
             Self::Skills => "Skills & MCP",
+            Self::Phone => "Phone",
         }
     }
 
@@ -277,6 +280,48 @@ pub(crate) fn group(model: &Model, group: Group) -> Vec<ThreadId> {
     threads.into_iter().map(|thread| thread.id).collect()
 }
 
+/// The other threads that want the user to look, from one they look at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Others {
+    pub(crate) group: Group,
+    pub(crate) count: usize,
+    /// The one to go to.
+    pub(crate) next: ThreadId,
+}
+
+/// Those that wait for the user, and where none does those that ended; but for
+/// `this`. The next is the first of them, or the one after `this` where that is
+/// one too: going on and on leads through all.
+pub(crate) fn others(model: &Model, this: Option<ThreadId>) -> Option<Others> {
+    [Group::Waiting, Group::Ended].into_iter().find_map(|of| {
+        let threads = group(model, of);
+        let at = threads.iter().position(|&id| Some(id) == this);
+        let (before, after) = threads.split_at(at.map_or(0, |at| at + 1));
+        let mut others = after.iter().chain(before);
+        let next = *others.next().filter(|&&id| Some(id) != this)?;
+        let count = threads.len() - usize::from(at.is_some());
+        Some(Others {
+            group: of,
+            count,
+            next,
+        })
+    })
+}
+
+/// The same `sections` for a list one scrolls through with a finger: what a
+/// folder's threads do first, as ever, and then the one used last.
+pub(crate) fn used_last_first(model: &Model, mut sections: Vec<Section>) -> Vec<Section> {
+    let order: Vec<_> = Group::ALL
+        .into_iter()
+        .flat_map(|of| group(model, of))
+        .collect();
+    let at = |id: &ThreadId| order.iter().position(|of| of == id);
+    for section in &mut sections {
+        section.threads.sort_by_key(at);
+    }
+    sections
+}
+
 /// The threads in a turn: `current` first, then those that wait for the
 /// user, then the rest, each where it was as the others come and go.
 pub(crate) fn at_work(model: &Model, current: Option<ThreadId>) -> Vec<ThreadId> {
@@ -293,7 +338,9 @@ pub(crate) enum Asks {
         request: RequestId,
         /// It can be allowed for good.
         always: bool,
-        /// What for: a command line or a path.
+        /// What it is, in words.
+        wants: &'static str,
+        /// What for: a command line or a path, all of it.
         what: SharedString,
         /// Why, where there is more to say.
         reason: SharedString,
@@ -307,17 +354,18 @@ pub(crate) enum Asks {
 }
 
 pub(crate) fn asks(model: &Model, id: ThreadId) -> Option<Asks> {
-    let thread = model.threads.get(&id)?;
-    if !thread.status.awaits_user() {
-        return None;
-    }
-    match &thread.conversation.get(thread.awaited()?)?.kind {
-        EntryKind::Approval { asked, .. } => Some(Asks::Approval {
-            request: asked.request,
-            always: asked.always,
-            what: asked.tool.target(),
-            reason: asked.reason.clone(),
-        }),
+    let asked = asks_at(model, id)?;
+    match &model.threads.get(&id)?.conversation.get(asked)?.kind {
+        EntryKind::Approval { asked, .. } => {
+            let (wants, what) = wants(&asked.tool);
+            Some(Asks::Approval {
+                request: asked.request,
+                always: asked.always,
+                wants,
+                what,
+                reason: asked.reason.clone(),
+            })
+        }
         EntryKind::Question { asked, .. } => Some(Asks::Question {
             request: asked.request,
             text: asked.text.clone(),
@@ -326,6 +374,34 @@ pub(crate) fn asks(model: &Model, id: ThreadId) -> Option<Asks> {
         }),
         _ => None,
     }
+}
+
+/// What an agent wants that asks for `tool`: what kind of thing, and all that
+/// says what exactly.
+pub(crate) fn wants(tool: &Tool) -> (&'static str, SharedString) {
+    let wants = match tool {
+        Tool::Command { .. } => "Wants to run a command",
+        Tool::Read { .. } => "Wants to read a file",
+        Tool::Search { .. } => "Wants to search",
+        Tool::Edit(files) if files.len() > 1 => "Wants to edit files",
+        Tool::Edit(_) => "Wants to edit a file",
+        Tool::Write(_) => "Wants to write a file",
+        Tool::Other { .. } => "Wants to use a tool",
+        Tool::Brought(_) => "This folder brings code of its own",
+    };
+    let what = match tool {
+        Tool::Other { name, about } if !about.is_empty() => format!("{name}\n{about}").into(),
+        Tool::Brought(brought) => brought.files.clone(),
+        tool => tool.target(),
+    };
+    (wants, what)
+}
+
+/// The entry of that.
+pub(crate) fn asks_at(model: &Model, id: ThreadId) -> Option<EntryId> {
+    let thread = model.threads.get(&id)?;
+    let waits = thread.status.awaits_user();
+    waits.then(|| thread.awaited()).flatten()
 }
 
 /// How many lines the thread's edits added and removed, all in all.
@@ -462,6 +538,35 @@ mod tests {
             model,
             Message::SearchChanged(WindowId::MAIN, text.to_owned()),
         );
+    }
+
+    #[test]
+    fn where_nobody_waits_the_next_is_one_that_ended() {
+        let mut model = model();
+        let waits = others(&model, None).unwrap();
+        assert_eq!(waits.group, Group::Waiting);
+        for thread in model.threads.values_mut() {
+            if thread.status.awaits_user() {
+                thread.status = Status::Idle;
+            }
+        }
+        let ended = group(&model, Group::Ended);
+        let first = others(&model, None).unwrap();
+        assert_eq!((first.next, first.count), (ended[0], ended.len()));
+        // The last of them leads to none but itself.
+        for id in &ended[1..] {
+            model.threads.get_mut(id).unwrap().status = Status::Idle;
+        }
+        assert_eq!(others(&model, Some(ended[0])), None);
+    }
+
+    #[test]
+    fn a_tool_is_allowed_with_what_it_is_given() {
+        let tool = Tool::Other {
+            name: "mail".into(),
+            about: "to: all".into(),
+        };
+        assert_eq!(wants(&tool).1, "mail\nto: all");
     }
 
     #[test]

@@ -23,6 +23,10 @@
 //! What is new in a thread that is out of the way is told as that comes back
 //! by itself ([`super::aside`]), which may be because of it.
 //!
+//! The user's phones ([`super::phones`]) are told of every kind, whatever is
+//! chosen for this computer: each has its own choice. A thread the user has
+//! before them on a phone is looked at: that it finished is told nobody.
+//!
 //! What was told is over once the user looks at the thread or it goes on:
 //! its notification goes, and a sound that waited is not made. Sounds wait
 //! while Capri has something to do or a microphone is open, and so does what
@@ -42,7 +46,9 @@ use super::spending::REACHED;
 use super::subagents::{self, Busy};
 use super::tabs::Kind as Tab;
 use super::thread::{Thread, one_line, wish};
-use super::{Effect, EntryId, Millis, Model, Outcome, Reach, Status, ThreadId, WindowId, select};
+use super::{
+    Effect, EntryId, Millis, Model, Outcome, Reach, Status, ThreadId, WindowId, phones, select,
+};
 use crate::agent::Tool;
 use crate::plain;
 
@@ -132,6 +138,8 @@ pub(crate) struct State {
     /// The thread in front of the user, and the last one that was.
     front: Option<ThreadId>,
     last_front: Option<ThreadId>,
+    /// Those the user has before them on their phones.
+    on_phones: Vec<ThreadId>,
     /// The last sound, and when.
     sounded: Option<(Kind, Millis)>,
     /// When [`mind`] is called next, at the latest.
@@ -180,6 +188,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::Pressed(id) => {
             let told = model.news.told.remove(&id);
             let mut effects: Vec<_> = told.and_then(|told| told.close(id)).into_iter().collect();
+            effects.extend(phones::tell(model, id, None));
             let kind = Tab::Thread(id);
             let home = if model.threads.get(&id).is_some_and(can_be_told) {
                 effects.extend(model.show(WindowId::MAIN, kind));
@@ -242,6 +251,7 @@ impl State {
             told,
             front,
             last_front,
+            on_phones: _,
             sounded: _,
             wakes: _,
             system: _,
@@ -345,6 +355,11 @@ impl Model {
                 left = std::mem::replace(&mut self.news.last_front, front);
             }
         }
+        let on_phones = phones::looked_at(self).collect();
+        let before = std::mem::replace(&mut self.news.on_phones, on_phones);
+        let on_phones = &self.news.on_phones;
+        let came_to =
+            |id: &ThreadId| seen == Some(*id) || on_phones.contains(id) && !before.contains(id);
         let threads = &self.threads;
         let is_over = |id: &ThreadId, news: News| {
             let thread = threads.get(id).filter(|thread| can_be_told(thread));
@@ -352,9 +367,9 @@ impl Model {
         };
         let is_aside = |id: &ThreadId| threads.get(id).is_some_and(|of| of.aside.is_some());
         let is_seen =
-            |id: ThreadId, told: &Told| seen == Some(id) || (left == Some(id) && told.in_front);
+            |id: ThreadId, told: &Told| came_to(&id) || (left == Some(id) && told.in_front);
         self.news.waits.retain(|id, waiting| {
-            let is_seen = seen == Some(*id) && (waiting.if_unseen || is_aside(id));
+            let is_seen = came_to(id) && (waiting.if_unseen || is_aside(id));
             !is_seen && !is_over(id, waiting.news)
         });
         let told = &mut self.news.told;
@@ -364,6 +379,7 @@ impl Model {
             })
             .collect();
         let mut effects = Vec::new();
+        let ids: Vec<_> = gone.iter().map(|(id, _)| *id).collect();
         for (id, told) in gone {
             if is_aside(&id) && !is_seen(id, &told) && !is_over(&id, told.news) {
                 // It is told again as the thread is back by itself.
@@ -375,6 +391,9 @@ impl Model {
                 self.news.waits.insert(id, waiting);
             }
             effects.extend(told.close(id));
+        }
+        for id in ids {
+            effects.extend(phones::tell(self, id, None));
         }
         effects
     }
@@ -454,6 +473,11 @@ impl Model {
                 continue;
             }
             if news.kind == Kind::Finished {
+                // They see it there.
+                if self.news.on_phones.contains(&id) {
+                    self.news.waits.remove(&id);
+                    continue;
+                }
                 match self.goes_on_after(id, now) {
                     Busy::No => {}
                     Busy::Working => continue,
@@ -478,12 +502,16 @@ impl Model {
                 sounded: false,
                 to_say: she_says.then_some(now + GATHERS),
             };
-            if told.noted
+            let to_phones = phones::hear_news(self);
+            if (told.noted || to_phones)
                 && let Some(notice) = self.write(id, news)
             {
-                effects.push(Effect::News(Order::Show(notice)));
+                effects.extend(phones::tell(self, id, Some((news.kind, notice.clone()))));
+                if told.noted {
+                    effects.push(Effect::News(Order::Show(notice)));
+                }
             }
-            if told.noted || told.to_sound || she_says {
+            if told.noted || told.to_sound || she_says || to_phones {
                 self.news.told.insert(id, told);
             }
         }

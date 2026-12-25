@@ -13,17 +13,29 @@ use nsh_core::prelude::*;
 use super::find::Place;
 use crate::markdown::{HERE, picture_address};
 use crate::model::pictures::{Large, Message as PictureMessage};
-use crate::model::{Message, ThreadId};
-use crate::shell::{Here, here};
+use crate::model::{EntryId, Message, ThreadId};
+use crate::shell::{Here, here, phone};
 use crate::store::Picture;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::hint;
 
 /// The tallest one is drawn: what is said around it stays in sight.
-const MOST_HEIGHT: f32 = 420.0;
+fn most_height() -> f32 {
+    phone::size(420.0, 560.0)
+}
+
+/// On a phone one this wide is as wide as the text.
+const WIDE: f32 = 160.0;
 const CAPTION_GAP: f32 = 4.0;
-const CAPTION_SIZE: f32 = 11.0;
-const CAPTION_LINE_HEIGHT: f32 = 16.0;
+
+fn caption_size() -> f32 {
+    phone::size(11.0, 13.0)
+}
+
+fn caption_line_height() -> f32 {
+    phone::size(16.0, 18.0)
+}
+
 /// What stands in the place of one that is not there, or not yet.
 const STRIP_PADDING_X: f32 = 10.0;
 const STRIP_PADDING_Y: f32 = 5.0;
@@ -34,6 +46,7 @@ const STRIP_GAP: f32 = 8.0;
 /// is not there would be looked for each time.
 pub(super) struct Pictures {
     thread: ThreadId,
+    entry: EntryId,
     here: Here,
     place: Option<Place>,
     asked: RefCell<HashMap<SharedString, Memo<Picture>>>,
@@ -42,9 +55,10 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    pub(super) fn of(thread: ThreadId) -> Self {
+    pub(super) fn of(thread: ThreadId, entry: EntryId) -> Self {
         Self {
             thread,
+            entry,
             here: here(),
             place: use_context::<Place>(),
             asked: RefCell::default(),
@@ -56,7 +70,7 @@ impl Pictures {
         let Here { store, .. } = self.here;
         let known = self.asked.borrow().get(address).copied();
         let picture = known.unwrap_or_else(|| {
-            let ask = || store.picture(self.thread, address.clone());
+            let ask = || store.picture(self.thread, self.entry, address.clone());
             let picture = self.owner.run(ask);
             self.asked.borrow_mut().insert(address.clone(), picture);
             picture
@@ -67,21 +81,23 @@ impl Pictures {
     /// The one that `node` stands for ([`crate::markdown::set_apart`]).
     pub(super) fn draw(&self, node: &CustomNode) -> View {
         let Here { store, window } = self.here;
-        let thread = self.thread;
+        let (thread, entry) = (self.thread, self.entry);
         let address = SharedString::from(picture_address(node).to_owned());
         let caption = caption(&node.content, self.place);
-        let (file, width, height) = match self.at(&address) {
+        let (file, named, width, height) = match self.at(&address) {
             Picture::Shown {
                 file,
+                named,
                 width,
                 height,
-            } => (file, width, height),
+            } => (file, named, width, height),
             Picture::Looking => return strip(caption, None),
             Picture::Missing(why) => return strip(caption, Some(why)).tooltip(hint(address)),
         };
         let says = node.content.iter().map(Inline::plain_text);
         let large = Large {
             file,
+            named,
             width,
             height,
             says: says.collect::<String>().into(),
@@ -96,7 +112,7 @@ impl Pictures {
             .gap(px(CAPTION_GAP))
             .items_start()
             .child(drawn(large, open, move || {
-                store.picture_broke(thread, &address);
+                store.picture_broke(thread, entry, &address);
             }))
             .child(caption)
     }
@@ -110,7 +126,12 @@ fn drawn(
 ) -> impl IntoElement {
     let (width, height) = (of.width as f32, of.height as f32);
     let ratio = width / height;
-    let across = width.min(MOST_HEIGHT * ratio) + 2.0 * CHROME_BORDER_WIDTH;
+    let own = if phone::is_drawn() && width >= WIDE {
+        f32::MAX
+    } else {
+        width
+    };
+    let across = own.min(most_height() * ratio) + 2.0 * CHROME_BORDER_WIDTH;
     button()
         .w(px(across))
         .max_w(relative(1.0))
@@ -124,7 +145,8 @@ fn drawn(
             image(of.file)
                 .w_full()
                 .aspect_ratio(ratio)
-                .object_fit(ResizeMode::Contain)
+                // It is as tall as whole points allow: nothing is to show beside it.
+                .object_fit(ResizeMode::Cover)
                 .on_error(move |_: &str| on_error()),
         )
 }
@@ -163,6 +185,6 @@ fn caption(content: &[Inline], place: Option<Place>) -> Text {
 }
 
 fn small(says: Text) -> Text {
-    says.text_size(px(CAPTION_SIZE))
-        .line_height(px(CAPTION_LINE_HEIGHT))
+    says.text_size(px(caption_size()))
+        .line_height(px(caption_line_height()))
 }
