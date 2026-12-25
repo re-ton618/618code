@@ -335,3 +335,56 @@ fn what_is_looked_for_everywhere_goes_with_each_letter() {
     assert_eq!(typed(&mut model, ""), looks, "what goes on is given up");
     assert!(listed(&model).is_empty() && search::wanted(&model, MAIN).is_none());
 }
+
+/// The app opens a thread at a message that was found in what OMP kept of it,
+/// which is this answer to a question, or this text.
+fn opened(past: Vec<Past>, words: &str, text: &str) -> Model {
+    let mut model = model();
+    let thread = model.threads.get_mut(&RESTING).unwrap();
+    *thread = Thread::new(RESTING, thread.desk.clone(), 0);
+    thread.session = Some("s-8".into());
+    thread.known = Known::Unread;
+    let found = Hit {
+        mark: 0..0,
+        words: words.to_owned().into(),
+        ..hit(RESTING, 20, text, "")
+    };
+    let opened = SearchMessage::Opened(MAIN, found);
+    update(&mut model, 0, Message::Search(opened));
+    threads(&mut model, ThreadMessage::Shown(RESTING));
+    let mut told = vec![Past::Prompt {
+        at: 1,
+        text: "Go".into(),
+    }];
+    told.extend(past);
+    told.extend(
+        [Event::TextEnded, Event::TurnEnded(TurnOutcome::Finished)]
+            .map(|event| Past::Event { at: 30, event }),
+    );
+    report(&mut model, RESTING, [Event::Remembered(Ok(told))]);
+    model
+}
+
+#[test]
+fn a_message_is_gone_to_though_nothing_of_it_is_marked() {
+    let says = |at, text: &str| Past::Event {
+        at,
+        event: Event::TextChunk(text.into()),
+    };
+    let past = vec![
+        says(20, "The pole."),
+        says(25, ""),
+        Past::Event {
+            at: 25,
+            event: Event::ToolStarted {
+                call: CallId(1),
+                tool: command("make"),
+            },
+        },
+        says(28, "Done."),
+    ];
+    let model = opened(past, "nowhere", "The pole.");
+    assert_eq!(told(&model, RESTING).unwrap().count, 0);
+    assert_eq!(sent_to(&model, RESTING).unwrap().0, entry(1));
+    assert!(unfolded(&model, RESTING, entry(1)), "it is in folded work");
+}

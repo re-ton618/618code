@@ -21,7 +21,7 @@ use std::time::SystemTime;
 use nsh_core::prelude::SharedString;
 
 use crate::agent::{Millis, ThreadId};
-use crate::words::{Words, fold};
+use crate::words::{BORDER, Words, fold};
 
 /// The most messages of a thread that are told, the last ones: the strip in
 /// the thread goes through all of them.
@@ -48,7 +48,8 @@ pub(crate) struct Said {
     pub(crate) at: Millis,
     /// The user said it.
     pub(crate) users: bool,
-    /// Without the marks it was written with.
+    /// Without the marks it was written with, and with a [`BORDER`] between
+    /// what is shown apart.
     pub(crate) text: String,
 }
 
@@ -241,8 +242,9 @@ fn found(messages: &[Message], place: &Place, words: &Words) -> Vec<Hit> {
 /// The line of `text` that `found` begins in, as far as a row has room for
 /// it, and where that is in it.
 fn line_of(text: &str, found: Range<usize>) -> (SharedString, Range<usize>) {
-    let start = text[..found.start].rfind('\n').map_or(0, |end| end + 1);
-    let end = text[found.start..].find('\n');
+    let ends = ['\n', BORDER];
+    let start = text[..found.start].rfind(ends).map_or(0, |end| end + 1);
+    let end = text[found.start..].find(ends);
     let end = end.map_or(text.len(), |end| found.start + end);
     let start = end - text[start..end].trim_start().len();
     // Far into a line, it begins at a word shortly before.

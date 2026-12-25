@@ -14,15 +14,14 @@ pub(crate) struct Words {
     folded: String,
 }
 
+/// What is between two texts of one message that are shown apart, as a
+/// question and its answer are: no words are found over it.
+pub(crate) const BORDER: char = '\u{1e}';
+
 /// `text` as words are compared with it. What is at a place in it is at the
-/// same place in the text. A line that ends is a space: lines are wrapped
-/// where nobody said so.
+/// same place in the text.
 pub(crate) fn fold(text: &str) -> String {
-    let mut folded = ranking::fold(text);
-    if folded.contains(['\n', '\t', '\r']) {
-        folded = folded.replace(['\n', '\t', '\r'], " ");
-    }
-    folded
+    ranking::fold(text)
 }
 
 impl Words {
@@ -48,16 +47,41 @@ impl Words {
 
     /// Everywhere they are in a text, which is `folded`.
     pub(crate) fn all(&self, folded: &str) -> impl Iterator<Item = Range<usize>> {
-        let found = folded.match_indices(&self.folded);
-        found.map(|(at, of)| at..at + of.len())
+        let mut from = 0;
+        std::iter::from_fn(move || {
+            let found = self.next(folded, from)?;
+            from = found.end;
+            Some(found)
+        })
+    }
+
+    /// The first place from `from` on where they follow one another. Between
+    /// two of them is any white space: lines end, and are set in, where nobody
+    /// would type it.
+    fn next(&self, folded: &str, mut from: usize) -> Option<Range<usize>> {
+        let (first, rest) = self.folded.split_once(' ').unwrap_or((&self.folded, ""));
+        loop {
+            let start = from + folded[from..].find(first)?;
+            let mut words = rest.split(' ').filter(|word| !word.is_empty());
+            let end = words.try_fold(start + first.len(), |end, word| {
+                let after = &folded[end..];
+                let next = after.trim_start();
+                let follows = next.len() < after.len() && next.starts_with(word);
+                follows.then(|| end + after.len() - next.len() + word.len())
+            });
+            if let Some(end) = end {
+                return Some(start..end);
+            }
+            from = start + first.chars().next().map_or(1, char::len_utf8);
+        }
     }
 
     /// Where the first of them is in a message, which is `folded`, and what it
     /// is: all of them or, where the message has each of them somewhere, the
     /// longest one.
     pub(crate) fn fit(&self, folded: &str) -> Option<(Range<usize>, &str)> {
-        if let Some(at) = folded.find(&self.folded) {
-            return Some((at..at + self.folded.len(), &self.typed));
+        if let Some(found) = self.next(folded, 0) {
+            return Some((found, &self.typed));
         }
         let mut words = self.folded.split(' ');
         if !words.all(|word| folded.contains(word)) {
@@ -150,6 +174,10 @@ mod tests {
     fn words_are_found_in_capitals_or_not_and_over_the_end_of_a_line() {
         assert_eq!(found("the FILE", "The file. the\nfile"), [(0, 8), (10, 18)]);
         assert_eq!(found("  the   file ", "the file"), [(0, 8)]);
+        // Any white space is as good as one space, and has the length it has.
+        assert_eq!(found("a = 1; b", "if a  = 1;\n    b"), [(3, 16)]);
+        assert_eq!(found("aa b", "aaa b"), [(1, 5)]);
+        assert!(found("a b", "ab a").is_empty());
         // A letter whose small one is longer leaves the places as they are.
         assert_eq!(
             found("ÉTÉ", "İ un été"),

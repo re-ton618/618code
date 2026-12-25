@@ -286,6 +286,8 @@ where
         // Sent elsewhere before it is there, this ends with the effect.
         spawn(async move {
             let (mut brought, mut revealed) = (false, false);
+            // Where the view is by now.
+            let mut is_at = None;
             for _ in 0..LOOKS {
                 if moved {
                     put.set(Some(nsh_core::time::now()));
@@ -295,6 +297,7 @@ where
                 let (Some(port), Some(top)) = (port.await, top.await) else {
                     continue;
                 };
+                is_at = row_at(top.index).map(|row| (row, top.offset.0));
                 let height = port.frame.size.height.0;
                 let Some(mark) = place.measure().await else {
                     if !brought {
@@ -306,23 +309,26 @@ where
                 };
                 // What a box of its own scrolls comes into that box first.
                 if !revealed {
-                    let middle = RevealOptions::default().vertical(ScrollAlignment::Center);
+                    // The middle both ways: the words are after the place.
+                    let middle = RevealOptions::default()
+                        .vertical(ScrollAlignment::Center)
+                        .horizontal(ScrollAlignment::Center);
                     place.reveal(middle.animated(false));
                     revealed = true;
                     continue;
                 }
                 let at = mark.page.y.0 - port.page.y.0;
                 if (EDGE..height - EDGE).contains(&at) {
-                    if let Some(row) = row_at(top.index).filter(|_| moved) {
-                        arrived(row, top.offset.0);
-                    }
                     break;
                 }
-                if let Some(row) = row_at(top.index) {
+                if let Some((row, offset)) = is_at {
                     put.set(Some(nsh_core::time::now()));
-                    bring_to(row, top.offset.0 + at - height * SHARE);
+                    bring_to(row, offset + at - height * SHARE);
                     moved = true;
                 }
+            }
+            if let Some((row, offset)) = is_at.filter(|_| moved) {
+                arrived(row, offset);
             }
             store.dispatch(Message::Find(FindMessage::Arrived(thread, times)));
         });

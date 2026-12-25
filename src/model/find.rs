@@ -24,7 +24,7 @@ use super::thread::Known;
 use super::turns::Row;
 use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, WindowId, chat};
 use crate::markdown;
-use crate::words::{Marks, Words, fold};
+use crate::words::{BORDER, Marks, Words, fold};
 
 /// A text of an entry, in the order they are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -269,10 +269,9 @@ impl Thread {
         let Some(find) = &mut self.view.find else {
             return;
         };
-        let Some(hit) = find.at().map(|at| &find.hits[at]) else {
+        let Some((id, part, _)) = find.now else {
             return;
         };
-        let (id, part) = (hit.entry, hit.part);
         let needs = Unfolded {
             turn: folds_in(&self.conversation, id),
             entry: matches!(part, Part::Text(_)).then_some(id),
@@ -346,7 +345,9 @@ impl Thread {
             return self.reach_goal(tools) || found;
         }
         // The turn it is in may just have ended, and folded.
-        self.unfold_found(tools);
+        if find.at().is_some() {
+            self.unfold_found(tools);
+        }
         found
     }
 
@@ -375,12 +376,12 @@ impl Thread {
             let far = |hit: &&Hit| self.conversation.get(hit.entry).map(far);
             hits.min_by_key(far).map(Hit::spot)
         };
-        let to = same.and_then(|id| {
-            find.hits
-                .get(find.of(id).start)
-                .filter(|hit| hit.entry == id)
+        // Nothing may be marked in it: it is the message all the same.
+        let to = same.map(|id| {
+            let hits = &find.hits[find.of(id)];
+            hits.first().map_or((id, Part::Text(0), 0), Hit::spot)
         });
-        let Some(to) = to.map(Hit::spot).or_else(nearest) else {
+        let Some(to) = to.or_else(nearest) else {
             return false;
         };
         find.now = Some(to);
@@ -510,9 +511,9 @@ fn said(kind: &EntryKind) -> Option<Cow<'_, str>> {
     }
 }
 
-/// A question and what the user answered.
+/// What the user answered and to what, as its row has them.
 pub(crate) fn answered(question: &str, answer: &str) -> String {
-    format!("{question}\n{answer}")
+    format!("{}{BORDER}{question}", in_a_line(answer))
 }
 
 // Selects.

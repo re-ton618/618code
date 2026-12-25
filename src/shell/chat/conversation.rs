@@ -87,7 +87,10 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     };
 
     let place = move || store.peek(|model| model.threads.get(&thread).map(|of| of.view.scroll));
-    let left_at = match find::begins_at(thread) {
+    // The way to words that were found begins at their row: from there on it
+    // is that one's ([`find::follow`]), and nothing else is to move the list.
+    let goes_to = find::begins_at(thread);
+    let left_at = match goes_to {
         Some(row) => Some(Place::At { row, offset: 0.0 }),
         None => place(),
     };
@@ -161,12 +164,16 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     let list = match left_at {
         Some(Place::At { row, offset }) => {
             let at = rows.with_untracked(|rows| turns::index_of(rows, row));
-            brought.set(true);
-            let brought = brought.clone();
-            request_animation_frame(move |_| {
-                bring_to(row, offset);
-                request_animation_frame(move |_| brought.set(false));
-            });
+            if goes_to.is_some() {
+                put.set(Some(nsh_core::time::now()));
+            } else {
+                brought.set(true);
+                let brought = brought.clone();
+                request_animation_frame(move |_| {
+                    bring_to(row, offset);
+                    request_animation_frame(move |_| brought.set(false));
+                });
+            }
             list.initial_scroll_index(at)
         }
         _ => list.initial_scroll_at_end(),

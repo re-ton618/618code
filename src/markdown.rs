@@ -9,7 +9,7 @@ use nsh_base::MarkdownOptions;
 use nsh_base::text_view::{Block, CustomNode, Document, Inline, Parser};
 use nsh_core::prelude::SharedString;
 
-use crate::words::Marks;
+use crate::words::{BORDER, Marks};
 
 /// The nodes put in a document for the marks: where the one that was gone to
 /// begins, which shows nothing, and code within a mark, which has the mark's
@@ -147,14 +147,17 @@ pub(crate) fn plain(stretch: &Stretch) -> String {
         Leaf::Words(inlines) => write(inlines, &mut plain),
         Leaf::Code { code, .. } => plain.push_str(code),
     });
+    // The gap after the last block is between nothing.
+    plain.truncate(plain.trim_end_matches('\n').len());
     plain
 }
 
-/// All that `text` says, in the same way.
+/// All that `text` says, in the same way, with a [`BORDER`] between two
+/// stretches.
 pub(crate) fn plain_all(text: &str) -> String {
     let stretches = stretches(text, false);
     let all: Vec<String> = stretches.iter().map(plain).collect();
-    all.join("\n")
+    all.join(BORDER.encode_utf8(&mut [0; 4]))
 }
 
 /// The `document` of a prose, with `marks` of its plain text in it.

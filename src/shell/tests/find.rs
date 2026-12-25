@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use nsh_core::prelude::*;
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::{Value, json};
 
@@ -123,7 +124,11 @@ fn a_thread_that_streams_draws_no_more_while_words_are_looked_for_in_it() {
 /// The app with that session as a thread of its own, archived or not, and the
 /// folder it is kept in.
 fn kept(name: &str, archived: bool) -> (Headless, Arc<Fake>, Folder) {
-    let folder = Folder::new(name, &[(&format!("-app/2026_{ID}.jsonl"), KEPT)]);
+    kept_as(name, archived, KEPT)
+}
+
+fn kept_as(name: &str, archived: bool, kept: &str) -> (Headless, Arc<Fake>, Folder) {
+    let folder = Folder::new(name, &[(&format!("-app/2026_{ID}.jsonl"), kept)]);
     let fake = Arc::new(Fake::default());
     *fake.sessions.lock().unwrap() = folder.to_path_buf();
     let work = json!({
@@ -141,8 +146,8 @@ fn kept(name: &str, archived: bool) -> (Headless, Arc<Fake>, Folder) {
 }
 
 /// What it tells of its past, as it is in that file.
-fn past() -> Value {
-    let lines = KEPT.lines().map(|line| serde_json::from_str(line).unwrap());
+fn past(kept: &str) -> Value {
+    let lines = kept.lines().map(|line| serde_json::from_str(line).unwrap());
     let entries: Vec<Value> = lines.skip(2).collect();
     let leaf = entries.last().unwrap()["id"].clone();
     json!({
@@ -169,7 +174,7 @@ fn what_was_said_is_found_in_a_thread_nobody_read_yet_and_opens_there() {
         gone(&mut app, "label:Threads found");
         app.wait_for("text:/^Opening the conversation/").unwrap();
         fake.is_ready("acme/one");
-        fake.says(past());
+        fake.says(past(KEPT));
         // It is in the work of a turn, which unfolds.
         app.wait_for("text:1 of 1").unwrap();
         app.wait_for("label:Ran git status").unwrap();
@@ -197,4 +202,60 @@ fn a_search_that_nothing_was_said_of_ends() {
     app.wait_for("label:/^Tokens: .*lantern/").unwrap();
     app.press_key("escape").unwrap();
     gone(&mut app, "label:Threads found");
+}
+
+/// Where the words begin that were gone to: what marks that has no width.
+fn place(app: &Headless) -> Point<Points> {
+    let nodes = app.screen().layout_nodes();
+    let mut marks = nodes.iter().map(|node| node.bounds);
+    let mark = marks.find(|at| at.size.width.0 == 0.0 && at.size.height.0 == 1.0);
+    mark.expect("something was gone to").origin
+}
+
+#[test]
+fn words_deep_in_a_long_message_are_in_sight_as_the_thread_opens() {
+    let long: Vec<String> = (0..300).map(|at| format!("Paragraph {at}.")).collect();
+    let long = serde_json::to_string(&long.join("\n\n")).unwrap();
+    let session = KEPT.replace("\"Copper it is.\"", &long);
+    for (name, words) in [
+        ("found-deep", "Paragraph 200."),
+        ("found-far", "Paragraph 120."),
+    ] {
+        let (mut app, fake, _folder) = kept_as(name, false, &session);
+        app.type_text("label:Search threads", words).unwrap();
+        let hit = format!("label:/^Tokens: {words}/");
+        app.wait_for(&hit).unwrap();
+        app.press(&hit).unwrap();
+        app.wait_for("text:/^Opening the conversation/").unwrap();
+        fake.is_ready("acme/one");
+        fake.says(past(&session));
+        app.wait_for("text:1 of 1").unwrap();
+        seconds(&mut app, 2);
+        let (top, end) = (bounds(&app, FIELD), bounds(&app, "label:Message"));
+        let at = place(&app).y;
+        assert!(
+            top.origin.y < at && at < end.origin.y,
+            "{words} is at {at:?}"
+        );
+    }
+}
+
+#[test]
+fn words_far_into_a_line_of_code_come_into_sight() {
+    let (mut app, fake) = app(false);
+    let prompt = send(&mut app, &fake, AUDIO, "Show it");
+    let line = format!("{} walrus {}", "a".repeat(300), "b".repeat(300));
+    fake.says(chunk(&format!("```js\n{line}\n```\n")));
+    fake.says(result(&prompt));
+    app.wait_for("label:Copy").unwrap();
+    app.press_key("ctrl+f").unwrap();
+    app.type_text(FIELD, "walrus").unwrap();
+    app.wait_for("text:1 of 1").unwrap();
+    seconds(&mut app, 1);
+    let copy = bounds(
+        &app,
+        &format!("label:Copy >> nth={}", count(&app, "label:Copy") - 1),
+    );
+    let room = copy.origin.x.0 + copy.size.width.0 - place(&app).x.0;
+    assert!(room > 100.0, "there is room for {room} of the word");
 }

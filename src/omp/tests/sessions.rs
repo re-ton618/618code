@@ -117,7 +117,7 @@ fn what_was_said_is_found_and_nothing_else_that_is_kept() {
     assert_eq!(lantern[0].at, 125_797, "in the time of the app");
     assert_eq!(
         &*lantern[0].text,
-        "Which color does the lantern have?\nCopper"
+        "Copper\u{1e}Which color does the lantern have?"
     );
     // The system prompt, a thought, a call of a tool and what it printed.
     for hidden in ["trusted coding", "radio options", "ls -la\"", "drwxr"] {
@@ -193,4 +193,33 @@ fn a_search_goes_on_past_what_is_not_there_and_ends_once_it_is_given_up() {
         given_up.store(found.len() == 2, Ordering::Relaxed);
     });
     assert_eq!(found, [2, 3]);
+}
+
+#[test]
+fn words_are_found_only_where_the_thread_shows_them_together() {
+    let bench = Bench::new("sessions-borders");
+    let code = "First run this:\n\n```sh\nmake all\n```\n\nThen that.";
+    bench.add(says("e1", LAST, "assistant", code));
+    bench.add(json!({
+        "type": "message", "id": "e2", "parentId": "e1", "message": {
+            "role": "toolResult", "toolCallId": "c", "toolName": "ask", "timestamp": EPOCH + 9,
+            "content": [], "details": { "answers": [
+                { "name": "c", "question": "Which hull?", "answer": "Red\nand green" },
+            ] },
+        },
+    }));
+    for apart in [
+        "this: make",
+        "all then",
+        "hull? red",
+        "green which",
+        "red and",
+    ] {
+        assert!(
+            bench.look(apart).iter().all(|hit| !hit.words.contains(' ')),
+            "{apart}"
+        );
+    }
+    assert_eq!(lines(&bench.look("make all")), ["[make all]"]);
+    assert_eq!(lines(&bench.look("red, and")), ["> [Red, and] green"]);
 }
