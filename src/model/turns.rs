@@ -35,6 +35,8 @@ pub(crate) struct Work {
     pub(crate) took: Millis,
     /// Everything the agent did but what it said in between.
     pub(crate) steps: usize,
+    /// How often it said something in between.
+    pub(crate) said: usize,
     pub(crate) changed: Vec<ChangedFile>,
 }
 
@@ -103,6 +105,7 @@ pub(crate) fn work(model: &Model, thread: ThreadId, first: EntryId) -> Option<Wo
     Some(Work {
         took,
         steps: of_agent().filter(is_step).count(),
+        said: of_agent().filter(|entry| !is_step(entry)).count(),
         changed: changed(done),
     })
 }
