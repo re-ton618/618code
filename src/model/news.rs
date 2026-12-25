@@ -9,10 +9,11 @@
 //! that waited or with what came of a subagent. What is no longer so by then
 //! was no news.
 //!
-//! That a thread came to its spending limit has no entry of its own, as not
-//! every turn that ends for it is kept, and a question on the side has none. It
-//! goes by how often the thread did, and is so until it may cost more. While a
-//! turn runs beside such a question it waits for the end of that.
+//! That a thread came to its spending limit has no entry that says so: not
+//! every turn that ends for it is kept, a question on the side has none, and the
+//! thread may not have been read yet. It goes by how often the thread did, and
+//! is so until it may cost more. While a turn runs beside such a question it
+//! waits for the end of that.
 //!
 //! Subagents and muted threads are never told of, and what was so as the app
 //! began or was read of a past is not new. The thread in front of the user is
@@ -67,18 +68,19 @@ pub(crate) enum Kind {
     NeedsYou,
 }
 
-/// What of a thread is new, and the entry that says so.
+/// What of a thread is new, and the entry that says so; none where that is that
+/// it came to its spending limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct News {
     kind: Kind,
-    entry: EntryId,
+    entry: Option<EntryId>,
 }
 
 /// How far a thread was looked at for news.
 #[derive(Debug)]
 struct Noticed {
     /// The last entry that was some, told or not.
-    entry: EntryId,
+    entry: Option<EntryId>,
     /// How often it had come to its limit by then.
     limits: u32,
     /// What it waits for the user to answer.
@@ -301,14 +303,16 @@ impl Model {
             let Some(news) = news_of(thread) else {
                 continue;
             };
-            let entry = news.entry;
+            // A turn that ended at the limit is told as that.
+            let entry = news.entry.or_else(|| last_end(thread));
             let last = state.noticed.get(&id);
             let mut limits = last.map_or(0, |last| last.limits);
             // One that was asked before is new as the last is taken back.
             let is_old = |last: &Noticed| {
-                last.entry >= entry && !(last.entry > entry && was_withdrawn(thread, last.entry))
+                let is_withdrawn = |entry| was_withdrawn(thread, entry);
+                last.entry >= entry && !(last.entry > entry && last.entry.is_some_and(is_withdrawn))
             };
-            let is_old = if is_limit(thread, news) {
+            let is_old = if news.entry.is_none() {
                 std::mem::replace(&mut limits, thread.came_to_limit) == thread.came_to_limit
             } else {
                 last.is_some_and(is_old)
@@ -445,19 +449,19 @@ impl Model {
         if let Some(project) = self.project(thread.desk.project) {
             title = format!("{title} \u{b7} {}", project.name);
         }
-        let entry = thread.conversation.get(news.entry)?;
-        let lines = match &entry.kind {
-            EntryKind::Approval { asked, .. } => {
+        let entry = news.entry.and_then(|entry| thread.conversation.get(entry));
+        let lines = match entry.map(|entry| &entry.kind) {
+            Some(EntryKind::Approval { asked, .. }) => {
                 let about = match &asked.tool {
                     Tool::Other { about, .. } => about.as_str(),
                     _ => "",
                 };
                 [wish(&asked.tool).as_str(), about, asked.reason.as_str()].map(cut)
             }
-            EntryKind::Question { asked, .. } => [asked.text.as_str(), "", ""].map(cut),
+            Some(EntryKind::Question { asked, .. }) => [asked.text.as_str(), "", ""].map(cut),
             _ if news.kind == Kind::Failed => {
-                let limit = is_limit(thread, news);
-                let why = cut(if limit { REACHED } else { &thread.doing });
+                let is_limit = news.entry.is_none();
+                let why = cut(if is_limit { REACHED } else { &thread.doing });
                 [format!("Failed: {why}"), String::new(), String::new()]
             }
             _ => ["Finished", answer(thread).as_str(), ""].map(cut),
@@ -491,39 +495,41 @@ fn news_of(thread: &Thread) -> Option<News> {
         return None;
     }
     let ended = |kind| {
-        let entry = thread.conversation.turns().last()?.end;
+        let entry = Some(last_end(thread)?);
         Some(News { kind, entry })
     };
     match thread.status {
         Status::AwaitsApproval | Status::AwaitsAnswer => Some(News {
             kind: Kind::NeedsYou,
-            entry: thread.awaited()?,
+            entry: Some(thread.awaited()?),
         }),
-        Status::Done | Status::Failed { .. } if thread.is_at_limit() => ended(Kind::Failed),
+        Status::Done | Status::Failed { .. } if thread.is_at_limit() => Some(News {
+            kind: Kind::Failed,
+            entry: None,
+        }),
         Status::Done => ended(Kind::Finished),
         Status::Failed { seen: false } => ended(Kind::Failed),
         Status::Failed { seen: true } | Status::Idle | Status::Running => None,
     }
 }
 
-/// Whether the news are that the thread is at its spending limit.
-fn is_limit(thread: &Thread, news: News) -> bool {
-    news.kind == Kind::Failed && thread.is_at_limit()
+fn last_end(thread: &Thread) -> Option<EntryId> {
+    thread.conversation.turns().last().map(|turn| turn.end)
 }
 
 /// Whether the news are still so, looked at or not.
 fn is_so(thread: &Thread, news: News) -> bool {
-    match news.kind {
+    let Some(entry) = news.entry else {
         // Its agent may wake, only to be told so.
-        Kind::Failed if is_limit(thread, news) => true,
+        return thread.is_at_limit();
+    };
+    match news.kind {
         Kind::NeedsYou => {
-            let entry = thread.conversation.get(news.entry);
+            let entry = thread.conversation.get(entry);
             entry.is_some_and(|entry| entry.kind.awaits_user())
         }
         Kind::Failed | Kind::Finished => {
-            let last = thread.conversation.turns().last();
-            let is_failed = thread.status.failed() == (news.kind == Kind::Failed);
-            is_failed && !thread.status.in_turn() && last.is_some_and(|turn| turn.end == news.entry)
+            !thread.status.in_turn() && last_end(thread) == Some(entry)
         }
     }
 }

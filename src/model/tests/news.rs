@@ -780,3 +780,66 @@ fn a_limit_is_told_by_the_switches_of_what_failed_and_never_of_a_muted_thread() 
     wakes_at_the_limit(&mut world);
     assert_eq!(world.after(60_000), AT_LIMIT);
 }
+
+/// One of the app's next run, whose conversation is not read yet.
+fn may_cost_a_dollar_again() -> World {
+    let mut world = World::may_cost_a_dollar();
+    world.says(LOGIN, [Event::SessionNamed("kept".into())]);
+    let settings = world.model.settings.clone();
+    let mut next = World::new();
+    next.model = Model::new(settings, &world.model.work(0), 0, None);
+    assert!(next.model.threads[&LOGIN].conversation.is_empty());
+    next
+}
+
+#[test]
+fn a_limit_is_told_at_once_where_the_thread_was_not_read_and_not_again_as_it_is() {
+    let mut world = may_cost_a_dollar_again();
+    world.does(Message::Threads(ThreadMessage::AskOnSide(LOGIN)));
+    world.says(LOGIN, [on_the_side(REACHED)]);
+    assert_eq!(world.after(60_000), AT_LIMIT);
+
+    let pressed = Message::News(NewsMessage::Pressed(LOGIN));
+    assert_eq!(world.does(pressed), ["close 1"]);
+    let front = select::focused(&world.model, MAIN);
+    assert_eq!(front, Some(tab(LOGIN)));
+    world.does(Message::Threads(ThreadMessage::Shown(LOGIN)));
+    let [end] = ended(TurnOutcome::Finished);
+    let past = vec![
+        Past::Prompt {
+            at: -90,
+            text: "Go".into(),
+        },
+        Past::Event {
+            at: -80,
+            event: end,
+        },
+    ];
+    world.says(LOGIN, [Event::Remembered(Ok(past))]);
+    assert!(!world.model.threads[&LOGIN].conversation.is_empty());
+    assert!(world.after(60_000).is_empty());
+}
+
+#[test]
+fn a_limit_is_told_where_the_past_of_the_thread_could_not_be_read() {
+    let mut world = may_cost_a_dollar_again();
+    world.does(Message::Threads(ThreadMessage::Shown(LOGIN)));
+    world.says(LOGIN, [Event::Remembered(Err("It is not there.".into()))]);
+    assert!(matches!(world.model.threads[&LOGIN].known, Known::Lost(_)));
+    say(&mut world.model, LOGIN, "Go on");
+    world.says(LOGIN, [Event::NotTaken, REACHED]);
+    assert!(world.model.threads[&LOGIN].conversation.is_empty());
+    assert_eq!(world.after(60_000), AT_LIMIT);
+}
+
+#[test]
+fn a_turn_that_finished_at_the_limit_is_not_told_as_that_is_raised() {
+    let mut world = World::may_cost_a_dollar();
+    world.windows(WindowMessage::Show(MAIN, tab(RESTING)));
+    say(&mut world.model, LOGIN, "Go on");
+    world.says(LOGIN, [on_the_side(REACHED)]);
+    world.says(LOGIN, finished());
+    assert_eq!(world.after(60_000), AT_LIMIT);
+    assert_eq!(world.may_cost(LOGIN, 2.0), ["close 1"]);
+    assert!(world.after(60_000).is_empty());
+}
