@@ -273,8 +273,6 @@ impl Store {
             Event::Wants(_, number, _) => {
                 self.give(number, Err("This phone is not paired any more.".to_owned()));
             }
-            // The message it goes with names it.
-            Event::Put(..) => {}
         }
     }
 

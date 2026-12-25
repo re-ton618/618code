@@ -75,7 +75,6 @@ enum Met {
     },
     Heard(u64, Heard<ToComputer>),
     Wants(u64, Want, SendStream),
-    Put(u64, PathBuf),
 }
 
 /// The link's thread: waits until phones may come in, and has a runtime only
@@ -399,11 +398,6 @@ impl Door<'_> {
                     self.tell(Event::Wants(key, self.last, want));
                 }
             }
-            Met::Put(number, path) => {
-                if let Some(key) = self.of(number) {
-                    self.tell(Event::Put(key, path));
-                }
-            }
         }
     }
 
@@ -561,9 +555,6 @@ async fn take(
                 }
                 _ => Err("The file did not arrive whole.".to_owned()),
             };
-            if let Ok(path) = &came {
-                let _ = met.send(Met::Put(line, path.clone())).await;
-            }
             let path = came.map(|path| path.to_string_lossy().into_owned().into_bytes());
             answer(send, path).await;
         }

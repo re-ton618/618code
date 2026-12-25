@@ -664,11 +664,6 @@ pub(crate) fn names_known_in(model: &Model) -> Option<ThreadId> {
     if id.0 < OWN_THREADS { Some(id) } else { known }
 }
 
-/// Whether what shows is of before the line that is there, if one is.
-pub(crate) fn is_old(model: &Model) -> bool {
-    model.computer.as_ref().is_some_and(|of| !of.is_told)
-}
-
 /// How much was left out of an entry, and whether that is on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LeftOut {

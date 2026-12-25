@@ -210,6 +210,11 @@ fn typed(model: &Model, id: ThreadId) -> &str {
     &model.threads[&id].desk.draft.text
 }
 
+/// Whether what shows is of before the line that is there.
+fn is_old(model: &Model) -> bool {
+    model.computer.as_ref().is_some_and(|of| !of.is_told)
+}
+
 #[test]
 fn the_list_is_the_computers_and_is_there_at_the_next_start_before_that_is() {
     let mut model = paired();
