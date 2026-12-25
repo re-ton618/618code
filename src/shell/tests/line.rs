@@ -266,6 +266,8 @@ fn a_phone_that_the_user_removes_hears_that_first_and_then_nothing() {
                 Order::Close,
                 Order::Open { phones, .. },
                 Order::Show(Some(_)),
+                // Else it would be good again as the line opens the next time.
+                Order::Show(None),
                 Order::Close,
             ] if phones.is_empty()
         ),

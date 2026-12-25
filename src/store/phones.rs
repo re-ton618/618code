@@ -139,7 +139,10 @@ impl Store {
             if !now.any {
                 if before.any {
                     of.telling.all_left();
-                    of.secret = None;
+                    // The line would let in who saw it as it opens again.
+                    if of.secret.take().is_some() {
+                        let _ = of.orders.send(LineOrder::Show(None));
+                    }
                     let _ = of.orders.send(LineOrder::Close);
                 }
                 return;
