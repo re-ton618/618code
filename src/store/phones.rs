@@ -42,12 +42,11 @@ const ACTS_FOR: Millis = 5_000;
 const NAMES_KEEP: Millis = 10_000;
 /// The answer where a phone asks for what it knew of.
 const GONE: &str = "It is not there any more.";
-/// The largest picture a phone gets: its longer side, and its bytes.
-const MOST_PIXELS: u32 = 2_048;
-const MOST_BYTES: usize = 600 * 1024;
-/// The same where a relay passes it on: the public ones let some 47 KB through a
-/// second, and the user is not to wait longer than for the text around it.
-const MOST_RELAYED: usize = 160 * 1024;
+/// The largest picture a phone gets, its longer side and its bytes: straight, and
+/// where a relay passes it on. The public ones let some 47 KB through a second,
+/// and the user is not to wait longer than for the text around it.
+const STRAIGHT: (u32, usize) = (2_400, 600 * 1024);
+const RELAYED: (u32, usize) = (1_600, 160 * 1024);
 /// How long the files that phones send stay: a thread may be told of one again.
 const FILES_KEEP: Duration = Duration::from_hours(30 * 24);
 /// How long a code may take to be there, for who asks from outside.
@@ -521,12 +520,11 @@ impl Store {
             } => {
                 let there = |model: &Model| model.phones.there.get(&phone).cloned();
                 let is_direct = self.peek(there).is_some_and(|there| there.way.direct);
-                let most_bytes = if is_direct { MOST_BYTES } else { MOST_RELAYED };
-                let most = most.clamp(1, MOST_PIXELS);
+                let (side, bytes) = if is_direct { STRAIGHT } else { RELAYED };
                 self.give_picture(
                     number,
                     (ThreadId(thread), EntryId(entry), address.into()),
-                    (most, most_bytes),
+                    (most.clamp(1, side), bytes),
                 );
             }
             Want::Folders { typed } => {

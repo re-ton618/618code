@@ -46,7 +46,7 @@ const TYPED: Duration = Duration::from_millis(150);
 
 /// The longer side of a picture as it is asked for, at the most: that of the
 /// screen of a phone, about.
-const MOST_PIXELS: u32 = 1_600;
+const MOST_PIXELS: u32 = 2_400;
 
 type Answer = Result<Vec<u8>, String>;
 
