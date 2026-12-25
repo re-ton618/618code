@@ -20,7 +20,6 @@ use crate::store::Store;
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, caption, chrome_button, hint, pressable, strip, subject_menu};
 
-const RESTORE_WIDTH: f32 = 30.0;
 const RESTORE_ICON_SIZE: f32 = 11.0;
 
 /// The shelves with something on them.
@@ -81,7 +80,8 @@ pub(super) fn shelf(shelf: Shelf) -> View {
         ))
 }
 
-/// A thread that is out of the way. A press opens it, which leaves it where
+/// A thread that is out of the way, and square to its row the cell that
+/// brings it back. A press opens it, which leaves it where
 /// it is; but one that is archived has no tab, so it is restored first.
 fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
     let here = here();
@@ -106,7 +106,6 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
         .h_full()
         .flex_row()
         .items_center()
-        .gap(px(MARK_GAP))
         .px(px(PADDING))
         .style_when(chosen, |s| s.bg(tokens::chosen_tint));
     let open = pressable!(open, card)
@@ -129,7 +128,6 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
             }
             here.show(kind);
         })
-        .child(status_mark(move || line.with(|line| line.status)))
         .child(
             view()
                 .flex_1()
@@ -154,7 +152,8 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
                                     }
                                 }),
                         )
-                        .children(marks(id)),
+                        .children(marks(id))
+                        .child(status_mark(move || line.with(|line| line.status))),
                 )
                 .child(
                     text(under)
@@ -175,7 +174,7 @@ fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
         .child(
             chrome_button(Icon::Restore, RESTORE_ICON_SIZE, label, Tone::Quiet, back)
                 .tooltip(hint(label))
-                .w(px(RESTORE_WIDTH))
+                .w(px(ROW_HEIGHT))
                 .border_l_1()
                 .border_color(move || theme().border),
         );

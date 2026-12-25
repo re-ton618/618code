@@ -19,7 +19,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::chat::approval;
-use super::parts::{MARK_SIZE, changed_lines, doing_color, quiet_color, status_mark};
+use super::parts::{MARK_SIZE, changed_lines, doing_color, mark_column, quiet_color};
 use super::{Here, here};
 use crate::model::aside;
 use crate::model::chrome::{self, Asks, Group};
@@ -308,7 +308,7 @@ fn row(id: ThreadId, columns: Memo<Columns>) -> View {
         .on_press(move || here.show(Kind::Thread(id)))
         .child(columns_of(
             columns,
-            status_mark(move || status.get()),
+            mark_column(move || status.get()),
             thread,
             now,
             changes,

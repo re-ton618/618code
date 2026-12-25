@@ -17,7 +17,7 @@ use crate::model::select::{self, ThreadLine};
 use crate::model::{Model, Status, ThreadId, WindowId, chrome, search};
 use crate::search::Hit;
 use crate::shell::Here;
-use crate::shell::parts::{quiet_color, status_mark};
+use crate::shell::parts::{mark_column, quiet_color};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{caption, strip, tag};
 
@@ -189,7 +189,7 @@ fn row(status: Memo<Status>, picked: Memo<bool>, over: [Text; 2], end: Text) -> 
         .style_when(picked, |s| s.bg(tokens::chosen_tint))
         .active(|s| s.bg(move || theme().border))
         .selected(picked)
-        .child(status_mark(move || status.get()))
+        .child(mark_column(move || status.get()))
         .child(
             view()
                 .flex_1()

@@ -1,6 +1,7 @@
-//! The leftmost cell: how many threads run and wait, in the warning's tint
-//! while any waits. Pressed, the list of them, those that wait first with
-//! their answers, each to be opened or stopped.
+//! The leftmost cell: how many threads run and wait, each count in color while
+//! there are any, and all of it in the warning's tint while any waits. Pressed,
+//! the list of them, those that wait first with their answers, each to be opened
+//! or stopped.
 
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -12,7 +13,7 @@ use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Status, ThreadId};
 use crate::shell::agents::answers;
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, quiet_color, square, status_mark};
+use crate::shell::parts::{BAR_ICON_SIZE, quiet_color, status_mark};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{
@@ -20,11 +21,9 @@ use crate::ui::{
     strip,
 };
 
-/// The cell, its edge included.
-pub(super) const WIDTH: f32 = 84.0;
+/// The cell, its edge included: it fits "12 waiting".
+pub(super) const WIDTH: f32 = 76.0;
 const PADDING: f32 = 9.0;
-/// Between the square before a count and the count.
-const SQUARE_GAP: f32 = 6.0;
 const TEXT_SIZE: f32 = 11.0;
 const LINE_HEIGHT: f32 = 14.0;
 const POPUP_WIDTH: f32 = 400.0;
@@ -43,28 +42,20 @@ pub(super) fn overview(side: Side) -> impl IntoElement {
     let waits = computed(move || counts.get().waiting > 0);
     let popup = Popup::new();
     // A count of nothing is quiet.
-    let line = move |of: fn(Counts) -> usize,
-                     what: &'static str,
-                     mark: fn() -> AdaptiveColor,
-                     says: fn() -> AdaptiveColor| {
+    let line = move |of: fn(Counts) -> usize, what: &'static str, some: fn() -> AdaptiveColor| {
         let count = computed(move || of(counts.get()));
-        let color = move |some: fn() -> AdaptiveColor, none: fn() -> AdaptiveColor| {
-            move || if count.get() > 0 { some() } else { none() }
-        };
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(SQUARE_GAP))
-            .child(square().bg(color(mark, tokens::text_faint)))
-            .child(
-                text(move || SharedString::from(format!("{} {what}", count.get())))
-                    .text_size(px(TEXT_SIZE))
-                    .line_height(px(LINE_HEIGHT))
-                    .number_of_lines(1)
-                    .tabular_nums()
-                    .text_color(color(says, || theme().muted_foreground)),
-            )
+        text(move || SharedString::from(format!("{} {what}", count.get())))
+            .text_size(px(TEXT_SIZE))
+            .line_height(px(LINE_HEIGHT))
+            .number_of_lines(1)
+            .tabular_nums()
+            .text_color(move || {
+                if count.get() > 0 {
+                    some()
+                } else {
+                    theme().muted_foreground
+                }
+            })
     };
     let trigger = side
         .edge(chrome_cell("Active threads"))
@@ -73,18 +64,8 @@ pub(super) fn overview(side: Side) -> impl IntoElement {
         .items_start()
         .px(px(PADDING))
         .style_when(waits, |s| s.bg(tokens::loud_warning_tint))
-        .child(line(
-            |counts| counts.running,
-            "running",
-            || theme().primary,
-            || theme().foreground,
-        ))
-        .child(line(
-            |counts| counts.waiting,
-            "waiting",
-            tokens::warning,
-            tokens::warning,
-        ));
+        .child(line(|counts| counts.running, "running", || theme().primary))
+        .child(line(|counts| counts.waiting, "waiting", tokens::warning));
     bar_popup(popup, POPUP_WIDTH, trigger, move || {
         list(popup).into_element()
     })
@@ -207,7 +188,7 @@ fn row(popup: Popup, id: ThreadId) -> impl IntoElement {
                     chrome_button(Icon::Stop, BAR_ICON_SIZE, "Stop", Tone::Danger, move || {
                         here.dispatch(Message::Threads(ThreadMessage::Stopped(id)));
                     })
-                    .w(px(BAR_CELL_WIDTH))
+                    .w(px(ROW_HEIGHT))
                     .border_l_1()
                     .border_color(move || theme().border),
                 ),
