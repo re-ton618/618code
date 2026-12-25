@@ -56,7 +56,7 @@ fn native(registry: &mut Registry) {
     #[cfg(not(test))]
     cli::run_if_asked();
     #[cfg(target_os = "android")]
-    android::log_panics();
+    android::set_up_log();
     registry.register::<App>();
 }
 

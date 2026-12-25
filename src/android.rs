@@ -4,7 +4,7 @@
 //! camera that reads a code ([`scanner`]) and all that is in the notification
 //! shade ([`shade`]).
 //!
-//! What the app logs is in the system's log under NSH's tag, `nsh`, and so is
+//! What the app warns of is in the system's log under NSH's tag, `nsh`, and so is
 //! what the Java logs and why Rust panicked: `scripts/android.sh log`. What a
 //! program prints Android drops.
 
@@ -19,8 +19,10 @@ use nsh_android::jni::sys::jobject;
 pub(crate) use scanner::{can_scan, scan};
 pub(crate) use shade::{notify, stay, take_back};
 
-/// Has the log tell of what panics. Called before the app draws anything.
-pub(crate) fn log_panics() {
+/// Has the log tell of what panics, and of nothing below a warning: iroh has a
+/// line for each packet, all day. Called before the app draws anything.
+pub(crate) fn set_up_log() {
+    log::set_max_level(log::LevelFilter::Warn);
     std::panic::set_hook(Box::new(|panic| log::error!("618code: {panic}")));
 }
 
