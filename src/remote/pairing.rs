@@ -13,6 +13,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::format::visible;
+
 /// What every code begins with, so that a phone's camera opens the app with it.
 /// The rest is bytes in letters that need no care in a link: as few as can be,
 /// so that the picture of it stays coarse.
@@ -100,13 +102,8 @@ impl TryFrom<String> for Key {
 
 /// What a device is called, as it is shown and kept: another device says it.
 pub(crate) fn called(name: &str) -> String {
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let letters = name.chars().filter(|letter| !letter.is_control());
-    letters
-        .take(MOST_NAME)
-        .collect::<String>()
-        .trim()
-        .to_owned()
+    let name: String = visible(name).chars().take(MOST_NAME).collect();
+    name.trim_end().to_owned()
 }
 
 impl Secret {
@@ -268,6 +265,7 @@ mod tests {
     #[test]
     fn a_name_from_elsewhere_is_one_short_line() {
         assert_eq!(called(" My\n\tphone\u{7} \u{1b}[2J"), "My phone [2J");
+        assert_eq!(called("my \u{202e}rewot\u{200b}"), "my rewot");
         assert_eq!(called(&"é".repeat(90)).chars().count(), MOST_NAME);
     }
 }

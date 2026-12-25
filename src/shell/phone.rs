@@ -18,6 +18,7 @@
 
 mod bar;
 mod composer;
+mod link;
 mod list;
 pub(super) mod menu;
 mod new;
@@ -38,6 +39,7 @@ use nsh_core::prelude::*;
 
 use super::{Here, here};
 use crate::device;
+use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::thread::Known;
 use crate::model::windows::Message as WindowMessage;
@@ -114,6 +116,8 @@ pub(crate) fn app(_store: Store) -> impl IntoElement {
 /// A page of the app.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
+    /// A link wants it to know another.
+    Link,
     /// It knows no computer yet.
     Pair,
     List,
@@ -124,6 +128,9 @@ enum Page {
 }
 
 fn page(model: &Model, window: WindowId) -> Page {
+    if computer::followed(model).is_some() {
+        return Page::Link;
+    }
     let paired = |of: &crate::model::computer::State| of.paired.is_some();
     if !model.computer.as_ref().is_none_or(paired) {
         return Page::Pair;
@@ -152,6 +159,10 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
     // before.
     on_back_press(move || {
         match shown.get_untracked() {
+            Page::Link => {
+                let no = ComputerMessage::LinkAnswered(false);
+                here.dispatch(Message::Computer(no));
+            }
             Page::Pair | Page::List => device::leave_screen(),
             Page::New(_) | Page::Thread(_) | Page::Settings => to_list(here),
         }
@@ -168,7 +179,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
         untracked(|| here.dispatch(Message::Windows(message)));
     });
     // Asked once it is of use: as the first computer is there.
-    let paired = computed(move || shown.get() != Page::Pair);
+    let paired = computed(move || !matches!(shown.get(), Page::Link | Page::Pair));
     let was_paired = stored(paired.get_untracked());
     effect(move || {
         if paired.get() && !was_paired.replace(paired.get_untracked()) {
@@ -194,6 +205,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
                     untracked(|| {
                         sheet.close();
                         match shown {
+                            Page::Link => link::page(),
                             Page::Pair => pair::page(),
                             Page::List => list::page(scrolled),
                             Page::New(thread) => new::page(thread),

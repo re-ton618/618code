@@ -86,7 +86,7 @@ impl Store {
         spawn(async move {
             loop {
                 let link = device::next_link().await;
-                store.dispatch(Message::Computer(ComputerMessage::CodeGiven(link)));
+                store.dispatch(Message::Computer(ComputerMessage::LinkFollowed(link)));
             }
         });
     }
@@ -129,11 +129,16 @@ impl Store {
             }
         });
         let known = self.select(computer::reached);
+        let pairs = self.select(computer::is_pairing);
         effect(move || {
             let (known, rests, eager) = (known.get(), rests.get(), in_front.get());
             // Another way may be there, or none.
             network();
             wake_count();
+            // The line has one thing to do, and is told as that is over.
+            if pairs.get() {
+                return;
+            }
             untracked(|| {
                 let computer = store.peek(|model| model.computer.as_ref()?.paired.clone());
                 let computer = computer.filter(|_| known.is_some() && !rests);

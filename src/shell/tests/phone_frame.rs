@@ -11,7 +11,7 @@ use super::{bounds, count, gone, seconds};
 use crate::model::Model;
 use crate::model::computer::{Line, Pairing, State};
 use crate::remote::link::Way;
-use crate::remote::pairing::{Computer, Key, Place};
+use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
 
 const LOGIN: &str = "Fix login";
 const CHART: &str = "Chart axis";
@@ -173,6 +173,30 @@ fn a_phone_that_knows_no_computer_says_how_to_pair_and_why_it_did_not() {
     app.wait_for("label:Pair").unwrap();
     app.back().unwrap();
     app.wait_for("label:Code").unwrap();
+}
+
+#[test]
+fn a_link_shows_whose_computer_it_is_of_and_what_goes_before_anything_is_done() {
+    let mut app = phone("agents", Arc::default(), |model| {
+        there(model);
+        let computer = Computer {
+            key: Key([2; 32]),
+            name: "elsewhere".to_owned(),
+            place: Place::default(),
+        };
+        let secret = Secret([1; 16]);
+        let code = Box::new(Code { computer, secret });
+        model.computer.as_mut().unwrap().pairing = Pairing::Asked(code);
+    });
+    app.wait_for("text:/pair with \u{201c}elsewhere\u{201d}/")
+        .unwrap();
+    app.wait_for("text:/^This phone would leave tower\\./")
+        .unwrap();
+    assert_eq!(count(&app, &row(LOGIN)), 0);
+    app.wait_for("label:Pair with elsewhere").unwrap();
+    app.back().unwrap();
+    app.wait_for(&row(LOGIN)).unwrap();
+    app.wait_for("text:tower").unwrap();
 }
 
 #[test]
