@@ -181,13 +181,27 @@ pub(super) fn with_pairs(words: &[String]) -> Vec<String> {
     words.iter().cloned().chain(pairs).collect()
 }
 
+/// Whether the word at this place is a thing here, and nothing to do: "send it
+/// a message", "any reply from login".
+pub(super) fn is_thing(words: &[String], at: usize) -> bool {
+    let may_be = matches!(
+        &*words[at],
+        "message" | "reply" | "answer" | "text" | "ping" | "say"
+    );
+    let before = at.checked_sub(1).map(|at| &*words[at]);
+    let of_it = [
+        "a", "an", "the", "my", "your", "his", "her", "its", "this", "that", "another", "any",
+        "no", "what", "whats", "which", "last", "first", "next", "new",
+    ];
+    let is_from = words.get(at + 1).is_some_and(|of| of == "from");
+    may_be && (is_from || before.is_some_and(|of| of_it.contains(&of)))
+}
+
 /// Where the last word of `said` before `end` is that passes something on.
 pub(super) fn passes_at(said: &[String], end: usize) -> Option<usize> {
     let passes = |at: &usize| {
         let word = &*said[*at];
-        // "Send it a message."
-        let is_thing = *at > 0 && matches!(&*said[at - 1], "a" | "the" | "my" | "this" | "another");
-        !is_thing && (PASSES.contains(&word) || HEADS.contains(&word))
+        !is_thing(said, *at) && (PASSES.contains(&word) || HEADS.contains(&word))
     };
     (0..end).rev().find(passes)
 }

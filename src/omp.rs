@@ -249,7 +249,10 @@ impl Omp {
                         });
                         link.go_on();
                     }
-                    Err(why) => tell(Event::TurnEnded(TurnOutcome::Failed(why.into()))),
+                    Err(why) => {
+                        tell(Event::NotTaken);
+                        tell(Event::TurnEnded(TurnOutcome::Failed(why.into())));
+                    }
                 }
             }
             Command::Steer {
@@ -381,6 +384,9 @@ impl Omp {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if link.turn.is_some() {
+                    if link.waiting.is_some() {
+                        tell(Event::NotTaken);
+                    }
                     let outcome = if link.steering.stopping {
                         TurnOutcome::Stopped
                     } else {
@@ -783,6 +789,7 @@ impl Link {
                     // It runs what it did before, which is not known here.
                     self.setup.model = SharedString::default();
                     if self.waiting.take().is_some() {
+                        tell(Event::NotTaken);
                         self.end(now, TurnOutcome::Failed(why), tell);
                     }
                 }
@@ -809,6 +816,9 @@ impl Link {
                 // A failure is told again as the prompt's result, which then
                 // is of no turn.
                 if let Some(why) = failed {
+                    if !self.taken {
+                        tell(Event::NotTaken);
+                    }
                     self.end(now, TurnOutcome::Failed(why), tell);
                 } else if data["agentInvoked"] == false {
                     self.answered_itself(now, tell);

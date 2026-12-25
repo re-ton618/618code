@@ -47,6 +47,14 @@ const COMMON: [&str; 22] = [
     "add", "write", "new", "change", "update", "move", "release", "main", "agent", "work",
 ];
 
+/// A title may have these too, and any thread be meant by them: "the new one"
+/// is the last that was begun, and none that adds a new button.
+const ANY: [&str; 24] = [
+    "new", "newest", "old", "oldest", "last", "latest", "first", "next", "current", "recent",
+    "main", "big", "small", "good", "bad", "same", "failed", "broken", "running", "working",
+    "done", "finished", "ready", "stuck",
+];
+
 /// The threads that what the user `said` names, but for the `message` in it:
 /// one, where it is clear. None where it is said that a thread is not the one.
 /// It may be the answer to which one of the `open` ones they mean.
@@ -160,7 +168,11 @@ fn names_it(name: &str, word: &str) -> bool {
 /// where there are any; and any other that one of the names is of alone.
 fn by_name(names: &[String], threads: &[Listed]) -> Vec<ThreadId> {
     let says = |of: &String| {
-        !is_small(of) && !PASSES.contains(&&**of) && !ASKS.contains(&&**of) && of.len() > 1
+        !is_small(of)
+            && !ANY.contains(&&**of)
+            && !PASSES.contains(&&**of)
+            && !ASKS.contains(&&**of)
+            && of.len() > 1
     };
     let mut names = with_pairs(names);
     names.retain(says);

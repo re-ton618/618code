@@ -152,6 +152,9 @@ impl Omp {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if ended.turn.is_some() {
+                    if ended.waiting.is_some() {
+                        tell(Event::NotTaken);
+                    }
                     ended.gives_up(tell);
                     tell(Event::TurnEnded(TurnOutcome::Failed(why)));
                 }

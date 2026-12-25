@@ -27,7 +27,7 @@ use nsh_core::prelude::SharedString;
 pub(super) use self::meant::{
     asks_of_another, is_name, is_word_of, named, placed, says_of, speaks_of,
 };
-use self::words::{HEADS, PASSES, words as words_in};
+use self::words::{HEADS, PASSES, is_thing, words as words_in};
 pub(super) use self::words::{has_more, is_short_of_an_if, is_small, is_theirs, same};
 use super::brief::sentence;
 use crate::model::{Status, ThreadId};
@@ -148,7 +148,8 @@ pub(super) fn tells(said: &str) -> Option<Tells> {
                 HEADS.contains(&word) && before.is_none_or(|before| BEFORE.contains(&before));
             let next = clause.get(at + 1).map(String::as_str);
             let is_whom = next.is_none_or(|next| !NOT_A_THREAD.contains(&next));
-            (is_head || PASSES.contains(&word)) && is_whom && tells_her(&clause[..*at])
+            let passes = is_head || PASSES.contains(&word) && !is_thing(clause, *at);
+            passes && is_whom && tells_her(&clause[..*at])
         };
         let at = (0..clause.len()).find(is_it)?;
         let is_would = clause[..at].ends_with(&["would".to_owned(), "you".to_owned()]);
@@ -162,10 +163,14 @@ pub(super) fn tells(said: &str) -> Option<Tells> {
 }
 
 /// Whether the user may take it that something was passed on, where her model
-/// says that they did not want that.
+/// says that they did not want that. Not where they ask: that may be about one
+/// that went.
 pub(super) fn sounds_like_one(said: &str) -> bool {
+    let words = words_in(said);
+    let mut begins = words.iter().skip_while(|of| FILLS.contains(&&***of));
+    let asks = said.contains('?') || begins.next().is_some_and(|of| ASKS.contains(&&**of));
     let passes = |word: &String| PASSES.contains(&&**word);
-    tells(said).is_some() && words_in(said).iter().any(passes)
+    !asks && tells(said).is_some() && words.iter().any(passes)
 }
 
 /// What is a yes to what she asked, and what may be beside one.

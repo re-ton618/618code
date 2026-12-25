@@ -254,8 +254,8 @@ fn another_model_is_set_before_the_message_and_one_that_is_not_there_fails_it() 
     bench.told();
     let why = "Model not found: acme/none";
     let refused = json!({ "type": "response", "id": "model", "success": false, "error": why });
-    let failed = [Event::TurnEnded(TurnOutcome::Failed(why.into()))];
-    assert_eq!(bench.says(refused), failed);
+    let failed = Event::TurnEnded(TurnOutcome::Failed(why.into()));
+    assert_eq!(bench.says(refused), [Event::NotTaken, failed]);
     // It was not sent to the model there was, and the next sets its own.
     assert!(bench.told().is_empty());
     bench.prompt(other("acme/deep/two", Effort::Max));
@@ -475,7 +475,8 @@ fn a_turn_that_fails_says_why_wherever_it_does() {
     // OMP does, then tells the same as the prompt's result.
     let (mut bench, id) = Bench::prompted(setup());
     let refused = json!({ "type": "response", "id": id, "success": false, "error": "Busy." });
-    assert_eq!(bench.says(refused), failed("Busy."));
+    let not_taken = |why| [Event::NotTaken, failed(why)[0].clone()];
+    assert_eq!(bench.says(refused), not_taken("Busy."));
     assert!(bench.says(result(&id, "error")).is_empty());
     // Its process ends: what it said last counts more than its last words.
     let (mut bench, _) = Bench::prompted(setup());
@@ -491,7 +492,34 @@ fn a_turn_that_fails_says_why_wherever_it_does() {
         folder: "/gone".into(),
         ..setup()
     };
-    assert_eq!(bench.prompt(gone), failed("/gone is not there."));
+    assert_eq!(bench.prompt(gone), not_taken("/gone is not there."));
+}
+
+#[test]
+fn a_message_that_never_left_is_told_as_not_taken() {
+    let failed = |why: &'static str| Event::TurnEnded(TurnOutcome::Failed(why.into()));
+    // OMP ends before it is ready.
+    let mut bench = Bench::new();
+    assert!(bench.prompt(setup()).is_empty());
+    bench.fake.is_gone(0, "omp: bad config");
+    assert_eq!(bench.events(), [Event::NotTaken, failed("omp: bad config")]);
+    // It had the message.
+    let (mut bench, _) = Bench::prompted(setup());
+    bench.says(json!({ "type": "agent_start" }));
+    bench.fake.is_gone(0, "OMP stopped.");
+    assert_eq!(bench.events(), [failed("OMP stopped.")]);
+    // The one with another setup cannot begin.
+    let (mut bench, id) = Bench::prompted(setup());
+    bench.says(result(&id, "completed"));
+    let gone = TurnSetup {
+        permission: Permission::Full,
+        folder: "/gone".into(),
+        ..setup()
+    };
+    let mut told = bench.prompt(gone);
+    bench.fake.is_gone(0, "");
+    told.extend(bench.events());
+    assert_eq!(told, [Event::NotTaken, failed("/gone is not there.")]);
 }
 
 #[test]

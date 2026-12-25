@@ -362,3 +362,75 @@ fn what_sounded_like_a_message_and_was_none_is_told_as_not_sent() {
         assert!(sent(&said(&mut model, &effects)).is_empty());
     }
 }
+
+#[test]
+fn a_message_that_never_left_is_typed_again_once() {
+    let failed = || TurnOutcome::Failed("omp: bad config".into());
+    let mut model = with_capri();
+    say(&mut model, REDIS, "Go on then");
+    let events = [Event::NotTaken, Event::TurnEnded(failed())];
+    report(&mut model, REDIS, events);
+    let kept = serde_json::to_string(&model.work(0)).unwrap();
+    let kept: Work = serde_json::from_str(&kept).unwrap();
+    let next = Model::new(Settings::default(), &kept, 0, None);
+    let thread = &next.threads[&REDIS];
+    let typed = "Go on then\n\nTry it again, but ";
+    assert_eq!(thread.desk.draft.text, typed);
+    assert!(thread.typed_again.is_empty() && thread.queue.is_empty());
+}
+
+#[test]
+fn a_question_about_a_message_is_none_and_is_not_told_that_nothing_went() {
+    for question in [
+        "Did my message to the chart axis one go out?",
+        "What was the message to the chart axis one?",
+        "Did the chart axis one get my message?",
+        "What's the answer from the chart axis one?",
+        "Any reply from the chart axis one yet?",
+        "What message did the chart axis one get?",
+        "Did the message go through?",
+        "Can you tell the chart axis one something for me?",
+    ] {
+        let mut model = with_capri();
+        let effects = commit(&mut model, 1);
+        assert_eq!(sent(&said(&mut model, &effects)), ["Commit"]);
+        let prompt = ask(&mut model, 0, 2, question);
+        if prompt.starts_with("Do not talk to him now.") {
+            answers(&mut model, "NO");
+        }
+        let effects = answers(&mut model, "It has it.");
+        assert_eq!(says(&effects).unwrap().1, "It has it.", "{question}");
+    }
+}
+
+#[test]
+fn a_word_that_any_thread_may_be_called_by_names_none() {
+    for (title, says_now) in [
+        ("Add a new export button", "Tell the new one to commit."),
+        ("Remove the old router", "Tell the old one to commit."),
+        ("Show the last scan first", "Tell the last one to commit."),
+        ("Show the last scan first", "Tell the first one to commit."),
+        ("Fix the main menu", "Tell the main one to commit."),
+        ("Try the big refactor", "Tell the big one to commit."),
+        ("Retry a failed upload", "Tell the failed one to commit."),
+        (
+            "Keep it running at night",
+            "Tell the running one to commit.",
+        ),
+        ("Mark a song as done", "Tell the done one to commit."),
+    ] {
+        let mut model = with_capri();
+        model.threads.get_mut(&REDIS).unwrap().title = title.into();
+        let effects = wish(&mut model, 1, says_now, title, "# | Commit");
+        let line = says(&effects).unwrap().1;
+        assert!(line.ends_with("Shall I?"), "{says_now}: {line}");
+        assert!(sent(&said(&mut model, &effects)).is_empty());
+    }
+    // With a word of its own it is named.
+    let mut model = with_capri();
+    let title = "Add a new export button";
+    model.threads.get_mut(&REDIS).unwrap().title = title.into();
+    let says_now = "Tell the new export one to commit.";
+    let effects = wish(&mut model, 1, says_now, title, "# | Commit");
+    assert_eq!(sent(&said(&mut model, &effects)), ["Commit"]);
+}
