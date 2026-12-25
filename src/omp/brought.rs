@@ -13,7 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// OMP's folder in a project.
-const OMP: &str = ".omp";
+pub(super) const OMP: &str = ".omp";
 /// What of that holds code, and what each thing in it is.
 const FOLDERS: [(&str, &str); 5] = [
     ("extensions", "extension"),
