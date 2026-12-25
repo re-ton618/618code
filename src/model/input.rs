@@ -78,13 +78,14 @@ impl Model {
         let message = match action {
             Action::NewThread => return self.start(now, window, None, None),
             Action::NextWaiting => {
-                let others = chrome::others(self, focus.and_then(Kind::thread));
-                return match others {
-                    Some(of) if of.group == Group::Waiting => {
-                        self.shown_by_key(window, Kind::Thread(of.next))
-                    }
-                    _ => Vec::new(),
-                };
+                let front = focus.and_then(Kind::thread);
+                let others = chrome::others(self, front).filter(|of| of.group == Group::Waiting);
+                // The only one is the next again, which gives it the keyboard.
+                let waits = |id: &ThreadId| select::status(self, *id).awaits_user();
+                let next = others.map(|of| of.next).or(front.filter(waits));
+                return next.map_or_else(Vec::new, |next| {
+                    self.shown_by_key(window, Kind::Thread(next))
+                });
             }
             Action::FocusComposer => return self.focus_composer(now, window, focus),
             Action::Dictate => return self.speak_by_key(now, window, focus),

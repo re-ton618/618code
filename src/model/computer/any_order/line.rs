@@ -136,6 +136,23 @@ impl Both {
         self.at_desk(ModelMessage::Phones(came));
     }
 
+    /// The computer's clock is set `by` this much later.
+    pub(super) fn desk_clock_set(&mut self, by: Millis) {
+        self.note(|| format!("the computer's clock is set by {by}"));
+        self.clock += by;
+        self.desk_began += by;
+        self.phone_began += by;
+        self.behind += by;
+        self.at_desk(ModelMessage::ClockSet(by));
+        if self.there {
+            let told =
+                self.telling
+                    .clock_set(KEY, "Desk".into(), &self.desk, self.desk_began, self.clock);
+            self.tell(told);
+            self.deliver(usize::MAX, 0);
+        }
+    }
+
     pub(super) fn desk_knows_it_left(&mut self) {
         if std::mem::take(&mut self.there) {
             self.telling.left(KEY);

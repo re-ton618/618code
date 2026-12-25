@@ -39,8 +39,8 @@ Options:
 Only you allow, deny and answer, in the app: a message to a thread that waits
 for that is refused. So is one that begins with a / command, but for skills.
 An agent that uses this cannot write to its own thread, nor to one that may do
-more without asking, nor bring the app in front, nor pair a phone. What it writes says that it is
-an agent's.
+more without asking, nor bring the app in front, nor pair a phone. What it
+writes says that it is an agent's.
 
 Exit codes:
   0  Done. wait: the thread finished, or is at rest

@@ -329,13 +329,6 @@ impl Door<'_> {
 
     fn looks(&mut self) {
         let now = Instant::now();
-        match self.no_relay_since {
-            // Where it is found has the relay in it by then.
-            None if self.settles_at.is_none() => self.opened(Ok(())),
-            None => {}
-            Some(since) if now - since >= RELAY_TIME => self.opened(Err(NO_RELAY.to_owned())),
-            Some(_) => {}
-        }
         if self.settles_at.is_some_and(|at| at <= now) {
             self.settles_at = None;
             let place = net::place(&self.endpoint.addr());
@@ -346,6 +339,14 @@ impl Door<'_> {
                     line.say_own(Own::Found(self.place.clone()));
                 }
             }
+        }
+        // After that: nobody may look again once it is settled.
+        match self.no_relay_since {
+            // Where it is found has the relay in it by then.
+            None if self.settles_at.is_none() => self.opened(Ok(())),
+            None => {}
+            Some(since) if now - since >= RELAY_TIME => self.opened(Err(NO_RELAY.to_owned())),
+            Some(_) => {}
         }
         for (key, line) in &self.lines {
             let gauge = self.gauges.entry(*key).or_default();

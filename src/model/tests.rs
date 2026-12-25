@@ -676,6 +676,13 @@ fn the_waiting_key_goes_through_all_that_wait() {
         seen,
         [Some(tab(LIMITS)), Some(tab(OPUS)), Some(tab(LIMITS))]
     );
+
+    // The last one that does is in front, and gets the keyboard back.
+    model.threads.get_mut(&OPUS).unwrap().status = Status::Idle;
+    let effects = key(&mut model, MAIN, Action::NextWaiting);
+    assert!(effects.contains(&Effect::FocusPane(MAIN, tab(LIMITS))));
+    model.threads.get_mut(&LIMITS).unwrap().status = Status::Idle;
+    assert!(key(&mut model, MAIN, Action::NextWaiting).is_empty());
 }
 
 #[test]

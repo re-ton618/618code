@@ -6,15 +6,7 @@ use nsh_core::prelude::*;
 use super::Stays;
 use crate::remote::wire::Notice;
 
-pub(super) fn name() -> String {
-    let given = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .or_else(|| std::env::var("COMPUTERNAME").ok());
-    given
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "Computer".to_owned())
-}
+pub(super) use crate::remote::link::this_computer as name;
 
 pub(super) fn can_scan() -> bool {
     false

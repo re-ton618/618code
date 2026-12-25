@@ -372,6 +372,9 @@ impl Store {
             self.epoch.set(epoch);
             self.agents.with(|agents| agents.clock_set(epoch));
             self.dispatch(Message::ClockSet(by));
+            if by.abs() >= model::computer::CLOCKS_DIFFER {
+                self.tell_phones_the_clock();
+            }
         }
         self.clock.set(now);
     }
