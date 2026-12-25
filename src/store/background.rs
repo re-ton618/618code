@@ -7,7 +7,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use nsh_core::desktop::QuitMode;
-use nsh_core::element::desktop::{on_reopen, quit, set_quit_mode};
+use nsh_core::element::desktop::{on_app_quit, on_reopen, quit, set_quit_mode};
 use nsh_core::prelude::*;
 
 use super::Store;
@@ -43,6 +43,11 @@ impl Store {
     pub(super) fn run_background(&self, mut calls: Calls) {
         let store = *self;
         set_quit_mode(QuitMode::Explicit);
+        // The system ends it too, as the user logs out.
+        on_app_quit(move || {
+            store.keep_all();
+            std::future::ready(())
+        });
         let open = move || store.dispatch(Message::Background(BackgroundMessage::Opening));
         // The Dock of a Mac.
         on_reopen(open);
@@ -99,10 +104,16 @@ impl Store {
     /// The app ends: what waits to be saved is, before the windows go and
     /// give their tabs up.
     pub(super) fn quit(&self) {
-        if !self.closing.replace(true) {
-            self.save();
-            self.close_usage();
+        if !self.closing.get() {
+            self.keep_all();
             quit();
         }
+    }
+
+    /// The app ends, and nothing that is told from now on is to be kept.
+    fn keep_all(&self) {
+        self.closing.replace(true);
+        self.save();
+        self.close_usage();
     }
 }

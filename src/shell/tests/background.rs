@@ -2,13 +2,14 @@
 //! or ends, and asks before it cuts an agent short.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::json;
 
 use super::agents::{AUDIO, app, chunk, result, send};
 use super::{SOON, count, gone, seconds, start_on};
-use crate::storage::SETTINGS_KEY;
+use crate::storage::{SETTINGS_KEY, WORK_KEY};
 use crate::testing::Fake;
 
 const KEEP: &str = "label:Keep running";
@@ -151,4 +152,32 @@ fn a_pane_that_filled_the_window_fills_it_again() {
     close(&mut app);
     app.reopen().unwrap();
     app.wait_for(FILLS).unwrap();
+}
+
+#[test]
+fn what_is_typed_is_kept_while_it_goes_on_and_as_the_system_ends_the_app() {
+    let storage = MemoryStorage::new(None);
+    let mut app = start_on(storage.clone(), Arc::<Fake>::default(), false);
+    let kept = |text: &str| {
+        let entries = storage.entries();
+        entries
+            .get(WORK_KEY)
+            .is_some_and(|work| work.contains(text))
+    };
+    let type_on = |app: &mut Headless, words: std::ops::Range<u32>| {
+        for word in words {
+            app.type_text("label:Message", &format!("w{word} "))
+                .unwrap();
+            app.run_for(Duration::from_millis(200)).unwrap();
+        }
+    };
+    // Never at rest for long enough.
+    type_on(&mut app, 0..5);
+    assert!(!kept("w0"));
+    type_on(&mut app, 5..15);
+    assert!(kept("w0 "));
+    app.type_text("label:Message", "the end").unwrap();
+    assert!(!kept("the end"));
+    drop(app);
+    assert!(kept("the end"));
 }

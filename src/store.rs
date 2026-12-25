@@ -73,6 +73,9 @@ const PANE_LIT: Duration = Duration::from_secs(2);
 const PANES_SETTLE: Duration = Duration::from_millis(250);
 /// How long a change waits to be saved: a drag makes many of them.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+/// How long one waits at the most, while others go on to come: the app may
+/// be ended at any time.
+const SAVE_BY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Store {
@@ -162,8 +165,11 @@ struct Unsaved {
     layout: bool,
     work: bool,
     talk: bool,
-    /// Counts the changes: only the last one's wait ends in a save.
+    /// Counts the changes: only the last one's wait ends in a save, or one
+    /// that is over late.
     changes: u64,
+    /// When the first of them came.
+    since: Option<Instant>,
 }
 
 /// The store, in the body of any view.
@@ -575,10 +581,16 @@ impl Store {
         let mine = self.unsaved.with(|unsaved| {
             change(unsaved);
             unsaved.changes += 1;
+            unsaved.since.get_or_insert_with(nsh_core::time::now);
             unsaved.changes
         });
         set_timeout(SAVE_DELAY, move || {
-            if store.unsaved.with(|unsaved| unsaved.changes) == mine {
+            let now = nsh_core::time::now();
+            let is_time = store.unsaved.with(|unsaved| {
+                let late = |since| now.saturating_duration_since(since) >= SAVE_BY;
+                unsaved.changes == mine || unsaved.since.is_some_and(late)
+            });
+            if is_time {
                 store.save();
             }
         });
