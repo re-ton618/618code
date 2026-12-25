@@ -152,6 +152,17 @@ fn a_code_lets_one_phone_in_once_and_a_phone_that_is_removed_is_put_out() {
 }
 
 #[test]
+fn a_phone_that_cannot_keep_a_key_says_so_as_it_is_paired() {
+    let folder = folder();
+    // There is a file where its data would go.
+    let mut pocket = pocket(&folder.join("a"));
+    let (computer, secret) = (crate::testing::desk(), SECRET);
+    pairs(&pocket, Code { computer, secret });
+    let why = hears!(pocket, Event::NotPaired(why) => why.clone());
+    assert!(why.starts_with("The key of this device could not be"));
+}
+
+#[test]
 fn what_is_said_comes_in_order_whatever_its_length() {
     let mut both = both();
     // Hard to deflate, and more than what is sent without being taken.

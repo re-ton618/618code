@@ -238,9 +238,10 @@ impl Seek<'_> {
                 }
                 () = sleeps => {
                     let now = Instant::now();
+                    let mut goes_on = true;
                     if self.again.is_some_and(|at| at <= now) {
                         self.again = None;
-                        self.tries().await;
+                        goes_on = self.tries().await;
                     }
                     if self.quiet_at.is_some_and(|at| at <= now) {
                         self.quiet_at = None;
@@ -252,7 +253,7 @@ impl Seek<'_> {
                         looks_at = now + if self.goal.eager { LOOKS } else { LOOKS_ASIDE };
                         self.looks(now);
                     }
-                    true
+                    goes_on
                 }
             };
             if !goes_on {
@@ -345,8 +346,8 @@ impl Seek<'_> {
         self.again = None;
     }
 
-    /// Tries once to come in.
-    async fn tries(&mut self) {
+    /// Tries once to come in. Whether there is still something to look for.
+    async fn tries(&mut self) -> bool {
         let often = self.failed > 0 && self.failed.is_multiple_of(ANEW);
         let anew = std::mem::take(&mut self.anew) || often;
         let relay = &self.goal.computer.place.relay;
@@ -361,15 +362,26 @@ impl Seek<'_> {
             };
             match made {
                 Ok(made) => self.endpoint = Some(made),
-                Err(why) => return self.fails(why),
+                // It is this phone's own trouble, which the user is to hear of.
+                Err(why) if self.goal.pairs.is_some() => {
+                    self.tell(Event::NotPaired(why));
+                    return false;
+                }
+                Err(why) => {
+                    self.fails(why);
+                    return true;
+                }
             }
             self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
         }
-        let Some(made) = &self.endpoint else { return };
+        let Some(made) = &self.endpoint else {
+            return true;
+        };
         let endpoint = made.endpoint.clone();
         let Computer { key, place, .. } = &self.goal.computer;
         let Ok(id) = EndpointId::from_bytes(&key.0) else {
-            return self.fails(AWAY.to_owned());
+            self.fails(AWAY.to_owned());
+            return true;
         };
         let relay = place.relay.as_ref().and_then(|relay| relay.parse().ok());
         let ips = place
@@ -394,6 +406,7 @@ impl Seek<'_> {
             let _ = met.send(Met::Tried(number, tried)).await;
         });
         self.tries = Some((number, task.abort_handle()));
+        true
     }
 
     /// It is not there, for this reason: when it is looked for next.
