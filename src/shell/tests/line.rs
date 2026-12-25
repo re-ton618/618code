@@ -7,7 +7,7 @@ use std::time::Duration;
 use nsh_testing::{Headless, MemoryStorage};
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::agents::{AUDIO, FRAME, chunk, send};
+use super::agents::{AUDIO, FRAME, chunk, draws_nothing_but_its_entry, send};
 use super::{SOON, seconds, start_with};
 use crate::agent::ThreadId;
 use crate::instance::said::{Answer, Pairing, Request, Why};
@@ -219,6 +219,14 @@ fn a_phone_is_told_of_a_stream_once_a_second_and_at_once_of_what_it_did() {
 }
 
 #[test]
+fn a_phone_that_looks_on_has_the_computer_draw_no_more() {
+    let mut desk = Desk::paired("line-draws", RESTING);
+    draws_nothing_but_its_entry(&mut desk.app, &desk.fake);
+    let is_said = |told: &ToPhone| matches!(told, ToPhone::Said(_));
+    assert!(desk.told().iter().any(is_said));
+}
+
+#[test]
 fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file() {
     let mut desk = Desk::paired("line-wants", RESTING);
     let thread = RESTING;
@@ -226,9 +234,13 @@ fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file
     let entry: Entry = serde_json::from_slice(&entry).unwrap();
     assert_eq!(entry.left_out, 0);
     assert!(desk.wants(Want::Entry { thread, entry: 999 }).is_err());
-    let typed = "a".to_owned();
     // Its folder is nowhere.
-    assert_eq!(desk.wants(Want::Names { thread, typed }).unwrap(), b"[]");
+    let names = |project, typed: &str| Want::Names {
+        project,
+        typed: typed.into(),
+    };
+    assert_eq!(desk.wants(names(0, "a")).unwrap(), b"[]");
+    assert!(desk.wants(names(99, "a")).is_err());
 
     let picture = desk.data.join("shot.png");
     image::RgbImage::new(300, 200).save(&picture).unwrap();

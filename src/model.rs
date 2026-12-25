@@ -37,7 +37,6 @@ pub(crate) mod chat;
 pub(crate) mod chrome;
 mod clock;
 pub(crate) mod commands;
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 pub(crate) mod computer;
 pub(crate) mod context;
 pub(crate) mod conversation;
@@ -54,7 +53,6 @@ pub(crate) mod news;
 pub(crate) mod outside;
 pub(crate) mod pace;
 pub(crate) mod pasted;
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 pub(crate) mod phones;
 pub(crate) mod pictures;
 pub(crate) mod projects;

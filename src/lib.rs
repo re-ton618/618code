@@ -10,7 +10,6 @@ pub mod app;
 mod awake;
 mod cli;
 mod clock;
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 mod device;
 mod editors;
 mod files;
@@ -27,7 +26,6 @@ mod pictures;
 mod plain;
 mod programs;
 mod readable;
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 mod remote;
 mod search;
 mod shell;

@@ -372,11 +372,11 @@ impl Store {
             if still.is_none_or(|(of, typed)| !Arc::ptr_eq(&of, &names) || typed != query) {
                 return;
             }
-            let Some(thread) = store.peek(computer::names_known_in) else {
+            let Some(project) = store.peek(hints::typed_in_project) else {
                 return;
             };
             let want = Want::Names {
-                thread: thread.0,
+                project: project.0,
                 typed: query.clone(),
             };
             let found = store.ask_computer(want).await.and_then(|bytes| {

@@ -21,7 +21,7 @@ use crate::agent::RequestId;
 use crate::model::aim::Aim;
 use crate::model::aside::Message as AsideMessage;
 use crate::model::steering::Way;
-use crate::model::thread::Draft;
+use crate::model::thread::{Draft, Queued};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Effect, EntryId, Millis, Model, Reach, ThreadId};
 use crate::readable::Readable;
@@ -105,17 +105,41 @@ pub(in crate::model) enum Goes {
     Nowhere,
 }
 
+impl Act {
+    /// The thread it is for; 0 where it is for none that is there.
+    fn thread(&self) -> ThreadId {
+        ThreadId(match self {
+            Self::Start { .. } | Self::Unknown => 0,
+            Act::Send { thread, .. }
+            | Self::Stop { thread }
+            | Self::Decide { thread, .. }
+            | Self::Reply { thread, .. }
+            | Self::Unqueue { thread, .. }
+            | Self::SteerQueued { thread, .. }
+            | Self::TakeBack { thread, .. }
+            | Self::TypedAgain { thread, .. }
+            | Self::SetUp { thread, .. }
+            | Self::PutLimitAway { thread }
+            | Self::Archive { thread }
+            | Self::Settle { thread }
+            | Self::Snooze { thread, .. }
+            | Self::BringBack { thread }
+            | Self::Mute { thread, .. }
+            | Self::ReadAgain { thread } => *thread,
+        })
+    }
+}
+
 impl OnItsWay {
     fn thread(&self) -> ThreadId {
-        ThreadId(self.begins.unwrap_or(match &self.act {
-            Act::Start { .. } => 0,
+        self.begins.map_or_else(|| self.act.thread(), ThreadId)
+    }
+
+    /// The thread it is for, which began here, has the number `id` there.
+    fn is_for(&mut self, id: ThreadId) {
+        match &mut self.act {
             Act::Send { thread, .. }
             | Act::Stop { thread }
-            | Act::Decide { thread, .. }
-            | Act::Reply { thread, .. }
-            | Act::Unqueue { thread, .. }
-            | Act::SteerQueued { thread, .. }
-            | Act::TakeBack { thread, .. }
             | Act::SetUp { thread, .. }
             | Act::PutLimitAway { thread }
             | Act::Archive { thread }
@@ -123,20 +147,21 @@ impl OnItsWay {
             | Act::Snooze { thread, .. }
             | Act::BringBack { thread }
             | Act::Mute { thread, .. }
-            | Act::ReadAgain { thread } => *thread,
-        }))
-    }
-
-    /// The thread it is for has the number `id` there. What is said to one that
-    /// just began is no more than messages.
-    fn is_for(&mut self, id: ThreadId) {
-        if let Act::Send { thread, .. } = &mut self.act {
-            *thread = id.0;
+            | Act::ReadAgain { thread } => *thread = id.0,
+            // Nothing is asked in one before it is there.
+            Act::Start { .. }
+            | Act::Decide { .. }
+            | Act::Reply { .. }
+            | Act::Unqueue { .. }
+            | Act::SteerQueued { .. }
+            | Act::TakeBack { .. }
+            | Act::TypedAgain { .. }
+            | Act::Unknown => {}
         }
     }
 
     /// The message of the user's, or the answer.
-    fn text(&self) -> Option<&str> {
+    pub(super) fn text(&self) -> Option<&str> {
         match &self.act {
             Act::Send { text, .. } | Act::Start { text, .. } | Act::Reply { text, .. } => {
                 Some(text)
@@ -258,15 +283,24 @@ pub(in crate::model) fn goes(model: &mut Model, now: Millis, message: &ThreadMes
     }
     let is_own = |id: ThreadId| id.0 >= OWN_THREADS;
     match *message {
-        ThreadMessage::Archived(id) if is_own(id) => {
-            model.take_back_messages(now, id);
-            Goes::Away(id)
+        ThreadMessage::Archived(id) => {
+            if is_own(id) {
+                model.take_back_messages(now, id);
+            }
+            if is_only_here(model, id) {
+                return Goes::Away(id);
+            }
+            model.nothing_waits(id, true);
+            Goes::There(Act::Archive { thread: id.0 })
         }
         ThreadMessage::Stopped(id) => {
             let took_back = model.take_back_messages(now, id);
             let runs = model.threads.get(&id).is_some_and(|of| of.status.in_turn());
             match (runs, took_back) {
-                (true, _) if !is_own(id) => Goes::There(Act::Stop { thread: id.0 }),
+                (true, _) if !is_only_here(model, id) => {
+                    model.nothing_waits(id, false);
+                    Goes::There(Act::Stop { thread: id.0 })
+                }
                 (_, true) => Goes::Nowhere,
                 _ => Goes::Here,
             }
@@ -287,7 +321,7 @@ pub(in crate::model) fn goes(model: &mut Model, now: Millis, message: &ThreadMes
         | ThreadMessage::EffortChosen(id, _)
         | ThreadMessage::PermissionChosen(id, _)
         | ThreadMessage::LimitsChosen(id, _)
-            if !is_own(id) =>
+            if !is_only_here(model, id) =>
         {
             Goes::SetUp(id)
         }
@@ -321,15 +355,23 @@ pub(in crate::model) fn goes(model: &mut Model, now: Millis, message: &ThreadMes
             request: request.0,
             text: text.to_string(),
         }),
-        ThreadMessage::LimitPutAway(id) => Goes::There(Act::PutLimitAway { thread: id.0 }),
+        ThreadMessage::LimitPutAway(id) if !is_only_here(model, id) => {
+            Goes::There(Act::PutLimitAway { thread: id.0 })
+        }
         ThreadMessage::ReadAgain(id) => Goes::There(Act::ReadAgain { thread: id.0 }),
-        ThreadMessage::Archived(id) => Goes::There(Act::Archive { thread: id.0 }),
-        ThreadMessage::Muted(id, muted) if !is_own(id) => Goes::There(Act::Mute {
+        ThreadMessage::Muted(id, muted) if !is_only_here(model, id) => Goes::There(Act::Mute {
             thread: id.0,
             muted,
         }),
         _ => Goes::Here,
     }
+}
+
+/// Whether the computer knows nothing of the thread, and nothing is on its way
+/// that begins it there.
+fn is_only_here(model: &Model, id: ThreadId) -> bool {
+    let of = model.computer.as_ref();
+    id.0 >= OWN_THREADS && !of.is_some_and(|of| of.does.has(id))
 }
 
 /// The same of what puts a thread out of the way.
@@ -338,16 +380,21 @@ pub(in crate::model) fn goes_aside(model: &Model, message: &AsideMessage) -> Goe
     if of.is_none_or(|of| of.does.again) {
         return Goes::Here;
     }
-    let act = match *message {
-        AsideMessage::Settled(id, _) => Act::Settle { thread: id.0 },
-        AsideMessage::Snoozed(id, until, _) => Act::Snooze {
-            thread: id.0,
-            until,
-        },
-        AsideMessage::BroughtBack(id) => Act::BringBack { thread: id.0 },
+    let (id, act) = match *message {
+        AsideMessage::Settled(id, _) => (id, Act::Settle { thread: id.0 }),
+        AsideMessage::Snoozed(id, until, _) => {
+            // By the computer's clock.
+            let until = until + of.and_then(|of| of.ahead).unwrap_or_default();
+            let thread = id.0;
+            (id, Act::Snooze { thread, until })
+        }
+        AsideMessage::BroughtBack(id) => (id, Act::BringBack { thread: id.0 }),
         _ => return Goes::Here,
     };
-    Goes::There(act)
+    match is_only_here(model, id) {
+        true => Goes::Here,
+        false => Goes::There(act),
+    }
 }
 
 /// A message that is about to be sent, and how much there was before it.
@@ -394,9 +441,10 @@ impl Model {
         let does = &mut of.does;
         // By the clock, so that none comes twice, not even after a restart.
         does.last = (does.last + 1).max((of.epoch + now).unsigned_abs() * 1_000);
+        let run = of.shows.get(&act.thread()).copied();
         let act = OnItsWay {
             number: does.last,
-            run: of.run,
+            run: run.unwrap_or(of.run),
             act,
             files,
             begins,
@@ -407,7 +455,10 @@ impl Model {
             queued: None,
         };
         let id = act.thread();
-        does.refused.remove(&id);
+        // That is not of the user's doing.
+        if !matches!(act.act, Act::TypedAgain { .. }) {
+            does.refused.remove(&id);
+        }
         // Only the last choice counts.
         let is_choice = |act: &OnItsWay| matches!(act.act, Act::SetUp { .. });
         if is_choice(&act) {
@@ -517,6 +568,10 @@ impl Model {
         if taken.is_empty() {
             return false;
         }
+        if taken.iter().any(|act| act.begins.is_some()) {
+            // It does not begin there: nothing else can be done with it either.
+            of.does.acts.retain(|act| act.thread() != id);
+        }
         of.unkept = true;
         // Their files are of no act any more.
         of.does.puts = None;
@@ -531,6 +586,52 @@ impl Model {
             let typed = std::mem::take(&mut desk.draft);
             desk.draft = Draft::join(acts.iter().map(OnItsWay::draft), typed);
         }
+    }
+
+    /// The turn is to stop: what waits on the computer comes back from there, if it
+    /// did not go out meanwhile. The agent is waited for to tell of what is on its
+    /// way into the turn, but not twice, nor where all `ends`.
+    fn nothing_waits(&mut self, id: ThreadId, ends: bool) {
+        if let Some(thread) = self.threads.get_mut(&id) {
+            thread.queue.clear();
+            if ends || thread.stopping {
+                thread.steered.clear();
+            }
+        }
+    }
+
+    /// The computer does not send these any more, which were written here: they
+    /// are typed again, once. What the last run kept of it may be old.
+    pub(super) fn types_returned(
+        &mut self,
+        now: Millis,
+        id: ThreadId,
+        mut returned: Vec<Queued>,
+    ) -> Vec<Effect> {
+        let Some(of) = self.computer.as_mut().filter(|of| of.is_told) else {
+            return Vec::new();
+        };
+        for act in &of.does.acts {
+            if let Act::TypedAgain { thread, messages } = &act.act
+                && *thread == id.0
+            {
+                returned.retain(|of| !messages.contains(&of.id));
+            }
+        }
+        if returned.is_empty() {
+            return Vec::new();
+        }
+        for file in returned.iter().flat_map(|of| &of.draft.files) {
+            of.does.knows_file(file);
+        }
+        let (thread, messages) = (id.0, returned.iter().map(|of| of.id).collect());
+        if let Some(desk) = self.desk_mut(id) {
+            let typed = std::mem::take(&mut desk.draft);
+            desk.draft = Draft::join(returned.into_iter().map(|of| of.draft), typed);
+        }
+        let act = Act::TypedAgain { thread, messages };
+        self.is_on_its_way(now, act, Vec::new(), None);
+        vec![Effect::SaveWork]
     }
 
     /// The message that shows under this number is not to be sent, if it did not

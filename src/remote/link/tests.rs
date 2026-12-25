@@ -232,9 +232,8 @@ fn pictures_come_and_files_go_beside_the_line() {
     let file = both.there.0.join("a \"photo\".png");
     std::fs::write(&file, &picture).unwrap();
     both.pocket.orders.send(Order::Put(8, file)).unwrap();
-    let path = hears!(both.desk, Hears::Put(_, path) => path.clone());
-    let there = hears!(both.pocket, Event::IsPut(8, put) => put.clone());
-    assert_eq!(there.as_deref(), Ok(path.to_str().unwrap()));
+    let path = hears!(both.pocket, Event::IsPut(8, put) => put.clone()).unwrap();
+    let path = std::path::PathBuf::from(path);
     assert!(path.starts_with(both.here.0.join("from-phones")));
     assert!(path.to_str().unwrap().ends_with("-a__photo_.png"));
     assert!(std::fs::read(&path).unwrap() == picture);

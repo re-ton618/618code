@@ -3,7 +3,8 @@
 //! ([`Entry::light`]): commands print megabytes that few look at.
 
 use nsh_core::prelude::SharedString;
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Choice;
 use crate::agent::{
@@ -21,15 +22,31 @@ const BEGINS: usize = 200;
 const VERY_LONG: usize = 12_000;
 /// The most of what a tool printed that is ever told, its end.
 const MOST_PRINTED: usize = 256 * 1024;
+const UNKNOWN: &str = "This can only be seen with a newer 618code on this phone.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub(crate) at: i64,
+    #[serde(deserialize_with = "known")]
     pub(crate) kind: Kind,
     /// How many letters of it were left out, which can be asked for
     /// ([`super::Want::Entry`]).
     #[serde(default, skip_serializing_if = "is_none")]
     pub(crate) left_out: u32,
+}
+
+/// What a later app tells of has its place, and says what it is.
+fn known<'a, D: Deserializer<'a>>(from: D) -> Result<Kind, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Told {
+        Known(Kind),
+        Other(IgnoredAny),
+    }
+    Ok(match Told::deserialize(from)? {
+        Told::Known(kind) => kind,
+        Told::Other(_) => Kind::Printed(UNKNOWN.to_owned()),
+    })
 }
 
 fn is_none(left_out: &u32) -> bool {
@@ -594,6 +611,22 @@ mod tests {
             assert_eq!(told(&there), told(entry));
         }
         assert!(kinds.len() >= 7, "{}", kinds.len());
+    }
+
+    #[test]
+    fn what_a_later_app_tells_has_its_place_and_what_it_wants_is_answered() {
+        use crate::remote::wire::{Act, Said, ToComputer};
+        let told = r#"{"thread": 1, "length": 2, "entries": [
+            [0, {"at": 5, "kind": {"dance": {"steps": 3}}}],
+            [1, {"at": 5, "kind": {"assistant": {"text": "So.", "streaming": false}}}]]}"#;
+        let said: Said = serde_json::from_str(told).unwrap();
+        assert_eq!(said.entries[0].1.kind, Kind::Printed(UNKNOWN.to_owned()));
+        assert!(matches!(said.entries[1].1.kind, Kind::Assistant { .. }));
+        let told = r#"{"do": {"number": 7, "run": 1, "what": {"dance": {"thread": 1}}}}"#;
+        let ToComputer::Do { number, what, .. } = serde_json::from_str(told).unwrap() else {
+            panic!("it is heard");
+        };
+        assert_eq!((number, what), (7, Act::Unknown));
     }
 
     #[test]

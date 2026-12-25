@@ -133,13 +133,14 @@ impl Telling {
     }
 
     /// The phone is there, and knows nothing: what it is told first, by an app
-    /// on a computer that is called `name`.
+    /// on a computer that is called `name`, as the system's `clock` is so.
     pub(crate) fn came(
         &mut self,
         phone: Key,
         name: String,
         model: &Model,
         epoch: Millis,
+        clock: Millis,
     ) -> Vec<ToPhone> {
         let documents = self.documents(model, epoch);
         let mut told = Told::default();
@@ -150,6 +151,7 @@ impl Telling {
             name,
             speaks: wire::SPEAKS,
             run: self.run,
+            clock: Some(clock),
         };
         vec![hello, ToPhone::Is(all), ToPhone::Whole]
     }
@@ -561,6 +563,7 @@ fn thread(of: &Thread, epoch: Millis) -> told::Thread {
         aside_at: of.aside_at + epoch,
         queue: of.queue.iter().map(|of| waits(of, false)).collect(),
         steered: of.steered.iter().map(on_its_way).collect(),
+        returned: of.returned.iter().map(|of| waits(of, false)).collect(),
         stopping: of.stopping,
         limit: of.limit,
         cost: of.cost,

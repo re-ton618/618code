@@ -156,7 +156,7 @@ pub(crate) fn this_computer() -> String {
 pub(crate) mod computer {
     use super::super::pairing::{Code, Key, Secret};
     use super::super::wire::{ToComputer, ToPhone, Want};
-    use super::{PathBuf, Way};
+    use super::Way;
 
     #[derive(Debug)]
     pub(crate) enum Order {
@@ -194,9 +194,6 @@ pub(crate) mod computer {
         Told(Key, ToComputer),
         /// A phone asks for something, to be answered under this number.
         Wants(Key, u64, Want),
-        /// A phone put a file here, which it was told then. It is the app's to
-        /// delete.
-        Put(Key, PathBuf),
     }
 }
 

@@ -243,6 +243,7 @@ fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
             name: "tower".into(),
             speaks: 1,
             run: 7,
+            clock: None,
         },
         is("project/0", json!({ "folder": "/nowhere/harbor" })),
         is(

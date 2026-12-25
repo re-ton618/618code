@@ -274,13 +274,11 @@ impl Conversation {
     }
 
     /// How often anything changed here.
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) fn changes(&self) -> u64 {
         self.changes
     }
 
     /// Those that are new or changed since there were so many changes.
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) fn changed_since(&self, changes: u64) -> impl Iterator<Item = (EntryId, &Entry)> {
         let changed = self.iter().zip(&self.changed);
         changed.filter_map(move |(entry, at)| (*at > changes).then_some(entry))

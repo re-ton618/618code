@@ -101,10 +101,14 @@ pub(super) fn drawn(item: &MountItem) -> Option<NodeId> {
 #[test]
 fn text_that_streams_in_draws_nothing_but_its_entry() {
     let (mut app, fake) = app(false);
-    send(&mut app, &fake, AUDIO, "How does this work?");
+    draws_nothing_but_its_entry(&mut app, &fake);
+}
+
+pub(super) fn draws_nothing_but_its_entry(app: &mut Headless, fake: &Fake) {
+    send(app, fake, AUDIO, "How does this work?");
     fake.says(chunk("The decoder fills a ring"));
     app.wait_for("text:/The decoder fills/").unwrap();
-    seconds(&mut app, 1);
+    seconds(app, 1);
 
     let batches: Arc<Mutex<Vec<HashSet<NodeId>>>> = Arc::default();
     let seen = batches.clone();
@@ -122,15 +126,15 @@ fn text_that_streams_in_draws_nothing_but_its_entry() {
 
     // The chat is right of the sidebar, under the tabs and over the bar.
     let (left, top) = {
-        let sidebar = bounds(&app, "label:Flaky checkout test");
-        let tab = bounds(&app, "role:tab >> text:Fix login");
+        let sidebar = bounds(app, "label:Flaky checkout test");
+        let tab = bounds(app, "role:tab >> text:Fix login");
         (
             sidebar.origin.x.0 + sidebar.size.width.0,
             tab.origin.y.0 + tab.size.height.0,
         )
     };
     // Past the window's end is what a conversation has out of view.
-    let bar = bounds(&app, "label:Active threads").origin.y.0..WINDOW.height.0;
+    let bar = bounds(app, "label:Active threads").origin.y.0..WINDOW.height.0;
     let outside: HashSet<NodeId> = app
         .screen()
         .layout_nodes()
