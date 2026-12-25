@@ -1,21 +1,19 @@
 //! What several regions draw the same way.
 
-use nsh_base::theme;
+use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
 use super::beat::beat;
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::{Model, Status};
-use crate::theme as tokens;
-use crate::ui::Icon;
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
+use crate::ui::{Icon, Tone, chrome_button, hint};
 
 /// A bar, its line included.
 pub(super) const BAR_HEIGHT: f32 = 40.0;
-/// An icon cell of a bar, its edge included.
-pub(super) const BAR_CELL_WIDTH: f32 = 40.0;
-/// The cell that opens the menu of what is beside it, its edge included.
-pub(super) const MORE_WIDTH: f32 = 24.0;
-pub(super) const MORE_ICON_SIZE: f32 = 10.0;
+/// An icon cell of a bar, its edge included: square between the lines, as
+/// every cell is that has only an icon.
+pub(super) const BAR_CELL_WIDTH: f32 = BAR_HEIGHT - CHROME_BORDER_WIDTH;
 /// Icons in bars and headers.
 pub(super) const BAR_ICON_SIZE: f32 = 12.0;
 /// The header of a tab group or of the sidebar: its cells are this tall,
@@ -30,6 +28,23 @@ const SQUARE_SIZE: f32 = 6.0;
 pub(super) fn keys(model: &Model, action: Action) -> SharedString {
     let keys = model.settings.keybinds.keystroke(action);
     keys.map_or_else(SharedString::default, |keys| keys.label(OS, APPLE).into())
+}
+
+/// The cell that puts a strip away, with its left edge. It is as wide as the
+/// strip is tall, which goes by its text.
+pub(super) fn dismiss(on_press: impl Fn() + 'static) -> ButtonElement {
+    let width = signal(BAR_CELL_WIDTH);
+    chrome_button(Icon::Close, BAR_ICON_SIZE, "Dismiss", Tone::Quiet, on_press)
+        .on_layout(move |frame: &Bounds<Points>| {
+            width.set(frame.size.height.0 + CHROME_BORDER_WIDTH);
+        })
+        .w(move || px(width.get()))
+        // The strip has no height for a cell to be all of: it stretches to it.
+        .h(Length::Auto)
+        .self_stretch()
+        .border_l_1()
+        .border_color(move || theme().border)
+        .tooltip(hint("Dismiss"))
 }
 
 /// The mark of a thread that is at work or needs a look: a live square while

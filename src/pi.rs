@@ -33,9 +33,11 @@ pub(crate) mod sessions;
 mod steering;
 #[cfg(test)]
 mod tests;
+mod told;
 mod tools;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use nsh_core::prelude::SharedString;
@@ -397,7 +399,7 @@ impl Pi {
         let heard = self.heard.clone();
         let pipe = self.programs.start(
             &setup.folder,
-            &launch(setup),
+            &[launch(setup), told::args(Path::new(setup.folder.as_str()))].concat(),
             &instance::mark(thread),
             Ends::ByItself,
             Box::new(move |frame| {

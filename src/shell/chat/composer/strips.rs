@@ -11,7 +11,6 @@ use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::shell::chat::compact::one_line;
-use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
@@ -78,7 +77,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
         let send = move |message| store.dispatch(Message::Threads(message));
         let cell = |icon, label, tone, on_press: Box<dyn Fn()>| {
             chrome_button(icon, REMOVE_ICON_SIZE, label, tone, on_press)
-                .w(px(BAR_CELL_WIDTH))
+                .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
                 .border_l_1()
                 .border_color(move || theme().border)
         };
