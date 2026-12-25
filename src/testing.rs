@@ -976,6 +976,7 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         shells: fake.clone(),
         awake: fake,
         places,
+        carrier: Arc::new(crate::remote::link::Iroh),
     };
     let Some(change) = phone else {
         return crate::root(model, epoch, reached, computer, calls).into_element();

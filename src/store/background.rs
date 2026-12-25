@@ -96,7 +96,7 @@ impl Store {
 
     /// The app ends, and nothing that is told from now on is to be kept.
     /// Done once the usage is kept too, which takes more than a moment.
-    fn keep_all(&self) -> impl Future<Output = ()> + use<> {
+    pub(super) fn keep_all(&self) -> impl Future<Output = ()> + use<> {
         if !self.closing.replace(true) {
             // Whatever did not say that it changed them.
             self.unsaved.with(|unsaved| unsaved.work = true);

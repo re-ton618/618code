@@ -23,6 +23,9 @@ const AGAIN: Millis = 60_000;
 impl Model {
     /// The user begins to say something to the thread.
     pub(super) fn make_ready(&mut self, now: Millis, id: ThreadId) -> Option<Effect> {
+        if self.computer.is_some() {
+            return None;
+        }
         let thread = self.threads.get(&id)?;
         // What is asked on the side goes to the agent of the thread it is about.
         let id = match thread.works_for() {
