@@ -28,7 +28,9 @@ const FIRST_LAYOUT: &str = "h(t(agents*))";
 
 /// Given once in a run, and kept in the saved layout: the system knows the
 /// window's place by it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub(crate) struct WindowId(pub(crate) u32);
 
@@ -493,7 +495,7 @@ impl Model {
             Kind::File(_) => false,
             Kind::Thread(id) => {
                 let thread = self.threads.get(&id);
-                thread.is_none_or(|thread| thread.parent.is_none())
+                thread.is_none_or(|thread| thread.parent.is_none() || thread.is_side_questions())
             }
             Kind::Agents | Kind::Settings | Kind::Usage | Kind::Capri => true,
         })

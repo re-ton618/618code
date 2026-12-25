@@ -19,7 +19,7 @@ use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
 use crate::model::thread::{Draft, Known};
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Effect, Message, Model, WindowId, select, update};
+use crate::model::{Effect, Message, Model, WindowId, select, side_questions, update};
 use crate::omp::process::Line;
 
 /// How far a time in the past may be from what it was, in milliseconds.
@@ -239,6 +239,90 @@ pub(crate) fn replay(agent: Agent, session: &str) -> Replayed {
     Replayed {
         live,
         past: app.rows(thread),
+        typed,
+    }
+}
+
+/// The same of what is asked about a thread on its side (`ask`); the last
+/// line has what was kept of that. The ids are those that the app gives.
+pub(crate) fn replay_side(session: &str) -> Replayed {
+    let lines = session.lines();
+    let lines: Vec<Value> = lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let epoch = lines[0]["at"].as_i64().unwrap();
+    let mut app = App::new(Agent::Omp, &Work::default(), epoch);
+    app.model.projects = vec![Project::new(ProjectId(0), "/home/me/app".to_owned())];
+    app.tell(Message::Threads(ThreadMessage::Started {
+        window: WindowId::MAIN,
+        profile: None,
+        project: None,
+    }));
+    let thread = select::current(&app.model, WindowId::MAIN).unwrap();
+    let side = |app: &App| side_questions::of(&app.model, thread);
+    let mut prompt = None;
+    let mut early = Some(Vec::new());
+    for line in &lines[..lines.len() - 1] {
+        app.now = line["at"].as_i64().unwrap() - epoch;
+        let user = &line["user"];
+        if let Some(text) = user["prompt"].as_str().or(user["ask"].as_str()) {
+            if user["ask"].is_string() && side(&app).is_none() {
+                app.tell(Message::Threads(ThreadMessage::AskOnSide(thread)));
+            }
+            let to = if user["ask"].is_string() {
+                side(&app).unwrap()
+            } else {
+                thread
+            };
+            let draft = Draft {
+                text: text.to_owned(),
+                ..Draft::default()
+            };
+            app.tell(Message::Threads(ThreadMessage::Prompted(to, draft)));
+            for said in early.take().into_iter().flatten() {
+                app.says(said);
+            }
+        } else if user["stop"] == true {
+            let side = side(&app).unwrap();
+            app.tell(Message::Threads(ThreadMessage::Stopped(side)));
+        }
+        let mut said = line["said"].clone();
+        if said["id"] == "P1" {
+            let told = app.fake.told();
+            let sent = told.into_iter().find_map(|line| match line {
+                Line::Prompt { id, .. } => Some(id),
+                Line::Json(_) => None,
+            });
+            prompt = prompt.or(sent);
+            said["id"] = prompt.clone().unwrap().into();
+        }
+        if let Some(early) = &mut early {
+            early.push(said);
+        } else if !said.is_null() {
+            app.says(said);
+        }
+    }
+    let side = side(&app).unwrap();
+    assert!(!app.model.threads[&thread].status.in_turn());
+    assert!(!app.model.threads[&side].status.in_turn());
+    assert!(
+        !app.rows(thread)
+            .iter()
+            .any(|(row, _)| row.contains("ships"))
+    );
+    let live = app.rows(side);
+    let typed = select::unsent(&app.model, side);
+
+    let kept = serde_json::to_string(&app.model.work(epoch)).unwrap();
+    let mut app = App::new(Agent::Omp, &serde_json::from_str(&kept).unwrap(), epoch);
+    app.tell(Message::Threads(ThreadMessage::Shown(side)));
+    let state = lines.iter().find(|line| line["said"]["id"] == "state");
+    app.says(state.unwrap()["said"].clone());
+    app.says(lines.last().unwrap()["said"].clone());
+    assert_eq!(app.model.threads[&side].known, Known::Whole);
+    Replayed {
+        live,
+        past: app.rows(side),
         typed,
     }
 }

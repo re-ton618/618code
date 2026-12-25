@@ -269,6 +269,18 @@ pub(super) fn telling(thread: ThreadId) -> View {
         .child(line)
 }
 
+/// What more is asked about a thread, on its side: with what that runs with.
+pub(super) fn asking(thread: ThreadId) -> View {
+    view()
+        .w_full()
+        .flex_shrink_0()
+        .bg(move || theme().card)
+        .border_t_1()
+        .border_color(move || theme().border)
+        .child(queue(thread))
+        .child(telling(thread).border_t(px(0.0)))
+}
+
 /// Lets files be chosen to go with the message.
 fn attach_cell(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
@@ -332,11 +344,9 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
             let ways = steering::ways(model, thread);
             ways.first()
                 .map_or(Sends::Message, |way| Sends::While(*way))
-        } else if model
-            .threads
-            .get(&thread)
-            .is_some_and(|of| of.status.in_turn() && of.parent.is_none())
-        {
+        } else if model.threads.get(&thread).is_some_and(|of| {
+            of.status.in_turn() && (of.parent.is_none() || of.is_side_questions())
+        }) {
             Sends::Stop
         } else {
             Sends::Nothing

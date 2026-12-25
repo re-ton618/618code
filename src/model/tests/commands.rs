@@ -200,6 +200,7 @@ fn the_apps_own_come_first_and_then_what_the_agent_knows_in_that_folder() {
         "skill",
         "attach",
         "stop",
+        "btw",
     ];
     let theirs = ["compact", "skill:greet", "skill:tidy"];
     assert_eq!(of(&model, LOGIN), [&own[..], &theirs[..]].concat());
@@ -207,7 +208,7 @@ fn the_apps_own_come_first_and_then_what_the_agent_knows_in_that_folder() {
     threads(&mut model, ThreadMessage::DraftChanged(LOGIN, "/cl".into()));
     assert_eq!(of(&model, LOGIN)[..2], ["new", "clear"]);
     // Those of another folder, at rest.
-    let other = ["new", "model", "effort", "permission", "attach"];
+    let other = ["new", "model", "effort", "permission", "attach", "btw"];
     assert_eq!(of(&model, ThreadId(10)), other);
 
     let efforts = commands::choices(&model, LOGIN, "effort");

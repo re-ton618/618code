@@ -256,7 +256,7 @@ impl Thread {
         }
     }
 
-    /// The thread it works for, where the user did not begin it.
+    /// The thread it works for or is about, where it is none of its own.
     pub(crate) fn works_for(&self) -> Option<ThreadId> {
         self.parent.as_ref().map(|parent| parent.thread)
     }
@@ -634,6 +634,7 @@ impl Thread {
             | Event::Woke
             | Event::Steered(_)
             | Event::NotSteered(_)
+            | Event::Side(_)
             | Event::Subagent { .. }
             | Event::ContextTold(_) => {
                 return Reach::Nothing;

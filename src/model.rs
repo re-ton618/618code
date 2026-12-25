@@ -55,6 +55,7 @@ pub(crate) mod saved;
 pub(crate) mod search;
 pub(crate) mod select;
 pub(crate) mod settings;
+pub(crate) mod side_questions;
 pub(crate) mod skills;
 pub(crate) mod steering;
 pub(crate) mod subagents;
@@ -389,7 +390,7 @@ impl Model {
         let threads: BTreeMap<_, _> = work.threads(epoch).map(|of| (of.id, of)).collect();
         let mut recent: Vec<ThreadId> = threads
             .values()
-            .filter(|thread| !thread.archived)
+            .filter(|thread| !thread.archived && thread.parent.is_none())
             .map(|thread| thread.id)
             .collect();
         recent.sort_by_key(|id| std::cmp::Reverse(threads[id].changed_at));

@@ -7,6 +7,7 @@ use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::select;
 use crate::model::settings::Sending;
 use crate::model::steering;
+use crate::model::thread::Thread;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
 use crate::model::{Message, Status, ThreadId};
@@ -39,6 +40,9 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
     let narrow = signal(false);
     let placeholder = store.select(move |model| {
         let of = model.threads.get(&thread);
+        if of.is_some_and(Thread::is_side_questions) {
+            return "Ask about the thread\u{2026}".to_owned();
+        }
         if let Some(handed) = of.filter(|of| of.parent.is_some()) {
             return format!("Tell {} something\u{2026}", handed.title);
         }

@@ -2,7 +2,7 @@
 //! again ([`crate::testing::replay`]).
 
 use crate::agent::Agent;
-use crate::testing::replay::replay;
+use crate::testing::replay::{replay, replay_side};
 
 #[test]
 fn what_steers_a_turn_stands_where_omp_took_it_after_a_restart_too() {
@@ -35,4 +35,21 @@ fn a_turn_was_as_fast_after_a_restart_and_a_request_that_was_stopped_tells_nothi
         let told = says.matches(&format!("count: {requests} }}")).count();
         assert!(says.starts_with(outcome) && told == 2, "{says}");
     }
+}
+
+#[test]
+fn what_was_asked_on_the_side_is_there_after_a_restart_and_never_in_the_thread() {
+    let session = replay_side(include_str!("asked_on_side.jsonl"));
+    session.is_kept();
+    let asked = session
+        .live
+        .iter()
+        .filter(|(row, _)| row.starts_with("user "));
+    assert_eq!(asked.count(), 5);
+    let stopped = session
+        .live
+        .iter()
+        .filter(|(row, _)| row.starts_with("Stopped"));
+    assert_eq!(stopped.count(), 1);
+    assert_eq!(session.typed, "");
 }

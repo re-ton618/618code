@@ -9,6 +9,7 @@ use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
+use super::side_questions;
 use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
@@ -82,6 +83,9 @@ struct SavedThread {
     /// clock: the agent may have it.
     #[serde(default)]
     typed_again: Vec<TypedAgain>,
+    /// The number of the questions about it, and what is typed there.
+    #[serde(default)]
+    side_questions: Option<(u32, String)>,
 }
 
 fn known<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Aside>, D::Error> {
@@ -101,14 +105,23 @@ impl Work {
     }
 
     pub(super) fn next_thread(&self) -> u32 {
-        let last = self.threads.iter().map(|thread| thread.id).max();
+        let sides = self
+            .threads
+            .iter()
+            .filter_map(|of| Some(of.side_questions.as_ref()?.0));
+        let last = self
+            .threads
+            .iter()
+            .map(|thread| thread.id)
+            .chain(sides)
+            .max();
         self.next_thread.max(last.unwrap_or_default() + 1)
     }
 
     /// The threads, at rest. `epoch` is when the app started, in
     /// milliseconds of the system's clock.
     pub(super) fn threads(&self, epoch: Millis) -> impl Iterator<Item = Thread> {
-        self.threads.iter().map(move |saved| {
+        self.threads.iter().flat_map(move |saved| {
             let text = |text: &str| SharedString::from(text.to_owned());
             let desk = Desk {
                 draft: Draft {
@@ -149,7 +162,12 @@ impl Work {
                 thread.known = Known::Unread;
                 thread.doing = "Idle".into();
             }
-            thread
+            let side = saved.side_questions.as_ref().map(|(number, typed)| {
+                let mut side = Thread::side_questions(ThreadId(*number), &thread);
+                side.desk.draft.text.clone_from(typed);
+                side
+            });
+            [thread].into_iter().chain(side)
         })
     }
 
@@ -169,17 +187,12 @@ impl Model {
             thread.parent.is_none() && (thread.begun() || !thread.desk.draft.is_empty())
         };
         let threads = self.threads.values().filter(kept).map(|thread| {
-            let Desk {
-                draft,
-                setup,
-                project,
-            } = &thread.desk;
-            // They would be gone with the app.
-            let steered = thread.steered.iter().filter(|of| !of.taken_back);
-            let waiting = steered.map(|of| &of.message).chain(&thread.queue);
-            let waiting = waiting.map(|message| &message.draft);
-            let unsent = thread.not_taken.iter().chain(waiting).cloned();
-            let draft = Draft::join(unsent, draft.clone());
+            let Desk { setup, project, .. } = &thread.desk;
+            let draft = thread.unsent();
+            let side_questions = side_questions::of(self, thread.id).map(|id| {
+                let typed = self.threads[&id].unsent();
+                (id.0, typed.whole().into_owned())
+            });
             SavedThread {
                 id: thread.id.0,
                 title: thread.title.to_string(),
@@ -215,6 +228,7 @@ impl Model {
                     .iter()
                     .map(|of| of.moved(epoch))
                     .collect(),
+                side_questions,
             }
         });
         Work {

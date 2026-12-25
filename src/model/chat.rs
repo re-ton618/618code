@@ -161,7 +161,10 @@ pub(crate) fn follows_end(model: &Model, thread: ThreadId) -> bool {
 pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Draft> {
     let thread = model.threads.get(&thread)?;
     let (last, _) = thread.conversation.last()?;
-    if last != end || !thread.status.failed() || thread.parent.is_some() {
+    if last != end
+        || !thread.status.failed()
+        || (thread.parent.is_some() && !thread.is_side_questions())
+    {
         return None;
     }
     thread.last_message()

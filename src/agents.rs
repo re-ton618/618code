@@ -21,8 +21,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent::{
-    Ability, Agent, Command, Event, Millis, Order, Permission, Refused, Report, Slashes, ThreadId,
-    TurnSetup,
+    Ability, Agent, Command, Event, Millis, Order, Permission, Refused, Report, SideOrder, Slashes,
+    ThreadId, TurnSetup,
 };
 use crate::model::catalog::Catalog;
 use crate::model::skills::{Ask, Told};
@@ -188,6 +188,11 @@ impl Agents {
         let thread = order.thread;
         if let Command::Remember(TurnSetup { agent, .. })
         | Command::TellContext(TurnSetup { agent, .. })
+        | Command::Side(SideOrder::Remember(TurnSetup { agent, .. }))
+        | Command::Side(SideOrder::Ask {
+            setup: TurnSetup { agent, .. },
+            ..
+        })
         | Command::Prompt {
             setup: TurnSetup { agent, .. },
             ..

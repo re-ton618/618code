@@ -8,6 +8,7 @@ use nsh_core::keymap::{Key, Keystroke, Modifiers, When};
 use super::keybinds::{APPLE, Action};
 use super::settings::ProfileId;
 use super::tabs::{Direction, Kind, Message as TabMessage, Tile};
+use super::thread::Draft;
 use super::threads::{self, Message as ThreadMessage};
 use super::windows::{Message as WindowMessage, Region};
 use super::{Effect, Millis, Model, ThreadId, WindowId, select, windows};
@@ -99,6 +100,12 @@ impl Model {
                 };
                 let sent = ThreadMessage::SentOther(thread);
                 return threads::update(self, now, sent).effects;
+            }
+            Action::AskOnSide => {
+                return match select::current(self, window) {
+                    Some(thread) => self.ask_on_side(now, thread, Draft::default()),
+                    None => Vec::new(),
+                };
             }
             Action::Search => return vec![Effect::FocusSearch(window)],
             Action::ToggleSidebar => {

@@ -10,6 +10,7 @@ use super::parts::{MARK_SIZE, STRIP_HEIGHT, status_mark};
 use crate::model::folders::{self, View as FileView};
 use crate::model::keybinds::Action;
 use crate::model::select;
+use crate::model::side_questions;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
@@ -135,6 +136,10 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
 fn menu(here: Here, kind: Kind, rows: MenuRows) -> MenuRows {
     let Here { store, window } = here;
     let windows = move |message| here.dispatch(Message::Windows(message));
+    let asks = store.peek(|model| {
+        kind.thread()
+            .filter(|&of| side_questions::can_ask(model, of))
+    });
     let (others, alone, running) = store.peek(|model| {
         let others: Vec<(WindowId, SharedString)> = model
             .windows
@@ -178,6 +183,11 @@ fn menu(here: Here, kind: Kind, rows: MenuRows) -> MenuRows {
         })
     })
     .child(menu_divider())
+    .when_some(asks, |rows, thread| {
+        rows.child(menu_row("Ask on the side", move || {
+            here.dispatch(Message::Threads(ThreadMessage::AskOnSide(thread)));
+        }))
+    })
     .when_some(running, |rows, thread| {
         rows.child(menu_row("Stop", move || {
             here.dispatch(Message::Threads(ThreadMessage::Stopped(thread)));

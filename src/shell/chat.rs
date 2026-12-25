@@ -18,6 +18,7 @@ mod local;
 mod menus;
 mod prose;
 mod row;
+mod side_question;
 mod subagent;
 mod tools;
 mod turn;
@@ -67,11 +68,15 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
         untracked(|| store.dispatch(Message::Threads(ThreadMessage::Shown(thread))));
     });
     // Whose it is never changes.
-    let handed = store.peek(|model| {
+    let (handed, side) = store.peek(|model| {
         let of = model.threads.get(&thread);
-        of.is_some_and(|of| of.parent.is_some())
+        let side = of.is_some_and(|of| of.is_side_questions());
+        (!side && of.is_some_and(|of| of.parent.is_some()), side)
     });
-    let (over, under) = if handed {
+    let (over, under) = if side {
+        let [header, field] = side_question::frame(thread);
+        (Some(header), vec![field])
+    } else if handed {
         let [header, field] = subagent::frame(thread);
         (Some(header), vec![field])
     } else {
@@ -90,6 +95,7 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
                     .flex_1()
                     .child(strip("Nothing said yet."))
                     .into_element(),
+                Body::Empty if side => side_question::empty(),
                 Body::Empty => empty::empty(thread).into_element(),
                 Body::Conversation => conversation::conversation(thread).into_element(),
                 Body::Reading => view()

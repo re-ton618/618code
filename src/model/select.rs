@@ -10,6 +10,7 @@ use super::chrome::Group;
 use super::conversation::EntryKind;
 use super::folders;
 use super::settings::ProfileId;
+use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
@@ -59,11 +60,13 @@ pub(crate) fn since(model: &Model, id: ThreadId) -> Option<(Millis, bool)> {
 /// What a tab is called.
 pub(crate) fn tab_title(model: &Model, kind: Kind) -> SharedString {
     match kind {
-        Kind::Thread(id) => model
-            .threads
-            .get(&id)
-            .map(|thread| thread.title.clone())
-            .unwrap_or_default(),
+        Kind::Thread(id) => match side_questions::about(model, id) {
+            Some(about) => format!("Aside: {about}").into(),
+            None => {
+                let thread = model.threads.get(&id);
+                thread.map(|of| of.title.clone()).unwrap_or_default()
+            }
+        },
         Kind::Settings => "Settings".into(),
         Kind::Agents => "Agents".into(),
         Kind::File(id) => folders::open(model, id)

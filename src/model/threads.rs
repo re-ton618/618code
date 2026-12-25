@@ -13,7 +13,7 @@ use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, 
 use super::{aside, catalog, chat, commands, select};
 use crate::agent::{
     Ability, Agent, Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId,
-    SubagentOrder, TurnOutcome, TurnSetup,
+    SideOrder, SubagentOrder, TurnOutcome, TurnSetup,
 };
 
 #[derive(Debug, Clone)]
@@ -67,6 +67,8 @@ pub(crate) enum Message {
     ModelChosen(ThreadId, SharedString),
     EffortChosen(ThreadId, Effort),
     PermissionChosen(ThreadId, Permission),
+    /// The questions about the thread are to show, for one more.
+    AskOnSide(ThreadId),
     /// What waits to be sent may go out now.
     GoOn(ThreadId),
     /// Only one nothing was said in can go elsewhere.
@@ -210,6 +212,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 .chain([Effect::SaveWork])
                 .collect()
         }
+        Message::AskOnSide(id) => model.ask_on_side(now, id, Draft::default()),
         Message::GoOn(id) => match model.go_on(now, id) {
             Some(effect) => vec![effect],
             None => return Reach::Nothing.into(),
@@ -324,6 +327,16 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 reach = Reach::Model;
                 continue;
             }
+            Event::Side(event) => {
+                let (told, effect) = model.side_told(at, thread, *event);
+                reach = reach.max(told).max(if effect.is_some() {
+                    Reach::Model
+                } else {
+                    Reach::Nothing
+                });
+                effects.extend(effect);
+                continue;
+            }
             // They may work on while the thread's own agent rests.
             Event::Subagent { name, news } => {
                 if news == News::Used {
@@ -426,7 +439,9 @@ impl Model {
                 !draft.text.trim().is_empty()
             } else {
                 !draft.is_empty()
-                    && (thread.parent.is_none() || thread.status.in_turn())
+                    && (thread.parent.is_none()
+                        || thread.is_side_questions()
+                        || thread.status.in_turn())
                     && commands::refusal(self, id).is_none()
             }
         })
@@ -495,14 +510,26 @@ impl Model {
         } else if steers {
             effects.extend(self.steer(now, id, draft));
         } else {
-            thread.enqueue(draft);
-            effects.extend(self.go_on(now, id));
+            effects.extend(self.enqueue(now, id, draft));
         }
         effects
     }
 
+    /// Has the message sent once it can be.
+    pub(super) fn enqueue(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Option<Effect> {
+        self.threads.get_mut(&id)?.enqueue(draft);
+        self.go_on(now, id)
+    }
+
     /// Begins a turn of the thread.
     fn prompt(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Option<Effect> {
+        let of = self.threads.get(&id)?;
+        if let (true, Some(about)) = (of.is_side_questions(), of.works_for()) {
+            let command = self.ask(id, &draft)?;
+            let thread = self.threads.get_mut(&id)?;
+            thread.prompted(now, draft.message(), draft.files);
+            return Some(order(about, command));
+        }
         let setup = self.setup(id)?;
         let text = draft.message();
         let files = draft.files;
@@ -532,18 +559,25 @@ impl Model {
     /// The same for what is no reason for a new process.
     pub(super) fn runs_as(&self, id: ThreadId) -> Option<TurnSetup> {
         let mut setup = self.setup(id)?;
-        if let Some(given) = self.threads.get(&id)?.runs_with {
-            setup.permission = given;
-        }
+        let given = self.threads.get(&id)?.runs_with;
+        setup.permission = given.unwrap_or(setup.permission);
         Some(setup)
     }
 
     /// Asks the agent for what was said in the thread before.
     pub(super) fn read(&mut self, id: ThreadId) -> Option<Effect> {
-        let setup = self.runs_as(id)?;
+        let of = self.threads.get(&id)?.is_side_questions();
+        let about = self.threads.get(&id)?.works_for().filter(|_| of);
+        // One that reads what was asked on the side is given that permission too.
+        let setup = self.runs_as(about.unwrap_or(id))?;
+        let runs = self.threads.get_mut(&about.unwrap_or(id))?;
+        runs.runs_with = Some(setup.permission);
         let thread = self.threads.get_mut(&id)?;
         thread.runs_with = Some(setup.permission);
         thread.known = Known::Reading;
+        if let Some(about) = about {
+            return Some(order(about, Command::Side(SideOrder::Remember(setup))));
+        }
         Some(match &thread.parent {
             Some(parent) => parent.order(SubagentOrder::Follow),
             None => order(id, Command::Remember(setup)),
@@ -594,13 +628,20 @@ impl Model {
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
         thread.type_again();
         let project = thread.desk.project;
-        let mut effects = if let Some(parent) = &thread.parent {
-            let (of, stop) = (parent.thread, parent.order(SubagentOrder::Stop));
-            [stop].into_iter().chain(self.go_on(now, of)).collect()
-        } else {
-            thread.unqueue_all();
-            vec![order(id, Command::Stop), Effect::SaveWork]
-        };
+        let mut effects =
+            if let Some(about) = thread.works_for().filter(|_| thread.is_side_questions()) {
+                thread.unqueue_all();
+                vec![
+                    order(about, Command::Side(SideOrder::Stop)),
+                    Effect::SaveWork,
+                ]
+            } else if let Some(parent) = &thread.parent {
+                let (of, stop) = (parent.thread, parent.order(SubagentOrder::Stop));
+                [stop].into_iter().chain(self.go_on(now, of)).collect()
+            } else {
+                thread.unqueue_all();
+                vec![order(id, Command::Stop), Effect::SaveWork]
+            };
         // The tool it was stopped in never tells that it ended.
         effects.extend(self.look_at(project));
         effects

@@ -37,19 +37,23 @@ pub(super) fn frame(thread: ThreadId) -> [AnyElement; 2] {
     let over = view()
         .w_full()
         .flex_shrink_0()
-        .child(whose(thread))
+        .child(whose(thread, "Subagent of"))
         .child(task(thread));
     [over.into_element(), under(thread).into_element()]
 }
 
-/// The thread it works for, which a press shows, and its stop.
-fn whose(thread: ThreadId) -> View {
+/// The thread it works for or is about, as `says` tells, which a press shows;
+/// and the stop of a subagent, whose composer has none.
+pub(super) fn whose(thread: ThreadId, says: &'static str) -> View {
     let here = here();
     let Here { store, .. } = here;
     let border = move || theme().border;
     let parent = store.peek(|model| subagents::top(model, thread));
     let title = store.select(move |model| select::tab_title(model, Kind::Thread(parent)));
-    let works = store.select(move |model| select::status(model, thread).in_turn());
+    let works = store.select(move |model| {
+        let of = model.threads.get(&thread);
+        of.is_some_and(|of| of.status.in_turn() && !of.is_side_questions())
+    });
     let show = button()
         .h_full()
         .min_w(px(0.0))
@@ -68,7 +72,7 @@ fn whose(thread: ThreadId) -> View {
         .border_b_1()
         .border_color(border)
         .child(
-            text("Subagent of")
+            text(says)
                 .flex_shrink_0()
                 .px(px(PADDING))
                 .text_size(px(TEXT_SIZE))

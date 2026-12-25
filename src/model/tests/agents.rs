@@ -176,7 +176,7 @@ fn what_is_typed_after_a_slash_is_what_the_threads_agent_has() {
     // With one permission there is nothing to set.
     assert_eq!(names(&model), ["new", "model", "effort", "attach", "greet"]);
     model.desk_mut(id).unwrap().setup.agent = Agent::Omp;
-    let omps = ["new", "model", "effort", "permission", "attach"];
+    let omps = ["new", "model", "effort", "permission", "attach", "btw"];
     assert_eq!(names(&model), omps);
 
     // What one refuses another takes.

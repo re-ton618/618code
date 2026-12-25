@@ -491,7 +491,7 @@ fn prompt(id: &str, mut text: String, files: &[String]) -> Value {
             None => others.push(file.as_str()),
         }
     }
-    name(&mut text, &others);
+    name_files(&mut text, &others);
     let mut prompt = json!({ "id": id, "type": "prompt", "message": text });
     if !images.is_empty() {
         prompt["images"] = images.into();
@@ -500,7 +500,7 @@ fn prompt(id: &str, mut text: String, files: &[String]) -> Value {
 }
 
 /// Names files under a message.
-fn name(text: &mut String, files: &[&str]) {
+pub(super) fn name_files(text: &mut String, files: &[&str]) {
     if files.is_empty() {
         return;
     }
@@ -519,7 +519,7 @@ pub(crate) fn with_files(text: &str, files: &[String]) -> String {
     let mut text = text.to_owned();
     let others = files.iter().filter(|file| kind_of(file).is_none());
     let others: Vec<&str> = others.map(String::as_str).collect();
-    name(&mut text, &others);
+    name_files(&mut text, &others);
     text
 }
 

@@ -137,6 +137,15 @@ impl Thread {
         order(self.id, command)
     }
 
+    /// All that would be gone with the app, as it is typed or was sent.
+    pub(super) fn unsent(&self) -> Draft {
+        let steered = self.steered.iter().filter(|of| !of.taken_back);
+        let waiting = steered.map(|of| &of.message).chain(&self.queue);
+        let waiting = waiting.map(|message| &message.draft);
+        let unsent = self.not_taken.iter().chain(waiting).cloned();
+        Draft::join(unsent, self.desk.draft.clone())
+    }
+
     /// The agent took the message: it is said now. Whether there was one.
     pub(super) fn steered(&mut self, now: Millis, id: SteerId) -> bool {
         let is = |of: &mut Steered| of.message.id == id.0;
@@ -273,7 +282,8 @@ pub(crate) fn ways(model: &Model, id: ThreadId) -> Vec<Sending> {
         select::status(model, id),
         Status::Running | Status::AwaitsApproval
     );
-    let Some(thread) = of.filter(|thread| thread.parent.is_none() && !waits) else {
+    let own = |thread: &&Thread| thread.parent.is_none() || thread.is_side_questions();
+    let Some(thread) = of.filter(own).filter(|_| !waits) else {
         return Vec::new();
     };
     if !can_steer(model, id) || is_command(&thread.desk.draft) {

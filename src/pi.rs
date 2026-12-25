@@ -264,9 +264,12 @@ impl Pi {
                     link.reply(request, &text);
                 }
             }
-            // It asks for no permission, hands no work to others, and only
-            // knows the sum of its context.
-            Command::Decide { .. } | Command::Subagent { .. } | Command::TellContext(_) => {}
+            // It asks for no permission, hands no work to others, only knows the
+            // sum of its context and answers nothing on the side.
+            Command::Decide { .. }
+            | Command::Subagent { .. }
+            | Command::TellContext(_)
+            | Command::Side(_) => {}
             Command::Leave => {
                 if let Some(mut link) = self.links.remove(&thread) {
                     link.stop(now, &mut tell);

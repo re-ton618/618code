@@ -12,6 +12,7 @@ use nsh_core::prelude::SharedString;
 
 use super::catalog;
 use super::field::{self, Written};
+use super::side_questions;
 use super::steering::Way;
 use super::tabs::{Kind as Tab, Message as TabMessage};
 use super::thread::{Desk, Draft, Thread};
@@ -59,6 +60,8 @@ const PERMISSION: &str = "permission";
 const SKILL: [&str; 2] = ["skill", "skills"];
 const ATTACH: &str = "attach";
 const STOP: &str = "stop";
+/// OMP's word for it.
+const ASIDE: &str = "btw";
 /// The most words after one that names nothing which are still taken for a
 /// slip, and not for a message that begins like a command.
 const FEW: usize = 3;
@@ -150,6 +153,21 @@ impl Model {
                 return effects;
             }
             ATTACH => return vec![Effect::ChooseFiles(id), Effect::SaveWork],
+            ASIDE => {
+                let Some(desk) = self.desk_mut(id) else {
+                    return Vec::new();
+                };
+                let asks = Draft {
+                    text: rest.to_owned(),
+                    files: if rest.is_empty() {
+                        Vec::new()
+                    } else {
+                        std::mem::take(&mut desk.draft.files)
+                    },
+                    ..Draft::default()
+                };
+                return self.ask_on_side(now, id, asks);
+            }
             _ if SKILL.contains(&name) => return self.use_skill(now, id, rest),
             _ => {}
         }
@@ -300,6 +318,7 @@ pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
     let is = match name {
         NEW | CLEAR => true,
         STOP | ATTACH => rest.is_empty(),
+        ASIDE => side_questions::can_ask(model, thread),
         _ if SKILL.contains(&name) => {
             let skill = rest.split_whitespace().next().unwrap_or_default();
             few || find(model, thread, &format!("{SKILLS}{skill}")).is_some()
@@ -310,7 +329,7 @@ pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
 }
 
 fn is_own(name: &str) -> bool {
-    [NEW, CLEAR, EFFORT, PERMISSION, ATTACH, STOP].contains(&name)
+    [NEW, CLEAR, EFFORT, PERMISSION, ATTACH, STOP, ASIDE].contains(&name)
         || MODEL.contains(&name)
         || SKILL.contains(&name)
 }
@@ -341,13 +360,20 @@ pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Opti
         text = rest.trim_start();
         (name, rest) = command_in(text);
     }
-    if name.is_empty() || is_own(name) {
+    let desk = model.desk(thread)?;
+    if name == ASIDE
+        && !side_questions::can_ask(model, thread)
+        && desk.setup.agent.can(Ability::AskOnSide)
+    {
+        let why = "There is nothing to ask about yet.";
+        return Some(Refusal::For(why.into()));
+    }
+    if name.is_empty() || (is_own(name) && name != ASIDE) {
         return None;
     }
     if name == SKILLS {
         return Some(Refusal::Unfinished);
     }
-    let desk = model.desk(thread)?;
     let mut refused = desk.setup.agent.refused().iter();
     if let Some((_, instead)) = refused.find(|(names, _)| names.contains(&name)) {
         let why = format!("/{name} is not used here. {instead}");
@@ -406,6 +432,10 @@ pub(crate) fn of(model: &Model, thread: ThreadId) -> Vec<Command> {
     all.push(Command::own(ATTACH, "Attach files", ""));
     if of.status.in_turn() {
         all.push(Command::own(STOP, "Stop the turn", ""));
+    }
+    if side_questions::can_ask(model, thread) {
+        let about = "Ask about this thread on the side, without telling it";
+        all.push(Command::own(ASIDE, about, "a question"));
     }
     let of_agent = |skill: bool| {
         let offered = offered.iter();

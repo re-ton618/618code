@@ -37,6 +37,9 @@ pub(crate) enum Busy {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Parent {
     pub(crate) thread: ThreadId,
+    /// It has the questions about the thread ([`super::side_questions`]), and is no
+    /// agent: the rest is empty then.
+    pub(super) side_questions: bool,
     /// What the thread's agent calls it.
     name: SharedString,
     pub(crate) task: Task,
@@ -45,6 +48,16 @@ pub(crate) struct Parent {
 }
 
 impl Parent {
+    pub(super) fn side_questions(about: ThreadId) -> Self {
+        Self {
+            thread: about,
+            side_questions: true,
+            name: SharedString::default(),
+            task: Task::default(),
+            refused: None,
+        }
+    }
+
     /// Tells it `what`, by way of the thread's agent.
     pub(super) fn order(&self, what: SubagentOrder) -> Effect {
         let command = Command::Subagent {
@@ -133,6 +146,7 @@ impl Model {
         thread.known = Known::Unread;
         thread.parent = Some(Parent {
             thread: parent,
+            side_questions: false,
             name,
             task: Task::default(),
             refused: None,
@@ -144,7 +158,10 @@ impl Model {
     /// Sends what is typed for `id`, if that is one of them.
     pub(super) fn tell(&mut self, id: ThreadId) -> Option<Effect> {
         let thread = self.threads.get_mut(&id)?;
-        let parent = thread.parent.as_mut()?;
+        let parent = thread
+            .parent
+            .as_mut()
+            .filter(|parent| !parent.side_questions)?;
         parent.refused = None;
         let text = thread.desk.draft.take().whole().into_owned();
         Some(parent.order(SubagentOrder::Tell(text.into())))
@@ -156,6 +173,7 @@ impl Model {
         let mut effects = Vec::new();
         for (&id, thread) in &mut self.threads {
             if let Some(parent) = &thread.parent
+                && !parent.side_questions
                 && thread.known != Known::Unread
                 && windows.window_of(Kind::Thread(id)).is_none()
             {
@@ -170,10 +188,14 @@ impl Model {
         effects
     }
 
-    /// Those of a thread that is archived go with it.
+    /// Those of a thread that is archived go with it, and so do the questions
+    /// about it.
     pub(super) fn drop_subagents(&mut self, parent: ThreadId) -> Vec<Effect> {
         let mut effects = Vec::new();
-        for id in of(self, parent) {
+        let all = self.threads.values();
+        let all = all.filter(|thread| thread.works_for() == Some(parent));
+        let all: Vec<ThreadId> = all.map(|thread| thread.id).collect();
+        for id in all {
             self.threads.remove(&id);
             effects.extend(self.close_everywhere(Kind::Thread(id)));
         }
@@ -183,31 +205,29 @@ impl Model {
 
 // Selects.
 
+fn all_of(model: &Model, parent: ThreadId) -> impl Iterator<Item = &Thread> {
+    let all = model.threads.values();
+    all.filter(move |thread| thread.works_for() == Some(parent) && !thread.is_side_questions())
+}
+
 /// Those of a thread: the ones that work first, each as they began.
 pub(crate) fn of(model: &Model, parent: ThreadId) -> Vec<ThreadId> {
-    let mut all: Vec<&Thread> = model
-        .threads
-        .values()
-        .filter(|thread| thread.works_for() == Some(parent))
-        .collect();
+    let mut all: Vec<&Thread> = all_of(model, parent).collect();
     all.sort_by_key(|thread| !thread.status.in_turn());
     all.into_iter().map(|thread| thread.id).collect()
 }
 
 /// How many a thread has, and how many of them work.
 pub(crate) fn counts(model: &Model, parent: ThreadId) -> (usize, usize) {
-    let all = model.threads.values();
-    let all = all.filter(|thread| thread.works_for() == Some(parent));
-    all.fold((0, 0), |(count, work), thread| {
+    all_of(model, parent).fold((0, 0), |(count, work), thread| {
         (count + 1, work + usize::from(thread.status.in_turn()))
     })
 }
 
 /// Whether those of a thread are done, and what came of it is taken in.
 pub(super) fn busy(model: &Model, parent: ThreadId, now: Millis) -> Busy {
-    let all = model.threads.values();
     let mut until = now;
-    for thread in all.filter(|thread| thread.works_for() == Some(parent)) {
+    for thread in all_of(model, parent) {
         if thread.status.in_turn() {
             return Busy::Working;
         }

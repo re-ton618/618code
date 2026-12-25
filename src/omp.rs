@@ -25,6 +25,7 @@ pub(crate) mod power;
 pub(crate) mod process;
 mod reading;
 pub(crate) mod sessions;
+mod side_questions;
 pub(crate) mod skills;
 pub(crate) mod sound;
 mod steering;
@@ -47,6 +48,7 @@ use self::calls::{Called, called};
 use self::context::{Asking, PARTS};
 use self::local::{Local, Room};
 use self::process::{Ends, Frame, Line, Pipe, Programs};
+use self::side_questions::SideQuestions;
 use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
@@ -61,7 +63,7 @@ pub(crate) const FACTS: Facts = Facts {
     name: "OMP",
     abilities: &[
         Ability::Steer,
-        Ability::AskAside,
+        Ability::AskOnSide,
         Ability::Subagents,
         Ability::SpendingLimit,
         Ability::Commands,
@@ -143,6 +145,7 @@ struct Link {
     turn: Option<Turn>,
     /// What was sent for that turn while it runs.
     steering: Steering,
+    side: SideQuestions,
     /// The command that turn is of, where it is one.
     local: Option<Local>,
     /// It made room, and is asked how much.
@@ -298,6 +301,7 @@ impl Omp {
                 }
                 Err(why) => tell(Event::ContextTold(Err(why.into()))),
             },
+            Command::Side(order) => self.side(now, thread, order, &mut tell),
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
                     link.stop(now, &mut tell);
@@ -345,12 +349,14 @@ impl Omp {
                     // It was to end, for one with another setup to begin.
                     let why = "The thread's permission changed, which ended it.";
                     subagents.gone(&TurnOutcome::Failed(why.into()), &mut tell);
+                    link.side.goes_on(why, &mut tell);
                     self.follow(now, thread, link, &mut tell);
                     return;
                 }
                 let why = SharedString::from(link.complaint.take().unwrap_or(complaint));
                 subagents.gone(&TurnOutcome::Failed(why.clone()), &mut tell);
                 link.parts_lost(&why, &mut tell);
+                link.side.gone(&why, &mut tell);
                 if link.wants_past || link.past.is_some() {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -467,6 +473,7 @@ impl Omp {
             waiting: None,
             turn: None,
             steering: Steering::default(),
+            side: SideQuestions::default(),
             local: None,
             room: None,
             wants_past: false,
@@ -497,6 +504,7 @@ impl Omp {
                     waiting: ended.waiting,
                     turn: ended.turn,
                     steering: ended.steering,
+                    side: ended.side,
                     local: ended.local,
                     wants_past: ended.wants_past,
                     asking: if asks { Asking::Soon } else { Asking::No },
@@ -507,6 +515,7 @@ impl Omp {
             Err(why) => {
                 let why = SharedString::from(why);
                 ended.parts_lost(&why, tell);
+                ended.side.gone(&why, tell);
                 if ended.wants_past {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -588,11 +597,13 @@ impl Link {
             && self.past.is_none()
             && !self.busy
             && self.asking == Asking::No
+            && self.side_rest()
     }
 
     /// Does the next thing it is to do, if it can now.
     fn go_on(&mut self) {
         self.ask_parts();
+        self.go_on_side();
         if !self.ready || self.setting || self.muted {
             return;
         }
@@ -668,7 +679,9 @@ impl Link {
     ) {
         let kind = said["type"].as_str().unwrap_or_default();
         match kind {
+            "response" if self.side_answered(now, said, epoch, tell) => return,
             "response" => return self.answered(now, said, epoch, numbers, tell),
+            "btw_delta" | "btw_record" => return self.side_said(now, said, tell),
             commands::TOLD => {
                 tell(Event::Slashes(commands::read(&said["commands"])));
                 return;
@@ -685,7 +698,7 @@ impl Link {
             }
             "notice" => {
                 let says = said["message"].as_str().unwrap_or_default();
-                if said["level"] == "error" {
+                if said["level"] == "error" && said["source"] != side_questions::SOURCE {
                     self.complaint = Some(says.to_owned());
                 }
                 log::info!("618code: OMP says: {says}");

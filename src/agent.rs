@@ -47,7 +47,7 @@ pub(crate) enum Ability {
     /// It takes a message into the turn that runs.
     Steer,
     /// It answers a question about a thread that is not to be a part of it.
-    AskAside,
+    AskOnSide,
     /// It hands work to others, and tells of them ([`Event::Subagent`]).
     Subagents,
     /// It stops, or warns, once a thread has cost so much.
@@ -233,6 +233,10 @@ pub(crate) enum Command {
         name: SharedString,
         order: SubagentOrder,
     },
+    /// Of the questions about the thread that are not to be a part of it, of
+    /// an agent that answers them ([`Ability::AskOnSide`]). What comes of it is
+    /// told as [`Event::Side`].
+    Side(SideOrder),
     /// The user is done with the thread.
     Leave,
     /// It is to tell what fills the model's context, of an agent that can
@@ -251,6 +255,22 @@ pub(crate) enum SubagentOrder {
     /// A message of the user's, to be read while it works.
     Tell(SharedString),
     /// It is to end now. The one that started it goes on.
+    Stop,
+}
+
+/// What the app asks of an agent beside its thread.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SideOrder {
+    /// What was asked before is to be told ([`Event::Remembered`]).
+    Remember(TurnSetup),
+    /// A question: a turn of its own, which goes on from the last one. There
+    /// is none under way.
+    Ask {
+        question: SharedString,
+        files: Vec<SharedString>,
+        setup: TurnSetup,
+    },
+    /// The answer is to end now.
     Stop,
 }
 
@@ -351,6 +371,9 @@ pub(crate) enum Event {
         name: SharedString,
         news: News,
     },
+    /// What is told of the questions beside the thread: what was asked before,
+    /// or how the last one is answered and ends.
+    Side(Box<Self>),
     /// What one more request of the turn to its model took.
     Spent(Spent),
     TurnEnded(TurnOutcome),

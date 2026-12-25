@@ -127,6 +127,7 @@ actions! {
         ["mod+shift+n", "mod+shift+n", "mod+shift+n"];
     SendOther "Send the other way: steer or queue" Threads
         ["mod+enter", "mod+enter", "mod+enter"];
+    AskOnSide "Ask about the thread on the side" Threads ["mod+i", "mod+i", "mod+i"];
 }
 
 impl Action {

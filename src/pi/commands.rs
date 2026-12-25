@@ -27,6 +27,7 @@ pub(super) const REFUSED: Refused = &[
         "The app keeps the thread's session itself.",
     ),
     (&["name"], "A thread is called after its first message."),
+    (&["btw"], "Pi cannot answer a question beside the thread."),
     (
         &["thinking", "scoped-models"],
         "The model and its effort are set at the left of the message box.",
