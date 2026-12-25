@@ -28,6 +28,7 @@
 
 pub(crate) mod aside;
 pub(crate) mod background;
+pub(crate) mod bar;
 pub(crate) mod capri;
 pub(crate) mod catalog;
 pub(crate) mod chat;

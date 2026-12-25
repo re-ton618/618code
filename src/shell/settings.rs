@@ -5,6 +5,7 @@
 mod about;
 mod appearance;
 mod background;
+mod bar;
 mod capri;
 mod keybinds;
 mod layout;

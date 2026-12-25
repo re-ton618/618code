@@ -11,6 +11,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::Message;
 use crate::model::terminals::run::Button;
 use crate::model::terminals::{Mark, Message as TerminalMessage};
@@ -26,7 +27,7 @@ use crate::ui::{
 const MARK_GAP: f32 = 5.0;
 const ASKS_SIZE: f32 = 11.0;
 
-/// How wide the cell is, its right edge included, where there is a command
+/// How wide the cell is, its edge included, where there is a command
 /// and where there is none.
 pub(super) const fn width(command: bool) -> f32 {
     if command { BAR_CELL_WIDTH } else { MORE_WIDTH }
@@ -34,7 +35,7 @@ pub(super) const fn width(command: bool) -> f32 {
 
 /// The cell, which `button` tells what to show. It is there only while there
 /// is one.
-pub(super) fn run(button: Memo<Option<Button>>) -> impl IntoElement {
+pub(super) fn run(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
     let has_command =
         computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.says.is_some())));
     let project = computed(move || button.with(|of| of.as_ref().map(|of| of.project)));
@@ -44,9 +45,9 @@ pub(super) fn run(button: Memo<Option<Button>>) -> impl IntoElement {
         project.map(|_| {
             untracked(|| {
                 if has_command {
-                    starts(button).into_element()
+                    starts(side, button).into_element()
                 } else {
-                    asks(button).into_element()
+                    asks(side, button).into_element()
                 }
             })
         })
@@ -60,7 +61,7 @@ fn edit(popup: Popup, button: Memo<Option<Button>>) -> AnyElement {
 }
 
 /// Asks for a command.
-fn asks(button: Memo<Option<Button>>) -> impl IntoElement {
+fn asks(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
     let popup = Popup::new();
     let trigger = chrome_glyph(
         Icon::Play,
@@ -69,20 +70,18 @@ fn asks(button: Memo<Option<Button>>) -> impl IntoElement {
         Tone::Quiet,
     )
     .w(px(width(false)))
-    .border_r_1()
-    .border_color(move || theme().border)
     .style_when(
         move || popup.is_open(),
         |s| s.bg(move || theme().background),
     )
     .tooltip(hint("Give this folder a command to run"));
-    bar_popup(popup, run_command::WIDTH, trigger, move || {
+    bar_popup(popup, run_command::WIDTH, side.edge(trigger), move || {
         edit(popup, button)
     })
 }
 
 /// Starts and ends it.
-fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
+fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
     let Here { store, window } = here();
     let popup = Popup::new();
     let anchor = element_ref();
@@ -100,8 +99,6 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
         })
         .w(px(width(true)))
         .gap(px(MARK_GAP))
-        .border_r_1()
-        .border_color(move || theme().border)
         .style_when(loud, |s| s.bg(tokens::failed_tint))
         .tooltip(hint(move || {
             button.with(|of| {
@@ -131,7 +128,7 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
                 })
             },
         ));
-    let menu = subject_menu(cell, move |rows| {
+    let menu = subject_menu(side.edge(cell), move |rows| {
         let terminal = button.with_untracked(|of| {
             let of = of.as_ref()?;
             Some((of.terminal?, of.waits))

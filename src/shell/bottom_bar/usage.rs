@@ -10,6 +10,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::agent::{Millis, UsageWindow};
 use crate::format;
 use crate::model::ThreadId;
@@ -19,7 +20,7 @@ use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Popup, bar_popup, chrome_cell, hint, progress, section_title, strip};
 
-/// The cell in words, its left edge included.
+/// The cell in words, its edge included.
 pub(super) const WIDTH: f32 = INFO_WIDTH;
 /// Between whose limit it is and how much of it is used.
 const SHARE_GAP: f32 = 4.0;
@@ -38,7 +39,11 @@ const HOUR: Millis = 3_600_000;
 
 /// The cell, in words while there is `room` for them and the thread has
 /// a limit.
-pub(super) fn usage_cell(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> impl IntoElement {
+pub(super) fn usage_cell(
+    side: Side,
+    current: Memo<Option<ThreadId>>,
+    room: Memo<bool>,
+) -> impl IntoElement {
     let Here { store, .. } = here();
     let clock = store.clock();
     let own = store.select(move |model| chrome::limit_of(model, current.get()?, clock.get()));
@@ -49,7 +54,7 @@ pub(super) fn usage_cell(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> i
     dynamic(move || {
         let spoken = spoken.get();
         untracked(|| {
-            let trigger = cell(spoken, limit).style_when(
+            let trigger = side.edge(cell(spoken, limit)).style_when(
                 move || popup.is_open(),
                 |s| s.bg(move || theme().background),
             );
@@ -74,24 +79,21 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
             }
         }
     };
-    let cell = chrome_cell("Usage limits")
-        .border_l_1()
-        .border_color(move || theme().border)
-        .tooltip(hint(move || match limit.get() {
-            Some(Limit {
-                provider,
-                window,
-                early,
-            }) => {
-                let used = percent(window.used);
-                let mut says = format!("{provider} \u{b7} {}: {used} used", window.label);
-                if let Some(early) = early {
-                    says = format!("{says}. {}", runs_out(early));
-                }
-                SharedString::from(says)
+    let cell = chrome_cell("Usage limits").tooltip(hint(move || match limit.get() {
+        Some(Limit {
+            provider,
+            window,
+            early,
+        }) => {
+            let used = percent(window.used);
+            let mut says = format!("{provider} \u{b7} {}: {used} used", window.label);
+            if let Some(early) = early {
+                says = format!("{says}. {}", runs_out(early));
             }
-            None => "Usage limits".into(),
-        }));
+            SharedString::from(says)
+        }
+        None => "Usage limits".into(),
+    }));
     if !spoken {
         return cell.w(px(BAR_CELL_WIDTH)).child(
             Icon::Gauge

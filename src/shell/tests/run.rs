@@ -15,8 +15,8 @@ use crate::testing::{Fake, FakeShell};
 
 const ASKS: &str = "label:Give a command to run";
 const FIELD: &str = "label:Run command";
-const RUN: &str = "label:Run >> nth=0";
-const STOP: &str = "label:Stop it";
+pub(super) const RUN: &str = "label:Run >> nth=0";
+pub(super) const STOP: &str = "label:Stop it";
 const NOT_READY: &str = "text:The shell is not ready for cargo run yet. Its terminal shows why.\n\
                          Stop it \u{b7} harbor";
 /// Bash as it is ready, and as a command begins and ended.
@@ -27,7 +27,7 @@ const APART: Duration = Duration::from_millis(600);
 const ENDED: &[u8] = b"\x1b]133;D;0\x07$ \x1b[?2004h";
 const FAILED: &[u8] = b"\x1b]133;D;101\x07$ \x1b[?2004h";
 
-fn given(storage: &Arc<MemoryStorage>) -> (Headless, Arc<Fake>) {
+pub(super) fn given(storage: &Arc<MemoryStorage>) -> (Headless, Arc<Fake>) {
     let fake = Arc::<Fake>::default();
     let mut app = start_on(storage.clone(), fake.clone(), false);
     app.press(ASKS).unwrap();

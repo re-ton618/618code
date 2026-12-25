@@ -5,6 +5,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::chrome::{self, Asks, Group};
 use crate::model::select::{self, Counts};
 use crate::model::tabs::Kind;
@@ -19,7 +20,7 @@ use crate::ui::{
     strip,
 };
 
-/// The cell, its right edge included.
+/// The cell, its edge included.
 pub(super) const WIDTH: f32 = 84.0;
 const PADDING: f32 = 9.0;
 /// Between the square before a count and the count.
@@ -35,7 +36,7 @@ const TITLE_SIZE: f32 = 12.0;
 const LINE_SIZE: f32 = 11.0;
 const LAST_ROW_HEIGHT: f32 = 36.0;
 
-pub(super) fn overview() -> impl IntoElement {
+pub(super) fn overview(side: Side) -> impl IntoElement {
     let Here { store, .. } = here();
     let counts = store.select(select::counts);
     let waits = computed(move || counts.get().waiting > 0);
@@ -64,13 +65,12 @@ pub(super) fn overview() -> impl IntoElement {
                     .text_color(color(says, || theme().muted_foreground)),
             )
     };
-    let trigger = chrome_cell("Active threads")
+    let trigger = side
+        .edge(chrome_cell("Active threads"))
         .w(px(WIDTH))
         .flex_col()
         .items_start()
         .px(px(PADDING))
-        .border_r_1()
-        .border_color(move || theme().border)
         .style_when(waits, |s| s.bg(tokens::loud_warning_tint))
         .child(line(
             |counts| counts.running,

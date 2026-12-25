@@ -1,10 +1,12 @@
 //! Layout: which sidebars this window has, how a composer is while its
 //! thread works and which way what it sends goes then, and how tool calls
-//! show and which figures an answer has under it.
+//! show, which figures an answer has under it, and what the bar under the
+//! workspace has.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::bar;
 use crate::model::keybinds::Action;
 use crate::model::settings::{
     Figure, Message as SettingsMessage, Sending, ToolDensity, WhileWorking,
@@ -87,7 +89,8 @@ pub(super) fn page() -> View {
              are averages over the turn's requests, as in the Usage tab, and leave out the time \
              that tools take. What an agent does not tell is not shown. In a narrow tab the last \
              figures go first.",
-        ))
+        ).border_b_1().border_color(move || theme().border))
+        .child(bar::section())
 }
 
 /// Whether a figure shows.

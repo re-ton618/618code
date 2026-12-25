@@ -1,9 +1,9 @@
 //! The cell that tells what Capri does, while she does something: that she
 //! listens, thinks or talks. Pressed, she is done listening, or quiet.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::Message;
 use crate::model::capri::{Message as CapriMessage, Phase};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
@@ -11,7 +11,7 @@ use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, hint};
 
-pub(super) fn capri(phase: Memo<Option<Phase>>) -> impl IntoElement {
+pub(super) fn capri(side: Side, phase: Memo<Option<Phase>>) -> impl IntoElement {
     let Here { store, .. } = here();
     dynamic(move || {
         let (icon, label, says, message) = match phase.get()? {
@@ -45,9 +45,7 @@ pub(super) fn capri(phase: Memo<Option<Phase>>) -> impl IntoElement {
         let cell = cell
             .w(px(BAR_CELL_WIDTH))
             .bg(tokens::chosen_tint)
-            .border_l_1()
-            .border_color(move || theme().border)
             .tooltip(hint(says));
-        Some(cell)
+        Some(side.edge(cell))
     })
 }

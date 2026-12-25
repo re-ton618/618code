@@ -5,6 +5,7 @@
 mod agents;
 mod aside;
 mod background;
+mod bar;
 mod calls;
 mod capri;
 mod chat;

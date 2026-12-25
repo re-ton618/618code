@@ -4,6 +4,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::aside;
 use crate::model::select;
 use crate::model::tabs::Kind;
@@ -25,8 +26,9 @@ const ROW_LINE_SIZE: f32 = 10.0;
 /// The most threads it lists.
 const MOST_RECENT: usize = 10;
 
-/// The cell, `width` wide with its right edge.
+/// The cell, `width` wide with its edge.
 pub(super) fn current_thread(
+    side: Side,
     current: Memo<Option<ThreadId>>,
     width: impl Fn() -> f32 + Copy + 'static,
 ) -> impl IntoElement {
@@ -52,13 +54,12 @@ pub(super) fn current_thread(
         Some(format!("\n{folder} \u{b7} {branch}"))
     });
     let popup = Popup::new();
-    let trigger = chrome_cell("Switch thread")
+    let trigger = side
+        .edge(chrome_cell("Switch thread"))
         .w(move || px(width()))
         .flex_col()
         .items_start()
         .px(px(PADDING))
-        .border_r_1()
-        .border_color(move || theme().border)
         .style_when(
             move || popup.is_open(),
             |s| s.bg(move || theme().background),

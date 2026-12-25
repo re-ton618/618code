@@ -2,9 +2,9 @@
 //! not in sight: a microphone never listens unseen. Pressed, it shows the
 //! thread that is spoken to.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::{ThreadId, voice};
@@ -28,7 +28,7 @@ pub(super) fn unseen() -> Memo<Option<ThreadId>> {
     })
 }
 
-pub(super) fn listens(thread: Memo<Option<ThreadId>>) -> impl IntoElement {
+pub(super) fn listens(side: Side, thread: Memo<Option<ThreadId>>) -> impl IntoElement {
     let here = here();
     let Here { store, .. } = here;
     dynamic(move || {
@@ -44,11 +44,9 @@ pub(super) fn listens(thread: Memo<Option<ThreadId>>) -> impl IntoElement {
         let cell = cell
             .w(px(BAR_CELL_WIDTH))
             .bg(tokens::chosen_tint)
-            .border_l_1()
-            .border_color(move || theme().border)
             .tooltip(hint(move || {
                 SharedString::from(format!("The microphone is open for {}", title.get()))
             }));
-        Some(cell)
+        Some(side.edge(cell))
     })
 }

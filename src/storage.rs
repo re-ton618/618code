@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, Effort, Limits, Millis, Permission};
+use crate::model::bar::Bar;
 use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
@@ -50,6 +51,15 @@ struct SavedSettings {
     alerts: Alerts,
     sending: Sending,
     figures: Figures,
+    bar: SavedBar,
+}
+
+/// The items of the bar under the workspace, by what each is kept as.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedBar {
+    order: Vec<String>,
+    hidden: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -173,6 +183,7 @@ pub(crate) fn load_settings() -> Settings {
         alerts: saved.alerts,
         sending: saved.sending,
         figures: saved.figures,
+        bar: Bar::kept(&saved.bar.order, &saved.bar.hidden),
     }
 }
 
@@ -188,6 +199,7 @@ const fn first_volume() -> u8 {
 
 pub(crate) fn save_settings(settings: &Settings) {
     let Keybinds { preset, base, step } = settings.keybinds;
+    let (order, hidden) = settings.bar.to_keep();
     save(
         SETTINGS_KEY,
         &SavedSettings {
@@ -224,6 +236,7 @@ pub(crate) fn save_settings(settings: &Settings) {
             alerts: settings.alerts,
             sending: settings.sending,
             figures: settings.figures,
+            bar: SavedBar { order, hidden },
         },
     );
 }

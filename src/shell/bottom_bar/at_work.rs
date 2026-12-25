@@ -1,7 +1,7 @@
 //! The middle of the bar: every thread that works or waits for the user, in
 //! whichever tab or window it is, a cell each that shows it when pressed.
-//! The current one comes first, without its title, which is in its own cell
-//! before. Where there is no room for all, the last cell counts the rest.
+//! The current one comes first, without its title where the bar has a cell of
+//! its own for that. Where there is no room for all, the last cell counts the rest.
 
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -30,7 +30,8 @@ fn fitting(threads: usize, width: f32) -> usize {
     cells.clamp(1, threads.max(1))
 }
 
-pub(super) fn at_work(current: Memo<Option<ThreadId>>) -> View {
+/// The strip; whether the current thread is `named` in the bar besides.
+pub(super) fn at_work(current: Memo<Option<ThreadId>>, named: bool) -> View {
     let here = here();
     let Here { store, .. } = here;
     let threads = store.select(move |model| chrome::at_work(model, current.get()));
@@ -41,7 +42,7 @@ pub(super) fn at_work(current: Memo<Option<ThreadId>>) -> View {
         threads.with(|threads| {
             let shown = threads.iter().take(fits.get());
             shown
-                .map(|&id| (id, Some(id) == current))
+                .map(|&id| (id, named && Some(id) == current))
                 .collect::<Vec<_>>()
         })
     });
@@ -79,16 +80,16 @@ pub(super) fn at_work(current: Memo<Option<ThreadId>>) -> View {
             shown,
             |shown| *shown,
             |shown, at| {
-                let (id, is_current) = shown.get_untracked();
-                cell(id, is_current, at)
+                let (id, is_named) = shown.get_untracked();
+                cell(id, is_named, at)
             },
         ))
         .child(when(move || left.get() > 0, more))
 }
 
-/// What a thread does and for how long, under its title unless it is the
-/// current one. The cell before the first has the line between them.
-fn cell(id: ThreadId, is_current: bool, at: ReadSignal<usize>) -> impl IntoElement {
+/// What a thread does and for how long, under its title unless that `is_named`
+/// elsewhere. The cell before the first has the line between them.
+fn cell(id: ThreadId, is_named: bool, at: ReadSignal<usize>) -> impl IntoElement {
     let here = here();
     let Here { store, .. } = here;
     let line = store.select(move |model| select::line(model, id));
@@ -98,7 +99,7 @@ fn cell(id: ThreadId, is_current: bool, at: ReadSignal<usize>) -> impl IntoEleme
     let doing = text(of(|line| line.doing.clone()))
         .number_of_lines(1)
         .text_color(move || doing_color(status()));
-    let says = if is_current {
+    let says = if is_named {
         view().child(doing.text_size(px(TITLE_SIZE)))
     } else {
         view()

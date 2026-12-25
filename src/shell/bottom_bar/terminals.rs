@@ -6,6 +6,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::Message;
 use crate::model::terminals::{Mark, Message as TerminalMessage};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, square};
@@ -13,12 +14,12 @@ use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, hint};
 
-/// The cell, its right edge included.
+/// The cell, its edge included.
 pub(super) const WIDTH: f32 = BAR_CELL_WIDTH;
 const MARK_GAP: f32 = 5.0;
 
 /// The cell, which `overview` tells what to say.
-pub(super) fn terminals(overview: Memo<Option<(Mark, SharedString)>>) -> View {
+pub(super) fn terminals(side: Side, overview: Memo<Option<(Mark, SharedString)>>) -> View {
     let Here { store, window } = here();
     let mark = computed(move || overview.with(|of| of.as_ref().map(|of| of.0).unwrap_or_default()));
     let cell = chrome_button(
@@ -30,8 +31,6 @@ pub(super) fn terminals(overview: Memo<Option<(Mark, SharedString)>>) -> View {
     )
     .w(px(WIDTH))
     .gap(px(MARK_GAP))
-    .border_r_1()
-    .border_color(move || theme().border)
     .style_when(
         move || mark.get() == Mark::Failed,
         |s| s.bg(tokens::failed_tint),
@@ -48,5 +47,5 @@ pub(super) fn terminals(overview: Memo<Option<(Mark, SharedString)>>) -> View {
             })
         },
     ));
-    view().h_full().flex_shrink_0().child(cell)
+    view().h_full().flex_shrink_0().child(side.edge(cell))
 }

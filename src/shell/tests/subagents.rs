@@ -9,7 +9,7 @@ use crate::omp::process::Line;
 
 const BAR: &str = "label:Subagents";
 
-fn lifecycle(name: &str, status: &str) -> Value {
+pub(super) fn lifecycle(name: &str, status: &str) -> Value {
     json!({ "type": "subagent_lifecycle", "payload": { "id": name, "status": status } })
 }
 

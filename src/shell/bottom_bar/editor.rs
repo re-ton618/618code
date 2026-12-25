@@ -3,9 +3,9 @@
 //! then on. An editor that did not start leaves the cell in the color of
 //! what failed, and its tooltip says why.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use crate::model::editors::{self, Message as EditorMessage};
 use crate::model::{Message, ThreadId, select};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH};
@@ -14,12 +14,11 @@ use crate::store::Store;
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, bar_menu, chrome_button, chrome_glyph, hint, menu_choice, menu_title};
 
-/// Both cells, their right edges included.
+/// Both cells, their edges included.
 pub(super) const WIDTH: f32 = BAR_CELL_WIDTH + MORE_WIDTH;
 
-pub(super) fn editor(current: Memo<Option<ThreadId>>) -> View {
+pub(super) fn editor(side: Side, current: Memo<Option<ThreadId>>) -> View {
     let Here { store, .. } = here();
-    let border = move || theme().border;
     let failed = store.select(|model| model.editors.failed.clone());
     let says = store.select(
         |model| match (&model.editors.failed, editors::in_use(model)) {
@@ -36,8 +35,6 @@ pub(super) fn editor(current: Memo<Option<ThreadId>>) -> View {
         move || open_folder(store, current),
     )
     .w(px(BAR_CELL_WIDTH))
-    .border_r_1()
-    .border_color(border)
     .style_when(
         move || failed.with(Option::is_some),
         |s| s.bg(tokens::failed_tint),
@@ -49,15 +46,13 @@ pub(super) fn editor(current: Memo<Option<ThreadId>>) -> View {
         "Open in another editor",
         Tone::Quiet,
     )
-    .w(px(MORE_WIDTH))
-    .border_r_1()
-    .border_color(border);
+    .w(px(MORE_WIDTH));
     view()
         .h_full()
         .flex_shrink_0()
         .flex_row()
-        .child(open)
-        .child(bar_menu(more).child(dynamic(move || untracked(|| rows(store, current)))))
+        .child(side.edge(open))
+        .child(bar_menu(side.edge(more)).child(dynamic(move || untracked(|| rows(store, current)))))
 }
 
 fn open_folder(store: Store, current: Memo<Option<ThreadId>>) {

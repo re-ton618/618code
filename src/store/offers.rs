@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 use super::Store;
 use crate::agent::Agent;
+use crate::model::bar::Item;
 use crate::model::catalog::{self, Message as OfferMessage};
 use crate::model::{Message, chrome, pace};
 use crate::omp::offers;
@@ -34,8 +35,11 @@ impl Store {
     }
 
     /// Asks what is left of the providers' limits, unless it was just asked
-    /// or still is.
+    /// or still is. Only the bar's cell tells of them.
     pub(super) fn ask_usage(&self) {
+        if !self.peek(|model| model.settings.bar.shows(Item::Usage)) {
+            return;
+        }
         if self.usage_awaited.get() || !self.usage_older_than(USAGE_KEEPS) {
             return;
         }

@@ -5,6 +5,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::Side;
 use super::current_thread::row;
 use crate::model::tabs::Kind;
 use crate::model::{ThreadId, subagents};
@@ -12,7 +13,7 @@ use crate::shell::parts::{BAR_ICON_SIZE, INFO_WIDTH, info};
 use crate::shell::{Here, here};
 use crate::ui::{Icon, Popup, Tone, bar_popup, chrome_cell, glyph, hint, section_title};
 
-/// An icon and a number, the cell's right edge included.
+/// An icon and a number, the cell's edge included.
 const ICON_WIDTH: f32 = 50.0;
 const ICON_GAP: f32 = 6.0;
 const COUNT_SIZE: f32 = 11.0;
@@ -25,9 +26,10 @@ pub(super) const fn width(spoken: bool) -> f32 {
     if spoken { INFO_WIDTH } else { ICON_WIDTH }
 }
 
-/// The cell, with its right edge: how many `handed` tells of, and how many
+/// The cell: how many `handed` tells of, and how many
 /// of those work.
 pub(super) fn subagents(
+    side: Side,
     current: Memo<Option<ThreadId>>,
     handed: Memo<(usize, usize)>,
     spoken: Memo<bool>,
@@ -48,10 +50,9 @@ pub(super) fn subagents(
         let spoken = spoken.get();
         untracked(|| {
             let popup = Popup::new();
-            let cell = chrome_cell("Subagents")
+            let cell = side
+                .edge(chrome_cell("Subagents"))
                 .w(px(width(spoken)))
-                .border_r_1()
-                .border_color(move || theme().border)
                 .style_when(
                     move || popup.is_open(),
                     |s| s.bg(move || theme().background),

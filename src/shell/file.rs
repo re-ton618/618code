@@ -19,7 +19,7 @@ use crate::model::Message;
 use crate::model::editors::{self, Message as EditorMessage};
 use crate::model::folders::{self, FileId, Message as FolderMessage, View as FileView, parted};
 use crate::model::select;
-use crate::theme::CHROME_BORDER_WIDTH;
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, chrome_button, hint, strip};
 
 const BAR_HEIGHT: f32 = 28.0;
@@ -168,8 +168,11 @@ fn bar(id: FileId, contents: Shown) -> View {
         }))
 }
 
+/// The cell that opens the file. Where the last thing that was to open did not,
+/// it says so, as the bar's cell does, which may be hidden.
 fn open_in(id: FileId, editor: &'static str) -> impl IntoElement {
     let Here { store, .. } = here();
+    let failed = store.select(|model| model.editors.failed.clone());
     let open = move || {
         if let Some(path) = store.peek(|model| folders::full_path(model, id)) {
             store.dispatch(Message::Editors(EditorMessage::Open(path)));
@@ -185,8 +188,13 @@ fn open_in(id: FileId, editor: &'static str) -> impl IntoElement {
     .w(px(BAR_CELL_WIDTH))
     .border_l_1()
     .border_color(move || theme().border)
+    .style_when(
+        move || failed.with(Option::is_some),
+        |s| s.bg(tokens::failed_tint),
+    )
     .tooltip(hint(move || {
-        SharedString::from(format!("Open the file \u{b7} {editor}"))
+        let failed = failed.get();
+        failed.unwrap_or_else(|| format!("Open the file \u{b7} {editor}").into())
     }))
 }
 

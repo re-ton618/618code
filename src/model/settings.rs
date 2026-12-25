@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::bar::{self, Bar};
 use super::keybinds::{self, Keybinds};
 use super::news::Kind as News;
 use super::voice::engines::Task;
@@ -361,6 +362,8 @@ pub(crate) struct Settings {
     pub(crate) sending: Sending,
     /// What is told under an answer.
     pub(crate) figures: Figures,
+    /// What the bar under the workspace has.
+    pub(crate) bar: Bar,
 }
 
 impl Default for Settings {
@@ -390,6 +393,7 @@ impl Default for Settings {
             alerts: Alerts::default(),
             sending: Sending::default(),
             figures: Figures::default(),
+            bar: Bar::default(),
         }
     }
 }
@@ -435,6 +439,7 @@ pub(crate) enum Message {
     SendingChosen(Sending),
     /// This is to show under an answer, or not.
     FigureTurned(Figure, bool),
+    BarChanged(bar::Change),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -552,6 +557,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             settings.figures.set(figure, shown);
             vec![Effect::SaveSettings]
         }
+        Message::BarChanged(change) => return bar::update(settings, change),
     };
     effects.into()
 }
