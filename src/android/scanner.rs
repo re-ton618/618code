@@ -1,7 +1,9 @@
 //! The camera that reads a code: a page of its own over the app's, in Java
 //! (`android/java/com/code618/ScanActivity.java`), started for what it answers.
 
-use nsh_android::activity;
+use std::pin::Pin;
+
+use nsh_android::activity::{self, ActivityError, ActivityResult};
 use nsh_android::jni::objects::{JObject, JValue};
 
 use super::{app_class, context, text};
@@ -12,6 +14,8 @@ const CLASS: &str = "com.code618.ScanActivity";
 const NO_CAMERA: i32 = 1;
 /// Where its answer has the text of the code, or why there is none.
 const TEXT: &str = "text";
+
+type Answer = Pin<Box<dyn Future<Output = Result<ActivityResult, ActivityError>>>>;
 
 /// A phone without a camera is told so there.
 pub(crate) fn can_scan() -> bool {
@@ -30,7 +34,9 @@ pub(crate) async fn scan() -> Result<Option<String>, String> {
             "(Landroid/content/Context;Ljava/lang/Class;)V",
             &[JValue::Object(&context()), JValue::Object(&class)],
         )?;
-        Ok(activity::start_for_result(env, &intent))
+        // What it gives keeps nothing of the two, but its type has it so.
+        let answer: Answer = Box::pin(activity::start_for_result(env, &intent));
+        Ok(answer)
     });
     let answer = started
         .map_err(|error| failed(&error))?

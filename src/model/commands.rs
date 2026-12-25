@@ -369,7 +369,11 @@ pub(super) fn asked(mut draft: Draft) -> Draft {
 /// follows it; none where that makes it a message, which only begins like
 /// one.
 pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
-    let text = commanded(model, thread)?.desk.draft.whole();
+    own_of(model, thread, &commanded(model, thread)?.desk.draft.whole())
+}
+
+/// The same of a `text` that is not typed there.
+pub(super) fn own_of(model: &Model, thread: ThreadId, text: &str) -> Option<(String, String)> {
     let (name, rest) = command_in(text.trim_start());
     let rest = rest.trim();
     let few = !rest.contains('\n') && rest.split_whitespace().count() <= FEW;
@@ -509,6 +513,12 @@ pub(super) fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option
 }
 
 // Selects.
+
+/// All that was told of any folder.
+pub(super) fn known(model: &Model) -> impl Iterator<Item = (ProjectId, Agent, &Slashes)> {
+    let known = model.commands.known.iter();
+    known.map(|(&(project, agent), slashes)| (project, agent, slashes))
+}
 
 /// Whether what the agent of the thread knows is still to be told.
 pub(super) fn is_asked(model: &Model, thread: ThreadId) -> bool {

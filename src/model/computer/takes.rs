@@ -104,8 +104,22 @@ impl State {
 }
 
 impl Model {
-    /// All documents are there, and those that are not are gone.
+    /// All documents were told: a thread that has none is gone.
     pub(super) fn take_all(&mut self, now: Millis) -> Vec<Effect> {
+        let mut effects = self.take_docs(now);
+        let Some(of) = &self.computer else {
+            return effects;
+        };
+        let of_computer = self.threads.keys().filter(|id| id.0 < OWN_THREADS);
+        let gone = of_computer.filter(|id| of.docs.get(&name_of(**id)).is_none());
+        for id in gone.copied().collect::<Vec<_>>() {
+            effects.extend(self.thread_is_gone(id));
+        }
+        effects
+    }
+
+    /// Takes in all documents that are here.
+    pub(super) fn take_docs(&mut self, now: Millis) -> Vec<Effect> {
         let Some(of) = &self.computer else {
             return Vec::new();
         };
@@ -114,10 +128,6 @@ impl Model {
             let all = of.docs.all(of_all);
             names.extend(all.map(|(rest, _)| format!("{of_all}{rest}")));
         }
-        let of_computer = self.threads.keys().filter(|id| id.0 < OWN_THREADS);
-        let gone = of_computer.map(|id| name_of(*id));
-        let gone: Vec<_> = gone.filter(|name| of.docs.get(name).is_none()).collect();
-        names.extend(gone);
         let mut effects = Vec::new();
         for name in names {
             effects.extend(self.take_doc(now, &name));

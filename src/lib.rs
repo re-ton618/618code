@@ -55,8 +55,6 @@ fn native(registry: &mut Registry) {
     // arguments of their own.
     #[cfg(not(test))]
     cli::run_if_asked();
-    #[cfg(target_os = "android")]
-    android::log_panics();
     registry.register::<App>();
 }
 
@@ -154,6 +152,7 @@ fn begin(ours: instance::Ours) -> impl IntoElement {
         layout.as_ref(),
     );
     model.capri.talk = storage::load_talk(epoch);
+    model.phones.paired = storage::load_phones();
     model.background.unreached = !ours.reached;
     root(
         model,

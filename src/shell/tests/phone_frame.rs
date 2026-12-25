@@ -190,6 +190,10 @@ fn nothing_is_under_the_keyboard_or_the_systems_bars_however_large_the_text() {
     };
     assert_eq!(bounds(&app, "label:Settings").origin.y.0, 30.0);
     assert_eq!(ends(&app, "label:New thread"), 915.0 - 24.0);
+    // A row grows with what it says.
+    let time = format!("{} >> text:Working", row(LOGIN));
+    assert!(ends(&app, &time) < ends(&app, &row(LOGIN)));
+    assert!(bounds(&app, &row(LOGIN)).size.height.0 > 62.0);
     app.press("label:New thread").unwrap();
     app.wait_for("label:Message").unwrap();
     app.set_environment("the keyboard", |environment| {

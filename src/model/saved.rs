@@ -16,6 +16,7 @@ use super::computer::OWN_THREADS;
 use super::conversation::Conversation;
 use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
+use super::phones;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
 use super::side_questions;
@@ -402,7 +403,7 @@ impl Model {
             let is_kept = match self.computer {
                 // What was said there is told again.
                 Some(_) => thread.id.0 >= OWN_THREADS && thread.begun(),
-                None => thread.begun(),
+                None => thread.begun() || !thread.unsent().is_empty(),
             };
             thread.parent.is_none() && (is_kept || !thread.desk.draft.is_empty())
         };
@@ -463,9 +464,11 @@ impl Model {
             finishes.retain(|(of, _)| *of != id);
         }
         let closed = self.news.forget(id);
+        let over = phones::tell(self, id, None);
         let read = self.read(id);
         let readies = self.readies(now, id);
-        closed.into_iter().chain(read).chain(readies).collect()
+        let closed = closed.into_iter().chain(over);
+        closed.chain(read).chain(readies).collect()
     }
 }
 
