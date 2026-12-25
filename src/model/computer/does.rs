@@ -517,7 +517,9 @@ impl Model {
             return;
         }
         of.does.again = true;
-        let scroll = self.threads.get(&id).map(|of| of.view.scroll);
+        // How far one read, and what is typed since, is not of that.
+        let kept = self.threads.get(&id);
+        let kept = kept.map(|of| (of.view.scroll, of.desk.draft.clone()));
         for (at, act) in acts {
             let length = self.threads.get(&id).map(|of| of.conversation.len());
             self.do_act(now, id, &act);
@@ -529,8 +531,8 @@ impl Model {
                 }
             }
         }
-        if let (Some(thread), Some(scroll)) = (self.threads.get_mut(&id), scroll) {
-            thread.view.scroll = scroll;
+        if let (Some(thread), Some(kept)) = (self.threads.get_mut(&id), kept) {
+            (thread.view.scroll, thread.desk.draft) = kept;
         }
         if let Some(of) = &mut self.computer {
             of.does.again = false;

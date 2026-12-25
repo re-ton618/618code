@@ -379,12 +379,14 @@ impl Model {
         of.does.restore(kept.acts.read, kept.theirs);
         self.computer = Some(of);
         self.next_thread = self.next_thread.max(OWN_THREADS);
-        self.take_all(0);
+        // A draft may be of a thread that came since those were kept.
+        self.take_docs(0);
         let own = self.threads.keys().copied();
         for id in own.filter(|id| id.0 >= OWN_THREADS).collect::<Vec<_>>() {
             self.make_anew(0, id, true);
         }
-        self.recent = self.threads.keys().copied().collect();
+        // Nobody looked at any in this run.
+        self.recent.clear();
         self.sort_recent(0);
     }
 
@@ -413,7 +415,7 @@ impl Model {
         if let Some(open) = of.open {
             of.open_anew(open);
         }
-        self.take_all(0);
+        self.take_docs(0);
     }
 
     /// The user unfolded the entry, or folded it.
