@@ -37,7 +37,7 @@ fn paired(line: Line) -> State {
     state
 }
 
-fn there(model: &mut Model) {
+pub(super) fn there(model: &mut Model) {
     model.computer = Some(paired(Line::There(Way {
         direct: true,
         takes: 23,

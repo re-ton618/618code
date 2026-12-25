@@ -40,14 +40,22 @@ fn copying(
     says: &'static str,
     copies: impl Fn() -> String + 'static,
 ) -> ButtonElement {
-    let copied = signal(0u32);
+    let (copied, copy) = copier(copies);
+    let says = text(move || if copied.get() { "Copied" } else { says });
+    cell(label, says, copy)
+}
+
+/// What copies that, and whether it just did.
+pub(in crate::shell) fn copier(
+    copies: impl Fn() -> String + 'static,
+) -> (Memo<bool>, impl Fn() + 'static) {
+    let times = signal(0u32);
     let copy = move || {
         drop(set_clipboard_text(copies()));
-        copied.update(|times| *times += 1);
-        set_timeout(COPIED_SHOWN, move || copied.update(|times| *times -= 1));
+        times.update(|times| *times += 1);
+        set_timeout(COPIED_SHOWN, move || times.update(|times| *times -= 1));
     };
-    let says = text(move || if copied.get() > 0 { "Copied" } else { says });
-    cell(label, says, copy)
+    (computed(move || times.get() > 0), copy)
 }
 
 /// A cell beside that one, as it looks.

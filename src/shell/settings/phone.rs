@@ -8,6 +8,7 @@ use std::time::Duration;
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use super::lined;
 use super::voice::field;
 use crate::format;
 use crate::model::Message;
@@ -61,11 +62,6 @@ pub(super) fn page() -> View {
         )))
         .child(section_title("Relay"))
         .child(relay())
-}
-
-/// A strip with the line under it that a block of a page owns.
-fn lined(strip: View) -> View {
-    strip.border_b_1().border_color(move || theme().border)
 }
 
 /// Why no phone can come in, where that is so.

@@ -3,6 +3,7 @@
 //! settings one is likely to want at hand. The rest is on a page of Settings
 //! ([`crate::shell::settings::phone`]).
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use nsh_base::{ButtonElement, theme};
@@ -12,6 +13,7 @@ use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::phones::{self, Message as PhoneMessage, Shown};
 use crate::model::tabs::Kind;
 use crate::model::{Message, Model};
+use crate::shell::chat::copier;
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, live_square};
 use crate::shell::settings::phone::{access, awake, phones, trouble};
 use crate::shell::{Here, here};
@@ -34,9 +36,8 @@ const CODE_HEIGHT: f32 =
 const TEXT_SIZE: f32 = 11.0;
 const SAYS_GAP: f32 = 8.0;
 const DONE_ICON_SIZE: f32 = 16.0;
-/// How long it tells that a phone was paired, and that the code was copied.
+/// How long it tells that a phone was paired.
 const TAKEN_SHOWN: Duration = Duration::from_secs(3);
-const COPIED_SHOWN: Duration = Duration::from_millis(1600);
 
 /// The cell. `popup` is its panel, which the File menu opens too.
 pub(super) fn cell(popup: Popup) -> impl IntoElement {
@@ -197,13 +198,7 @@ fn line(said: SharedString) -> Text {
 /// The code itself, what to do with it, and the cell that copies it, for a
 /// phone whose camera does not read it.
 fn scanned(text: SharedString) -> View {
-    let copied = signal(false);
     let drawn = qr("The code to scan", &text, CODE_SIDE);
-    let copy = move || {
-        drop(set_clipboard_text(text.to_string()));
-        copied.set(true);
-        set_timeout(COPIED_SHOWN, move || copied.set(false));
-    };
     view()
         .w_full()
         .h_full()
@@ -216,10 +211,12 @@ fn scanned(text: SharedString) -> View {
                 .justify_center()
                 .child(line("Scan it with 618code on your phone.".into())),
         )
-        .child(copy_row(copied, copy))
+        .child(copy_row(text))
 }
 
-fn copy_row(copied: Signal<bool>, copy: impl Fn() + Clone + 'static) -> View {
+fn copy_row(code: SharedString) -> View {
+    let (copied, copy) = copier(move || code.to_string());
+    let copy = Rc::new(copy);
     view()
         .w_full()
         .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
@@ -232,6 +229,6 @@ fn copy_row(copied: Signal<bool>, copy: impl Fn() + Clone + 'static) -> View {
                 "Copy the code"
             };
             let copy = copy.clone();
-            untracked(|| ui::button(label, copy).w_full().justify_center()).into_element()
+            untracked(|| ui::button(label, move || copy()).w_full().justify_center()).into_element()
         }))
 }

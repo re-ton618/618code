@@ -9,7 +9,7 @@ mod bar;
 mod capri;
 mod keybinds;
 mod layout;
-mod notifications;
+pub(super) mod notifications;
 pub(super) mod phone;
 mod picker;
 mod profiles;
@@ -40,6 +40,11 @@ const LYING: usize = 3;
 // Shared by the pages.
 const CELL_PADDING: f32 = 10.0;
 const TEXT_SIZE: f32 = 11.0;
+
+/// A strip with the line under it that a block of a page owns.
+fn lined(strip: View) -> View {
+    strip.border_b_1().border_color(move || theme().border)
+}
 
 /// The categories, and the chosen one's page, a column of sections that
 /// scrolls on its own. Every block of a page owns the line under it.

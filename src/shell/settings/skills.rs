@@ -18,9 +18,9 @@ mod add;
 mod question;
 mod rows;
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::lined;
 use super::picker::picker;
 use crate::model::catalog::Asked;
 use crate::model::projects::ProjectId;
@@ -83,11 +83,6 @@ fn tell(store: Store, message: SkillMessage) {
 
 fn ask(store: Store, ask: Ask) {
     tell(store, SkillMessage::Asked(ask));
-}
-
-/// A strip with the line under it that a block of a page owns.
-fn lined(strip: View) -> View {
-    strip.border_b_1().border_color(move || theme().border)
 }
 
 /// Whether a change is being made: no other is taken until it is done.

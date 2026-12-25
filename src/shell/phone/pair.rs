@@ -1,17 +1,17 @@
 //! The page of a phone that knows no computer: what this is, where the code is
 //! to be found on the computer, and the ways to give it to the app.
 
-use nsh_base::{input, theme};
+use nsh_base::theme;
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::bar::{bar, title};
-use super::rows::{note, section, warning, wide};
-use super::{CELL_HEIGHT, PADDING, TEXT_SIZE};
+use super::rows::{field, note, section, warning, wide};
+use super::{CELL_HEIGHT, PADDING};
 use crate::model::Message;
 use crate::model::computer::{Message as ComputerMessage, Pairing};
 use crate::shell::{Here, here};
-use crate::theme as tokens;
-use crate::ui::{accent_button, edged, selection};
+use crate::ui::{accent_button, edged};
 use crate::{TITLE, device};
 
 const WORDS_SIZE: f32 = 16.0;
@@ -88,7 +88,7 @@ pub(super) fn words(says: impl Into<SharedString>) -> View {
         .child(
             text(says)
                 .text_size(px(WORDS_SIZE))
-                .line_height(nsh_core::LineHeight::Multiple(WORDS_LINE_HEIGHT)),
+                .line_height(LineHeight::Multiple(WORDS_LINE_HEIGHT)),
         )
 }
 
@@ -110,21 +110,14 @@ fn paste(give: impl Fn(String) + Copy + 'static) -> View {
         .border_b_1()
         .border_color(move || theme().border)
         .child(
-            input()
-                .label("Code")
+            field("Code")
                 .value(typed)
                 .on_change(move |text: &str| typed.set(text.to_owned()))
                 .on_submit(move |_: &str| take())
                 .auto_correct(false)
                 .placeholder("Paste it here")
-                .placeholder_color(|| color(tokens::text_faint()))
-                .caret_color(|| color(theme().primary))
-                .selection_color(|| selection(theme().popover))
                 .flex_1()
-                .min_w(px(0.0))
-                .px(px(PADDING))
-                .text_size(px(TEXT_SIZE))
-                .text_color(move || theme().foreground),
+                .min_w(px(0.0)),
         )
         .child(when(there, move || edged(accent_button("Pair", take))))
 }

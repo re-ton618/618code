@@ -171,9 +171,8 @@ fn an_address_is_not_looked_at_before_it_is_whole() {
 
 /// The widths of the pictures in the thread, from its top.
 fn widths(app: &Headless) -> Vec<f32> {
-    let nodes = app.screen().count(SHOT).unwrap();
     let width = |at| bounds(app, &format!("{SHOT} >> nth={at}")).size.width.0;
-    (0..nodes).map(|at| width(at) - 2.0).collect()
+    (0..count(app, SHOT)).map(|at| width(at) - 2.0).collect()
 }
 
 /// What the agent keeps of a conversation: this many answers that say `text`.

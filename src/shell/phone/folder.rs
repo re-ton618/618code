@@ -4,21 +4,19 @@
 
 use std::time::Duration;
 
-use nsh_base::{input, theme};
+use nsh_base::theme;
 use nsh_core::AutoCapitalize;
 use nsh_core::prelude::*;
 
+use super::CELL_HEIGHT;
 use super::over::Over;
-use super::rows::{note, opens, warning, wide};
-use super::{CELL_HEIGHT, PADDING, TEXT_SIZE};
+use super::rows::{self, note, opens, warning, wide};
 use crate::format;
 use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::{Message, Model, ThreadId};
 use crate::remote::wire::{Folder, Folders};
 use crate::shell::{Here, here};
-use crate::theme as tokens;
-use crate::ui::selection;
 
 /// How long nothing more is to be typed before the computer is asked.
 const TYPED: Duration = Duration::from_millis(150);
@@ -149,22 +147,15 @@ fn field(typed: Signal<String>, types: impl Fn(String) + 'static) -> View {
         .border_b_1()
         .border_color(move || theme().border)
         .child(
-            input()
-                .label("Path of the folder")
+            rows::field("Path of the folder")
                 .value(typed)
                 .auto_correct(false)
                 .auto_capitalize(AutoCapitalize::None)
                 .on_change(move |text: &str| types(text.to_owned()))
                 .on_submit(move |_: &str| dismiss_keyboard())
                 .placeholder(HOME)
-                .placeholder_color(|| color(tokens::text_faint()))
-                .caret_color(|| color(theme().primary))
-                .selection_color(|| selection(theme().popover))
                 .w_full()
-                .min_h(px(CELL_HEIGHT))
-                .px(px(PADDING))
-                .text_size(px(TEXT_SIZE))
-                .text_color(move || theme().foreground),
+                .min_h(px(CELL_HEIGHT)),
         )
 }
 

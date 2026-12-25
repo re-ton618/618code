@@ -1,7 +1,7 @@
 //! The list of threads, which every way back ends at: the everything bar, what
 //! is wrong while something is, what waits for the user with its answers in
-//! place, then the threads by folder as the sidebar of the desktop has them
-//! ([`chrome::sections`]), and at its end what was put out of the way.
+//! place, then the threads by folder as the sidebar of the desktop has them,
+//! but in each the one used last first ([`chrome::used_last_first`]), and at its end what was put out of the way.
 
 mod row;
 mod shelf;
@@ -12,11 +12,11 @@ use nsh_core::prelude::*;
 
 use super::rows::{note, warning, wide};
 use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, SMALL_SIZE, bar};
-use crate::model::aside::{self, Shelf};
 use crate::model::chrome::{self, Group, Message as ChromeMessage, Section};
 use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId, WindowId, unkept};
+use crate::shell::sidebar::shelves;
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, accent_button, caption, chrome_button, pressable};
@@ -91,13 +91,6 @@ pub(super) fn page(was: Stored<f32>) -> View {
             move || folders.get() && !searches.get(),
             move || wide(Some(Icon::Add), "New thread", start),
         ))
-}
-
-/// The shelves with something on them.
-fn shelves(model: &Model, window: WindowId) -> Vec<Shelf> {
-    let mut shelves = Shelf::ALL.to_vec();
-    shelves.retain(|&shelf| aside::shelved(model, window, shelf).count > 0);
-    shelves
 }
 
 /// What is said where there is nothing to list.

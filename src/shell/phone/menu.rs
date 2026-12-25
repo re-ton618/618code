@@ -8,7 +8,8 @@ use std::rc::Rc;
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
-use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, SMALL_SIZE, TEXT_SIZE, under};
+use super::rows::{self, ICON_SIZE, as_row};
+use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, SMALL_SIZE, TEXT_SIZE, fill, under};
 use crate::model::aside::{self, Message as AsideMessage, times};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, news, select};
@@ -18,11 +19,6 @@ use crate::store::Store;
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, pressable};
 
-/// A row, its line included.
-const ROW_HEIGHT: f32 = 52.0;
-const PADDING_Y: f32 = 8.0;
-const GAP: f32 = 12.0;
-const ICON_SIZE: f32 = 14.0;
 /// What of the screen it has at the most, and what the page shows through what
 /// is over it.
 const MOST: f32 = 0.8;
@@ -118,20 +114,10 @@ impl Sheet {
                 .border_l_1()
                 .border_color(border),
             );
-        view()
-            .absolute()
-            .top(px(0.0))
-            .bottom(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
+        fill(view())
             .justify_end()
             .child(
-                button()
-                    .absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
+                fill(button())
                     .bg(move || theme().background.opacity(BACKDROP_OPACITY))
                     .accessibility_label("Close the menu")
                     .on_press(move || self.close()),
@@ -182,18 +168,7 @@ pub(in crate::shell) fn choice_with(
 ) -> ButtonElement {
     let sheet = sheet();
     let label: SharedString = label.into();
-    let row = button()
-        .w_full()
-        .min_h(px(ROW_HEIGHT))
-        .flex_shrink_0()
-        .flex_row()
-        .items_center()
-        .gap(px(GAP))
-        .px(px(PADDING))
-        .py(px(PADDING_Y))
-        .border_b_1()
-        .border_color(move || theme().border)
-        .when(chosen, |row| row.bg(tokens::chosen_tint));
+    let row = as_row(button()).when(chosen, |row| row.bg(tokens::chosen_tint));
     pressable!(row, card)
         .selected(chosen)
         .accessibility_label(label.clone())
@@ -277,7 +252,7 @@ pub(super) fn thread_rows(here: Here, id: ThreadId) -> View {
             }))
         };
     view()
-        .child(when(stays, || super::rows::warning(STAYS)))
+        .child(when(stays, || rows::warning(STAYS)))
         .when(shelf.is_some(), |rows| rows.child(row("Bring back", back)))
         .when(shelf != Some(aside::Shelf::Settled), |rows| {
             rows.child(row("Settle", move || put(AsideMessage::Settled(id, seen))))

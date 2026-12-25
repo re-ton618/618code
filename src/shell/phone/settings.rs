@@ -6,15 +6,17 @@ use nsh_base::theme;
 use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::*;
 
-use super::bar::{State, back_cell, bar, computers_name, state, title};
+use super::bar::{away, back_cell, bar, computers_name, title};
 use super::limit;
 use super::menu::{self, choice};
 use super::rows::{does, note, opens, pick, section, tells, warning};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::computer::{self, Line, Message as ComputerMessage};
-use crate::model::settings::{Alerts, InTouch, Message as SettingsMessage, ToolDensity};
+use crate::model::phones;
+use crate::model::settings::{InTouch, Message as SettingsMessage, ToolDensity};
 use crate::model::{Message, Model};
 use crate::remote::link::Way;
+use crate::shell::settings::notifications::{Switch, alert};
 use crate::shell::{Here, here};
 use crate::theme::Id;
 use crate::{TITLE, format};
@@ -41,11 +43,6 @@ pub(super) fn page() -> View {
         )
 }
 
-fn choose(message: SettingsMessage) -> impl Fn() + 'static {
-    let Here { store, .. } = here();
-    move || store.dispatch(Message::Settings(message.clone()))
-}
-
 /// How the two are in touch, while they are.
 fn way(model: &Model) -> Option<Way> {
     match model.computer.as_ref()?.line {
@@ -55,11 +52,7 @@ fn way(model: &Model) -> Option<Way> {
 }
 
 fn reached(way: Way) -> SharedString {
-    let how = if way.direct {
-        "Direct"
-    } else {
-        "Through a relay"
-    };
+    let how = phones::by(way);
     // Not measured yet.
     if way.takes == 0 {
         return how.into();
@@ -70,17 +63,11 @@ fn reached(way: Way) -> SharedString {
 fn computer() -> View {
     let Here { store, .. } = here();
     let name = store.select(computers_name);
-    let state = store.select(state);
+    let away = away(store);
     let way = store.select(way);
-    let since = store.moment(move || match state.get() {
-        State::Away(since) => since,
-        _ => 0,
-    });
-    let reached = computed(move || match (way.get(), state.get()) {
-        (Some(way), _) => reached(way),
-        (None, State::Away(_)) => format!("Offline since {}", since.get()).into(),
-        (None, State::Refused) => "Not paired any more".into(),
-        (None, _) => "Connecting\u{2026}".into(),
+    let reached = computed(move || {
+        let reached = || reached(way.get().unwrap_or_default());
+        away.get().unwrap_or_else(reached)
     });
     let data = computed(move || {
         let Way { sent, came, .. } = way.get().unwrap_or_default();
@@ -128,23 +115,12 @@ fn computer() -> View {
         )
 }
 
-/// One of the switches.
-type Switch = fn(&mut Alerts) -> &mut bool;
-
 fn notifications() -> View {
     let Here { store, .. } = here();
     let denied = store.select(|model| model.news.system == Some(NotificationPermission::Denied));
-    let switch = move |name: &'static str, of: Switch| {
-        let on = store.select(move |model| *of(&mut model.settings.alerts.clone()));
-        pick(
-            name,
-            move || on.get(),
-            move || {
-                let mut alerts = store.peek(|model| model.settings.alerts);
-                *of(&mut alerts) = !on.get_untracked();
-                store.dispatch(Message::Settings(SettingsMessage::AlertsChosen(alerts)));
-            },
-        )
+    let switch = |name: &'static str, of: Switch| {
+        let (on, turn) = alert(of);
+        pick(name, move || on.get(), move || turn(!on.get_untracked()))
     };
     view()
         .w_full()
@@ -183,7 +159,7 @@ fn in_touch() -> View {
             pick(
                 of.label(),
                 move || chosen.get() == of,
-                choose(SettingsMessage::InTouchChosen(of)),
+                move || store.dispatch(Message::Settings(SettingsMessage::InTouchChosen(of))),
             )
         }))
         .child(note(

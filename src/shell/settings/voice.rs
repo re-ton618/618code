@@ -11,7 +11,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::picker::picker;
-use super::{CELL_PADDING, TEXT_SIZE};
+use super::{CELL_PADDING, TEXT_SIZE, lined};
 use crate::model::catalog::Asked;
 use crate::model::settings::{ANY_LANGUAGE, Message as SettingsMessage};
 use crate::model::voice::Message as VoiceMessage;
@@ -81,11 +81,6 @@ pub(super) fn page() -> View {
 
 fn tell(store: Store, message: EngineMessage) {
     store.dispatch(Message::Voice(VoiceMessage::Engines(message)));
-}
-
-/// A strip with the line under it that a block of a page owns.
-fn lined(strip: View) -> View {
-    strip.border_b_1().border_color(move || theme().border)
 }
 
 fn button_row() -> View {

@@ -14,17 +14,18 @@ use nsh_base::theme;
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::bar::{State, back_cell, bar, icon_cell, next_cell, state};
+use super::bar::{back_cell, bar, icon_cell, next_cell};
 use super::menu::{self, row};
 use super::rows::tells;
 use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, limit, setup};
 use crate::format;
+use crate::model::computer::Line;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, Status, ThreadId, select, spending, subagents, turns};
 use crate::shell::chat::{self, approval};
 use crate::shell::parts::quiet_color;
 use crate::shell::{Here, here};
-use crate::ui::{Icon, strip};
+use crate::ui::Icon;
 
 /// How tall the line under the title is, to its letters: what hangs under them
 /// is not to be cut.
@@ -43,10 +44,7 @@ pub(super) fn page(thread: ThreadId) -> View {
         .min_h(px(0.0))
         .on_layout(move |frame: &Bounds<Points>| down.set(frame.size.height.0))
         .child(when(tall, move || the_bar(thread)))
-        .child(chat::said(thread, true, || {
-            let says = view().flex_1().child(strip("Nothing said yet."));
-            says.into_element()
-        }))
+        .child(chat::said(thread, true, chat::nothing_said))
         .child(approval::waits(thread, down.read_only()))
         .child(composer::composer(thread))
 }
@@ -58,11 +56,11 @@ fn the_bar(thread: ThreadId) -> View {
     let time = store.time_of(thread);
     let status = computed(move || line.with(|line| line.status));
     // Without the computer nobody knows how it goes on.
-    let away = store.select(|model| match state(model) {
-        State::Threads { .. } => None,
-        State::Looking => Some("Connecting\u{2026}"),
-        State::Away(_) => Some("Offline"),
-        State::Refused => Some("Not paired"),
+    let away = store.select(|model| match model.computer.as_ref()?.line {
+        Line::There(_) => None,
+        Line::Looking => Some("Connecting\u{2026}"),
+        Line::Away { .. } => Some("Offline"),
+        Line::Refused => Some("Not paired"),
     });
     let does = move || {
         if let Some(away) = away.get() {

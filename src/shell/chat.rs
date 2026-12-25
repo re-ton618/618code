@@ -28,7 +28,7 @@ mod subagent;
 mod tools;
 mod turn;
 
-pub(super) use copy::{bar_text_cell, copy_path_cell};
+pub(super) use copy::{bar_text_cell, copier, copy_path_cell};
 pub(super) use entries::{spoken, users_words};
 pub(super) use passed_on::passed_on;
 pub(super) use prose::{code_line_height, code_text_size, plain_prose};
@@ -80,8 +80,7 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
 
     let nothing = move || {
         if handed {
-            let says = view().flex_1().child(strip("Nothing said yet."));
-            says.into_element()
+            nothing_said()
         } else if side {
             side_question::empty()
         } else {
@@ -96,6 +95,15 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
         .child(said(thread, !handed, nothing))
         .child(approval::of_folder(thread))
         .children(under)
+}
+
+/// The page of a conversation that shows none, and what it `says` instead.
+fn only(says: &'static str) -> AnyElement {
+    view().flex_1().child(strip(says)).into_element()
+}
+
+pub(super) fn nothing_said() -> AnyElement {
+    only("Nothing said yet.")
 }
 
 /// What was said in `thread`, once that is there, or `nothing`. Where it could
@@ -127,16 +135,10 @@ pub(super) fn said(
         untracked(|| match shown {
             Body::Empty => nothing(),
             Body::Conversation => conversation::conversation(thread).into_element(),
-            Body::Reading => view()
-                .flex_1()
-                .child(strip("Opening the conversation\u{2026}"))
-                .into_element(),
-            Body::Away => view()
-                .flex_1()
-                .child(strip(
-                    "You did not open this on this phone yet. It shows once your computer is back.",
-                ))
-                .into_element(),
+            Body::Reading => only("Opening the conversation\u{2026}"),
+            Body::Away => only(
+                "You did not open this on this phone yet. It shows once your computer is back.",
+            ),
             Body::Lost(why) => lost(thread, why, again).into_element(),
         })
     })

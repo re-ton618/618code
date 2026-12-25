@@ -11,9 +11,10 @@ use crate::model::aside::{self, Message as AsideMessage};
 use crate::model::select::{self, ThreadLine};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Model, Status, ThreadId, news};
+use crate::model::{Message, Status, ThreadId};
 use crate::shell::parts::{quiet_color, status_mark};
 use crate::shell::phone::{PADDING, ROW_HEIGHT, SMALL_SIZE, TEXT_SIZE, menu};
+use crate::shell::sidebar::marks;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, pressable};
@@ -23,7 +24,6 @@ const PADDING_Y: f32 = 8.0;
 const GAP: f32 = 8.0;
 const LINE_GAP: f32 = 3.0;
 pub(super) const LINE_HEIGHT: f32 = 1.35;
-const MARK_SIZE: f32 = 13.0;
 const ICON_SIZE: f32 = 16.0;
 
 /// The cell of a row that opens the thread: `says` in all of its room, which
@@ -78,16 +78,6 @@ pub(super) fn first_line(
     status: Memo<Status>,
     time: Option<Memo<SharedString>>,
 ) -> View {
-    let mark = |is: fn(&Model, ThreadId) -> bool, icon: Icon, says: &'static str| {
-        let shown = here().store.select(move |model| is(model, id));
-        when(shown, move || {
-            view()
-                .flex_shrink_0()
-                .role(AccessibilityRole::Image)
-                .label(says)
-                .child(icon.view(MARK_SIZE).text_color(tokens::text_faint))
-        })
-    };
     view()
         .w_full()
         .flex_row()
@@ -100,8 +90,7 @@ pub(super) fn first_line(
                 .text_size(px(TEXT_SIZE))
                 .number_of_lines(1),
         )
-        .child(mark(news::is_muted, Icon::Muted, "Muted"))
-        .child(mark(select::is_drafted, Icon::Edit, "Unsent message"))
+        .children(marks(id))
         .child(status_mark(move || status.get()))
         .children(time.map(|time| {
             text(move || time.get())

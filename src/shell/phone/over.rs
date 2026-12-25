@@ -5,7 +5,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::bar::{bar, leading, title};
-use super::{folder, under};
+use super::{clear, fill, folder};
 use crate::model::ThreadId;
 use crate::shell::bottom_bar::usage;
 use crate::ui::Icon;
@@ -60,17 +60,8 @@ impl Over {
             What::Limits => ("Usage limits", limits()),
             What::Folder(thread) => ("Another folder", folder::page(self, thread)),
         };
-        view()
-            .absolute()
-            .top(px(0.0))
-            .bottom(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
+        clear(fill(view()))
             .bg(move || theme().background)
-            .pt(|| safe_area().top)
-            .pl(|| safe_area().left)
-            .pr(|| safe_area().right)
-            .pb(|| px(under()))
             .child(
                 bar()
                     .child(leading(Icon::ChevronLeft, "Back", move || self.close()))

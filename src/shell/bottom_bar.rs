@@ -148,9 +148,8 @@ impl Cells {
             - part(there.usage, BAR_CELL_WIDTH)
             - part(there.terminal, terminals::WIDTH)
             - part(there.microphone, BAR_CELL_WIDTH);
-        let needs = run::WIDTH;
-        let mut run = there.run == Some(true) && left - needs - handed(false) >= least_thread;
-        left -= part(run, needs);
+        let mut run = there.run == Some(true) && left - run::WIDTH - handed(false) >= least_thread;
+        left -= part(run, run::WIDTH);
         let editor = there.editor && left - editor::WIDTH - handed(false) >= least_thread;
         left -= part(editor, editor::WIDTH);
         let whole = part(there.folder, INFO_WIDTH);

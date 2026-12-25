@@ -14,7 +14,7 @@ use nsh_base::theme;
 use nsh_core::ResizeMode;
 use nsh_core::prelude::*;
 
-use super::chat::copy_path_cell;
+use super::chat::{bar_text_cell, copy_path_cell};
 use super::{Here, here};
 use crate::model::Message;
 use crate::model::pictures::{self, Large, Message as PictureMessage};
@@ -100,7 +100,5 @@ fn bar(of: &Large) -> View {
                 .child(caption(of.says.clone(), TEXT_SIZE).text_color(move || theme().foreground)),
         )
         .child(copy_path_cell(move || path.to_string()))
-        .when(opens, |bar| {
-            bar.child(super::chat::bar_text_cell("Open file", open))
-        })
+        .when(opens, |bar| bar.child(bar_text_cell("Open file", open)))
 }

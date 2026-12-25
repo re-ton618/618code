@@ -9,12 +9,13 @@
 mod aside;
 mod quick;
 
-pub(super) use aside::when_of;
+pub(super) use aside::{shelves, when_of};
 
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
 use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, quiet_color, status_mark};
+use super::phone;
 use super::run_command::{self, run_command};
 use super::thread_menu::thread_menu;
 use super::{Here, here};
@@ -47,14 +48,16 @@ const CHEVRON_SIZE: f32 = 10.0;
 const ADD_ICON_SIZE: f32 = 10.0;
 const TITLE_SIZE: f32 = 11.0;
 const LINE_SIZE: f32 = 10.0;
-const SMALL_MARK_SIZE: f32 = 10.0;
+fn small_mark_size() -> f32 {
+    phone::size(10.0, 13.0)
+}
 
 /// The threads of each project under its name.
 pub(super) fn sidebar() -> impl IntoElement {
     let Here { store, window } = here();
     let sections = store.select(move |model| chrome::sections(model, window));
     let empty = store.select(|model| model.projects.is_empty());
-    let shelves = store.select(move |model| aside::shelves(model, window));
+    let shelves = store.select(move |model| shelves(model, window));
     let none = computed(move || {
         sections.with(Vec::is_empty) && shelves.with(Vec::is_empty) && !empty.get()
     });
@@ -329,7 +332,7 @@ fn fold_cell(
 
 /// The quiet marks after a thread's title: the user is not told of it, and
 /// its message box holds something unsent while that is not in front.
-fn marks(id: ThreadId) -> [AnyElement; 2] {
+pub(super) fn marks(id: ThreadId) -> [AnyElement; 2] {
     let mark = |is: fn(&Model, ThreadId) -> bool, icon: Icon, says: &'static str| {
         let shown = here().store.select(move |model| is(model, id));
         when(shown, move || {
@@ -338,7 +341,7 @@ fn marks(id: ThreadId) -> [AnyElement; 2] {
                 .role(AccessibilityRole::Image)
                 .label(says)
                 .tooltip(hint(says))
-                .child(icon.view(SMALL_MARK_SIZE).text_color(tokens::text_faint))
+                .child(icon.view(small_mark_size()).text_color(tokens::text_faint))
         })
         .into_element()
     };

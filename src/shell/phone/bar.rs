@@ -2,19 +2,23 @@
 //! which computer it is and how that is, the search and the settings. That of
 //! any other page has the cell that leads back, then the page's name.
 
-use nsh_base::{ButtonElement, button, input, theme};
+use nsh_base::{ButtonElement, button, theme};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::{BAR_HEIGHT, BAR_TEXT_MOST, NAME_SIZE, PADDING, SMALL_SIZE, TEXT_SIZE, go, to_list};
+use super::{
+    BAR_HEIGHT, BAR_TEXT_MOST, NAME_SIZE, PADDING, SMALL_SIZE, TEXT_SIZE, go, rows, to_list,
+};
 use crate::TITLE;
 use crate::model::chrome::{self, Group, Message as ChromeMessage, Others};
 use crate::model::computer::Line;
+use crate::model::select::{self, Counts};
 use crate::model::tabs::Kind;
-use crate::model::{Message, Model, ThreadId, select};
+use crate::model::{Message, Model, ThreadId};
 use crate::shell::{Here, here};
+use crate::store::Store;
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, caption, chrome_button, chrome_cell, pressable, selection};
+use crate::ui::{Icon, Tone, caption, chrome_button, chrome_cell, pressable};
 
 const ICON_SIZE: f32 = 18.0;
 /// Between "2 running" and "1 waiting".
@@ -86,7 +90,8 @@ pub(in crate::shell) fn title(says: impl IntoReactive<SharedString>) -> View {
 
 /// The bar of the list. The search lies over all of it while it is open.
 pub(super) fn everything() -> View {
-    let Here { store, window } = here();
+    let here = here();
+    let Here { store, window } = here;
     let searches = store.peek(|model| chrome::searches(model, window));
     let searching = signal(searches);
     // Opened by a press it has the keyboard; one that was left open does not.
@@ -106,52 +111,35 @@ pub(super) fn everything() -> View {
                     pressed.set(true);
                     searching.set(true);
                 }))
-                .child(icon_cell(Icon::Settings, "Settings", settings()))
+                .child(icon_cell(Icon::Settings, "Settings", move || {
+                    here.show(Kind::Settings);
+                }))
         }),
     )
 }
 
-fn settings() -> impl Fn() + 'static {
-    let here = here();
-    move || here.show(Kind::Settings)
-}
-
-/// How the computer is, in the words under its name.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum State {
-    Threads {
-        running: usize,
-        waiting: usize,
-        /// They ended, and the user has not looked since.
-        done: usize,
-    },
-    Looking,
-    /// Since then.
-    Away(crate::model::Millis),
-    Refused,
-}
-
-pub(super) fn state(model: &Model) -> State {
-    match model.computer.as_ref().map(|of| &of.line) {
-        None | Some(Line::There(_)) => {
-            let select::Counts { running, waiting } = select::counts(model);
-            let done = chrome::group(model, Group::Ended).len();
-            State::Threads {
-                running,
-                waiting,
-                done,
-            }
-        }
-        Some(Line::Looking) => State::Looking,
-        Some(Line::Away { since, .. }) => State::Away(*since),
-        Some(Line::Refused) => State::Refused,
-    }
+/// How the computer is not there, in words; none while it is.
+pub(super) fn away(store: Store) -> Memo<Option<SharedString>> {
+    let line = store.select(|model| Some(model.computer.as_ref()?.line.clone()));
+    let since = store.moment(move || match line.get() {
+        Some(Line::Away { since, .. }) => since,
+        _ => 0,
+    });
+    computed(move || {
+        Some(match line.get()? {
+            Line::There(_) => return None,
+            Line::Looking => "Connecting\u{2026}".into(),
+            Line::Away { .. } => format!("Offline since {}", since.get()).into(),
+            Line::Refused => "Not paired any more".into(),
+        })
+    })
 }
 
 /// Whether nothing is heard of the computer, so that all there is of it here is
 /// what it told before.
 pub(in crate::shell) fn is_away(model: &Model) -> bool {
-    matches!(state(model), State::Away(_) | State::Refused)
+    let of = model.computer.as_ref();
+    of.is_some_and(|of| matches!(of.line, Line::Away { .. } | Line::Refused))
 }
 
 /// What the computer is called; the app where that is the computer's own.
@@ -205,12 +193,13 @@ fn computer_cell() -> ButtonElement {
     let here = here();
     let Here { store, .. } = here;
     let name = store.select(computers_name);
-    let state = store.select(state);
-    let next = store.select(|model| chrome::others(model, None));
-    let since = store.moment(move || match state.get() {
-        State::Away(since) => since,
-        _ => 0,
+    let away = away(store);
+    // Those that are done ended, and the user has not looked since.
+    let counts = store.select(|model| {
+        let done = chrome::group(model, Group::Ended).len();
+        (select::counts(model), done)
     });
+    let next = store.select(|model| chrome::others(model, None));
     let small = |says: SharedString| {
         text(says)
             .text_size(px(SMALL_SIZE))
@@ -219,44 +208,34 @@ fn computer_cell() -> ButtonElement {
             .number_of_lines(1)
     };
     let says = dynamic(move || {
-        let state = state.get();
         let muted = |says: SharedString| {
             small(says)
                 .text_color(move || theme().muted_foreground)
                 .into_element()
         };
-        Some(match state {
-            State::Threads {
-                running: 0,
-                waiting: 0,
-                done: 0,
-            } => muted("Nothing running".into()),
-            State::Threads {
-                running,
-                waiting,
-                done,
-            } => {
-                let count = |count: usize, what: &str, color: fn() -> AdaptiveColor| {
-                    let says = SharedString::from(format!("{count} {what}"));
-                    (count > 0).then(|| {
-                        small(says)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .tabular_nums()
-                            .text_color(color)
-                    })
-                };
-                view()
-                    .flex_row()
-                    .gap(px(STATE_GAP))
-                    .children(count(running, "running", || theme().primary))
-                    .children(count(waiting, "waiting", tokens::warning))
-                    .children(count(done, "done", tokens::success))
-                    .into_element()
-            }
-            State::Looking => muted("Connecting\u{2026}".into()),
-            State::Away(_) => muted(format!("Offline since {}", since.get()).into()),
-            State::Refused => muted("Not paired any more".into()),
-        })
+        if let Some(away) = away.get() {
+            return Some(muted(away));
+        }
+        let (Counts { running, waiting }, done) = counts.get();
+        if running + waiting + done == 0 {
+            return Some(muted("Nothing running".into()));
+        }
+        let count = |count: usize, what: &str, color: fn() -> AdaptiveColor| {
+            let says = SharedString::from(format!("{count} {what}"));
+            (count > 0).then(|| {
+                small(says)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .tabular_nums()
+                    .text_color(color)
+            })
+        };
+        let counts = view()
+            .flex_row()
+            .gap(px(STATE_GAP))
+            .children(count(running, "running", || theme().primary))
+            .children(count(waiting, "waiting", tokens::warning))
+            .children(count(done, "done", tokens::success));
+        Some(counts.into_element())
     });
     let cell = button()
         .flex_1()
@@ -311,24 +290,17 @@ fn search(open: Signal<bool>, focus: bool) -> View {
         .bg(move || theme().popover)
         .child(leading(Icon::ChevronLeft, "Leave the search", leave))
         .child(
-            input()
+            rows::field("Search threads")
                 .element_ref(&field)
-                .label("Search threads")
                 .value(query)
                 .auto_focus(focus)
                 .on_change(move |text: &str| change(text.to_owned()))
                 .on_submit(move |_: &str| dismiss_keyboard())
                 .return_key_type(ReturnKeyType::Search)
                 .placeholder("Search titles and folders")
-                .placeholder_color(|| color(tokens::text_faint()))
-                .caret_color(|| color(theme().primary))
-                .selection_color(|| selection(theme().popover))
                 .flex_1()
                 .min_w(px(0.0))
-                .h_full()
-                .px(px(PADDING))
-                .text_size(px(TEXT_SIZE))
-                .text_color(move || theme().foreground),
+                .h_full(),
         )
         .child(when(typed, move || {
             icon_cell(Icon::Close, "Clear the search", move || {

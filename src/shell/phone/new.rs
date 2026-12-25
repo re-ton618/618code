@@ -50,11 +50,11 @@ fn folder(thread: ThreadId) -> impl IntoElement {
         here.dispatch(Message::Threads(ThreadMessage::ProjectChosen(thread, id)));
     };
     let list = move || {
-        let (chosen, folders) = store.peek(|model| {
+        let chosen = project.get_untracked();
+        let folders: Vec<_> = store.peek(|model| {
             let folders = model.projects.iter();
             let folders = folders.map(|of| (of.id, of.name.clone(), format::path(&of.folder)));
-            let chosen = model.desk(thread).map(|desk| desk.project);
-            (chosen, folders.collect::<Vec<_>>())
+            folders.collect()
         });
         view()
             .children(folders.into_iter().map(|(id, name, path)| {

@@ -384,15 +384,18 @@ pub(crate) fn how(model: &Model, phone: &Phone, now: Millis) -> SharedString {
             ago => format!("Last seen {ago} ago").into(),
         };
     };
-    let by = if way.direct {
-        "Direct"
-    } else {
-        "Through a relay"
-    };
     match way.takes {
         // It just came, and nothing went there and back yet.
         0 => "Connected".into(),
-        takes => format!("{by}, {takes} ms").into(),
+        takes => format!("{}, {takes} ms", by(*way)).into(),
+    }
+}
+
+pub(crate) const fn by(way: Way) -> &'static str {
+    if way.direct {
+        "Direct"
+    } else {
+        "Through a relay"
     }
 }
 
