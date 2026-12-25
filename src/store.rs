@@ -30,7 +30,7 @@ mod field;
 mod folders;
 mod hints;
 mod last_turn;
-mod news;
+pub(crate) mod news;
 mod offers;
 mod search;
 mod skills;

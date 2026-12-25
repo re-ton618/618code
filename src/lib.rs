@@ -4,10 +4,14 @@
 
 mod agent;
 mod agents;
+#[cfg(target_os = "android")]
+mod android;
 pub mod app;
 mod awake;
 mod cli;
 mod clock;
+#[allow(dead_code)] // Not all of the phone's app is joined yet.
+mod device;
 mod editors;
 mod files;
 mod format;
@@ -50,6 +54,8 @@ fn native(registry: &mut Registry) {
     // arguments of their own.
     #[cfg(not(test))]
     cli::run_if_asked();
+    #[cfg(target_os = "android")]
+    android::log_panics();
     registry.register::<App>();
 }
 
