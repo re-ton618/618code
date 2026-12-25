@@ -129,7 +129,9 @@ fn on_a_phone() -> impl IntoElement {
     let epoch = store::Store::epoch();
     let settings = storage::load_settings();
     let mut model = model::Model::new(settings, &storage::load_work(), epoch, None);
-    model.computer = Some(model::computer::State::default());
+    // Both hear and speak at the computer only.
+    (model.settings.voice.on, model.settings.capri.on) = (false, false);
+    model.restore_computer(storage::load_computer(), storage::load_copy(), epoch);
     let calls = instance::Ours::unreached().calls;
     let reached = agents::Reached::installed();
     let store = provided(model, epoch, reached, Computer::installed(), calls);

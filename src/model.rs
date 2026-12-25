@@ -185,7 +185,6 @@ pub(crate) enum Message {
     Context(context::Message),
     Unkept(unkept::Message),
     Phones(phones::Message),
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     Computer(computer::Message),
     Pictures(pictures::Message),
 }
@@ -295,6 +294,8 @@ pub(crate) enum Effect {
     News(news::Order),
     /// Asks an agent for its skills and MCP servers, or changes them.
     Skills(skills::Order),
+    /// Tells the computer, on a phone.
+    Computer(computer::Order),
     /// Tells a phone something out of its turn.
     Phones(phones::Order),
     /// Keeps which phones are paired.
@@ -370,16 +371,24 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::ClockSet(by) => model.clock_set(by),
         Message::Find(message) => find::update(model, message),
         Message::Search(message) => search::update(model, message),
-        Message::Aside(message) => aside::update(model, now, message),
+        Message::Aside(message) => {
+            let goes = computer::does::goes_aside(model, &message);
+            let outcome = aside::update(model, now, message);
+            model.went(now, goes, outcome.reach);
+            outcome
+        }
         Message::News(message) => news::update(model, message),
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
+        Message::Computer(message) => computer::update(model, now, message),
         Message::Phones(message) => phones::update(model, now, message),
-        Message::Computer(_) => Reach::Nothing.into(),
         Message::Pictures(message) => pictures::update(model, message),
     };
-    for mind in [trust::mind, voice::mind, capri::mind] {
+    // What the computer minds, a phone is told of.
+    let is_computer = model.computer.is_none();
+    let minds = [trust::mind, voice::mind, capri::mind];
+    for mind in minds.into_iter().filter(|_| is_computer) {
         if let Some(effects) = mind(model, now) {
             outcome.reach = Reach::Model;
             outcome.effects.extend(effects);
@@ -394,7 +403,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         outcome.reach = Reach::Model;
     }
     // Before the thread in front is looked at, which has no news any more.
-    if outcome.reach == Reach::Model || model.news.is_due(now) {
+    if is_computer && (outcome.reach == Reach::Model || model.news.is_due(now)) {
         let effects = news::mind(model, now);
         // Capri tells some of it, which her views show.
         if effects.iter().any(|of| matches!(of, Effect::Capri(_))) {
@@ -406,17 +415,20 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         model.look_at_focused();
     }
     if outcome.reach != Reach::Entries {
-        if let Some(effects) = model.follow_turns(now) {
-            outcome.reach = Reach::Model;
-            outcome.effects.extend(effects);
+        if is_computer {
+            if let Some(effects) = model.follow_turns(now) {
+                outcome.reach = Reach::Model;
+                outcome.effects.extend(effects);
+            }
+            outcome.effects.extend(model.see_folders());
+            outcome.effects.extend(model.see_usage(now));
         }
-        outcome.effects.extend(model.see_folders());
-        outcome.effects.extend(model.see_usage(now));
         if let Some(effects) = model.follow_typing(now) {
             outcome.reach = Reach::Model;
             outcome.effects.extend(effects);
         }
     }
+    outcome.effects.extend(computer::mind(model));
     outcome
 }
 

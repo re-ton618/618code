@@ -1,0 +1,160 @@
+//! The page of a thread: its bar, what was said in it, what waits for the user,
+//! and the message box. The conversation is the desktop's
+//! ([`crate::shell::chat`]); what a finger needs larger is so there.
+//!
+//! ```text
+//! │ ‹ │ Fix the login            │ ■ │ ⋯ │  52
+//! │   │ harbor · Running 1m 23s  │   │   │
+//! │ the conversation                      │
+//! │ what waits: about it, Allow once …    │
+//! │ the message box                       │
+//! ```
+
+use nsh_base::theme;
+use nsh_core::LineHeight;
+use nsh_core::prelude::*;
+
+use super::bar::{back_cell, bar, icon_cell};
+use super::menu::{self, row};
+use super::rows::tells;
+use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, setup};
+use crate::format;
+use crate::model::threads::Message as ThreadMessage;
+use crate::model::{Message, Model, Status, ThreadId, select, spending, subagents, turns};
+use crate::shell::chat::{self, approval};
+use crate::shell::parts::quiet_color;
+use crate::shell::{Here, here};
+use crate::ui::Icon;
+
+/// How tall the page is before it is laid out.
+const DOWN: f32 = 700.0;
+
+pub(super) fn page(thread: ThreadId) -> View {
+    let down = signal(DOWN);
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .on_layout(move |frame: &Bounds<Points>| down.set(frame.size.height.0))
+        .child(the_bar(thread))
+        .child(chat::said(thread, true, || view().flex_1().into_element()))
+        .child(approval::waits(thread, down.read_only()))
+        .child(composer::composer(thread))
+}
+
+fn the_bar(thread: ThreadId) -> View {
+    let here = here();
+    let Here { store, .. } = here;
+    let line = store.select(move |model| select::line(model, thread));
+    let time = store.time_of(thread);
+    let status = computed(move || line.with(|line| line.status));
+    let does = move || {
+        let state = line.with(|line| line.state());
+        let gap = if status.get() == Status::Running {
+            " "
+        } else {
+            " \u{b7} "
+        };
+        SharedString::from(format!("{state}{gap}{}", time.get()))
+    };
+    let color = move || match status.get() {
+        Status::Failed { .. } => theme().destructive,
+        status => quiet_color(status),
+    };
+    let small = |says: Text| {
+        says.text_size(px(SMALL_SIZE))
+            // What hangs under the line is not to be cut.
+            .line_height(LineHeight::Multiple(1.35))
+            .max_font_size_multiplier(BAR_TEXT_MOST)
+            .number_of_lines(1)
+    };
+    let title = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .justify_center()
+        .px(px(PADDING))
+        .role(AccessibilityRole::Header)
+        .child(
+            text(move || line.with(|line| line.title.clone()))
+                .text_size(px(TEXT_SIZE))
+                .max_font_size_multiplier(BAR_TEXT_MOST)
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .child(
+                    small(text(move || line.with(|line| line.project.clone())))
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    small(text(move || {
+                        SharedString::from(format!(" \u{b7} {}", does()))
+                    }))
+                    .flex_shrink_0()
+                    .tabular_nums()
+                    .text_color(color),
+                ),
+        );
+    let runs = computed(move || status.get().in_turn());
+    let stop = move || here.dispatch(Message::Threads(ThreadMessage::Stopped(thread)));
+    let sheet = menu::sheet();
+    bar()
+        .child(back_cell())
+        .child(title)
+        .child(when(runs, move || icon_cell(Icon::Stop, "Stop", stop)))
+        .child(icon_cell(Icon::More, "What to do with it", move || {
+            let title = line.with_untracked(|line| line.title.clone());
+            sheet.open(title, move || rows(here, thread));
+        }))
+}
+
+/// The menu of the thread: its last answer to take along, how it is put out of
+/// the way, what it runs with and what that came to.
+fn rows(here: Here, thread: ThreadId) -> View {
+    let store = here.store;
+    let answered = store.peek(|model| !turns::last_answer(model, thread).is_empty());
+    let copy = move || {
+        let answer = store.peek(|model| turns::last_answer(model, thread));
+        drop(set_clipboard_text(answer));
+    };
+    let told = move |name, read: fn(&Model, ThreadId) -> Option<SharedString>| {
+        let value = store.select(move |model| read(model, thread));
+        when(
+            move || value.with(Option::is_some),
+            move || tells(name, computed(move || value.get().unwrap_or_default())),
+        )
+    };
+    view()
+        .when(answered, |rows| {
+            rows.child(row("Copy the last answer", copy))
+        })
+        .child(menu::thread_rows(here, thread))
+        .child(setup::rows(thread))
+        .child(told("Context", context))
+        .child(told("Cost", cost))
+        .child(told("Subagents at work", |model, thread| {
+            let (working, _) = subagents::counts(model, thread);
+            (working > 0).then(|| working.to_string().into())
+        }))
+}
+
+fn context(model: &Model, thread: ThreadId) -> Option<SharedString> {
+    let share = select::context_share(model, thread)?;
+    let used = model.threads.get(&thread)?.context_used;
+    let used = format::count(used.into());
+    Some(format!("{used} tokens \u{b7} {:.0}%", share * 100.0).into())
+}
+
+fn cost(model: &Model, thread: ThreadId) -> Option<SharedString> {
+    let (all, last) = spending::cost(model, thread)?;
+    let last = format!("last turn {}", format::dollars(last));
+    Some(match all {
+        Some(all) => format!("{} \u{b7} {last}", format::dollars(all)).into(),
+        None => last.into(),
+    })
+}

@@ -16,29 +16,50 @@
 //! the computer's own app in it, `CODE618_PHONE=1` the phone's
 //! ([`crate::remote::Side`]).
 
+mod bar;
+mod composer;
+mod list;
+pub(super) mod menu;
+mod new;
+mod pair;
+mod picture;
+mod rows;
+mod settings;
+pub(super) mod setup;
+mod thread;
+
 use std::sync::OnceLock;
 
 use nsh_base::theme;
 #[cfg(not(target_os = "android"))]
 use nsh_core::element::desktop::window as app_window;
+use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
-use super::{TEXT_SIZE, chat, here, settings, sidebar};
-use crate::model::select;
-use crate::model::tabs::Kind;
-use crate::model::{WindowId, windows};
+use super::{Here, here};
+use crate::device;
+use crate::model::tabs::{Kind, Message as TabMessage};
+use crate::model::thread::Known;
+use crate::model::windows::Message as WindowMessage;
+use crate::model::{Message, Model, ThreadId, WindowId, select};
 use crate::remote::Side;
 use crate::store::Store;
-use crate::ui::accent_button;
 
 /// The bar over a page, its line included; its cells are squares.
 pub(super) const BAR_HEIGHT: f32 = 52.0;
 /// A row of a list, its line included.
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 pub(super) const ROW_HEIGHT: f32 = 62.0;
 /// The least any other cell has.
-#[allow(dead_code)] // Not all of the phone's app is joined yet.
 pub(super) const CELL_HEIGHT: f32 = 44.0;
+/// A page's name; what a row is of, and what is said under that.
+pub(super) const NAME_SIZE: f32 = 17.0;
+pub(super) const TEXT_SIZE: f32 = 15.0;
+pub(super) const SMALL_SIZE: f32 = 13.0;
+/// How far what is said is from the edges of its cell.
+pub(super) const PADDING: f32 = 14.0;
+/// A bar is as tall however large the system's text is: its own grows no
+/// further than this. That of the pages does, and their rows with it.
+pub(super) const BAR_TEXT_MOST: f32 = 1.3;
 /// The size it is tried at on a computer: that of a Galaxy S Ultra, in points.
 #[cfg(not(target_os = "android"))]
 const SCREEN: (f32, f32) = (412.0, 915.0);
@@ -46,13 +67,34 @@ const SCREEN: (f32, f32) = (412.0, 915.0);
 /// Has a computer draw it.
 const LAYOUT: &str = "CODE618_LAYOUT";
 
+#[cfg(test)]
+thread_local! {
+    /// Each app of the tests is on a thread of its own.
+    static DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Has the test's app on this thread be drawn so.
+#[cfg(test)]
+pub(crate) fn draw_here() {
+    DRAWN.set(true);
+}
+
 /// Whether the app is drawn so.
 pub(crate) fn is_drawn() -> bool {
+    #[cfg(test)]
+    if DRAWN.get() {
+        return true;
+    }
     static IS: OnceLock<bool> = OnceLock::new();
     *IS.get_or_init(|| {
         let asked = std::env::var(LAYOUT).is_ok_and(|layout| layout == "phone");
         asked || Side::of_this_app() == Side::Phone
     })
+}
+
+/// A size of what both draw.
+pub(crate) fn size(at_desk: f32, on_phone: f32) -> f32 {
+    if is_drawn() { on_phone } else { at_desk }
 }
 
 /// The app on a phone: all of the screen or, tried on a computer, a window as
@@ -64,43 +106,140 @@ pub(crate) fn app(_store: Store) -> impl IntoElement {
     let app = app_window()
         .id("phone")
         .title(crate::TITLE)
-        .default_size(size(px(SCREEN.0), px(SCREEN.1)))
+        .default_size(nsh_core::prelude::size(px(SCREEN.0), px(SCREEN.1)))
         .content(|| screen(WindowId::MAIN));
     app
 }
 
-/// What is on the screen, clear of the system's bars.
+/// A page of the app.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Page {
+    /// It knows no computer yet.
+    Pair,
+    List,
+    /// A thread nothing was said in yet.
+    New(ThreadId),
+    Thread(ThreadId),
+    Settings,
+}
+
+fn page(model: &Model, window: WindowId) -> Page {
+    let paired = |of: &crate::model::computer::State| of.paired.is_some();
+    if !model.computer.as_ref().is_none_or(paired) {
+        return Page::Pair;
+    }
+    match select::focused(model, window) {
+        Some(Kind::Settings) => Page::Settings,
+        Some(Kind::Thread(id)) => match model.threads.get(&id) {
+            Some(thread) if !thread.begun() && thread.known == Known::Whole => Page::New(id),
+            Some(_) => Page::Thread(id),
+            None => Page::List,
+        },
+        _ => Page::List,
+    }
+}
+
+/// What is on the screen, clear of the system's bars and of the keyboard.
 pub(super) fn screen(id: WindowId) -> impl IntoElement {
     provide_context(id);
     let here = here();
-    let front = here
-        .store
-        .select(move |model| select::focused(model, id).unwrap_or(Kind::Agents));
+    let sheet = menu::Sheet::new();
+    provide_context(sheet);
+    // Where the list was scrolled to: its page is made anew each time.
+    let scrolled = stored(0.0f32);
+    let shown = here.store.select(move |model| page(model, id));
+    // Whatever is open over a page or in it listens after this, and is asked
+    // before.
+    on_back_press(move || {
+        match shown.get_untracked() {
+            Page::Pair | Page::List => device::leave_screen(),
+            Page::New(_) | Page::Thread(_) | Page::Settings => to_list(here),
+        }
+        true
+    });
+    // The user looks at it, or not: what is in front is read then.
+    let in_front = computed(|| lifecycle() == Lifecycle::Active);
+    effect(move || {
+        let message = if in_front.get() {
+            WindowMessage::Focused(id)
+        } else {
+            WindowMessage::Blurred(id)
+        };
+        untracked(|| here.dispatch(Message::Windows(message)));
+    });
+    // Asked once it is of use: as the first computer is there.
+    let paired = computed(move || shown.get() != Page::Pair);
+    let was_paired = stored(paired.get_untracked());
+    effect(move || {
+        if paired.get() && !was_paired.replace(paired.get_untracked()) {
+            drop(request_notification_permission());
+        }
+    });
+    stay_in_touch(here);
     view()
         .flex_1()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
         .text_size(px(TEXT_SIZE))
-        .p_safe_area()
-        .child(dynamic(move || {
-            let front = front.get();
-            untracked(|| match front {
-                Kind::Thread(thread) => page(chat::chat(thread)).into_element(),
-                Kind::Settings => page(settings::settings()).into_element(),
-                _ => sidebar::sidebar().into_element(),
-            })
-        }))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .pt(|| safe_area().top)
+                .pl(|| safe_area().left)
+                .pr(|| safe_area().right)
+                .pb(|| px(under()))
+                .child(dynamic(move || {
+                    let shown = shown.get();
+                    untracked(|| {
+                        sheet.close();
+                        match shown {
+                            Page::Pair => pair::page(),
+                            Page::List => list::page(scrolled),
+                            Page::New(thread) => new::page(thread),
+                            Page::Thread(thread) => thread::page(thread),
+                            Page::Settings => settings::page(),
+                        }
+                        .into_element()
+                    })
+                })),
+        )
+        .child(picture::picture())
+        .child(sheet.view())
 }
 
-fn page(what: impl IntoElement) -> View {
-    let here = here();
-    let back = move || {
-        let to_list = windows::Message::Show(here.window, Kind::Agents);
-        here.dispatch(crate::model::Message::Windows(to_list));
-    };
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .child(accent_button("Back", back).h(px(BAR_HEIGHT)))
-        .child(what)
+/// Has the phone go on in the background, and the line with it, for as long as
+/// Settings has it so.
+fn stay_in_touch(Here { store, .. }: Here) {
+    let at_work = store.select(select::stays_in_touch);
+    let name = store.select(bar::computers_name);
+    effect(move || {
+        let stays = at_work.get().map(|count| device::Stays {
+            title: match count {
+                0 => "Nothing running".to_owned(),
+                count => format!("{count} working"),
+            },
+            text: format!("In touch with {}", name.get()),
+        });
+        store.keeps_in_touch(stays.is_some());
+        device::stay(stays.as_ref());
+    });
+}
+
+/// What the system has at the bottom of the screen: its own bar, or the
+/// keyboard over that.
+fn under() -> f32 {
+    safe_area().bottom.0.max(keyboard_height().0)
+}
+
+/// Goes to the list. The page that shows is closed: a thread in which nothing
+/// was said or typed goes with it.
+pub(super) fn to_list(here: Here) {
+    let Here { store, window } = here;
+    let front = store.peek(|model| select::focused(model, window));
+    here.show(Kind::Agents);
+    if let Some(front) = front.filter(|front| *front != Kind::Agents) {
+        let close = WindowMessage::Tabs(window, TabMessage::Close(front));
+        here.dispatch(Message::Windows(close));
+    }
 }

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use nsh_core::prelude::SharedString;
 
+use crate::format;
 use crate::git::noted::{Between, LARGE, Place};
 use crate::git::{self, Patch, PatchLine, Status};
 use crate::model::ThreadId;
@@ -331,11 +332,7 @@ fn lines_in(bytes: &[u8]) -> u32 {
 fn no_text(path: &Path, size: u64) -> SharedString {
     let kind = path.extension().and_then(|end| end.to_str());
     let kind = kind.map_or("binary".to_owned(), str::to_uppercase);
-    let size = match size {
-        0..1_000 => format!("{size} bytes"),
-        1_000..1_000_000 => format!("{:.1} KB", size as f64 / 1e3),
-        _ => format!("{:.1} MB", size as f64 / 1e6),
-    };
+    let size = format::bytes(size);
     format!("{kind} file of {size}, not text.").into()
 }
 

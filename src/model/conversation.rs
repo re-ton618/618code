@@ -289,7 +289,6 @@ impl Conversation {
     /// On a phone: there are `length` entries, of which those from `before` on
     /// are to be here, and these are new or others. Whether that is so then: not
     /// if one that is to be here was not told.
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) fn take_in(
         &mut self,
         before: EntryId,
@@ -324,6 +323,35 @@ impl Conversation {
             self.push(at, kind);
         }
         whole
+    }
+
+    /// On a phone: the text of an entry, which was so long, goes on with `more`.
+    /// Whether it was that long, or is so by now.
+    pub(super) fn grow(&mut self, id: EntryId, length: usize, more: &str) -> bool {
+        let Some(at) = self.place(id).filter(|at| *at < self.entries.len()) else {
+            return false;
+        };
+        let text = match &mut self.entries[at].kind {
+            EntryKind::Thinking { text, .. } | EntryKind::Assistant { text, .. } => text,
+            EntryKind::Tool(call) => &mut call.output,
+            _ => return false,
+        };
+        if text.len() != length {
+            return text
+                .get(length..)
+                .is_some_and(|rest| rest.starts_with(more));
+        }
+        text.push_str(more);
+        self.touch(at);
+        true
+    }
+
+    /// On a phone: the entry is told once more, with all there is of it.
+    pub(super) fn replace(&mut self, id: EntryId, entry: Entry) {
+        if let Some(at) = self.place(id).filter(|at| *at < self.entries.len()) {
+            self.entries[at] = entry;
+            self.touch(at);
+        }
     }
 
     pub(super) fn push(&mut self, at: Millis, kind: EntryKind) {

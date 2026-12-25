@@ -9,12 +9,12 @@ use super::catalog;
 use super::chrome::Group;
 use super::conversation::EntryKind;
 use super::folders;
-use super::settings::ProfileId;
+use super::settings::{InTouch, ProfileId};
 use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
-use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, subagents};
+use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, computer, subagents};
 use crate::agent::{Agent, Permission};
 use crate::{format, plain};
 
@@ -107,6 +107,19 @@ pub(crate) fn counts(model: &Model) -> Counts {
         counts.waiting += usize::from(thread.status.awaits_user());
     }
     counts
+}
+
+/// How many threads are at work while a phone is to stay in touch though the user
+/// looks at something else; none while it is not.
+pub(crate) fn stays_in_touch(model: &Model) -> Option<usize> {
+    model.computer.as_ref()?.paired.as_ref()?;
+    let at_work = own(model).filter(|of| of.status.in_turn()).count();
+    let stays = match model.settings.in_touch {
+        InTouch::WhileWorking => at_work > 0,
+        InTouch::Always => true,
+        InTouch::WhileOpen => false,
+    };
+    stays.then_some(at_work)
 }
 
 /// The threads by project, as the sidebar lists them: the projects in
@@ -276,6 +289,9 @@ pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
 /// overview of it. It grows as text streams in: read it with
 /// [`crate::store::Store::last_line`], which follows that.
 pub(crate) fn last_line(model: &Model, id: ThreadId) -> SharedString {
+    if let Some(says) = computer::says(model, id) {
+        return says;
+    }
     let thread = model.threads.get(&id);
     thread.map(last_line_of).unwrap_or_default()
 }

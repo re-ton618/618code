@@ -139,7 +139,9 @@ pub(crate) enum Message {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Wanted(thread) => {
-            let Some(of) = model.desk(thread).map(|of| (of.project, of.setup.agent)) else {
+            // A phone was told, or will be.
+            let of = model.desk(thread).filter(|_| model.computer.is_none());
+            let Some(of) = of.map(|of| (of.project, of.setup.agent)) else {
                 return Reach::Nothing.into();
             };
             let (project, agent) = of;
@@ -188,7 +190,7 @@ impl Model {
         match name {
             NEW | CLEAR => return self.begin_another(now, id, rest),
             STOP => {
-                let mut effects = self.stop(now, id);
+                let mut effects = threads::update(self, now, ThreadMessage::Stopped(id)).effects;
                 effects.push(Effect::SaveWork);
                 return effects;
             }
@@ -460,6 +462,10 @@ pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Opti
         (name, rest) = command_in(text);
     }
     let desk = model.desk(thread)?;
+    if name == ASIDE && model.computer.is_some() {
+        let why = "Questions on the side can only be asked at the computer.";
+        return Some(Refusal::For(why.into()));
+    }
     if name == ASIDE
         && !side_questions::can_ask(model, thread)
         && desk.setup.agent.can(Ability::AskOnSide)

@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 pub(crate) type Fields = Map<String, Value>;
 
 /// The documents one of the two has, by their names.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub(crate) struct Docs(BTreeMap<String, Fields>);
 
 /// What is new of a document.

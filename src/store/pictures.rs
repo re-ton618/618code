@@ -10,7 +10,7 @@ use nsh_core::image::loader::loader;
 use nsh_core::prelude::*;
 
 use super::Store;
-use crate::model::{ThreadId, select};
+use crate::model::{ThreadId, computer, select};
 use crate::pictures::{self, UNREADABLE};
 
 /// What there is at an address.
@@ -57,8 +57,11 @@ impl Store {
             let thread = model.threads.get(&thread);
             thread.is_some_and(|thread| thread.status.in_turn())
         });
+        // A phone looks for it there.
+        let is_there = self.select(computer::is_there);
         effect(move || {
             in_turn.get();
+            is_there.get();
             untracked(|| store.look_for_picture(thread, &address));
         });
         computed(move || picture.get())
@@ -79,30 +82,23 @@ impl Store {
             return;
         };
         let store = *self;
-        let folder = self.peek(|model| select::folder(model, thread));
-        let keeps = data_dir().map(|data| data.join("pictures"));
         let address = address.clone();
         // It outlives the view that asked.
         self.owner.run(|| {
             spawn(async move {
-                let found = blocking(move || {
-                    if was_broken {
-                        // NSH keeps what it read of a file, and that was not
-                        // all of it.
-                        loader().clear();
-                    }
-                    let folder = folder.as_ref().map(|folder| Path::new(folder.as_str()));
-                    pictures::look(&address, folder, keeps.as_deref())
-                });
-                let found = found.await.unwrap_or_else(|error| {
-                    log::error!("618code: a picture is not looked for: {error}");
-                    Err(UNREADABLE.to_owned())
-                });
+                let found = if store.is_a_phones() {
+                    store.picture_there(thread, address, was_broken).await
+                } else {
+                    Some(store.picture_here(thread, address, was_broken).await)
+                };
                 store.pictures.with(|pictures| {
                     if let Some(looked) = pictures.get_mut(&of) {
                         looked.looking = false;
                     }
                 });
+                let Some(found) = found else {
+                    return;
+                };
                 picture.set(match found {
                     Ok(found) => Picture::Shown {
                         file: found.file.to_string_lossy().into_owned().into(),
@@ -113,6 +109,21 @@ impl Store {
                 });
             });
         });
+    }
+
+    async fn picture_here(
+        self,
+        thread: ThreadId,
+        address: SharedString,
+        was_broken: bool,
+    ) -> Result<pictures::Found, String> {
+        let folder = self.peek(|model| select::folder(model, thread));
+        let keeps = data_dir().map(|data| data.join("pictures"));
+        looked(was_broken, move || {
+            let folder = folder.as_ref().map(|folder| Path::new(folder.as_str()));
+            pictures::look(&address, folder, keeps.as_deref())
+        })
+        .await
     }
 
     /// The picture that was found there could not be drawn: it may not be whole
@@ -127,4 +138,22 @@ impl Store {
             picture.set(Picture::Missing(UNREADABLE.into()));
         }
     }
+}
+
+/// What `looks` finds, off the UI's thread.
+pub(super) async fn looked(
+    was_broken: bool,
+    looks: impl FnOnce() -> Result<pictures::Found, String> + Send + 'static,
+) -> Result<pictures::Found, String> {
+    let found = blocking(move || {
+        if was_broken {
+            // NSH keeps what it read of a file, and that was not all of it.
+            loader().clear();
+        }
+        looks()
+    });
+    found.await.unwrap_or_else(|error| {
+        log::error!("618code: a picture is not looked for: {error}");
+        Err(UNREADABLE.to_owned())
+    })
 }
