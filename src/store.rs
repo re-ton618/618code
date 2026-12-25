@@ -112,6 +112,7 @@ pub(crate) struct Store {
     usage_awaited: Stored<bool>,
     /// When each part of a project's folder was last looked at.
     looked: Stored<HashMap<(ProjectId, Part), Instant>>,
+    branches: Stored<folders::Branches>,
     wakefulness: Stored<background::Wakefulness>,
     telling: Stored<news::Telling>,
     /// Whether the last download of a speech engine still goes on.
@@ -255,6 +256,7 @@ impl Store {
         let (terminals, wrote) = terminals::Terminals::new(shells);
         let library = search::library(&reached);
         let (telling, told) = news::new();
+        let (branches, hears_branches) = folders::Branches::new();
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
@@ -268,6 +270,7 @@ impl Store {
             books: stored(usage::Books::new(places)),
             usage_awaited: stored(false),
             looked: stored(HashMap::new()),
+            branches: stored(branches),
             wakefulness: stored(background::Wakefulness::new(awake)),
             telling,
             downloads: stored(Arc::default()),
@@ -298,6 +301,7 @@ impl Store {
             store.end_snoozes();
         });
         spawn(store.hear(hears));
+        spawn(store.hear_branches(hears_branches));
         store.run_voice(hears_voice);
         store.run_capri(hears_capri);
         store.run_terminals(wrote);

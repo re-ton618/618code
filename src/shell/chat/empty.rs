@@ -55,10 +55,9 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
             return SharedString::default();
         };
         let folder = format::path(&project.folder);
-        if project.branch.is_empty() {
-            folder
-        } else {
-            format!("{folder} \u{b7} {}", project.branch).into()
+        match &project.branch {
+            Some(branch) if !branch.is_empty() => format!("{folder} \u{b7} {branch}").into(),
+            _ => folder,
         }
     });
 

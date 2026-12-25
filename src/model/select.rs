@@ -227,7 +227,7 @@ pub(crate) fn folder(model: &Model, id: ThreadId) -> Option<SharedString> {
 }
 
 /// Where a thread works: the project, and its branch or, without one, where
-/// that is.
+/// that is; empty until it is known which of the two.
 pub(crate) fn works_in(model: &Model, id: ThreadId) -> (SharedString, SharedString) {
     let Some(desk) = model.desk(id) else {
         return Default::default();
@@ -235,10 +235,9 @@ pub(crate) fn works_in(model: &Model, id: ThreadId) -> (SharedString, SharedStri
     let Some(project) = model.project(desk.project) else {
         return Default::default();
     };
-    let under = if project.branch.is_empty() {
-        format::path(&project.folder)
-    } else {
-        project.branch.clone()
+    let under = match &project.branch {
+        Some(branch) if branch.is_empty() => format::path(&project.folder),
+        branch => branch.clone().unwrap_or_default(),
     };
     (project.name.clone(), under)
 }

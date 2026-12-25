@@ -809,12 +809,17 @@ impl Folder {
     /// where it looks how they are to be read there is a pipe.
     #[cfg(unix)]
     pub(crate) fn gate(&self, within: &str) -> Gate {
-        let at = self.join(within).join(".git/gate");
-        let made = Command::new("mkfifo").arg(&at).status();
-        assert!(made.unwrap().success());
-        let set = ["config", "core.attributesFile", at.to_str().unwrap()];
+        let gate = Gate::new(self.join(within).join(".git/gate"));
+        let set = ["config", "core.attributesFile", gate.at.to_str().unwrap()];
         self.git(&[&["-C", within], &set[..]].concat());
-        Gate { at, held: None }
+        gate
+    }
+
+    /// Has the app itself wait that looks which branch it is on, as on a
+    /// computer that does not answer: there is a pipe in the place of `.git`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn hangs(&self) -> Gate {
+        Gate::new(self.join(".git"))
     }
 }
 
@@ -828,6 +833,22 @@ pub(crate) struct Gate {
 
 #[cfg(unix)]
 impl Gate {
+    fn new(at: PathBuf) -> Self {
+        let made = Command::new("mkfifo").arg(&at).status();
+        assert!(made.unwrap().success());
+        Self { at, held: None }
+    }
+
+    /// How many wait at it by now.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn waiting(&mut self) -> usize {
+        assert!(self.is_waited_at());
+        let open = fs::read_dir("/proc/self/fd").unwrap().flatten();
+        let here = |of: &fs::DirEntry| fs::read_link(of.path()).is_ok_and(|to| to == self.at);
+        // The other end is open too.
+        open.filter(here).count() - 1
+    }
+
     /// Whether one does by now. It goes on doing so.
     pub(crate) fn is_waited_at(&mut self) -> bool {
         use std::os::unix::fs::OpenOptionsExt;

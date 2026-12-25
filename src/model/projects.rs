@@ -18,8 +18,9 @@ pub(crate) struct Project {
     pub(crate) name: SharedString,
     /// Where it is, from the root on.
     pub(crate) folder: SharedString,
-    /// The branch that is checked out in it; empty where there is none.
-    pub(crate) branch: SharedString,
+    /// The branch that is checked out in it, empty where there is none; none
+    /// until that was read.
+    pub(crate) branch: Option<SharedString>,
     /// What the run button starts, as it is typed into a shell; empty where
     /// the user gave none.
     pub(crate) command: SharedString,
@@ -35,7 +36,7 @@ impl Project {
             id,
             name: name.unwrap_or(&folder).to_owned().into(),
             folder: folder.into(),
-            branch: SharedString::default(),
+            branch: None,
             command: SharedString::default(),
             trust: None,
         }
@@ -61,8 +62,8 @@ pub(crate) enum Message {
     Chosen(String, Purpose),
     /// The folder leaves the list. Its threads have to be archived first.
     Removed(ProjectId),
-    /// What is checked out in each folder.
-    BranchesRead(Vec<(ProjectId, SharedString)>),
+    /// What is checked out in these folders.
+    BranchesRead(Vec<(SharedString, SharedString)>),
     /// The run button is to start this, or nothing. It starts nothing now.
     CommandGiven(ProjectId, String),
     /// What was said of its code holds no more: the user is asked again.
@@ -116,8 +117,11 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::BranchesRead(branches) => {
             let mut reach = Reach::Nothing;
-            for (id, branch) in branches {
-                let project = model.projects.iter_mut().find(|project| project.id == id);
+            for (folder, branch) in branches {
+                let branch = Some(branch);
+                let mut projects = model.projects.iter_mut();
+                let project = projects.find(|project| project.folder == folder);
+                // It may have been removed meanwhile.
                 if let Some(project) = project.filter(|project| project.branch != branch) {
                     project.branch = branch;
                     reach = Reach::Model;

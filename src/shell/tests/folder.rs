@@ -123,6 +123,47 @@ fn the_files_are_there_while_git_does_not_answer() {
     look_finds(&mut app, "label:a.txt, modified");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_does_not_answer_holds_back_no_branch_of_the_others() {
+    let folder = Folder::repository("answers", &[("a.txt", "one\n")]);
+    let silent = Folder::new("hangs", &[("a.txt", "one\n")]);
+    let gate = RefCell::new(silent.hangs());
+    let mut work: serde_json::Value =
+        serde_json::from_str(&one_thread_in(&folder).entries()[WORK_KEY]).unwrap();
+    let other = json!({ "id": 1, "folder": silent.to_str().unwrap() });
+    work["projects"].as_array_mut().unwrap().push(other);
+    let storage = MemoryStorage::new([(WORK_KEY.to_owned(), work.to_string())]);
+    let fake = Arc::new(Fake::default());
+    let mut app = start_on(storage, fake.clone(), true);
+    app.press("label:Tidy up").unwrap();
+    app.wait_for("label:Folder >> text:main").unwrap();
+    wait_for_git(&mut app, "the other is read", |_| {
+        gate.borrow_mut().is_waited_at()
+    });
+
+    // It is asked for again, and of the silent one only noted.
+    folder.git(&["checkout", "-qb", "fix/login"]);
+    let prompt = send(&mut app, &fake, "Tidy up", "Go on");
+    fake.says(result(&prompt));
+    app.wait_for("label:Folder >> text:fix/login").unwrap();
+    assert_eq!(gate.borrow_mut().waiting(), 1);
+
+    // Nothing is said of its branch, not that it has none, until it answers.
+    // What it answers then is older than the last question.
+    app.press("label:New thread").unwrap();
+    let name = silent.file_name().unwrap().to_str().unwrap();
+    app.press(&format!("label:{name}")).unwrap();
+    app.wait_for(&format!("label:Folder >> text:{name}"))
+        .unwrap();
+    assert_eq!(count(&app, "label:Folder >> text:/hangs/"), 1);
+    fs::remove_file(silent.join(".git")).unwrap();
+    fs::create_dir(silent.join(".git")).unwrap();
+    fs::write(silent.join(".git/HEAD"), "ref: refs/heads/late\n").unwrap();
+    drop(gate);
+    app.wait_for("label:Folder >> text:late").unwrap();
+}
+
 #[test]
 fn the_sidebar_is_there_again_and_the_files_are_not() {
     let folder = Folder::new("again", &[("a.txt", "a\n")]);

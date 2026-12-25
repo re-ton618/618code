@@ -382,7 +382,10 @@ fn folder(side: Side, current: Memo<Option<ThreadId>>, width: impl Fn() -> f32 +
         .role(AccessibilityRole::Text)
         .label("Folder")
         .tooltip(hint(move || {
-            says.with(|(over, under)| SharedString::from(format!("{over} \u{b7} {under}")))
+            says.with(|(over, under)| match under.as_str() {
+                "" => over.clone(),
+                _ => format!("{over} \u{b7} {under}").into(),
+            })
         }));
     info(cell, says)
 }

@@ -51,7 +51,10 @@ pub(super) fn current_thread(
     };
     let place = store.select(move |model| {
         let (folder, branch) = select::works_in(model, current.get()?);
-        Some(format!("\n{folder} \u{b7} {branch}"))
+        Some(match branch.as_str() {
+            "" => format!("\n{folder}"),
+            _ => format!("\n{folder} \u{b7} {branch}"),
+        })
     });
     let popup = Popup::new();
     let trigger = side
