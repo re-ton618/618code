@@ -6,7 +6,6 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::strips::{PADDING_X, REMOVE_ICON_SIZE, STRIP_GAP, STRIP_HEIGHT, STRIP_TEXT_SIZE};
-use crate::format;
 use crate::model::field::Message as FieldMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::shell::{Here, here};
@@ -33,7 +32,7 @@ pub(super) fn folded(model: &Model, thread: ThreadId) -> Vec<Folded> {
     let folded = desk.draft.folded().into_iter().map(|paste| Folded {
         mark: paste.mark,
         label: paste.label.clone(),
-        begins: format::one_line(&paste.text, MOST_HINTED).into(),
+        begins: paste.begins(MOST_HINTED),
     });
     folded.collect()
 }

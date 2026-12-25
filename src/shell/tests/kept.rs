@@ -1,22 +1,19 @@
 //! What is kept for the next run, and what the user is told where something
 //! cannot be.
 
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use nsh_core::PasteEvent;
-use nsh_testing::{Headless, MemoryStorage};
 use serde_json::{Value, json};
 
-use super::{seconds, start, start_on, start_with};
-use crate::storage::{LAYOUT_KEY, SETTINGS_KEY, WORK_KEY};
+use super::*;
+use crate::storage::WORK_KEY;
 use crate::testing::Folder;
 
 const FIELD: &str = "label:Message";
 const UNKEPT: &str = "will not be there after a restart";
-
-fn unread(key: &str) -> String {
-    format!("{key}.unread")
-}
 
 fn value(storage: &MemoryStorage, key: &str) -> Value {
     serde_json::from_str(&storage.entries()[key]).unwrap()
@@ -50,18 +47,50 @@ fn settings() -> Value {
         "profiles": [profile(0, "Mine", "omp"), profile(1, "Later", "claude")]})
 }
 
+/// Whether some text on screen has these words.
+fn says(app: &Headless, words: &str) -> bool {
+    count(app, &format!("text:/{words}/")) > 0
+}
+
 /// Something is typed, and kept.
 fn types(app: &mut Headless, text: &str) {
     app.type_text(FIELD, text).unwrap();
     seconds(app, 3);
 }
 
+/// The copies of what stood under `key`, the first one first.
+fn copies(folder: &Folder, key: &str) -> Vec<Value> {
+    let files = std::fs::read_dir(folder.join("unread"))
+        .into_iter()
+        .flatten();
+    let files = files.map(|file| file.unwrap().path());
+    let of = |path: &std::path::PathBuf| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.starts_with(key)
+    };
+    let mut files: Vec<_> = files.filter(of).collect();
+    files.sort();
+    let read = files
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap());
+    let read = read.map(|of| serde_json::from_str(&of).unwrap_or(Value::String(of)));
+    read.collect()
+}
+
+/// A run of the app on what is kept.
+fn run(storage: &Arc<MemoryStorage>, folder: &Folder) -> Headless {
+    let files = Some(folder.to_path_buf());
+    start_with(storage.clone(), Arc::default(), true, files)
+}
+
 #[test]
-fn a_save_that_is_not_read_whole_is_copied_before_it_is_written_over() {
-    let (work, settings) = (work(), settings());
+fn a_save_that_would_lose_something_is_copied_before_it_is_written_over() {
+    let folder = Folder::new("kept-copy", &[("a", "")]);
+    let mut work = work();
+    let settings = settings();
     let storage = holding(&[(WORK_KEY, &work), (SETTINGS_KEY, &settings)]);
-    let run = |text: &str| {
-        let mut app = start_on(storage.clone(), Arc::default(), true);
+    let change = |text: &str| {
+        let mut app = run(&storage, &folder);
         app.wait_for("text:Known").unwrap();
         assert!(!app.shows("Later"));
         app.press("text:Known >> nth=0").unwrap();
@@ -70,9 +99,13 @@ fn a_save_that_is_not_read_whole_is_copied_before_it_is_written_over() {
         app.press("text:Always full size").unwrap();
         seconds(&mut app, 1);
     };
-    run("One");
-    assert_eq!(value(&storage, &unread(WORK_KEY)), work);
-    assert_eq!(value(&storage, &unread(SETTINGS_KEY)), settings);
+    // Twice, before it changes anything: one is enough.
+    drop(run(&storage, &folder));
+    change("One");
+    assert_eq!(
+        copies(&folder, SETTINGS_KEY),
+        std::slice::from_ref(&settings)
+    );
     let now = value(&storage, SETTINGS_KEY);
     assert_eq!(now["theme"], "light-modern");
     assert_eq!(
@@ -82,58 +115,61 @@ fn a_save_that_is_not_read_whole_is_copied_before_it_is_written_over() {
     assert_eq!(now["working_composer"], "full");
     assert_eq!(now["alerts"]["finished_sound"], false);
     assert_eq!(now["alerts"]["failed"], true);
-    // What was passed over goes on as it was.
-    assert_eq!(now["profiles"][1], settings["profiles"][1]);
-    assert_eq!(value(&storage, WORK_KEY)["threads"][1], work["threads"][1]);
+    assert_eq!(now["profiles"], profiles_with_defaults(&settings));
+    // What was passed over is there as it was: nothing of it is lost.
+    let thread = |storage: &MemoryStorage| value(storage, WORK_KEY)["threads"][1].clone();
+    assert_eq!(thread(&storage), work["threads"][1]);
+    assert!(copies(&folder, WORK_KEY).is_empty());
 
-    // The next run passes over the same, and has nothing older to copy.
-    run("Two");
-    assert_eq!(value(&storage, &unread(WORK_KEY)), work);
-    assert_eq!(value(&storage, &unread(SETTINGS_KEY)), settings);
+    // Each that loses something has a copy of its own, beside the others.
+    work["threads"] = json!({"1": "in another shape"});
+    let mut all = Vec::new();
+    for turn in 0..12 {
+        work["next_thread"] = json!(turn);
+        let kept = [(WORK_KEY.to_owned(), work.to_string())];
+        drop(run(&MemoryStorage::new(kept), &folder));
+        all.push(work.clone());
+        assert_eq!(
+            copies(&folder, WORK_KEY),
+            all[all.len().saturating_sub(10)..]
+        );
+    }
+    assert_eq!(copies(&folder, SETTINGS_KEY).len(), 1);
 }
 
-#[test]
-fn a_later_save_that_would_lose_something_takes_the_place_of_the_copy() {
-    let mut later = work();
-    later["threads"][0]["effort"] = json!("ultra");
-    let earlier = work().to_string();
-    let entries = [
-        (WORK_KEY.to_owned(), later.to_string()),
-        (unread(WORK_KEY), earlier),
-    ];
-    let storage = MemoryStorage::new(entries);
-    let mut app = start_on(storage.clone(), Arc::default(), true);
-    app.press("text:Known >> nth=0").unwrap();
-    types(&mut app, "One");
-    assert_eq!(value(&storage, &unread(WORK_KEY)), later);
+/// As they are written again, what was not there with its default.
+fn profiles_with_defaults(settings: &Value) -> Value {
+    let mut profiles = settings["profiles"].clone();
+    profiles[0]["limits"] = json!({"warn": null, "stop": null});
+    profiles
 }
 
 #[test]
 fn a_save_that_is_no_save_is_copied_too() {
+    let folder = Folder::new("kept-broken", &[("a", "")]);
     let entries = [
         (WORK_KEY.to_owned(), "{\"threads\":[".to_owned()),
         (LAYOUT_KEY.to_owned(), "{\"windows\":3}".to_owned()),
     ];
-    let storage = MemoryStorage::new(entries);
-    drop(start_on(storage.clone(), Arc::default(), true));
-    assert_eq!(storage.entries()[&unread(WORK_KEY)], "{\"threads\":[");
-    assert_eq!(storage.entries()[&unread(LAYOUT_KEY)], "{\"windows\":3}");
+    drop(run(&MemoryStorage::new(entries), &folder));
+    assert_eq!(copies(&folder, WORK_KEY), [json!("{\"threads\":[")]);
+    assert_eq!(copies(&folder, LAYOUT_KEY), [json!({"windows": 3})]);
 }
 
 #[test]
-fn a_copy_that_has_no_room_beside_the_save_is_a_file() {
-    let folder = Folder::new("kept-copy", &[("a", "")]);
-    let work = work().to_string();
-    let room = 5 * 1024 * 1024 - 100;
-    let entries = [
-        (WORK_KEY.to_owned(), work.clone()),
-        filler(room - work.len()),
-    ];
-    let storage = MemoryStorage::new(entries);
-    let files = Some(folder.to_path_buf());
-    drop(start_with(storage.clone(), Arc::default(), true, files));
-    let copy = std::fs::read_to_string(folder.join(unread(WORK_KEY))).unwrap();
-    assert_eq!(copy, work);
+fn the_tab_of_a_thread_that_is_passed_over_says_so() {
+    let layout = json!({"windows": [{"id": 0, "layout": "h(t(thread-1,thread-2*))",
+        "focus": "thread-2", "sidebar": {"shown": true, "share": 0.2}}]});
+    let storage = holding(&[(WORK_KEY, &work()), (LAYOUT_KEY, &layout)]);
+    let mut app = start_on(storage.clone(), Arc::default(), true);
+    app.wait_for("text:/made by a newer 618code/").unwrap();
+    app.wait_for("role:tab >> text:Later").unwrap();
+    assert!(!app.shows("Start with") && count(&app, FIELD) == 0);
+    app.press("role:tab >> text:Known").unwrap();
+    app.wait_for(FIELD).unwrap();
+    drop(app);
+    let kept = value(&storage, LAYOUT_KEY);
+    assert_eq!(kept["windows"][0]["layout"], "h(t(thread-1*,thread-2))");
 }
 
 /// Something else that takes this much room.
@@ -152,30 +188,159 @@ fn files(folder: &Folder) -> Vec<String> {
     read.collect::<Result<_, _>>().unwrap()
 }
 
-#[test]
-fn a_huge_paste_is_kept_beside_the_save_for_as_long_as_it_waits() {
-    let folder = Folder::new("kept-texts", &[("a", "")]);
-    let storage = holding(&[(WORK_KEY, &work())]);
-    let run = || {
-        let files = Some(folder.to_path_buf());
-        let mut app = start_with(storage.clone(), Arc::default(), true, files);
-        app.press("text:Known >> nth=0").unwrap();
-        app
-    };
-    let mut app = run();
+/// The app on NSH's own files, as a user has it, with a thread in front.
+fn on_disk(folder: &Folder) -> Headless {
+    let mut config = EngineConfig::new(testing::root(Arc::default(), true));
+    config.data_dir = Some(folder.to_path_buf());
+    config.viewport = WINDOW;
+    config.environment.os = nsh_core::platform::Os::Linux;
+    config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_800_000_000));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("label:File").unwrap();
+    app
+}
+
+const PASTED: &str = "Pasted, 110k lines";
+
+/// A folder of the app's, in which a huge paste waits in a message box.
+fn a_text_waits(name: &str) -> Folder {
+    let folder = Folder::new(name, &[("a", "")]);
+    let layout = json!({"windows": [{"id": 0, "layout": "h(t(thread-1*))",
+        "focus": "thread-1", "sidebar": {"shown": true, "share": 0.2}}]});
+    let mut work = work();
+    work["threads"].as_array_mut().unwrap().pop();
+    work["threads"][0]["session"] = json!(null);
+    let all = json!({WORK_KEY: work.to_string(), LAYOUT_KEY: layout.to_string()});
+    std::fs::write(folder.join("storage.json"), all.to_string()).unwrap();
+    let mut app = on_disk(&folder);
     app.paste(FIELD, &PasteEvent::new(log())).unwrap();
     seconds(&mut app, 3);
-    assert!(!app.shows(UNKEPT));
+    assert!(!says(&app, UNKEPT));
+    drop(app);
     assert!(files(&folder) == [log()]);
-    assert!(storage.entries()[WORK_KEY].len() < 10_000);
+    assert!(kept(&folder).len() < 10_000);
+    folder
+}
+
+fn kept(folder: &Folder) -> String {
+    let log = std::fs::read_to_string(folder.join("storage.log")).unwrap_or_default();
+    std::fs::read_to_string(folder.join("storage.json")).unwrap() + &log
+}
+
+fn text(folder: &Folder) -> std::path::PathBuf {
+    let mut files = std::fs::read_dir(folder.join("texts")).unwrap();
+    files.next().unwrap().unwrap().path()
+}
+
+/// Nobody named the text for so many days.
+fn ages(folder: &Folder, days: u64) {
+    let then = SystemTime::now() - Duration::from_hours(24 * days);
+    let file = std::fs::File::options().write(true).open(text(folder));
+    file.unwrap().set_modified(then).unwrap();
+}
+
+/// How old it is by now, in days.
+fn age(folder: &Folder) -> u64 {
+    let at = text(folder).metadata().unwrap().modified().unwrap();
+    at.elapsed().unwrap_or_default().as_secs() / 86_400
+}
+
+#[test]
+fn a_huge_paste_is_there_again_and_its_file_goes_some_days_after_it() {
+    let folder = a_text_waits("kept-texts");
+    ages(&folder, 30);
+    let mut app = on_disk(&folder);
+    app.wait_for(&format!("text:{PASTED}")).unwrap();
+    assert_eq!(age(&folder), 0, "it is named");
+    // Each save that names it does so.
+    ages(&folder, 30);
+    types(&mut app, "a");
+    assert_eq!(age(&folder), 0);
+    app.press("label:Remove pasted text").unwrap();
+    types(&mut app, "b");
     drop(app);
 
-    let mut app = run();
-    app.wait_for("text:Pasted, 110k lines").unwrap();
-    app.press("label:Remove pasted text").unwrap();
-    types(&mut app, "a");
-    types(&mut app, "b");
+    ages(&folder, 5);
+    drop(on_disk(&folder));
+    assert_eq!(files(&folder).len(), 1);
+    // Something on disk that names it may be needed yet.
+    let name = text(&folder).file_name().unwrap().to_owned();
+    let aside = folder.join("storage.json.corrupt");
+    let copy = folder.join("unread").join(format!("{WORK_KEY}.1.json"));
+    std::fs::create_dir_all(folder.join("unread")).unwrap();
+    for at in [aside, copy] {
+        std::fs::write(&at, name.to_str().unwrap()).unwrap();
+        ages(&folder, 30);
+        drop(on_disk(&folder));
+        assert_eq!(files(&folder).len(), 1, "{at:?}");
+        std::fs::remove_file(at).unwrap();
+    }
+    ages(&folder, 30);
+    drop(on_disk(&folder));
     assert!(files(&folder).is_empty());
+}
+
+#[test]
+fn no_text_is_deleted_where_the_save_is_not_read_whole() {
+    let folder = a_text_waits("kept-not-whole");
+    let at = folder.join("storage.json");
+    let is_there = || {
+        assert_eq!(files(&folder).len(), 1);
+        ages(&folder, 30);
+    };
+    // Not at all, for once.
+    let save = std::fs::read(&at).unwrap();
+    std::fs::set_permissions(&at, PermissionsExt::from_mode(0o000)).unwrap();
+    ages(&folder, 30);
+    let mut app = on_disk(&folder);
+    assert!(!app.shows("Known"));
+    app.quit_request().unwrap();
+    seconds(&mut app, 2);
+    drop(app);
+    std::fs::set_permissions(&at, PermissionsExt::from_mode(0o644)).unwrap();
+    is_there();
+    let app = on_disk(&folder);
+    assert!(app.shows(PASTED));
+    drop(app);
+
+    // A thread of a later version, whatever it names.
+    let mut all: Value = serde_json::from_slice(&save).unwrap();
+    all[WORK_KEY] = json!(work().to_string());
+    std::fs::write(&at, all.to_string()).unwrap();
+    let _ = std::fs::remove_file(folder.join("storage.log"));
+    ages(&folder, 30);
+    drop(on_disk(&folder));
+    is_there();
+
+    // Broken, it is set aside, and names it there.
+    std::fs::write(&at, &save[..save.len() - 5]).unwrap();
+    for _ in 0..3 {
+        drop(on_disk(&folder));
+        is_there();
+    }
+}
+
+#[test]
+fn a_text_that_cannot_be_read_for_once_is_there_the_next_time() {
+    let folder = a_text_waits("kept-unread-text");
+    std::fs::set_permissions(text(&folder), PermissionsExt::from_mode(0o000)).unwrap();
+    for _ in 0..2 {
+        let mut app = on_disk(&folder);
+        app.wait_for("text:/could not be read/").unwrap();
+        // Nothing goes out without it, nor is it opened.
+        types(&mut app, "a");
+        assert_eq!(count(&app, "label:Send"), 1);
+        app.press("label:Send").unwrap();
+        app.press("label:Open pasted text").unwrap();
+        seconds(&mut app, 3);
+        assert!(says(&app, "could not be read"));
+    }
+    std::fs::set_permissions(text(&folder), PermissionsExt::from_mode(0o600)).unwrap();
+    let app = on_disk(&folder);
+    assert!(app.shows(PASTED));
+    drop(app);
+    assert!(files(&folder) == [log()]);
 }
 
 #[test]
@@ -193,12 +358,20 @@ fn a_text_that_cannot_be_kept_is_told_of_and_keeps_nothing_else_from_it() {
     // Put away, it is told no more, until there is another reason.
     app.press("label:Dismiss").unwrap();
     types(&mut app, " and more");
-    assert!(!app.shows(UNKEPT));
+    assert!(!says(&app, UNKEPT));
+}
 
-    // The mark of what is gone is not left in the message.
-    let mut app = start_on(storage, Arc::default(), true);
-    seconds(&mut app, 1);
-    assert!(!app.shows("\u{24f5}"));
+#[test]
+fn a_message_too_long_to_stand_in_the_save_is_told_of_and_keeps_nothing_else_from_it() {
+    let folder = Folder::new("kept-typed", &[("a", "")]);
+    let storage = holding(&[(WORK_KEY, &work())]);
+    let mut app = run(&storage, &folder);
+    app.press("text:Known >> nth=0").unwrap();
+    app.paste(FIELD, &PasteEvent::new(log())).unwrap();
+    app.press("label:Open pasted text").unwrap();
+    seconds(&mut app, 3);
+    app.wait_for(&format!("text:/{UNKEPT}/")).unwrap();
+    assert!(value(&storage, WORK_KEY)["threads"][0]["muted"] == false);
 }
 
 #[test]

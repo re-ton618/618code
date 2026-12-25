@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::agent::{Effort, Permission};
+use crate::agent::{Effort, Permission, SteerId};
 use crate::model::field::Message as FieldMessage;
 use crate::model::side_questions;
 
@@ -274,4 +274,164 @@ fn the_message_that_began_a_turn_is_kept_until_that_is_over() {
     assert_eq!(typed(vec![failed()]), TEXT);
     // It says that it has nothing of it: once is enough.
     assert_eq!(typed(vec![Event::NotTaken, failed()]), TEXT);
+}
+
+/// The next run of one whose session is known, its tab in front.
+fn again(model: &Model, id: ThreadId, epoch: Millis) -> Model {
+    let mut work = serde_json::to_value(model.work(epoch)).unwrap();
+    let mut threads = work["threads"].as_array_mut().unwrap().iter_mut();
+    threads.find(|of| of["id"] == id.0).unwrap()["session"] = json!("kept");
+    let mut next = next(work);
+    threads_shown(&mut next, id);
+    next
+}
+
+fn threads_shown(model: &mut Model, id: ThreadId) {
+    threads(model, ThreadMessage::Shown(id));
+}
+
+fn remembers(model: &mut Model, id: ThreadId, past: Vec<Past>) -> Outcome {
+    report(model, id, [Event::Remembered(Ok(past))])
+}
+
+#[test]
+fn a_message_that_is_sent_while_the_past_is_read_does_not_go_out_twice() {
+    let cut = || {
+        let stopped = Event::TurnEnded(TurnOutcome::Stopped);
+        vec![
+            said(1_000, TEXT),
+            Past::Event {
+                at: 1_500,
+                event: stopped,
+            },
+        ]
+    };
+    let (model, id) = begun();
+    let mut next = again(&model, id, 0);
+    threads(&mut next, ThreadMessage::Sent(id));
+    let read = remembers(&mut next, id, cut());
+    assert!(orders(&read).is_empty(), "{:?}", orders(&read));
+    assert!(next.threads[&id].queue.is_empty());
+
+    // What was typed since goes out.
+    let mut next = again(&model, id, 0);
+    threads(
+        &mut next,
+        ThreadMessage::DraftChanged(id, format!("{TEXT}\n\nAnd this")),
+    );
+    threads(&mut next, ThreadMessage::Sent(id));
+    let read = remembers(&mut next, id, cut());
+    assert!(matches!(&orders(&read)[..], [Command::Prompt { text, .. }] if **text == *"And this"));
+}
+
+#[test]
+fn a_clock_that_is_set_in_a_turn_has_nothing_typed_again() {
+    let hour = 3_600_000;
+    for by in [hour, -hour] {
+        let (mut model, id) = begun();
+        threads(&mut model, ThreadMessage::DraftChanged(id, "More".into()));
+        let sent = threads(&mut model, ThreadMessage::Sent(id));
+        assert!(matches!(orders(&sent)[..], [Command::Steer { .. }]));
+        update(&mut model, 5_000, Message::ClockSet(by));
+        let mut next = again(&model, id, by);
+        // The agent wrote them by the clock as it was.
+        remembers(&mut next, id, vec![said(1_000, TEXT), said(1_010, "More")]);
+        assert_eq!(select::draft(&next, id), "", "{by}");
+
+        // It is still said when it was, among what is said here.
+        let steered = Event::Steered(SteerId(model.threads[&id].steered[0].message.id));
+        report(&mut model, id, [steered]);
+        let last = model.threads[&id].conversation.last().unwrap().1.at;
+        assert_eq!(last, 1_000);
+    }
+}
+
+#[test]
+fn one_file_goes_with_a_message_the_agent_has_and_not_all_of_the_same_name() {
+    // One of files alone too.
+    for (text, came) in [(TEXT, "Do the long thing\n/a.txt"), ("", "/a.txt")] {
+        let (mut model, id) = (model(), RESTING);
+        let draft = Draft {
+            text: text.into(),
+            files: vec!["/a.txt".into()],
+            ..Draft::default()
+        };
+        threads(&mut model, ThreadMessage::Prompted(id, draft));
+        threads(
+            &mut model,
+            ThreadMessage::DraftChanged(id, "And this".into()),
+        );
+        let file = vec!["/a.txt".into()];
+        threads(&mut model, ThreadMessage::Attached(id, file));
+        let mut next = again(&model, id, 0);
+        assert_eq!(next.desk(id).unwrap().draft.files.len(), 2);
+        remembers(&mut next, id, vec![said(1_000, came)]);
+        let draft = &next.desk(id).unwrap().draft;
+        assert_eq!((&*draft.text, draft.files.len()), ("And this", 1));
+    }
+}
+
+#[test]
+fn a_command_that_failed_is_not_typed_again() {
+    let (mut model, id) = (model(), RESTING);
+    say(&mut model, id, "/compact");
+    let failed = Event::TurnEnded(TurnOutcome::Failed("Nothing to compact".into()));
+    report(&mut model, id, [failed]);
+    let next = again(&model, id, 0);
+    assert_eq!(select::draft(&next, id), "");
+}
+
+#[test]
+fn what_is_passed_over_keeps_its_place_and_its_tabs() {
+    let mut work = kept(&model());
+    for thread in work["threads"].as_array_mut().unwrap() {
+        thread["session"] = json!("kept");
+    }
+    work["projects"][1]["folder"] = json!({"host": "far", "path": "/x"});
+    let thread = &mut work["threads"][2];
+    thread["agent"] = json!("claude");
+    thread["title"] = json!("Later");
+    thread["side_questions"] = json!([40, ""]);
+    let sidebar = json!({"shown": true, "share": 0.2});
+    let window = |id: u32, layout: &str, focus: &str| {
+        json!({"id": id, "layout": layout, "focus": focus, "sidebar": sidebar,
+            "folder": sidebar, "page": "files", "since": "commit"})
+    };
+    let layout = json!({"windows": [
+        window(0, "h(t(thread-1,thread-3*):400,t(agents*):400)", "thread-3"),
+        window(1, "h(t(thread-40*))", "thread-40"),
+    ]});
+    let saved: Work = serde_json::from_value(work.clone()).unwrap();
+    let windows = serde_json::from_value(layout.clone()).unwrap();
+    let mut next = Model::new(model().settings, &saved, 0, Some(&windows));
+    // Whatever is done meanwhile.
+    threads(&mut next, ThreadMessage::Muted(LOGIN, false));
+    key(&mut next, MAIN, Action::NextWaiting);
+    windows_focus(&mut next, 3);
+    assert!(!next.recent.contains(&ThreadId(3)));
+    assert_eq!(select::current(&next, MAIN), Some(LOGIN));
+    assert_eq!(select::tab_title(&next, tab(ThreadId(3))).as_str(), "Later");
+
+    let ids = |of: &Value, list: &str| {
+        let all = of[list].as_array().unwrap().iter();
+        all.map(|of| of["id"].clone()).collect::<Vec<_>>()
+    };
+    let out = kept(&next);
+    for list in ["projects", "threads"] {
+        assert_eq!(ids(&out, list), ids(&work, list), "{list}");
+    }
+    assert_eq!(out["threads"][2], work["threads"][2]);
+    let text = serde_json::to_string(&next.layout()).unwrap();
+    let out: Value = serde_json::from_str(&text).unwrap();
+    for (now, was) in [0, 1].map(|at| (&out["windows"][at], &layout["windows"][at])) {
+        assert_eq!(
+            (&now["layout"], &now["focus"]),
+            (&was["layout"], &was["focus"])
+        );
+    }
+}
+
+fn windows_focus(model: &mut Model, thread: u32) {
+    let focus = TabMessage::Focus(tab(ThreadId(thread)));
+    windows(model, WindowMessage::Tabs(MAIN, focus));
 }

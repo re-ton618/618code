@@ -30,6 +30,16 @@ const MOST_SAID_LETTERS: usize = 2_000;
 const END_LINES: usize = 4;
 const END_LETTERS: usize = 400;
 
+/// What stands in a save, before the name of its file, for a text that has one
+/// ([`crate::storage`]); and here, where that could not be read. It is a text
+/// like any other, so that an earlier build can read the save too, and none that
+/// a user writes, by its first letter, which stands for nothing.
+pub(crate) const IN_FILE: &str = "\u{f618}long text ";
+
+pub(super) fn is_in_file(text: &str) -> bool {
+    text.starts_with(IN_FILE)
+}
+
 /// A paste that is folded.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Paste {
@@ -43,7 +53,9 @@ pub(crate) struct Paste {
 impl Paste {
     pub(super) fn new(mark: char, text: SharedString) -> Self {
         let lines = text.lines().count();
-        let label = if lines > MOST_LINES {
+        let label = if is_in_file(&text) {
+            "Pasted text that could not be read".to_owned()
+        } else if lines > MOST_LINES {
             format!("Pasted, {} lines", format::count(lines as u64))
         } else {
             let letters = text.chars().count();
@@ -54,6 +66,14 @@ impl Paste {
             text,
             label: label.into(),
         }
+    }
+
+    /// How it begins, or what is to become of it.
+    pub(crate) fn begins(&self, most: usize) -> SharedString {
+        if is_in_file(&self.text) {
+            return "Its file is looked for again as 618code starts.".into();
+        }
+        format::one_line(&self.text, most).into()
     }
 }
 
@@ -167,6 +187,11 @@ impl Draft {
         joined
     }
 
+    /// Whether all that is in it is there: the agent is to have it whole.
+    pub(super) fn is_whole(&self) -> bool {
+        !self.folded().iter().any(|paste| is_in_file(&paste.text))
+    }
+
     /// The pastes in the text as they are kept, each with its mark.
     pub(super) fn kept_pastes(&self) -> Vec<(char, String)> {
         let folded = self.folded().into_iter();
@@ -175,10 +200,28 @@ impl Draft {
             .collect()
     }
 
-    /// Takes the `message` out, where it is one of those that were joined
-    /// ([`Self::join`]); whether it was there. Its pastes may have other marks
-    /// here than it was sent with.
-    pub(super) fn take_out(&mut self, message: &str) -> bool {
+    /// Takes the `message` and its `files` out, where it is one of those that
+    /// were joined ([`Self::join`]); whether it was there.
+    pub(super) fn take_out(&mut self, message: &str, files: &[String]) -> bool {
+        let is_there = if message.trim().is_empty() {
+            let has = |file: &String| self.files.iter().any(|of| **of == **file);
+            files.iter().all(has)
+        } else {
+            self.take_out_text(message)
+        };
+        if is_there {
+            // One for one: what was typed since may have the same.
+            for file in files {
+                if let Some(at) = self.files.iter().position(|of| **of == **file) {
+                    self.files.remove(at);
+                }
+            }
+        }
+        is_there
+    }
+
+    /// Its pastes may have other marks here than it was sent with.
+    fn take_out_text(&mut self, message: &str) -> bool {
         let text = &self.text;
         // They may lie over one another.
         let after = text
@@ -304,7 +347,9 @@ impl Model {
         let draft = self.desk(thread).map(|desk| &desk.draft);
         let found = draft.and_then(|draft| {
             let at = draft.text.find(mark)?;
-            Some((units(&draft.text[..at]), draft.paste(mark)?))
+            let paste = draft.paste(mark)?;
+            let can = !wanted || !is_in_file(&paste.text);
+            can.then(|| (units(&draft.text[..at]), paste))
         });
         let Some((at, paste)) = found else {
             return Vec::new();

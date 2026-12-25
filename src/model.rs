@@ -405,11 +405,15 @@ impl Model {
             .map(|thread| thread.id)
             .collect();
         recent.sort_by_key(|id| std::cmp::Reverse(threads[id].changed_at));
-        let listed = |thread| threads.get(&thread).is_some_and(|of| !of.archived);
+        let unread = work.unread();
+        let listed = |id| {
+            let thread = threads.get(&id);
+            thread.map_or_else(|| unread.title(id).is_some(), |of| !of.archived)
+        };
         let windows = Windows::restored(layout, listed);
         let mut model = Self {
             projects: work.projects(),
-            unread: work.unread(),
+            unread,
             next_thread: work.next_thread(),
             threads,
             recent,
@@ -471,9 +475,10 @@ impl Model {
         let Some(Kind::Thread(id)) = front else {
             return;
         };
-        if let Some(thread) = self.threads.get_mut(&id) {
-            thread.seen();
-        }
+        let Some(thread) = self.threads.get_mut(&id) else {
+            return;
+        };
+        thread.seen();
         // One that was handed its work is a part of the thread it is of.
         let id = subagents::top(self, id);
         if self.recent.first() != Some(&id) {

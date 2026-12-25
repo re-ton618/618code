@@ -45,8 +45,10 @@ pub(crate) enum Way {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Steered {
     pub(crate) message: Queued,
-    /// When it was sent.
+    /// When it was sent, and the same by the system's clock as that was then
+    /// ([`super::clock`]).
     pub(super) at: Millis,
+    pub(super) told_at: Millis,
     /// The user does not want it any more. The agent may have it by now.
     pub(crate) taken_back: bool,
     /// The agent did not take it, and the turn is to stop.
@@ -128,24 +130,23 @@ impl Thread {
         let began = self.began_with.iter();
         let began = began.map(|(at, draft)| TypedAgain::new(*at, draft));
         let steered = self.steered.iter().filter(|of| !of.taken_back);
-        let steered = steered.map(|of| TypedAgain::new(of.at, &of.message.draft));
+        let steered = steered.map(|of| TypedAgain::new(of.told_at, &of.message.draft));
         let before = self.typed_again.iter().cloned();
         before.chain(began).chain(steered).collect()
     }
 
     /// What was typed again and is in the `past` goes from the draft, where it
-    /// still stands there as it was.
+    /// still stands there as it was, or from what was sent of that since.
     pub(super) fn forget_taken(&mut self, past: &[Past]) {
         for of in std::mem::take(&mut self.typed_again) {
             let message = of.message();
-            let draft = &mut self.desk.draft;
-            if of.is_in(&message, past, &self.typed)
-                && (message.trim().is_empty() || draft.take_out(&message))
-            {
-                let own = |file: &SharedString| of.files.iter().any(|of| of == file.as_str());
-                draft.files.retain(|file| !own(file));
+            if of.is_in(&message, past, &self.typed) {
+                let queued = self.queue.iter_mut().map(|of| &mut of.draft);
+                let mut drafts = queued.chain([&mut self.desk.draft]);
+                drafts.any(|draft| draft.take_out(&message, &of.files));
             }
         }
+        self.queue.retain(|of| !of.draft.is_empty());
     }
 
     /// Sends the message into the turn.
@@ -158,6 +159,7 @@ impl Thread {
         self.steered.push(Steered {
             message,
             at: now,
+            told_at: now,
             taken_back: false,
             refused: false,
         });

@@ -63,8 +63,9 @@ pub(crate) fn tab_title(model: &Model, kind: Kind) -> SharedString {
         Kind::Thread(id) => match side_questions::about(model, id) {
             Some(about) => format!("Aside: {about}").into(),
             None => {
-                let thread = model.threads.get(&id);
-                thread.map(|of| of.title.clone()).unwrap_or_default()
+                let thread = model.threads.get(&id).map(|of| of.title.clone());
+                let unread = || Some(model.unread.title(id)?.to_owned().into());
+                thread.or_else(unread).unwrap_or_default()
             }
         },
         Kind::Settings => "Settings".into(),
@@ -130,13 +131,14 @@ pub(crate) fn focused(model: &Model, window: WindowId) -> Option<Kind> {
 }
 
 /// The thread a window is about: the one in front, or the one that this
-/// works for; behind another kind of tab, the one used last of those open
-/// there.
+/// works for; behind another kind of tab, or one with nothing in it here, the
+/// one used last of those open there.
 pub(crate) fn current(model: &Model, window: WindowId) -> Option<ThreadId> {
     let here = |&id: &ThreadId| model.windows.window_of(Kind::Thread(id)) == Some(window);
     focused(model, window)
         .and_then(Kind::thread)
         .map(|id| subagents::top(model, id))
+        .filter(|id| model.threads.contains_key(id))
         .or_else(|| model.recent.iter().copied().find(here))
 }
 

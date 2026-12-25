@@ -179,6 +179,10 @@ fn keep(data: &Path, (claim, lock): (Claim, Option<File>)) -> Claim {
 /// Tries for as long as `patience` and, where it `asks`, has the one that
 /// has the folder open its window.
 fn claim_within(data: &Path, patience: Duration, asks: bool) -> (Claim, Option<File>) {
+    // All that is kept, wherever in it, is the user's alone.
+    if let Err(error) = make_private(data) {
+        log::warn!("618code: others may read {}: {error}", data.display());
+    }
     let folder = data.join(FOLDER);
     let lock = match open_lock(&folder) {
         Ok(lock) => lock,
@@ -442,6 +446,8 @@ mod tests {
     #[test]
     fn a_later_start_has_the_first_one_open_and_another_folder_is_another_app() {
         let [data, other] = ["instance", "instance-other"].map(|name| Folder::new(name, &[]));
+        fs::create_dir(&*data).unwrap();
+        fs::set_permissions(&*data, fs::Permissions::from_mode(0o755)).unwrap();
         let (mut calls, _lock) = first(&data);
         let (mut others, _other_lock) = first(&other);
         let later = std::thread::spawn({
@@ -454,8 +460,11 @@ mod tests {
         assert!(matches!(later.join().unwrap(), (Claim::Theirs, None)));
         assert!(others.try_recv().is_err());
 
-        let mode = data.join(FOLDER).metadata().unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        // Nobody else sees what is kept, also where the folder was there.
+        for folder in [&*data, &data.join(FOLDER)] {
+            let mode = folder.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{folder:?}");
+        }
     }
 
     #[test]

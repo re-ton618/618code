@@ -3,7 +3,8 @@
 //!
 //! A later version of the app may have written it. A folder or a thread that
 //! this one cannot make out is in no list, and is saved again as it was
-//! ([`Unread`]): that version finds it where it left it.
+//! ([`Unread`]): that version finds it where it left it, and its tab too, which
+//! says here why there is nothing in it.
 
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
 use crate::agent::{Agent, Effort, Limits, Permission};
-use crate::readable::{List, Readable, number};
+use crate::readable::{self, List, Readable, number};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -138,28 +139,55 @@ impl Readable for SavedThread {
 /// What was kept and cannot be made out here, as it was written.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Unread {
-    projects: Vec<Value>,
-    threads: Vec<Value>,
+    projects: readable::Unread,
+    threads: readable::Unread,
 }
 
 impl Unread {
     /// The folders that have a thread among them.
     pub(super) fn in_projects(&self) -> impl Iterator<Item = ProjectId> {
-        let threads = self.threads.iter();
+        let threads = self.threads();
         threads.filter_map(|of| number(of, "project").map(ProjectId))
     }
 
     /// The numbers of those folders that are among them.
     pub(super) fn projects(&self) -> impl Iterator<Item = ProjectId> {
         let projects = self.projects.iter();
-        projects.filter_map(|of| number(of, "id").map(ProjectId))
+        projects.filter_map(|(_, of)| number(of, "id").map(ProjectId))
     }
 
     /// Where their last turns were noted.
     pub(super) fn places(&self) -> impl Iterator<Item = &str> {
-        let threads = self.threads.iter();
+        let threads = self.threads();
         threads.filter_map(|of| of["last_turn"]["place"].as_str())
     }
+
+    /// The title of the thread of this number among them, or of the one that the
+    /// questions of this number are about.
+    pub(crate) fn title(&self, id: ThreadId) -> Option<&str> {
+        let is = |of: &&Value| [number(of, "id"), side_of(of)].contains(&Some(id.0));
+        let title = self.threads().find(is).map(|of| of["title"].as_str());
+        title.map(Option::unwrap_or_default)
+    }
+
+    fn threads(&self) -> impl Iterator<Item = &Value> {
+        self.threads.iter().map(|(_, of)| of)
+    }
+}
+
+/// The number of the questions about a thread that was passed over.
+fn side_of(thread: &Value) -> Option<u32> {
+    let side = thread["side_questions"][0].as_u64()?;
+    side.try_into().ok()
+}
+
+/// A text of the user's that is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Text {
+    /// It may be another with the next key.
+    Typed,
+    /// A paste or what was sent.
+    Still,
 }
 
 impl Work {
@@ -172,15 +200,17 @@ impl Work {
 
     /// Changes each text of the user's that `other` has another for: they may
     /// be of any length.
-    pub(crate) fn change_texts(&mut self, mut other: impl FnMut(&str) -> Option<String>) {
+    pub(crate) fn change_texts(&mut self, mut other: impl FnMut(Text, &str) -> Option<String>) {
         for thread in &mut self.threads.read {
             let pastes = thread.pastes.iter_mut().map(|(_, text)| text);
             let typed = thread.typed.iter_mut().map(|(_, text)| text);
             let again = thread.typed_again.iter_mut().flat_map(TypedAgain::texts);
             let side = thread.side_questions.iter_mut().map(|(_, text)| text);
-            let texts = [&mut thread.draft].into_iter().chain(pastes);
-            for text in texts.chain(typed).chain(again).chain(side) {
-                if let Some(other) = other(text) {
+            let still = pastes.chain(typed).chain(again);
+            let still = still.map(|text| (Text::Still, text));
+            let typed = [&mut thread.draft].into_iter().chain(side);
+            for (kind, text) in still.chain(typed.map(|text| (Text::Typed, text))) {
+                if let Some(other) = other(kind, text) {
                     *text = other;
                 }
             }
@@ -201,10 +231,7 @@ impl Work {
         let threads = self.threads.read.iter();
         let own = threads.flat_map(|of| [Some(of.id), of.side_questions.as_ref().map(|of| of.0)]);
         let others = self.threads.unread.iter();
-        let others = others.flat_map(|of| {
-            let side = of["side_questions"][0].as_u64();
-            [number(of, "id"), side.and_then(|id| id.try_into().ok())]
-        });
+        let others = others.flat_map(|(_, of)| [number(of, "id"), side_of(of)]);
         let last = own.chain(others).flatten().max();
         self.next_thread.max(last.unwrap_or_default() + 1)
     }
@@ -214,17 +241,13 @@ impl Work {
     pub(super) fn threads(&self, epoch: Millis) -> impl Iterator<Item = Thread> {
         self.threads.read.iter().flat_map(move |saved| {
             let text = |text: &str| SharedString::from(text.to_owned());
-            let (pastes, lost): (Vec<_>, Vec<_>) =
-                saved.pastes.iter().partition(|(_, of)| !of.is_empty());
-            let gone: Vec<char> = lost.iter().map(|(mark, _)| *mark).collect();
-            let pastes = pastes.into_iter();
             let desk = Desk {
                 draft: Draft {
-                    // What stood for a paste that could not be kept is
-                    // nothing the user wrote.
-                    text: saved.draft.replace(|of| gone.contains(&of), ""),
+                    text: saved.draft.clone(),
                     files: saved.files.iter().map(|file| text(file)).collect(),
-                    pastes: pastes
+                    pastes: saved
+                        .pastes
+                        .iter()
                         .map(|(mark, of)| Paste::new(*mark, text(of)))
                         .collect(),
                     recalled: None,
@@ -252,7 +275,7 @@ impl Work {
             thread.limit = saved.limit;
             thread.cost = saved.cost;
             thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
-            let typed = saved.typed.iter().filter(|(_, of)| !of.is_empty());
+            let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
             thread.session = saved.session.as_deref().map(text);
             if thread.session.is_some() {

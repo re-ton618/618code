@@ -251,6 +251,14 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
         .child(when(
             move || shown.get(),
             move || match kind {
+                Kind::Thread(thread)
+                    if store.peek(|model| model.unread.title(thread).is_some()) =>
+                {
+                    strip("This thread was made by a newer 618code. It is kept for that one.")
+                        .border_b_1()
+                        .border_color(move || theme().border)
+                        .into_element()
+                }
                 Kind::Thread(thread) => chat::chat(thread).into_element(),
                 Kind::Settings => settings::settings().into_element(),
                 Kind::Agents => agents::agents().into_element(),

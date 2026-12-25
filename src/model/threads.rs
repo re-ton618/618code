@@ -494,7 +494,7 @@ impl Model {
                         || thread.is_side_questions()
                         || thread.status.in_turn())
             };
-            can && commands::refusal(self, id).is_none()
+            can && draft.is_whole() && commands::refusal(self, id).is_none()
         })
     }
 

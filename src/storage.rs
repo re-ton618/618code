@@ -4,11 +4,13 @@
 //! The conversations are their agents' to keep.
 //!
 //! A save that this build cannot read whole ([`crate::readable`]) is copied
-//! before it is written over: a later one may have more use for it.
+//! before anything of it is lost ([`copies`]): a later one may have more use for
+//! it.
 
+mod copies;
 mod large;
 
-use nsh_core::prelude::{SharedString, data_dir};
+use nsh_core::prelude::SharedString;
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,8 +32,6 @@ pub(crate) const SETTINGS_KEY: &str = "618code.settings.v1";
 pub(crate) const LAYOUT_KEY: &str = "618code.layout.v1";
 pub(crate) const WORK_KEY: &str = "618code.work.v1";
 pub(crate) const TALK_KEY: &str = "618code.capri.v1";
-/// What is after a key where a save stands that could not be read whole.
-const UNREAD: &str = ".unread";
 
 /// The settings that are kept. One added later takes its default, so
 /// earlier saves keep loading.
@@ -156,14 +156,15 @@ impl Readable for SavedProfile {
 
 pub(crate) fn load_settings() -> Settings {
     let defaults = Settings::default();
-    let Some(saved) = load::<SavedSettings>(SETTINGS_KEY) else {
+    let (Some(saved), _) = load::<SavedSettings>(SETTINGS_KEY) else {
         return defaults;
     };
     // Of a theme or an item that is not known here nothing is kept.
-    if theme::Id::from_slug(&saved.theme).is_none() && !saved.theme.is_empty()
-        || !Bar::knows(&saved.bar.order)
+    if (theme::Id::from_slug(&saved.theme).is_none() && !saved.theme.is_empty()
+        || !Bar::knows(&saved.bar.order))
+        && let Some(contents) = Storage::get_item(SETTINGS_KEY)
     {
-        copy(SETTINGS_KEY, LeftOut::Lost);
+        copies::add(SETTINGS_KEY, &contents);
     }
     let List {
         read: profiles,
@@ -283,7 +284,7 @@ pub(crate) fn save_settings(settings: &Settings) -> Kept {
 }
 
 pub(crate) fn load_layout() -> Option<SavedLayout> {
-    load(LAYOUT_KEY)
+    load(LAYOUT_KEY).0
 }
 
 pub(crate) fn save_layout(layout: &SavedLayout) -> Kept {
@@ -291,21 +292,22 @@ pub(crate) fn save_layout(layout: &SavedLayout) -> Kept {
 }
 
 pub(crate) fn load_work() -> Work {
-    let mut work = load(WORK_KEY).unwrap_or_default();
+    let (work, left_out) = load(WORK_KEY);
+    let Some(mut work) = work else {
+        return Work::default();
+    };
+    if left_out == LeftOut::Nothing
+        && let Some(save) = Storage::get_item(WORK_KEY)
+    {
+        large::tidy(&save, copies::all);
+    }
     large::fetch(&mut work);
     work
 }
 
 pub(crate) fn save_work(mut work: Work) -> Kept {
     let put_away = large::put_away(&mut work);
-    let work = written(&work)?;
-    // The save before this may be the one that is there after a crash.
-    large::tidy(&work, || {
-        let copy = format!("{WORK_KEY}{UNREAD}");
-        let saves = [Storage::get_item(WORK_KEY), Storage::get_item(&copy)];
-        saves.into_iter().flatten().collect()
-    });
-    keep(WORK_KEY, work)?;
+    save(WORK_KEY, &work)?;
     put_away.map_err(|error| {
         log::warn!("618code: unable to keep a long text: {error}");
         format!("A long text in a message box will not be there after a restart. {error}").into()
@@ -314,17 +316,20 @@ pub(crate) fn save_work(mut work: Work) -> Kept {
 
 /// What the user and Capri said, for a run that started at `epoch`.
 pub(crate) fn load_talk(epoch: Millis) -> Talk {
-    Talk::restored(load(TALK_KEY).unwrap_or_default(), epoch)
+    Talk::restored(load(TALK_KEY).0.unwrap_or_default(), epoch)
 }
 
 pub(crate) fn save_talk(talk: &Talk, epoch: Millis) -> Kept {
     save(TALK_KEY, &talk.saved(epoch))
 }
 
-/// As much as can be read of what is kept under `key`; none where there is
-/// nothing.
-fn load<T: Readable>(key: &str) -> Option<T> {
-    let contents = Storage::get_item(key)?;
+/// As much as can be read of what is kept under `key`, none where there is
+/// nothing, and what was left out of it. What would be lost is copied: the next
+/// save is written over it.
+fn load<T: Readable>(key: &str) -> (Option<T>, LeftOut) {
+    let Some(contents) = Storage::get_item(key) else {
+        return (None, LeftOut::Nothing);
+    };
     let (read, left_out) = readable::watched(|| {
         // Mostly it can be read whole.
         serde_json::from_str(&contents).map(Some).or_else(|_| {
@@ -341,33 +346,10 @@ fn load<T: Readable>(key: &str) -> Option<T> {
     } else {
         LeftOut::Lost
     };
-    copy(key, left_out);
-    read
-}
-
-/// Copies what is kept under `key`, of which this was left out, before it is
-/// written over. One copy is kept. It is the older one, as what is written
-/// over since is this build's; so it gives way only to something that would be
-/// lost: what is saved again as it was is left out in each run.
-fn copy(key: &str, left_out: LeftOut) {
-    let under = format!("{key}{UNREAD}");
-    let file = data_dir().map(|data| data.join(&under));
-    let is_there =
-        || Storage::get_item(&under).is_some() || file.as_ref().is_some_and(|of| of.exists());
-    if left_out == LeftOut::Nothing || left_out == LeftOut::Kept && is_there() {
-        return;
+    if left_out == LeftOut::Lost {
+        copies::add(key, &contents);
     }
-    let Some(contents) = Storage::get_item(key) else {
-        return;
-    };
-    log::warn!("618code: {key} is not read whole, and is copied to {under}");
-    if Storage::set_item(&under, contents.as_str()).is_err() {
-        // There is no room for both.
-        let written = file.map(|file| std::fs::write(file, contents));
-        if !matches!(written, Some(Ok(()))) {
-            log::error!("618code: {key} could not be copied: {written:?}");
-        }
-    }
+    (read, left_out)
 }
 
 /// Whether something is there after a restart, or what the user is told.
@@ -375,20 +357,13 @@ pub(crate) type Kept = Result<(), SharedString>;
 
 /// Keeps `value` under `key`.
 fn save<T: Serialize>(key: &str, value: &T) -> Kept {
-    keep(key, written(value)?)
-}
-
-fn written<T: Serialize>(value: &T) -> Result<String, SharedString> {
-    serde_json::to_string(value).map_err(|error| unkept(&error))
-}
-
-fn keep(key: &str, contents: String) -> Kept {
-    Storage::set_item(key, contents).map_err(|error| unkept(&error))
-}
-
-fn unkept(error: &dyn std::fmt::Display) -> SharedString {
-    log::warn!("618code: unable to save: {error}");
-    "The storage of 618code is full: what changes now will not be there after a restart.".into()
+    let saved = serde_json::to_string(value)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| Storage::set_item(key, contents).map_err(|error| error.to_string()));
+    saved.map_err(|error| {
+        log::warn!("618code: unable to save {key}: {error}");
+        "The storage of 618code is full: what changes now will not be there after a restart.".into()
+    })
 }
 
 #[cfg(test)]

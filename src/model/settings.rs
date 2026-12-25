@@ -3,7 +3,6 @@
 
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::bar::{self, Bar};
 use super::keybinds::{self, Keybinds};
@@ -11,7 +10,7 @@ use super::news::Kind as News;
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Limits, Permission};
-use crate::readable::number;
+use crate::readable::{Unread, number};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -352,7 +351,7 @@ pub(crate) struct Settings {
     /// One at least.
     pub(crate) profiles: Vec<Profile>,
     /// Those that only a later version of the app can read, as they were kept.
-    pub(crate) unread_profiles: Vec<Value>,
+    pub(crate) unread_profiles: Unread,
     /// The profile a thread begins with unless another is picked.
     pub(crate) default_profile: ProfileId,
     /// The slug of the editor that was chosen; none for the preferred one.
@@ -404,8 +403,8 @@ impl Default for Settings {
 }
 
 /// The number of the next profile, where these are `used`.
-pub(crate) fn next_profile(used: impl Iterator<Item = u32>, unread: &[Value]) -> ProfileId {
-    let unread = unread.iter().filter_map(|of| number(of, "id"));
+pub(crate) fn next_profile(used: impl Iterator<Item = u32>, unread: &Unread) -> ProfileId {
+    let unread = unread.iter().filter_map(|(_, of)| number(of, "id"));
     let last = used.chain(unread).max();
     ProfileId(last.map_or(0, |last| last + 1))
 }

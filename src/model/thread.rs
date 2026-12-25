@@ -10,11 +10,11 @@ use nsh_core::prelude::SharedString;
 use super::aside::Aside;
 use super::context::Filled;
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
-use super::pasted::Paste;
+use super::pasted::{Paste, is_in_file};
 use super::recall::Recalled;
 use super::settings::{Profile, ProfileId, Settings};
 use super::spending::CameTo;
-use super::steering::{Steered, TypedAgain};
+use super::steering::{Steered, TypedAgain, is_command};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
@@ -219,8 +219,9 @@ pub(crate) struct Thread {
     /// The messages that went to the model in other words, by when: the
     /// agent keeps only those.
     pub(super) typed: BTreeMap<Millis, SharedString>,
-    /// The message that began the last turn, and when, until the agent is known
-    /// to have it: one that ends in its first answer may have written nothing.
+    /// The message that began the last turn, until the agent is known to have
+    /// it: one that ends in its first answer may have written nothing. And when,
+    /// by the system's clock as that was then.
     pub(super) began_with: Option<(Millis, Draft)>,
     /// The last message, where the agent did not take it: only the app has
     /// it then.
@@ -340,7 +341,8 @@ impl Thread {
         for past in past {
             match past {
                 Past::Prompt { at, text } => {
-                    let text = self.typed.get(&at).cloned().unwrap_or(text);
+                    let typed = self.typed.get(&at).filter(|of| !is_in_file(of));
+                    let text = typed.cloned().unwrap_or(text);
                     self.prompted(at, text, Vec::new());
                 }
                 Past::Answered {
@@ -727,10 +729,11 @@ impl Thread {
         if outcome == TurnOutcome::Stopped && self.limit == Some(CameTo::Limit) {
             self.waits_at_limit();
         }
-        // A turn that failed may have done so as the agent ended.
-        if !matches!(outcome, TurnOutcome::Failed(_)) {
-            self.began_with = None;
-        }
+        // A turn that failed may have done so as the agent ended. A command is
+        // not looked for: the past has nothing of one, whatever became of it.
+        let failed = matches!(outcome, TurnOutcome::Failed(_));
+        self.began_with
+            .take_if(|(_, draft)| !failed || is_command(draft));
         let took = at - self.turn_began.take().unwrap_or(at);
         let spent = std::mem::take(&mut self.spent);
         // One that works for another is told of though nobody reads it: what

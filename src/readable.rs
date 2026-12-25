@@ -99,9 +99,12 @@ where
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct List<T> {
     pub(crate) read: Vec<T>,
-    /// Those that were passed over, as they were kept.
-    pub(crate) unread: Vec<Value>,
+    pub(crate) unread: Unread,
 }
+
+/// The entries of a list that were passed over, as they were kept, each with
+/// its place there.
+pub(crate) type Unread = Vec<(usize, Value)>;
 
 impl<T> Default for List<T> {
     fn default() -> Self {
@@ -121,10 +124,17 @@ impl<T> From<Vec<T>> for List<T> {
 impl<T: Serialize> Serialize for List<T> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let mut list = to.serialize_seq(Some(self.read.len() + self.unread.len()))?;
+        let mut unread = self.unread.iter().peekable();
+        let mut at = 0;
         for entry in &self.read {
+            while let Some((_, entry)) = unread.next_if(|(place, _)| *place <= at) {
+                list.serialize_element(entry)?;
+                at += 1;
+            }
             list.serialize_element(entry)?;
+            at += 1;
         }
-        for entry in &self.unread {
+        for (_, entry) in unread {
             list.serialize_element(entry)?;
         }
         list.end()
@@ -134,7 +144,7 @@ impl<T: Serialize> Serialize for List<T> {
 impl<'de, T: Readable> Deserialize<'de> for List<T> {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let mut list = Self::default();
-        for entry in Vec::<Value>::deserialize(from)? {
+        for (at, entry) in Vec::<Value>::deserialize(from)?.into_iter().enumerate() {
             match read(&entry) {
                 Some(read) => list.read.push(read),
                 None => {
@@ -143,7 +153,7 @@ impl<'de, T: Readable> Deserialize<'de> for List<T> {
                     } else {
                         LeftOut::Lost
                     });
-                    list.unread.push(entry);
+                    list.unread.push((at, entry));
                 }
             }
         }
@@ -210,15 +220,19 @@ mod tests {
 
     #[test]
     fn an_entry_that_is_passed_over_is_saved_again_as_it_was() {
-        let saved = json!([{"id": "a", "many": 3}, 5, {"id": 3}]);
+        let saved = json!([{"id": "a", "many": 3}, {"id": 3}, 5]);
         let (read, left_out) = list(&saved);
         assert_eq!(read.read, [one(3, 7, false, 0)]);
         assert_eq!(left_out, LeftOut::Kept);
-        let again = serde_json::to_value(&read).unwrap();
-        assert_eq!(
-            again.as_array().unwrap()[1..],
-            saved.as_array().unwrap()[..2]
-        );
+        let written = |list: &List<One>| serde_json::to_value(list).unwrap();
+        let whole = json!({"id": 3, "many": 7, "group": {"loud": false, "first": 0}});
+        assert_eq!(written(&read), json!([saved[0], whole, saved[2]]));
+        // Where there are fewer by now, they are the last.
+        let fewer = List {
+            read: Vec::new(),
+            ..read
+        };
+        assert_eq!(written(&fewer), json!([saved[0], saved[2]]));
         assert_eq!(list(&json!([{"id": 3}])).1, LeftOut::Nothing);
     }
 }

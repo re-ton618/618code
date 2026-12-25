@@ -23,6 +23,11 @@ impl Model {
             for sent in &mut thread.typed_again {
                 *sent = sent.moved(-by);
             }
+            let steered = thread.steered.iter_mut().map(|of| &mut of.told_at);
+            let began = thread.began_with.iter_mut().map(|(at, _)| at);
+            for sent in steered.chain(began) {
+                *sent -= by;
+            }
             for ended in &mut thread.limited {
                 *ended -= by;
             }
