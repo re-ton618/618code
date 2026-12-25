@@ -11,8 +11,10 @@
 
 use std::ops::AddAssign;
 
+use serde::{Deserialize, Serialize};
+
 /// What is known of the time some requests took.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub(crate) struct Speed {
     /// Tokens a second.
     rates: Average,
@@ -20,7 +22,7 @@ pub(crate) struct Speed {
     firsts: Average,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 struct Average {
     sum: f64,
     count: u32,

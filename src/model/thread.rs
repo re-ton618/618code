@@ -7,6 +7,7 @@ mod passed_on;
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
+use serde::{Deserialize, Serialize};
 
 use super::aim::{Aim, Aimed};
 use super::aside::Aside;
@@ -34,7 +35,8 @@ const WRITTEN_TITLE_LENGTH: usize = 80;
 /// How often a model is asked for one: where none came by then, none will.
 const TITLES_ASKED: u8 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Status {
     #[default]
     Idle,

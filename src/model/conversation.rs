@@ -194,10 +194,17 @@ pub(crate) struct Turn {
 /// changed ([`crate::model`] tells why).
 #[derive(Debug, Default)]
 pub(crate) struct Conversation {
+    /// How many there are before the first one here. None on the computer; a
+    /// phone has only the last of them ([`crate::remote`]), under their numbers.
+    before: u32,
     entries: Vec<Entry>,
     /// Those that ended, in their order.
     turns: Vec<Turn>,
     touched: Vec<EntryId>,
+    /// How often anything changed here, and for each entry when it last did: a
+    /// phone is told only what is new to it.
+    changes: u64,
+    changed: Vec<u64>,
 }
 
 impl Conversation {
@@ -205,20 +212,38 @@ impl Conversation {
     pub(super) fn after(another: &Self) -> Self {
         Self {
             touched: another.iter().map(|(id, _)| id).collect(),
+            // What is said in it is new to who knew the other.
+            changes: another.changes + 1,
             ..Self::default()
         }
     }
 
+    /// How many there are, with those before the first one here: the number of
+    /// the next.
     pub(crate) fn len(&self) -> usize {
-        self.entries.len()
+        self.before as usize + self.entries.len()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len() == 0
+    }
+
+    /// The first one here, or where that would be.
+    pub(crate) fn first(&self) -> EntryId {
+        EntryId(self.before)
     }
 
     pub(crate) fn get(&self, id: EntryId) -> Option<&Entry> {
-        self.entries.get(id.0 as usize)
+        self.entries.get(self.place(id)?)
+    }
+
+    /// Where it is among those that are here, or would be.
+    fn place(&self, id: EntryId) -> Option<usize> {
+        id.0.checked_sub(self.before).map(|at| at as usize)
+    }
+
+    fn id(&self, at: usize) -> EntryId {
+        EntryId(self.before + at as u32)
     }
 
     pub(crate) fn last(&self) -> Option<(EntryId, &Entry)> {
@@ -229,7 +254,7 @@ impl Conversation {
         self.entries
             .iter()
             .enumerate()
-            .map(|(at, entry)| (EntryId(at as u32), entry))
+            .map(|(at, entry)| (self.id(at), entry))
     }
 
     pub(crate) fn turns(&self) -> &[Turn] {
@@ -244,7 +269,61 @@ impl Conversation {
 
     /// The entries from `from` on, before `to`.
     pub(crate) fn between(&self, from: EntryId, to: EntryId) -> &[Entry] {
-        &self.entries[from.0 as usize..to.0 as usize]
+        let [from, to] = [from, to].map(|id| self.place(id).unwrap_or(0));
+        &self.entries[from..to]
+    }
+
+    /// How often anything changed here.
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Those that are new or changed since there were so many changes.
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    pub(crate) fn changed_since(&self, changes: u64) -> impl Iterator<Item = (EntryId, &Entry)> {
+        let changed = self.iter().zip(&self.changed);
+        changed.filter_map(move |(entry, at)| (*at > changes).then_some(entry))
+    }
+
+    /// On a phone: there are `length` entries, of which those from `before` on
+    /// are to be here, and these are new or others. Whether that is so then: not
+    /// if one that is to be here was not told.
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    pub(crate) fn take_in(
+        &mut self,
+        before: EntryId,
+        length: u32,
+        told: Vec<(EntryId, Entry)>,
+    ) -> bool {
+        let end = self.len() as u32;
+        let old = std::mem::take(&mut self.entries);
+        let mut entries: Vec<Option<Entry>> = Vec::new();
+        entries.resize_with(length.saturating_sub(before.0) as usize, || None);
+        let place = |id: u32| id.checked_sub(before.0).map(|at| at as usize);
+        for (id, entry) in (self.before..).zip(old) {
+            if let Some(kept) = place(id).and_then(|at| entries.get_mut(at)) {
+                *kept = Some(entry);
+            }
+        }
+        for (id, entry) in told {
+            if let Some(kept) = place(id.0).and_then(|at| entries.get_mut(at)) {
+                *kept = Some(entry);
+                self.touched.push(id);
+            }
+        }
+        // Who draws one that is gone is told of it.
+        self.touched.extend((length..end).map(EntryId));
+        let all = entries.len();
+        let here: Vec<Entry> = entries.into_iter().map_while(|entry| entry).collect();
+        let whole = here.len() == all;
+        self.before = before.0;
+        self.turns.clear();
+        self.changed.clear();
+        for Entry { at, kind } in here {
+            self.push(at, kind);
+        }
+        whole
     }
 
     pub(super) fn push(&mut self, at: Millis, kind: EntryKind) {
@@ -252,6 +331,8 @@ impl Conversation {
             self.end_turn();
         }
         self.entries.push(Entry { at, kind });
+        self.changes += 1;
+        self.changed.push(self.changes);
     }
 
     /// The system's clock was set `by` this much later ([`super::clock`]).
@@ -268,7 +349,8 @@ impl Conversation {
 
     /// The entries since the last turn's end are a turn: its end comes next.
     fn end_turn(&mut self) {
-        let from = self.turns.last().map_or(0, |turn| turn.end.0 as usize + 1);
+        let last = self.turns.last().and_then(|turn| self.place(turn.end));
+        let from = last.map_or(0, |end| end + 1);
         let entries = &self.entries[from..];
         let begun = entries.first().is_some_and(|entry| entry.kind.is_users());
         let first = from + usize::from(begun);
@@ -276,9 +358,9 @@ impl Conversation {
         let said = self.entries[first..].iter().rev().take_while(says).count();
         let end = self.entries.len();
         let turn = Turn {
-            first: EntryId(first as u32),
-            answer: EntryId((end - said) as u32),
-            end: EntryId(end as u32),
+            first: self.id(first),
+            answer: self.id(end - said),
+            end: self.id(end),
         };
         self.turns.push(turn);
     }
@@ -286,15 +368,20 @@ impl Conversation {
     /// The last entry goes, where it is a message of the user's that nothing
     /// came after.
     pub(super) fn take_back_message(&mut self) {
-        self.entries.pop_if(|entry| entry.kind.is_users());
-        let left = self.entries.len() as u32;
-        self.touched.retain(|id| id.0 < left);
+        self.take_back(EntryKind::is_users);
     }
 
     /// The same where it is something asked that waits for an answer.
     pub(super) fn take_back_question(&mut self) {
-        self.entries.pop_if(|entry| entry.kind.awaits_user());
-        let left = self.entries.len() as u32;
+        self.take_back(EntryKind::awaits_user);
+    }
+
+    fn take_back(&mut self, is: impl Fn(&EntryKind) -> bool) {
+        if self.entries.pop_if(|entry| is(&entry.kind)).is_some() {
+            self.changed.pop();
+            self.changes += 1;
+        }
+        let left = self.len() as u32;
         self.touched.retain(|id| id.0 < left);
     }
 
@@ -330,7 +417,9 @@ impl Conversation {
     }
 
     fn touch(&mut self, at: usize) {
-        let id = EntryId(at as u32);
+        self.changes += 1;
+        self.changed[at] = self.changes;
+        let id = self.id(at);
         if self.touched.last() != Some(&id) {
             self.touched.push(id);
         }
@@ -343,5 +432,118 @@ impl Conversation {
 
     pub(super) fn take_touched(&mut self) -> impl Iterator<Item = EntryId> {
         self.touched.drain(..)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(text: &str) -> EntryKind {
+        EntryKind::said(text.to_owned().into(), Vec::new())
+    }
+
+    fn answered(text: &str) -> EntryKind {
+        EntryKind::Assistant {
+            text: text.to_owned(),
+            streaming: false,
+        }
+    }
+
+    fn end() -> EntryKind {
+        EntryKind::TurnEnd {
+            outcome: TurnOutcome::Finished,
+            took: 0,
+            spent: Spent::default(),
+        }
+    }
+
+    /// Three turns of a question, an answer and an end each.
+    fn three_turns() -> Conversation {
+        let mut whole = Conversation::default();
+        for text in ["one", "two", "three"] {
+            for kind in [said(text), answered(text), end()] {
+                whole.push(0, kind);
+            }
+        }
+        whole
+    }
+
+    /// What `phone` is told, which had all until there were `known` changes.
+    fn tell(phone: &mut Conversation, whole: &Conversation, from: u32, known: u64) -> bool {
+        let told = whole.changed_since(known);
+        let told = told.map(|(id, entry)| (id, entry.clone())).collect();
+        phone.take_in(EntryId(from), whole.len() as u32, told)
+    }
+
+    fn same(phone: &Conversation, whole: &Conversation) {
+        assert_eq!(phone.len(), whole.len());
+        for (id, entry) in phone.iter() {
+            assert_eq!(whole.get(id), Some(entry));
+        }
+        let from = phone.first();
+        let turns = whole.turns().iter().filter(|turn| turn.end >= from);
+        assert_eq!(phone.turns(), turns.copied().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_phone_has_the_last_entries_under_their_numbers_and_the_same_turns() {
+        let mut whole = three_turns();
+        let mut phone = Conversation::default();
+        assert!(tell(&mut phone, &whole, 3, 0));
+        same(&phone, &whole);
+        assert_eq!((phone.first(), phone.get(EntryId(2))), (EntryId(3), None));
+
+        // More comes, and one changes.
+        let known = whole.changes();
+        whole.push(1, said("four"));
+        whole.push(1, answered("f"));
+        assert!(tell(&mut phone, &whole, 3, known));
+        let known = whole.changes();
+        let last = whole.edit_last(|kind| kind.answers()).unwrap();
+        last.kind = answered("four");
+        assert_eq!(whole.changed_since(known).count(), 1);
+        phone.touched.clear();
+        assert!(tell(&mut phone, &whole, 3, known));
+        assert_eq!(phone.touched(), [EntryId(10)]);
+        same(&phone, &whole);
+
+        // The earlier ones are asked for.
+        let earlier = whole.iter().take(3).map(|(id, of)| (id, of.clone()));
+        assert!(phone.take_in(EntryId(0), 11, earlier.collect()));
+        same(&phone, &whole);
+        // It lets go of them again.
+        assert!(phone.take_in(EntryId(6), 11, Vec::new()));
+        same(&phone, &whole);
+    }
+
+    #[test]
+    fn what_was_taken_back_or_begun_anew_is_told_as_what_came_in_its_place() {
+        let mut whole = three_turns();
+        whole.push(1, said("never taken"));
+        let mut phone = Conversation::default();
+        assert!(tell(&mut phone, &whole, 0, 0));
+        let known = whole.changes();
+        whole.take_back_message();
+        whole.push(2, said("in its place"));
+        assert!(tell(&mut phone, &whole, 0, known));
+        same(&phone, &whole);
+
+        let known = whole.changes();
+        let mut anew = Conversation::after(&whole);
+        anew.push(3, said("another"));
+        phone.touched.clear();
+        assert!(tell(&mut phone, &anew, 0, known));
+        same(&phone, &anew);
+        // Each that is gone is told of to who drew it.
+        assert_eq!(phone.touched().len(), 10);
+    }
+
+    #[test]
+    fn a_phone_that_missed_an_entry_knows_it() {
+        let whole = three_turns();
+        let mut phone = Conversation::default();
+        let last = whole.iter().skip(8).map(|(id, of)| (id, of.clone()));
+        assert!(!phone.take_in(EntryId(6), 9, last.collect()));
     }
 }

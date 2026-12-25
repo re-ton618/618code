@@ -22,6 +22,8 @@ mod pi;
 mod plain;
 mod programs;
 mod readable;
+#[allow(dead_code)] // Not all of the phone's app is joined yet.
+mod remote;
 mod search;
 mod shell;
 mod speed;
@@ -60,11 +62,29 @@ pub(crate) struct Computer {
     pub(crate) places: ledger::Places,
 }
 
+impl Computer {
+    /// This one.
+    fn installed() -> Self {
+        Self {
+            editors: Arc::new(editors::Installed),
+            shells: Arc::new(terminals::Installed),
+            awake: Arc::new(awake::Installed),
+            places: ledger::Places {
+                home: std::env::home_dir(),
+                data: data_dir(),
+            },
+        }
+    }
+}
+
 /// The app's root, as the last run left it. Where one runs on the same data
 /// already, that one opens its window and this one ends, or is asked about
 /// if the other hangs.
 #[component]
 pub fn App() -> impl IntoElement {
+    if remote::Side::of_this_app() == remote::Side::Phone {
+        return on_a_phone().into_element();
+    }
     // Before anything is read: what the one before it keeps last is there
     // once that is gone.
     let Some(data) = data_dir() else {
@@ -93,6 +113,19 @@ pub fn App() -> impl IntoElement {
     }
 }
 
+/// The app on a phone: a copy of the one on the user's computer, as the last run
+/// left it until that is there.
+fn on_a_phone() -> impl IntoElement {
+    let epoch = store::Store::epoch();
+    let settings = storage::load_settings();
+    let mut model = model::Model::new(settings, &storage::load_work(), epoch, None);
+    model.computer = Some(model::computer::State::default());
+    let calls = instance::Ours::unreached().calls;
+    let reached = agents::Reached::installed();
+    let store = provided(model, epoch, reached, Computer::installed(), calls);
+    shell::phone::app(store)
+}
+
 /// The app, once its data is its own.
 fn begin(ours: instance::Ours) -> impl IntoElement {
     if let Some(data) = data_dir() {
@@ -114,15 +147,7 @@ fn begin(ours: instance::Ours) -> impl IntoElement {
         model,
         epoch,
         agents::Reached::installed(),
-        Computer {
-            editors: Arc::new(editors::Installed),
-            shells: Arc::new(terminals::Installed),
-            awake: Arc::new(awake::Installed),
-            places: ledger::Places {
-                home: std::env::home_dir(),
-                data: data_dir(),
-            },
-        },
+        Computer::installed(),
         ours.calls,
     )
 }
@@ -137,11 +162,7 @@ fn root(
     computer: Computer,
     calls: instance::Calls,
 ) -> impl IntoElement {
-    // Before any scroll view is drawn.
-    ui::use_app_scrollbars();
-    let store = store::Store::new(model, epoch, reached, computer, calls);
-    provide_context(store);
-    provide_context(shell::Beat::begin());
+    let store = provided(model, epoch, reached, computer, calls);
     shell::tray(store);
     let windows = store.select(model::background::windows);
     each(
@@ -149,4 +170,20 @@ fn root(
         |window| *window,
         move |window, _| shell::window(store, window.get_untracked()),
     )
+}
+
+/// The store, for every view under the one this is called in.
+fn provided(
+    model: model::Model,
+    epoch: agent::Millis,
+    reached: agents::Reached,
+    computer: Computer,
+    calls: instance::Calls,
+) -> store::Store {
+    // Before any scroll view is drawn.
+    ui::use_app_scrollbars();
+    let store = store::Store::new(model, epoch, reached, computer, calls);
+    provide_context(store);
+    provide_context(shell::Beat::begin());
+    store
 }

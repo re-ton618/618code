@@ -233,9 +233,11 @@ impl Find {
 
     /// Reads the entries that were not yet.
     fn read_on(&mut self, conversation: &Conversation) {
-        let new = conversation.iter().skip(self.read.len());
-        let texts: Vec<_> = new.map(|(_, entry)| texts(entry)).collect();
-        self.read.extend(texts);
+        // On a phone those before the first one here come later, if ever.
+        let new = self.read.len()..conversation.len();
+        let new = new.map(|at| conversation.get(EntryId(at as u32)));
+        self.read
+            .extend(new.map(|entry| entry.map(texts).unwrap_or_default()));
         self.known = self.read.len();
     }
 

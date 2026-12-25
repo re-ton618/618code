@@ -55,7 +55,7 @@ pub(crate) fn rows(model: &Model, thread: ThreadId) -> Vec<Row> {
         return rows;
     };
     let entries = |from: EntryId, to: EntryId| (from.0..to.0).map(|at| Row::Entry(EntryId(at)));
-    let mut next = EntryId(0);
+    let mut next = thread.conversation.first();
     for turn in thread.conversation.turns() {
         rows.extend(entries(next, turn.first));
         let done = thread.conversation.between(turn.first, turn.answer);

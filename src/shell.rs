@@ -40,6 +40,7 @@ mod limits;
 mod model_list;
 mod open_tab;
 mod parts;
+pub(crate) mod phone;
 mod run_command;
 mod settings;
 mod sidebar;
@@ -182,7 +183,13 @@ pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
                 store.closed(id);
             }
         })
-        .content(move || root(id))
+        .content(move || {
+            if phone::is_drawn() {
+                phone::screen(id).into_element()
+            } else {
+                root(id).into_element()
+            }
+        })
 }
 
 /// A window's content, over the edges that resize the frameless window.

@@ -37,6 +37,8 @@ pub(crate) mod chat;
 pub(crate) mod chrome;
 mod clock;
 pub(crate) mod commands;
+#[allow(dead_code)] // Not all of the phone's app is joined yet.
+pub(crate) mod computer;
 pub(crate) mod context;
 pub(crate) mod conversation;
 pub(crate) mod editors;
@@ -52,6 +54,8 @@ pub(crate) mod news;
 pub(crate) mod outside;
 pub(crate) mod pace;
 pub(crate) mod pasted;
+#[allow(dead_code)] // Not all of the phone's app is joined yet.
+pub(crate) mod phones;
 pub(crate) mod projects;
 pub(crate) mod recall;
 pub(crate) mod saved;
@@ -127,6 +131,10 @@ pub(crate) struct Model {
     pub(crate) aside: aside::State,
     pub(crate) news: news::State,
     pub(crate) unkept: unkept::State,
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    pub(crate) phones: phones::State,
+    /// On a phone, whose copy this is; none on the computer.
+    pub(crate) computer: Option<computer::State>,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -175,6 +183,10 @@ pub(crate) enum Message {
     Outside(outside::Message),
     Context(context::Message),
     Unkept(unkept::Message),
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    Phones(phones::Message),
+    #[allow(dead_code)] // Not all of the phone's app is joined yet.
+    Computer(computer::Message),
 }
 
 /// What an update asks the store to do.
@@ -356,6 +368,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
+        Message::Phones(_) | Message::Computer(_) => Reach::Nothing.into(),
     };
     for mind in [trust::mind, voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -447,6 +460,8 @@ impl Model {
             aside: aside::State::default(),
             news: news::State::default(),
             unkept: unkept::State::default(),
+            phones: phones::State::default(),
+            computer: None,
         };
         model.look_at_focused();
         model
