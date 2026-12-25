@@ -32,7 +32,7 @@ pub(super) const REFUSED: Refused = &[
         "The model is set at the left of the message box.",
     ),
     (&["session"], "The app keeps the thread's session itself."),
-    (&["rename"], "A thread is called after its first message."),
+    (&["rename"], "A thread gets its title by itself."),
 ];
 
 const HIDDEN: [&str; 26] = [

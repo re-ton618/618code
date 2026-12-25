@@ -36,7 +36,8 @@ impl Answers {
         let offered = models["models"].as_array().into_iter().flatten();
         let models: Vec<Offered> = offered.filter_map(offer).collect();
         let roles: Value = serde_json::from_str(&self.roles).unwrap_or_default();
-        let default = roles["value"]["default"].as_str().and_then(|role| {
+        let role = |role: &str| {
+            let role = roles["value"][role].as_str()?;
             // The effort is after the selector, which may have colons too.
             let (selector, effort) = match role.rsplit_once(':') {
                 Some((selector, slug)) => match Effort::from_slug(slug) {
@@ -47,10 +48,14 @@ impl Answers {
             };
             let known = models.iter().find(|of| of.selector == *selector)?;
             Some((known.selector.clone(), effort.unwrap_or_default()))
-        });
+        };
+        let default = role("default");
+        // Without the first OMP takes the second.
+        let small = role("tiny").or_else(|| role("smol"));
         Ok(Catalog {
-            models,
             default,
+            small: small.map(|(selector, _)| selector),
+            models,
             version: self
                 .version
                 .trim()
@@ -183,7 +188,7 @@ mod tests {
                  "name":"DeepSeek","contextWindow":1048576,"thinking":["low","high","max"]},
                 {"provider":"openai","kind":"image","id":"i","selector":"openai/i","name":"Image"}]}"#
                 .to_owned(),
-            roles: r#"{"value":{"default":"fireworks-ultra/a/b:high"}}"#.to_owned(),
+            roles: r#"{"value":{"default":"fireworks-ultra/a/b:high","smol":"fireworks-ultra/a/b"}}"#.to_owned(),
             version: "omp/19.8.11\n".to_owned(),
         };
         let catalog = answers.read().unwrap();

@@ -179,6 +179,8 @@ pub(crate) enum Message {
 pub(crate) enum Effect {
     /// Tells the agent of a thread.
     Order(Order),
+    /// Has a title written for a thread whose agent does not do that.
+    WriteTitle(ThreadId),
     /// Says [`threads::Message::GoOn`] of the thread after this long.
     GoOnAfter(ThreadId, Millis),
     /// Lets the user choose a folder.

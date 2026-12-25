@@ -120,6 +120,9 @@ struct SavedThread {
     /// The messages that came through Capri, as `typed`.
     #[serde(default)]
     passed_on: Vec<(i64, String)>,
+    /// Its title was written for it.
+    #[serde(default)]
+    title_written: bool,
 }
 
 impl Readable for SavedThread {
@@ -268,6 +271,7 @@ impl Work {
             };
             let mut thread = Thread::new(ThreadId(saved.id), desk, saved.changed_at - epoch);
             thread.title = text(&saved.title);
+            thread.title_written = saved.title_written;
             thread.context_used = saved.context_used;
             thread.archived = saved.archived;
             // It may have ended while the app was closed, and a turn that was
@@ -331,6 +335,7 @@ impl Model {
             SavedThread {
                 id: thread.id.0,
                 title: thread.title.to_string(),
+                title_written: thread.title_written,
                 project: project.0,
                 profile: setup.profile.0,
                 model: setup.model.to_string(),

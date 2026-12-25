@@ -9,6 +9,7 @@ mod sessions;
 mod spending;
 mod steering;
 mod subagents;
+mod titles;
 
 use std::sync::Arc;
 

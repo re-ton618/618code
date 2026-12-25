@@ -62,6 +62,8 @@ struct SavedSettings {
     #[serde(deserialize_with = "readable::fields")]
     alerts: Alerts,
     sending: Sending,
+    #[serde(default = "yes")]
+    titles: bool,
     #[serde(deserialize_with = "readable::fields")]
     figures: Figures,
     #[serde(deserialize_with = "readable::fields")]
@@ -226,6 +228,7 @@ pub(crate) fn load_settings() -> Settings {
         stay_awake: saved.stay_awake,
         alerts: saved.alerts,
         sending: saved.sending,
+        titles: saved.titles,
         figures: saved.figures,
         bar: Bar::kept(&saved.bar.order, &saved.bar.hidden),
     }
@@ -280,6 +283,7 @@ pub(crate) fn save_settings(settings: &Settings) -> Kept {
             stay_awake: settings.stay_awake,
             alerts: settings.alerts,
             sending: settings.sending,
+            titles: settings.titles,
             figures: settings.figures,
             bar: SavedBar { order, hidden },
         },
@@ -386,7 +390,7 @@ mod tests {
     fn a_save_from_before_the_background_goes_on_and_keeps_awake() {
         let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
         assert_eq!(saved.when_closed, WhenClosed::GoOn);
-        assert!(saved.stay_awake);
+        assert!(saved.stay_awake && saved.titles);
     }
 
     #[test]

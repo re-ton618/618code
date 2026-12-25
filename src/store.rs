@@ -34,6 +34,7 @@ mod offers;
 mod search;
 mod skills;
 mod terminals;
+mod titles;
 mod usage;
 mod voice;
 mod voice_engines;
@@ -471,6 +472,7 @@ impl Store {
         for effect in effects {
             match effect {
                 Effect::Order(order) => self.order(order),
+                Effect::WriteTitle(thread) => self.write_title(thread),
                 Effect::GoOnAfter(thread, wait) => self.go_on_after(thread, wait),
                 Effect::ChooseFolder(purpose) => self.choose_folder(purpose),
                 Effect::ReadBranches => self.read_branches(),

@@ -15,6 +15,7 @@ const WITH_SUBAGENT: &str = include_str!("tests/omp-with-subagent.jsonl");
 const SUBAGENT: &str = include_str!("tests/omp-subagent.jsonl");
 const PI: &str = include_str!("tests/pi.jsonl");
 const PI_FORKED: &str = include_str!("tests/pi-forked.jsonl");
+const TITLE_FOR_PI: &str = include_str!("tests/omp-title-for-pi.jsonl");
 const CLAUDE: &str = include_str!("tests/claude.jsonl");
 
 /// Where the files go, in the user's folder.
@@ -83,6 +84,24 @@ fn what_a_fork_repeats_counts_once() {
     let report = read(&home);
     assert_eq!(report.sum.calls, 4);
     assert_eq!(report.sum.cost, 1_586_250 + 1_626_000 + 179_985 + 154_455);
+}
+
+#[test]
+fn a_title_that_omp_wrote_for_another_agents_thread_is_of_that() {
+    let title = "data/titles/title-7-1798155743300.jsonl";
+    let alone = read(&Folder::new("ledger-untitled", &[(PI_FIRST, PI)]));
+    let home = Folder::new("ledger-title", &[(PI_FIRST, PI), (title, TITLE_FOR_PI)]);
+    let report = read(&home);
+    assert_eq!(report.sum.calls, alone.sum.calls + 1);
+    assert_eq!(report.sum.cost, alone.sum.cost + 301_125);
+    let [thread] = &report.threads[..] else {
+        panic!("it is one");
+    };
+    assert_eq!(thread.name.as_str(), "Find commit that broke build");
+    assert_eq!(thread.sum, report.sum);
+    assert_eq!(report.projects.len(), 1);
+    let asides = ("Side calls", 1);
+    assert!(lines(&report.work).contains(&asides), "{:?}", report.work);
 }
 
 #[test]

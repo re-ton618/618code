@@ -1,18 +1,19 @@
 //! Layout: which sidebars this window has, how a composer is while its
 //! thread works and which way what it sends goes then, and how tool calls
-//! show, which figures an answer has under it, and what the bar under the
+//! show, who writes the threads' titles, which figures an answer has under it, and what the bar under the
 //! workspace has.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::bar;
+use crate::agent::Agent;
 use crate::model::keybinds::Action;
 use crate::model::settings::{
     Figure, Message as SettingsMessage, Sending, ToolDensity, WhileWorking,
 };
 use crate::model::windows::Region;
-use crate::model::{Message, select};
+use crate::model::{Message, catalog, select};
 use crate::shell::parts::keys;
 use crate::shell::{Here, here};
 use crate::ui::{choice, label_column_row, section_title, strip};
@@ -22,6 +23,12 @@ pub(super) fn page() -> View {
     let composer = store.select(|model| model.settings.composer);
     let tools = store.select(|model| model.settings.tools);
     let sending = store.select(|model| model.settings.sending);
+    let titles = store.select(|model| model.settings.titles);
+    let small = store.select(|model| {
+        let small = &model.offers.of(Agent::OF_THE_APP).catalog.small;
+        let small = small.as_ref()?;
+        Some(catalog::name(model, Agent::OF_THE_APP, small))
+    });
     let other = store.select(|model| keys(model, Action::SendOther));
     let shown = move |name, region, action| {
         let shows = store.select(move |model| select::shows_sidebar(model, window, region));
@@ -80,6 +87,28 @@ pub(super) fn page() -> View {
                  for the end of it (queue). {other} sends one the other way. Commands of \
                  the agent, and messages after you changed the model, effort or permission, \
                  always wait."
+            ))
+        }).border_b_1().border_color(move || theme().border))
+        .child(section_title("Thread titles"))
+        .child(
+            label_column_row("Title").children(
+                [("Short, by a model", true), ("Your first line", false)].map(|(label, on)| {
+                    choice(
+                        label,
+                        move || titles.get() == on,
+                        move || send(SettingsMessage::TitlesTurned(on)),
+                    )
+                }),
+            ),
+        )
+        .child(strip(move || {
+            let model = small.get().map_or_else(
+                || "OMP's model for small tasks".to_owned(),
+                |name| format!("{name}, OMP's model for small tasks,"),
+            );
+            SharedString::from(format!(
+                "{model} writes it once a new thread answers, for a fraction of a cent. You choose \
+                 that model in OMP: it is the tiny role."
             ))
         }).border_b_1().border_color(move || theme().border))
         .child(section_title("Under an answer"))

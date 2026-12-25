@@ -34,6 +34,7 @@ mod steering;
 mod subagents;
 #[cfg(test)]
 mod tests;
+pub(crate) mod titles;
 pub(crate) mod tools;
 pub(crate) mod voice;
 pub(crate) mod voice_engines;
@@ -53,6 +54,7 @@ use self::process::{Frame, Line, Pipe, Programs};
 use self::side_questions::SideQuestions;
 use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
+use self::titles::TITLE;
 use crate::agent::{
     Ability, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
     TurnOutcome, TurnSetup,
@@ -72,6 +74,7 @@ pub(crate) const FACTS: Facts = Facts {
         Ability::ContextParts,
         Ability::ManageSkills,
         Ability::Limits,
+        Ability::Titles,
     ],
     permissions: &Permission::ALL,
     no_others: "",
@@ -175,6 +178,8 @@ struct Link {
     /// What a command said meanwhile that may be the answer to that, or of
     /// the user's command: the next response tells.
     unread: Option<String>,
+    /// It writes a title, and has not said yet that it did.
+    titling: bool,
 }
 
 struct Message {
@@ -311,6 +316,11 @@ impl Omp {
                 }
                 Err(why) => tell(Event::ContextTold(Err(why.into()))),
             },
+            Command::Title => {
+                if let Some(link) = self.links.get_mut(&thread) {
+                    link.ask_title();
+                }
+            }
             Command::Side(order) => self.side(now, thread, order, &mut tell),
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
@@ -496,6 +506,7 @@ impl Link {
             spent_before: 0.0,
             asking: Asking::No,
             unread: None,
+            titling: false,
         }
     }
 
@@ -610,6 +621,8 @@ impl Link {
                 tell(Event::Slashes(commands::read(&said["commands"])));
                 return;
             }
+            "session_info_update" => return titles::told(&said["title"], tell),
+            "command_output" if self.title_told(&said["text"]) => return,
             "command_output"
                 if self.parts_told(now, said["text"].as_str().unwrap_or_default(), tell) =>
             {
@@ -761,7 +774,7 @@ impl Link {
             let why = said["error"].as_str().unwrap_or("OMP refused.");
             SharedString::from(why.to_owned())
         });
-        if id != PARTS {
+        if id != PARTS && id != TITLE {
             self.unread_is_users(now, tell);
         }
         match id {
@@ -772,6 +785,7 @@ impl Link {
                     self.setup.session = Some(session.clone());
                     tell(Event::SessionNamed(session));
                 }
+                titles::told(&data["sessionName"], tell);
                 let model = &data["model"];
                 if let (Some(provider), Some(id)) =
                     (model["provider"].as_str(), model["id"].as_str())
@@ -796,6 +810,8 @@ impl Link {
             }
             STOP => self.stopped(now, tell),
             PARTS => self.parts_answered(said, tell),
+            // It goes on after that.
+            TITLE => {}
             ROOM => self.room_told(now, data, tell),
             PAST => {
                 if !self.past_told(now, failed.is_none(), data, epoch, numbers, tell) {

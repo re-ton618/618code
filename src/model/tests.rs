@@ -12,6 +12,7 @@ mod kept;
 mod news;
 mod outside;
 mod subagents;
+mod titles;
 mod voice;
 
 use nsh_core::element::Placement;

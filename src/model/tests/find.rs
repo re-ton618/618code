@@ -216,6 +216,8 @@ fn read() -> usize {
 /// A thread that streams, with "sink" looked for in it.
 fn streaming() -> Model {
     let mut model = finding();
+    // No title is asked for as it answers.
+    model.threads.get_mut(&LOGIN).unwrap().title_written = true;
     say(&mut model, LOGIN, "Go on");
     typed(&mut model, "sink");
     model.take_touched();

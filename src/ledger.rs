@@ -42,8 +42,10 @@ use serde::{Deserialize, Serialize};
 
 use pages::Page;
 use prices::Prices;
-use readers::READERS;
+use readers::{OF_TITLES, READERS};
 pub(crate) use report::{Bar, Entry, Period, Report, Sum};
+
+use crate::omp::titles;
 
 /// What is kept is read again from the agents' files where it is of another
 /// version: change it with what a reader takes in. Of files that are gone,
@@ -175,8 +177,15 @@ impl Ledger {
         for page in self.pages.values_mut() {
             page.gone = true;
         }
-        for reader in READERS {
-            let folder = reader.folder(&home);
+        let agents = READERS.map(|reader| (reader, reader.folder(&home)));
+        // OMP was asked there for the titles of others' conversations.
+        let titles = self
+            .places
+            .data
+            .as_ref()
+            .map(|data| data.join(titles::FOLDER));
+        let titles = titles.map(|folder| (OF_TITLES, folder));
+        for (reader, folder) in agents.into_iter().chain(titles) {
             for file in pages::find(&folder) {
                 let place = (reader.agent(), file.path.clone());
                 let page = self.pages.entry(place).or_default();

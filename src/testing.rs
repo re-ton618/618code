@@ -123,6 +123,7 @@ fn catalog() -> Catalog {
             offered("google/flash", "Gemini Flash", "Google"),
         ],
         default: Some(("anthropic/opus".into(), Medium)),
+        small: Some("google/flash".into()),
         version: "1.0.0".into(),
         program: "/usr/bin/omp".into(),
     }
@@ -242,6 +243,7 @@ impl Cast {
             at += MINUTE;
         }
         thread.title = self.title.into();
+        thread.title_written = true;
         thread.prompted(at, self.title.into(), Vec::new());
         look_around(&mut thread, at, &mut number);
         at = -self.ago;

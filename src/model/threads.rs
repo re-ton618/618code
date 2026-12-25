@@ -285,6 +285,13 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
+            Event::Titled(title) => {
+                if of.take_title(&title) {
+                    reach = Reach::Model;
+                    effects.push(Effect::SaveWork);
+                }
+                continue;
+            }
             Event::ModelNamed(selector) => {
                 if let Some((runs_on, _)) = of.runs_on.as_mut().filter(|(of, _)| of.is_empty()) {
                     runs_on.clone_from(&selector);
@@ -408,6 +415,21 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 let project = of.desk.project;
                 let changes =
                     matches!(event, Event::ToolEnded { call, .. } if of.changes_files(call));
+                let answers = matches!(
+                    event,
+                    Event::ThinkingChunk(_)
+                        | Event::TextChunk(_)
+                        | Event::ToolStarted { .. }
+                        | Event::ApprovalAsked(_)
+                        | Event::QuestionAsked(_)
+                );
+                if answers && model.settings.titles && of.wants_title() {
+                    effects.push(if of.desk.setup.agent.can(Ability::Titles) {
+                        order(thread, Command::Title)
+                    } else {
+                        Effect::WriteTitle(thread)
+                    });
+                }
                 let news = aside::News::of(&event);
                 reach = reach.max(of.apply(at, event));
                 effects.extend(news.and_then(|news| of.hears(news)));

@@ -27,6 +27,7 @@ pub(crate) fn catalog(pi: &dyn Programs) -> Result<Catalog, String> {
     Ok(Catalog {
         default: runs(&state).filter(|(runs, _)| models.iter().any(|of| of.selector == *runs)),
         models,
+        small: None,
         version: version.trim().to_owned().into(),
         program: SharedString::default(),
     })

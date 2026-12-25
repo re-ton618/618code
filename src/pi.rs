@@ -265,10 +265,11 @@ impl Pi {
                 }
             }
             // It asks for no permission, hands no work to others, only knows the
-            // sum of its context and answers nothing on the side.
+            // sum of its context, writes no titles and answers nothing on the side.
             Command::Decide { .. }
             | Command::Subagent { .. }
             | Command::TellContext(_)
+            | Command::Title
             | Command::Side(_) => {}
             Command::Leave => {
                 if let Some(mut link) = self.links.remove(&thread) {

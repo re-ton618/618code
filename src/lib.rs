@@ -94,10 +94,8 @@ pub fn App() -> impl IntoElement {
 
 /// The app, once its data is its own.
 fn begin(ours: instance::Ours) -> impl IntoElement {
-    if awake::CAN
-        && let Some(data) = data_dir()
-    {
-        omp::power::leave_to_app(&data);
+    if let Some(data) = data_dir() {
+        omp::power::keep_in(&data, awake::CAN);
     }
     let layout = storage::load_layout();
     let epoch = store::Store::epoch();

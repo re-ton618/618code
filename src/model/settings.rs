@@ -365,6 +365,8 @@ pub(crate) struct Settings {
     pub(crate) stay_awake: bool,
     pub(crate) alerts: Alerts,
     pub(crate) sending: Sending,
+    /// A model writes the threads' titles ([`super::thread::Thread::wants_title`]).
+    pub(crate) titles: bool,
     /// What is told under an answer.
     pub(crate) figures: Figures,
     /// What the bar under the workspace has.
@@ -398,6 +400,7 @@ impl Default for Settings {
             stay_awake: true,
             alerts: Alerts::default(),
             sending: Sending::default(),
+            titles: true,
             figures: Figures::default(),
             bar: Bar::default(),
         }
@@ -450,6 +453,8 @@ pub(crate) enum Message {
     StayAwakeChosen(bool),
     AlertsChosen(Alerts),
     SendingChosen(Sending),
+    /// A model is to write the threads' titles, or not.
+    TitlesTurned(bool),
     /// This is to show under an answer, or not.
     FigureTurned(Figure, bool),
     BarChanged(bar::Change),
@@ -566,6 +571,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::SendingChosen(sending) => {
             settings.sending = sending;
+            vec![Effect::SaveSettings]
+        }
+        Message::TitlesTurned(on) => {
+            settings.titles = on;
             vec![Effect::SaveSettings]
         }
         Message::FigureTurned(figure, shown) => {

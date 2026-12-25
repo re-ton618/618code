@@ -63,6 +63,9 @@ pub(crate) enum Ability {
     ManageSkills,
     /// It tells how much is used up of the limits its models count against.
     Limits,
+    /// It has a title written for its conversation, which it keeps with that
+    /// ([`Command::Title`]).
+    Titles,
 }
 
 /// Something the agent waits for the user to answer. The agent names it.
@@ -242,6 +245,10 @@ pub(crate) enum Command {
     /// It is to tell what fills the model's context, of an agent that can
     /// ([`Ability::ContextParts`]). It is told once: [`Event::ContextTold`].
     TellContext(TurnSetup),
+    /// It is to have a title written for the conversation, by what was said so
+    /// far, of an agent that can ([`Ability::Titles`]). What comes of it is
+    /// told as [`Event::Titled`], and nothing where nothing does.
+    Title,
 }
 
 /// What the app asks of an agent that another one handed work to.
@@ -313,6 +320,9 @@ pub(crate) struct Order {
 pub(crate) enum Event {
     /// What it knows the conversation by from now on.
     SessionNamed(SharedString),
+    /// The title its conversation has, in one line: one that was written now, or
+    /// that it had before this run of the app.
+    Titled(SharedString),
     /// The model it runs, by its selector, where it was given none.
     ModelNamed(SharedString),
     /// The answer to [`Command::Remember`], or why there is none.

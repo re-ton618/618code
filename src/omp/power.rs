@@ -1,8 +1,11 @@
+//! What is set otherwise for the threads' processes than the user has it: in a
+//! file of settings that go before the user's own, for those processes only.
+//!
 //! OMP keeps the computer awake by itself while its agent works, also where
 //! the user has the app not do so, and while it waits for them. Where the
-//! app does it ([`crate::awake`]) the agents it starts are told to leave
-//! that alone: in a file of settings that go before the user's own, for
-//! those processes only.
+//! app does it ([`crate::awake`]) that is left to it. And a title
+//! ([`super::titles`]) gets no icon and code for a terminal's tabs, which would
+//! take another request.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -14,10 +17,13 @@ use super::voice_engines::write;
 /// Where that file is.
 static SETTINGS: OnceLock<PathBuf> = OnceLock::new();
 
-/// The agents that are started from now on leave the computer's sleep to the
-/// app, whose own folder this is.
-pub(crate) fn leave_to_app(folder: &Path) {
-    let settings = json!({ "power": { "sleepPrevention": "off" } });
+/// So it is for the agents that are started from now on. `folder` is the app's
+/// own, and `awake` is whether it sees to the computer's sleep.
+pub(crate) fn keep_in(folder: &Path, awake: bool) {
+    let mut settings = json!({ "title": { "icons": "boring" } });
+    if awake {
+        settings["power"] = json!({ "sleepPrevention": "off" });
+    }
     match write(folder, "agents.yml", &settings.to_string()) {
         // Every app there is in this process has the same one.
         Ok(at) => drop(SETTINGS.set(at.into())),

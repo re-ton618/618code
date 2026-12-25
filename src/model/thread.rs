@@ -25,8 +25,10 @@ use crate::agent::{
 
 /// The title of a thread nothing was said in.
 pub(crate) const UNTITLED: &str = "New thread";
-/// The longest a title made of a first message gets.
+/// The longest a title made of a first message gets, and one a model wrote:
+/// OMP's own are no longer.
 const TITLE_LENGTH: usize = 48;
+const WRITTEN_TITLE_LENGTH: usize = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Status {
@@ -180,6 +182,10 @@ pub(crate) struct Thread {
     pub(crate) title: SharedString,
     /// The turn under way gave it that.
     titled: bool,
+    /// It was written for it, and stays until its agent tells of another.
+    pub(crate) title_written: bool,
+    /// One was asked for in the turn under way.
+    title_asked: bool,
     /// What the agent knows the conversation by, once it has one.
     pub(crate) session: Option<SharedString>,
     pub(crate) known: Known,
@@ -262,6 +268,8 @@ impl Thread {
             parent: None,
             title: UNTITLED.into(),
             titled: false,
+            title_written: false,
+            title_asked: false,
             session: None,
             known: Known::Whole,
             status: Status::Idle,
@@ -426,7 +434,7 @@ impl Thread {
     /// The user's message begins a turn.
     pub(crate) fn prompted(&mut self, at: Millis, text: SharedString, files: Vec<SharedString>) {
         if self.title == UNTITLED {
-            self.title = title_of(&text);
+            self.title = title_of(&text, TITLE_LENGTH);
             self.titled = true;
         }
         self.not_taken = None;
@@ -710,6 +718,7 @@ impl Thread {
             }
             // These are of the thread, not of a turn of it.
             Event::SessionNamed(_)
+            | Event::Titled(_)
             | Event::ModelNamed(_)
             | Event::Remembered(_)
             | Event::Slashes(_)
@@ -761,6 +770,7 @@ impl Thread {
         let failed = matches!(outcome, TurnOutcome::Failed(_));
         self.began_with
             .take_if(|(_, draft)| !failed || is_command(draft));
+        self.title_asked = false;
         let took = at - self.turn_began.take().unwrap_or(at);
         let spent = std::mem::take(&mut self.spent);
         // One that works for another is told of though nobody reads it: what
@@ -808,6 +818,41 @@ impl Thread {
 }
 
 impl Thread {
+    /// Takes a title that a model wrote for it; whether that is news. One that
+    /// works for another, or is about it, is called after that.
+    pub(super) fn take_title(&mut self, title: &str) -> bool {
+        let title = title_of(&visible(title), WRITTEN_TITLE_LENGTH);
+        let known = self.title_written && self.title == title;
+        if self.parent.is_some() || title.is_empty() || known {
+            return false;
+        }
+        self.title = title;
+        (self.title_written, self.titled) = (true, false);
+        true
+    }
+
+    /// Whether one is to be asked for now that its agent answers: once in a
+    /// turn, until there is one.
+    pub(super) fn wants_title(&mut self) -> bool {
+        self.parent.is_none()
+            && !self.title_written
+            && !std::mem::replace(&mut self.title_asked, true)
+    }
+
+    /// What the user said that tells what it is about: how it began, and the
+    /// last.
+    pub(crate) fn said_first_and_last(&self) -> Vec<SharedString> {
+        let mut said = self
+            .conversation
+            .iter()
+            .filter_map(|(_, entry)| match &entry.kind {
+                EntryKind::User { text, .. } if !text.trim().is_empty() => Some(text),
+                _ => None,
+            });
+        let first = said.next();
+        first.into_iter().chain(said.next_back()).cloned().collect()
+    }
+
     /// Whether a command that no agent was needed for is all there was to the
     /// last turn: what it says is not what the thread is about.
     fn only_printed(&self) -> bool {
@@ -845,13 +890,25 @@ pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The first line of a first message, cut at a word where it is long.
-fn title_of(text: &str) -> SharedString {
+/// A model's `text` in one line, without what cannot be seen or would turn the
+/// text around it.
+fn visible(text: &str) -> String {
+    let is_seen = |letter: &char| {
+        !matches!(letter, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let spaced = |letter: char| if letter.is_control() { ' ' } else { letter };
+    one_line(&text.chars().filter(is_seen).map(spaced).collect::<String>())
+}
+
+/// The first line of `text`, cut at a word where it has more than `most`
+/// letters.
+fn title_of(text: &str, most: usize) -> SharedString {
     let line = text.trim().lines().next().unwrap_or_default().trim();
-    if line.chars().count() <= TITLE_LENGTH {
+    if line.chars().count() <= most {
         return SharedString::from(line.to_owned());
     }
-    let cut: String = line.chars().take(TITLE_LENGTH).collect();
+    let cut: String = line.chars().take(most).collect();
     let whole = cut
         .rsplit_once(' ')
         .map_or(cut.as_str(), |(words, _)| words);
@@ -860,10 +917,11 @@ fn title_of(text: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use super::title_of;
+    use super::{TITLE_LENGTH, title_of};
 
     #[test]
     fn a_title_is_the_first_line_cut_at_a_word() {
+        let title_of = |text| title_of(text, TITLE_LENGTH);
         assert_eq!(title_of("  Fix login \nplease").as_str(), "Fix login");
         assert_eq!(
             title_of("The login form throws away the address when the password is wrong").as_str(),
