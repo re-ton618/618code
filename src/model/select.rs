@@ -14,7 +14,7 @@ use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
-use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, computer, subagents};
+use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, computer, subagents};
 use crate::agent::Agent;
 use crate::{format, plain};
 
@@ -141,14 +141,14 @@ pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
 
 /// The threads that are the user's own and not archived, out of the way or
 /// not: those that may be at work.
-pub(super) fn own(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn own(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.parent.is_none() && !thread.archived)
 }
 
 /// Those of them that are to be seen. What is out of the way may be at work
 /// all the same.
-pub(super) fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn listed(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.is_listed())
 }
@@ -284,12 +284,14 @@ pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
 /// overview of it. It grows as text streams in: read it with
 /// [`crate::store::Store::last_line`], which follows that.
 pub(crate) fn last_line(model: &Model, id: ThreadId) -> SharedString {
-    let Some(thread) = model.threads.get(&id) else {
-        return SharedString::default();
-    };
     if let Some(says) = computer::says(model, id) {
         return says;
     }
+    let thread = model.threads.get(&id);
+    thread.map(last_line_of).unwrap_or_default()
+}
+
+pub(super) fn last_line_of(thread: &Thread) -> SharedString {
     thread
         .conversation
         .iter()

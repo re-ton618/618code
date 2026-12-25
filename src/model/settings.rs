@@ -651,6 +651,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::PhonesTurned(on) => {
             settings.phones.on = on;
+            model.phones.turned(now);
             vec![Effect::SaveSettings]
         }
         Message::PhonesAwakeChosen(awake) => {

@@ -653,6 +653,18 @@ impl Thread {
         self.questions().next()
     }
 
+    /// Whether what is called so still waits for the user.
+    pub(super) fn is_asked(&self, request: RequestId) -> bool {
+        let mut awaited = self.all_awaited();
+        let of_folder = self.of_folder.iter().any(|asked| asked.request == request);
+        of_folder
+            || awaited.any(|kind| match kind {
+                EntryKind::Approval { asked, .. } => asked.request == request,
+                EntryKind::Question { asked, .. } => asked.request == request,
+                _ => false,
+            })
+    }
+
     /// The user decided what was asked for; whether it was still open.
     pub(super) fn decided(&mut self, request: RequestId, decision: Decision) -> bool {
         let open = |kind: &EntryKind| {
