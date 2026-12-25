@@ -180,8 +180,15 @@ impl Telling {
     }
 
     /// What is new for the phone. While the user does not look at it, only what
-    /// they may be notified of.
-    pub(crate) fn tell(&mut self, phone: Key, model: &Model, epoch: Millis) -> Vec<ToPhone> {
+    /// they may be notified of, or `after_act` what may have come of what they did
+    /// too.
+    pub(crate) fn tell(
+        &mut self,
+        phone: Key,
+        model: &Model,
+        epoch: Millis,
+        after_act: bool,
+    ) -> Vec<ToPhone> {
         if !self.phones.contains_key(&phone) {
             return Vec::new();
         }
@@ -191,7 +198,7 @@ impl Telling {
         };
         let there = model.phones.there.get(&phone);
         let in_front = there.is_some_and(|there| there.in_front);
-        let changes = told.changes(&documents, !in_front);
+        let changes = told.changes(&documents, !in_front && !after_act);
         let is = (!changes.is_empty()).then_some(ToPhone::Is(changes));
         let open = told.open.as_mut().filter(|_| in_front);
         let said = open.and_then(|open| open.said(model, epoch));

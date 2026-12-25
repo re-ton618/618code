@@ -290,7 +290,7 @@ impl Store {
                     at: at.map(ThreadId),
                     in_front,
                 });
-                self.tell_news(phone);
+                self.tell_news(phone, false);
             }
             ToComputer::Open { thread, has } => {
                 let thread = ThreadId(thread);
@@ -302,7 +302,7 @@ impl Store {
                 self.with_phones(|of| {
                     self.peek(|model| of.telling.open(phone, model, thread, has))
                 });
-                self.tell_news(phone);
+                self.tell_news(phone, false);
             }
             ToComputer::Earlier { thread } => {
                 let thread = ThreadId(thread);
@@ -328,6 +328,7 @@ impl Store {
     }
 
     pub(super) fn order_phones(&self, order: Order) {
+        let after_act = matches!(order, Order::Answer { .. });
         let (phone, told) = match order {
             Order::Answer {
                 phone,
@@ -337,7 +338,7 @@ impl Store {
             Order::News(phone, news) => (phone, ToPhone::News(news)),
         };
         // It is to have what that is about.
-        self.tell_news(phone);
+        self.tell_news(phone, after_act);
         self.tell_phone(phone, vec![told]);
     }
 
@@ -351,11 +352,11 @@ impl Store {
     }
 
     /// Tells the phone what is new by now.
-    fn tell_news(&self, phone: Key) {
+    fn tell_news(&self, phone: Key, after_act: bool) {
         let (now, epoch) = (self.now(), untracked(|| self.epoch.get()));
         let told = self.with_phones(|of| {
             of.paces.entry(phone).or_default().told = Some(now);
-            self.peek(|model| of.telling.tell(phone, model, epoch))
+            self.peek(|model| of.telling.tell(phone, model, epoch, after_act))
         });
         self.tell_phone(phone, told.unwrap_or_default());
     }
@@ -410,7 +411,7 @@ impl Store {
         let due = due.flatten().unwrap_or_default();
         let is_all = due.iter().all(|(_, is_due)| *is_due);
         for (phone, _) in due.into_iter().filter(|(_, is_due)| *is_due) {
-            self.tell_news(phone);
+            self.tell_news(phone, false);
         }
         if !is_all {
             self.phones_follow();
