@@ -68,6 +68,10 @@ pub(crate) enum Icon {
     More,
     /// A phone, held upright.
     Phone,
+    /// A shield with a question mark in it.
+    AskFirst,
+    /// A lock that is open.
+    Unlocked,
     /// The marks of the agents, filled as their makers have them: from
     /// `omp.sh/favicon.svg`…
     Omp,
@@ -130,6 +134,10 @@ impl Icon {
                 r#"<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" fill="currentColor" stroke="none"/>"#
             }
             Self::Phone => r#"<path d="M6 2h12v20H6zM11 18h2"/>"#,
+            Self::AskFirst => {
+                r#"<path d="M12 2 3 5v7c0 5 4 8.500 9 10 5-1.500 9-5 9-10V5z"/><path d="M9.500 9a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .9-1 1.900M12 16.700v.01" stroke-width="1.700"/>"#
+            }
+            Self::Unlocked => r#"<path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.700-1.500"/>"#,
             Self::Omp => {
                 r#"<path d="M2 2.700h20v4h-4v14.700h-4V6.700h-4v9.800H6V6.700H2z" fill="currentColor" stroke="none"/>"#
             }
