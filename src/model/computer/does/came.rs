@@ -4,7 +4,7 @@
 use super::{OnItsWay, TRIES};
 use crate::model::conversation::Conversation;
 use crate::model::tabs::{Kind, Message as TabMessage};
-use crate::model::thread::{Known, Status, Thread, UNTITLED};
+use crate::model::thread::{Draft, Known, Status, Thread, UNTITLED};
 use crate::model::{Effect, Millis, Model, ThreadId};
 
 impl Model {
@@ -82,22 +82,24 @@ impl Model {
     /// The thread that began here as `own` is `id` on the computer: its page goes
     /// over to that one, with what is typed.
     fn begun_there(&mut self, now: Millis, own: ThreadId, id: ThreadId) -> Vec<Effect> {
+        if let Some(of) = &mut self.computer {
+            for act in of.does.acts.iter_mut().filter(|act| act.thread() == own) {
+                act.is_for(id);
+            }
+        }
         let Some(mut begun) = self.threads.remove(&own) else {
-            return Vec::new();
+            return self.make_anew(now, id, false);
         };
-        match self.threads.remove(&id) {
-            Some(there) if !there.conversation.is_empty() => {
+        if let Some(there) = self.threads.remove(&id) {
+            if !there.conversation.is_empty() {
                 begun.conversation = there.conversation;
             }
-            _ => {}
+            // It was in the list already, and may have been typed in.
+            let typed = std::mem::take(&mut begun.desk.draft);
+            begun.desk.draft = Draft::join([typed], there.desk.draft);
         }
         begun.id = id;
         if let Some(of) = &mut self.computer {
-            for act in &mut of.does.acts {
-                if act.thread() == own {
-                    act.is_for(id);
-                }
-            }
             of.lengths.insert(id, begun.conversation.len() as u32);
         }
         begun.known = Known::Whole;
@@ -127,6 +129,7 @@ impl Thread {
         self.title = UNTITLED.into();
         (self.status, self.doing) = (Status::Idle, "No messages yet".into());
         self.known = Known::Whole;
+        (self.archived, self.aside) = (false, None);
         self.turn_began = None;
         self.queue.clear();
         self.steered.clear();

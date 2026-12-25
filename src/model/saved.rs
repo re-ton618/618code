@@ -205,6 +205,7 @@ impl SavedThread {
                     .collect(),
                 recalled: None,
                 through_capri: false,
+                from_phone: false,
                 // No question is open after a restart.
                 aim: Aimed::default(),
             },
@@ -439,6 +440,7 @@ impl Model {
         // It is still sent, and not typed again. Nor is what a turn failed with, if
         // the user sent that again.
         let queue = std::mem::take(&mut thread.queue);
+        let returned = std::mem::take(&mut thread.returned);
         let is_sent = |of: &Draft| {
             let files: Vec<_> = of.files.iter().map(ToString::to_string).collect();
             queue.iter().map(|sent| &sent.draft).any(|sent| {
@@ -450,6 +452,7 @@ impl Model {
         thread.began_with.take_if(|(_, of)| is_sent(of));
         let mut next = Thread {
             queue,
+            returned,
             next_queued: thread.next_queued,
             conversation: Conversation::after(&thread.conversation),
             begins: thread.begins,

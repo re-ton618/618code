@@ -59,6 +59,7 @@ fn all() -> Vec<ToPhone> {
             name: "Desk".into(),
             speaks: 1,
             run: 7,
+            clock: Some(EPOCH + NOW),
         },
         is(
             "app",
@@ -672,7 +673,9 @@ impl Desk {
     }
 
     fn comes(&mut self) {
-        let all = self.telling.came(KEY, "Desk".into(), &self.model, THERE);
+        let all = self
+            .telling
+            .came(KEY, "Desk".into(), &self.model, THERE, EPOCH + NOW);
         self.does(phones::Message::Came(KEY, THERE));
         let mut orders = hear(&mut self.phone, [Heard::Came]);
         // That was on its way before the computer heard the phone.
@@ -870,4 +873,68 @@ fn a_day_on_a_phone_leaves_both_with_the_same() {
     desk.does_there(ThreadMessage::Archived(begun));
     assert!(desk.model.threads[&begun].archived);
     desk.is_same(None);
+}
+
+#[test]
+fn what_waits_as_a_turn_is_stopped_on_a_phone_is_typed_again_there_and_not_at_the_desk() {
+    let mut desk = Desk::new();
+    let opens = show(&mut desk.phone, LOGIN);
+    desk.hears(opens);
+    // One is on its way into the turn, one waits for its end.
+    let sent = send(&mut desk.phone, LOGIN, "One");
+    desk.hears(sent);
+    desk.does_there(ThreadMessage::DraftChanged(LOGIN, "Two".into()));
+    desk.does_there(ThreadMessage::SentOther(LOGIN));
+    let there = &desk.model.threads[&LOGIN];
+    assert_eq!((there.steered.len(), there.queue.len()), (1, 1));
+    let steered = there.steered[0].message.id;
+    let at_desk = ThreadMessage::DraftChanged(LOGIN, "At the desk".into());
+    update(
+        &mut desk.model,
+        NOW + 60_000,
+        crate::model::Message::Threads(at_desk),
+    );
+
+    desk.does_there(ThreadMessage::Stopped(LOGIN));
+    assert_eq!(typed(&desk.phone, LOGIN), "Two");
+    // The agent did not take the other, and tells so only now.
+    desk.says(LOGIN, Event::NotSteered(crate::agent::SteerId(steered)));
+    desk.says(LOGIN, Event::TurnEnded(TurnOutcome::Stopped));
+    assert_eq!(typed(&desk.phone, LOGIN), "One\n\nTwo");
+    assert_eq!(typed(&desk.model, LOGIN), "At the desk");
+    assert!(desk.model.threads[&LOGIN].returned.is_empty());
+    desk.is_same(Some(LOGIN));
+}
+
+#[test]
+fn a_thread_that_a_later_app_tells_otherwise_stays_and_it_says_which_to_update() {
+    let mut model = there();
+    assert_eq!(is_behind(&model), None);
+    told(
+        &mut model,
+        [is(
+            "thread/1",
+            json!({"status": "dreaming", "title": "New"}),
+        )],
+    );
+    assert_eq!(&*model.threads[&LOGIN].title, "Fix login");
+    let mut parts = all();
+    let ToPhone::Hello { speaks, .. } = &mut parts[0] else {
+        panic!("it says hello first");
+    };
+    *speaks = 2;
+    told(&mut model, parts);
+    assert!(is_behind(&model).unwrap().contains("newer"));
+}
+
+#[test]
+fn a_thread_with_an_act_on_its_way_is_in_the_list_after_a_restart_without_a_line() {
+    let mut model = there();
+    show(&mut model, LOGIN);
+    told(&mut model, [ToPhone::Said(login())]);
+    one_act(send(&mut model, LOGIN, "And now?"));
+    hear(&mut model, [Heard::Left("No network.".into())]);
+    let model = again(&model);
+    assert_eq!(waiting(&model, LOGIN).len(), 1);
+    assert_eq!(&*model.threads[&LOGIN].title, "Fix login");
 }

@@ -118,7 +118,9 @@ impl Pair {
     }
 
     fn comes(&mut self) -> Vec<Effect> {
-        let first = self.telling.came(KEY, "Desk".into(), &self.model, EPOCH);
+        let first = self
+            .telling
+            .came(KEY, "Desk".into(), &self.model, EPOCH, EPOCH);
         self.phone.docs = Docs::default();
         self.take(first);
         assert!(self.phone.whole);

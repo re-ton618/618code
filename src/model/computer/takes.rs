@@ -8,6 +8,7 @@ use nsh_core::prelude::SharedString;
 
 use super::{Left, OWN_THREADS, State, Told};
 use crate::agent::{Offered, Slash, Slashes, Task, Usage, UsageWindow};
+use crate::model::aside::Aside;
 use crate::model::catalog::{self, Asked, Catalog, Offers};
 use crate::model::chat;
 use crate::model::conversation::{Conversation, Entry, EntryKind};
@@ -226,28 +227,39 @@ impl Model {
 
     /// Has the thread be what the computer told of it, with what is on its way on
     /// top. While the computer may have done some of that already, and did not
-    /// say so, it stays as it is, but where it is to be made anew `anyway`.
+    /// say so, it stays as it is, but where it is to be made anew `anyway` or is not
+    /// here yet.
     pub(super) fn make_anew(&mut self, now: Millis, id: ThreadId, anyway: bool) -> Vec<Effect> {
         let Some(of) = &self.computer else {
             return Vec::new();
         };
-        if !anyway && of.does.may_be_done(id) {
+        if !anyway && of.does.may_be_done(id) && self.threads.contains_key(&id) {
             return Vec::new();
         }
+        let mut effects = Vec::new();
         if id.0 >= OWN_THREADS {
             if let Some(thread) = self.threads.get_mut(&id) {
                 thread.is_empty_again();
             }
         } else {
-            let told = of.docs.get(&name_of(id)).and_then(read::<told::Thread>);
+            let told = of.docs.get(&name_of(id)).map(read::<told::Thread>);
+            if matches!(told, Some(None)) {
+                // A later app tells it otherwise: it stays as far as it is known.
+                return Vec::new();
+            }
+            let told = told.flatten();
             // An empty one is for who opened it at the computer.
-            let Some(told) = told.filter(|of| of.begun || of.status.in_turn()) else {
+            let is_empty = |of: &told::Thread| !of.begun && of.queue.is_empty();
+            let Some(mut told) = told.filter(|of| of.status.in_turn() || !is_empty(of)) else {
                 return self.thread_is_gone(id);
             };
+            let returned = std::mem::take(&mut told.returned).into_iter();
+            let returned: Vec<_> = returned.map(queued).collect();
             self.take_thread(id, told);
+            effects = self.types_returned(now, id, returned);
         }
         self.do_again(now, id);
-        Vec::new()
+        effects
     }
 
     pub(super) fn thread_is_gone(&mut self, id: ThreadId) -> Vec<Effect> {
@@ -257,6 +269,7 @@ impl Model {
         self.recent.retain(|of| *of != id);
         if let Some(of) = &mut self.computer {
             of.said.remove(&id);
+            of.shows.remove(&id);
             of.lengths.remove(&id);
             of.says.remove(&id);
             of.left_out.retain(|(of, _), _| *of != id);
@@ -269,6 +282,7 @@ impl Model {
         let Some(of) = &mut self.computer else {
             return;
         };
+        of.shows.insert(id, of.run);
         let epoch = of.epoch;
         let files = told.queue.iter().chain(&told.steered);
         for file in files.flat_map(|waits| &waits.files) {
@@ -305,7 +319,11 @@ impl Model {
         thread.context_used = told.context_used;
         thread.archived = told.archived;
         thread.muted = told.muted;
-        thread.aside = told.aside;
+        let ahead = of.ahead.unwrap_or_default();
+        thread.aside = told.aside.map(|aside| match aside {
+            Aside::Snoozed(until) => Aside::Snoozed(until - ahead),
+            Aside::Settled => Aside::Settled,
+        });
         thread.aside_at = told.aside_at - epoch;
         thread.queue = told.queue.into_iter().map(queued).collect();
         let steered = told.steered.into_iter();
@@ -349,14 +367,23 @@ impl Model {
             _ if matches!(thread.known, Known::Lost(_)) => thread.known = Known::Unread,
             _ if nothing && thread.known == Known::Whole && of.open != Some(id) => {
                 thread.known = Known::Unread;
+                of.said.remove(&id);
             }
             _ => {}
         }
     }
 
+    /// Why the computer could not tell what was said in the thread, if so.
+    fn is_lost(&self, id: ThreadId) -> Option<Known> {
+        let of = self.computer.as_ref()?;
+        let why = of.docs.get(&name_of(id))?.get("lost")?.as_str()?;
+        Some(Known::Lost(why.to_owned().into()))
+    }
+
     /// Takes in what was said in a thread.
     pub(super) fn take_said(&mut self, now: Millis, said: Said) -> Outcome {
         let id = ThreadId(said.thread);
+        let lost = self.is_lost(id).filter(|_| said.length == 0);
         let (Some(of), Some(thread)) = (&mut self.computer, self.threads.get_mut(&id)) else {
             return Reach::Nothing.into();
         };
@@ -397,9 +424,8 @@ impl Model {
             if had && last > turns {
                 thread.view.turn_ended(&thread.conversation);
             }
-            let is_lost = matches!(thread.known, Known::Lost(_)) && length == 0;
-            if is_whole && !is_lost {
-                thread.known = Known::Whole;
+            if is_whole {
+                thread.known = lost.unwrap_or(Known::Whole);
             }
             reach = Reach::Model;
         }
@@ -434,10 +460,14 @@ impl Model {
                 return Reach::Model.into();
             }
         };
+        let whole = whole.into_entry(of.epoch);
+        let known = thread.conversation.get(entry);
+        if super::still_runs(&whole.kind) && known.is_some_and(|of| !super::still_runs(&of.kind)) {
+            // It was asked for before that ended, and comes only now.
+            return Reach::Nothing.into();
+        }
         of.left_out.remove(&(id, entry));
-        thread
-            .conversation
-            .replace(entry, whole.into_entry(of.epoch));
+        thread.conversation.replace(entry, whole);
         Reach::Model.into()
     }
 

@@ -98,7 +98,7 @@ pub(crate) enum Message {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     let goes = goes(model, now, &message);
     if matches!(goes, Goes::Nowhere) {
-        return Reach::Model.into();
+        return vec![Effect::SaveWork].into();
     }
     let outcome = change(model, now, message);
     model.went(now, goes, outcome.reach);

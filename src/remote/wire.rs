@@ -16,14 +16,16 @@
 
 pub(crate) mod said;
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::docs::Change;
 use crate::agent::{Agent, Decision, Effort, Limits, Permission};
 pub(crate) use said::Entry;
 
-/// How far the two understand each other: told in the hello, for what is not
-/// to be told to one that does not know it.
+/// How far the two understand each other, told in the hello. It goes up with what
+/// an earlier app cannot just pass over: the phone then says which is to be
+/// updated.
 pub(crate) const SPEAKS: u32 = 1;
 
 /// What a phone tells the computer.
@@ -58,8 +60,23 @@ pub(crate) enum ToComputer {
         /// ([`ToPhone::Hello`]): what a question was called in one is another's in
         /// the next.
         run: u64,
+        #[serde(deserialize_with = "known")]
         what: Act,
     },
+}
+
+/// An act of a later app is answered too: the phone would wait for that for ever.
+fn known<'a, D: Deserializer<'a>>(from: D) -> Result<Act, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Told {
+        Known(Act),
+        Other(IgnoredAny),
+    }
+    Ok(match Told::deserialize(from)? {
+        Told::Known(act) => act,
+        Told::Other(_) => Act::Unknown,
+    })
 }
 
 /// How much of a conversation a phone has.
@@ -83,6 +100,9 @@ pub(crate) enum ToPhone {
         speaks: u32,
         /// Another each time its app starts.
         run: u64,
+        /// The system's clock as this is told: that of the phone may be another.
+        #[serde(default)]
+        clock: Option<i64>,
     },
     /// What is new of the documents.
     Is(Vec<Change>),
@@ -219,6 +239,12 @@ pub(crate) enum Act {
         thread: u32,
         message: u32,
     },
+    /// These came back ([`super::told::Thread::returned`]) and are in the phone's
+    /// message box.
+    TypedAgain {
+        thread: u32,
+        messages: Vec<u32>,
+    },
     /// The thread is to run with this.
     SetUp {
         thread: u32,
@@ -250,6 +276,8 @@ pub(crate) enum Act {
     ReadAgain {
         thread: u32,
     },
+    /// Something that this app does not know yet.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,7 +322,7 @@ pub(crate) enum Want {
         address: String,
         most: u32,
     },
-    /// The names of files in the folder of the thread that fit what is typed
+    /// The names of files in the folder of the project that fit what is typed
     /// after an `@`, as a list of paths in JSON.
-    Names { thread: u32, typed: String },
+    Names { project: u32, typed: String },
 }
