@@ -367,7 +367,7 @@ pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Opti
 }
 
 /// What the agent knows as `name` in the thread's folder.
-fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option<&'a Slash> {
+pub(super) fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option<&'a Slash> {
     let known = model.commands.known_in(model.desk(thread)?)?;
     known.offered.iter().find(|of| of.name == *name)
 }

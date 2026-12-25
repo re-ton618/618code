@@ -48,8 +48,7 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::agent::ThreadId;
-pub(crate) use asker::{mark, signed};
+pub(crate) use asker::{Asker, mark, signed};
 use said::{Answer, Refusal, Request};
 
 /// What the folder of the lock and the socket is called, and those.
@@ -79,8 +78,7 @@ const LOOKS: Duration = Duration::from_secs(1);
 /// Something the app was asked for. Dropped, it goes without an answer.
 pub(crate) struct Call {
     pub(crate) request: Request,
-    /// The thread whose agent asks, where it is not the user.
-    pub(crate) from: Option<ThreadId>,
+    pub(crate) from: Asker,
     answer: Sender<Answer>,
     has_left: Box<dyn Fn() -> bool + Send>,
 }
@@ -90,7 +88,7 @@ impl Call {
     #[cfg(test)]
     pub(crate) fn new(
         request: Request,
-        from: Option<ThreadId>,
+        from: Asker,
         has_left: impl Fn() -> bool + Send + 'static,
     ) -> (Self, std::sync::mpsc::Receiver<Answer>) {
         let (answer, answered) = std::sync::mpsc::channel();
@@ -351,7 +349,7 @@ fn hear(
                 let asker = stream.try_clone()?;
                 let call = Call {
                     request,
-                    from: asker::thread(stream, data),
+                    from: asker::who(stream, data),
                     answer,
                     has_left: Box::new(move || has_left(&asker)),
                 };

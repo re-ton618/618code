@@ -378,7 +378,7 @@ impl Model {
     }
 
     /// Whether the thread, whose turn finished, begins another by itself.
-    fn goes_on_after(&self, id: ThreadId, now: Millis) -> Busy {
+    pub(super) fn goes_on_after(&self, id: ThreadId, now: Millis) -> Busy {
         if subagents::waited_for(self, id) {
             return Busy::Working;
         }

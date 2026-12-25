@@ -186,6 +186,9 @@ pub(crate) struct Thread {
     /// The permission its agent was last given, if it was told anything yet.
     /// Another takes a new process.
     pub(super) runs_with: Option<Permission>,
+    /// The user allowed something for as long as its process lives: more than
+    /// the permission says goes unasked.
+    pub(super) allowed_always: bool,
     /// The model and the effort of the last message.
     pub(super) runs_on: Option<(SharedString, Effort)>,
     pub(crate) queue: Vec<Queued>,
@@ -233,6 +236,7 @@ impl Thread {
             muted: false,
             desk,
             runs_with: None,
+            allowed_always: false,
             runs_on: None,
             queue: Vec::new(),
             steered: Vec::new(),

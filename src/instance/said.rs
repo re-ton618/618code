@@ -24,7 +24,8 @@ pub(crate) enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<String>,
     },
-    /// The user's threads, the archived ones too if `all`: [`List`].
+    /// The user's threads, out of the way or not, the archived ones too if
+    /// `all`: [`List`].
     List {
         #[serde(default)]
         all: bool,
@@ -42,8 +43,8 @@ pub(crate) enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         way: Option<Sending>,
     },
-    /// The thread of this number is to come to rest, or to need the user:
-    /// [`One`], and not before that. Who asks keeps the connection open.
+    /// The thread of this number is to come to rest, with its subagents, or to
+    /// need the user: [`One`], and not before that. Who asks keeps the connection open.
     Wait { thread: u32 },
 }
 
@@ -127,6 +128,8 @@ pub(crate) enum Why {
     Archived,
     /// What was to be sent is a command, not a message.
     IsCommand,
+    /// An agent asked, or nobody can tell who, for what only the user does.
+    OnlyUser,
     /// An agent asked, for its own thread.
     OwnThread,
     /// An agent asked, for a thread that may do more than its own.
@@ -158,6 +161,12 @@ pub(crate) struct Line {
     /// How many of its subagents work.
     pub(crate) subagents: usize,
     pub(crate) archived: bool,
+    /// The user put it out of the way: until something new happens in it, or
+    /// until this time, in seconds of the system's clock.
+    pub(crate) settled: bool,
+    pub(crate) snoozed_until: Option<i64>,
+    /// The user is not told of what is new in it.
+    pub(crate) muted: bool,
     pub(crate) project: String,
     pub(crate) folder: String,
     pub(crate) agent: Agent,
@@ -175,6 +184,9 @@ pub(crate) enum State {
     Idle,
     /// No turn runs yet, but a message waits to begin one.
     Waiting,
+    /// Its turn ended, but its subagents work, or what came of them is still
+    /// to be taken in: it may go on by itself.
+    Subagents,
     Running,
     NeedsApproval,
     NeedsAnswer,

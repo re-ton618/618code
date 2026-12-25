@@ -11,8 +11,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use super::agents::{AUDIO, chunk, result};
 use super::{count, seconds, start_on};
 use crate::agent::ThreadId;
-use crate::instance::Call;
 use crate::instance::said::{Answer, One, Outcome, Refusal, Request, Sent, State, Went, Why};
+use crate::instance::{Asker, Call};
 use crate::omp::process::Line;
 use crate::testing::Fake;
 
@@ -34,7 +34,7 @@ impl Asking {
         Self { app, fake, calls }
     }
 
-    fn ask(&mut self, request: Request, from: Option<ThreadId>) -> Receiver<Answer> {
+    fn ask(&mut self, request: Request, from: Asker) -> Receiver<Answer> {
         let (call, answered) = Call::new(request, from, || false);
         assert!(self.calls.send(call).is_ok());
         seconds(&mut self.app, 1);
@@ -47,11 +47,11 @@ impl Asking {
             text: text.to_owned(),
             way: None,
         };
-        self.ask(request, None).try_recv().unwrap().read()
+        self.ask(request, Asker::User).try_recv().unwrap().read()
     }
 
     fn wait(&mut self) -> Receiver<Answer> {
-        self.ask(Request::Wait { thread: RESTING }, None)
+        self.ask(Request::Wait { thread: RESTING }, Asker::User)
     }
 
     /// The process of the thread is there, and was given a message.
@@ -127,7 +127,7 @@ fn who_waits_hears_that_the_user_is_needed_and_a_message_is_no_answer() {
 #[test]
 fn an_agent_does_not_wait_for_itself_and_who_gave_up_sends_nothing() {
     let mut asking = Asking::new();
-    let own = Some(ThreadId(RESTING));
+    let own = Asker::Agent(ThreadId(RESTING));
     let itself = asking.ask(Request::Wait { thread: RESTING }, own);
     let refused = itself.try_recv().unwrap().read::<One>().unwrap_err();
     assert_eq!(refused.why, Why::OwnThread);
@@ -137,7 +137,7 @@ fn an_agent_does_not_wait_for_itself_and_who_gave_up_sends_nothing() {
         text: "Go on".to_owned(),
         way: None,
     };
-    let (late, answered) = Call::new(request, None, || true);
+    let (late, answered) = Call::new(request, Asker::User, || true);
     assert!(asking.calls.send(late).is_ok());
     seconds(&mut asking.app, 1);
     assert!(answered.try_recv().is_err());
@@ -147,7 +147,7 @@ fn an_agent_does_not_wait_for_itself_and_who_gave_up_sends_nothing() {
     asking.send("Go on").unwrap();
     asking.prompt();
     let left = Arc::new(AtomicBool::new(false));
-    let (gone, answered) = Call::new(Request::Wait { thread: RESTING }, None, {
+    let (gone, answered) = Call::new(Request::Wait { thread: RESTING }, Asker::User, {
         let left = left.clone();
         move || left.load(Ordering::Relaxed)
     });
@@ -169,10 +169,87 @@ fn a_thread_that_is_opened_brings_its_window_back() {
     asking.app.press_window_close("main").unwrap();
     assert!(asking.app.window_ids().unwrap().is_empty());
     let thread = Some("how does".to_owned());
-    let opened = asking.ask(Request::Open { thread }, None);
+    let opened = asking.ask(Request::Open { thread }, Asker::User);
     assert_eq!(ended(&opened).thread.id, RESTING);
     assert_eq!(asking.app.window_ids().unwrap(), ["main"]);
     let tab = format!("role:tab >> text:{AUDIO}");
     asking.app.wait_for(&tab).unwrap();
     assert_eq!(count(&asking.app, &tab), 1);
+}
+
+#[test]
+fn only_the_user_brings_the_app_in_front() {
+    let mut asking = Asking::new();
+    asking.app.press_window_close("main").unwrap();
+    for from in [Asker::Agent(ThreadId(1)), Asker::Unknown] {
+        for thread in [None, Some(AUDIO.to_owned())] {
+            let answered = asking.ask(Request::Open { thread }, from);
+            let refused = answered.try_recv().unwrap().read::<Option<One>>();
+            assert_eq!(refused.unwrap_err().why, Why::OnlyUser);
+            assert!(asking.app.window_ids().unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
+fn who_waits_waits_for_the_subagents_and_for_what_they_wake() {
+    let mut asking = Asking::new();
+    asking.send("Hand it on").unwrap();
+    let prompt = asking.prompt();
+    let subagent = |status: &str| {
+        json!({ "type": "subagent_lifecycle", "payload": {
+            "id": "Look", "agent": "explore", "description": "Look",
+            "status": status, "index": 0,
+        }})
+    };
+    let waits = asking.wait();
+    asking.fake.says(subagent("started"));
+    asking.fake.says(chunk("It looks."));
+    asking.fake.says(result(&prompt));
+    seconds(&mut asking.app, 60);
+    let status = |asking: &mut Asking| {
+        let thread = Some(AUDIO.to_owned());
+        ended(&asking.ask(Request::Status { thread }, Asker::User)).thread
+    };
+    let works = status(&mut asking);
+    assert_eq!((works.state, works.subagents), (State::Subagents, 1));
+    assert_eq!(works.outcome, None);
+    assert!(waits.try_recv().is_err());
+
+    // The agent is given what came of it a moment later.
+    asking.fake.says(subagent("completed"));
+    seconds(&mut asking.app, 1);
+    assert_eq!(status(&mut asking).state, State::Subagents);
+    assert!(waits.try_recv().is_err());
+    asking.fake.says(json!({ "type": "agent_start" }));
+    asking.fake.says(chunk("It is there."));
+    seconds(&mut asking.app, 10);
+    assert!(waits.try_recv().is_err());
+    asking.fake.says(json!({ "type": "agent_end" }));
+    seconds(&mut asking.app, 5);
+    let done = ended(&waits);
+    assert_eq!(done.thread.outcome, Some(Outcome::Finished));
+    assert_eq!(done.said.as_deref(), Some("It is there."));
+}
+
+#[test]
+fn a_subagent_that_wakes_nobody_ends_the_wait_a_little_later() {
+    let mut asking = Asking::new();
+    asking.send("Hand it on").unwrap();
+    let prompt = asking.prompt();
+    let waits = asking.wait();
+    for status in ["started", "completed"] {
+        asking
+            .fake
+            .says(json!({ "type": "subagent_lifecycle", "payload": {
+                "id": "Look", "agent": "explore", "description": "Look",
+                "status": status, "index": 0,
+            }}));
+    }
+    asking.fake.says(result(&prompt));
+    seconds(&mut asking.app, 1);
+    assert!(waits.try_recv().is_err());
+    // Nothing changes meanwhile that would have it looked at.
+    seconds(&mut asking.app, 3);
+    assert_eq!(ended(&waits).thread.outcome, Some(Outcome::Finished));
 }

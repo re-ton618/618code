@@ -145,6 +145,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if !thread.decided(request, decision) {
                 return Reach::Nothing.into();
             }
+            thread.allowed_always |= decision == Decision::AllowAlways;
             let mut effects = vec![order(id, Command::Decide { request, decision })];
             effects.extend(thread.hears(aside::News::Said));
             effects
@@ -257,6 +258,8 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
         };
         match event {
             Event::SessionNamed(session) => {
+                // Each process says it once, as it begins.
+                of.allowed_always = false;
                 if of.session.as_ref() != Some(&session) {
                     of.session = Some(session);
                     effects.push(Effect::SaveWork);
@@ -500,6 +503,8 @@ impl Model {
         let files = draft.files;
         let thread = self.threads.get_mut(&id)?;
         thread.prompted(now, text.clone(), files.clone());
+        // Another takes another process.
+        thread.allowed_always &= thread.runs_with == Some(setup.permission);
         thread.runs_with = Some(setup.permission);
         thread.runs_on = Some((setup.model.clone(), setup.effort));
         Some(order(id, Command::Prompt { text, files, setup }))

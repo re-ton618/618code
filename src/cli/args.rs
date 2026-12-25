@@ -7,6 +7,10 @@ use super::Trouble;
 use crate::model::settings::Sending;
 
 pub(super) const JSON: &str = "--json";
+const ALL: &str = "--all";
+const STEER: &str = "--steer";
+const QUEUE: &str = "--queue";
+const TIMEOUT: &str = "--timeout";
 
 pub(super) const HELP: &str = "\
 Asks the 618code that runs about its threads, and writes to them.
@@ -16,7 +20,8 @@ Usage: 618code                          Start the app, or show it if it runs
        618code status [THREAD]          How the app is, or a thread
        618code send THREAD [TEXT]       Send a message; without TEXT, or with -,
                                         what is piped in
-       618code wait THREAD              Wait until it is done or needs you
+       618code wait THREAD              Wait until it and its subagents are done,
+                                        or it needs you
        618code open [THREAD]            Show the app, or a thread in it
 
 THREAD is a number from the list, or how a title begins.
@@ -32,7 +37,8 @@ Options:
 Only you allow, deny and answer, in the app: a message to a thread that waits
 for that is refused. So is one that begins with a / command, but for skills.
 An agent that uses this cannot write to its own thread, nor to one that may do
-more without asking, and what it writes says that it is an agent's.
+more without asking, nor bring the app in front. What it writes says that it is
+an agent's.
 
 Exit codes:
   0  Done. wait: the thread finished, or is at rest
@@ -79,14 +85,15 @@ pub(super) enum Command {
 }
 
 /// Whether the process was started for a command, and not to be the app. A
-/// word is one, though it be a slip: no window is to open for that. A path, an
-/// address or an option is what a desktop, NSH or a Mac passes.
+/// word is one, though it be a slip: no window is to open for that. So is an
+/// option of a command's. A path, an address or another option is what a
+/// desktop, NSH or a Mac passes.
 pub(super) fn is_command(args: &[OsString]) -> bool {
     let Some(first) = args.first().and_then(|first| first.to_str()) else {
         return false;
     };
     let is_word = !first.is_empty() && first.bytes().all(|byte| byte.is_ascii_alphabetic());
-    is_word || [JSON, "-h", "--help"].contains(&first)
+    is_word || [JSON, ALL, STEER, QUEUE, TIMEOUT, "-h", "--help"].contains(&first)
 }
 
 pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
@@ -104,9 +111,9 @@ pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
             }
             JSON => json = true,
             "-h" | "--help" => help = true,
-            "--all" => all = true,
-            "--steer" | "--queue" => {
-                let chosen = if arg == "--steer" {
+            ALL => all = true,
+            STEER | QUEUE => {
+                let chosen = if arg == STEER {
                     Sending::Steer
                 } else {
                     Sending::Queue
@@ -115,7 +122,7 @@ pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
                     return Err(Trouble::usage("It is --steer or --queue, not both."));
                 }
             }
-            "--timeout" => limit = Some(seconds(args.next().transpose()?)?),
+            TIMEOUT => limit = Some(seconds(args.next().transpose()?)?),
             // That alone is what is piped in.
             option if option.starts_with('-') && option != "-" => {
                 return Err(Trouble::usage(format!("There is no option {option}.")));
@@ -144,9 +151,9 @@ pub(super) fn read(args: Vec<OsString>) -> Result<Asks, Trouble> {
             Ok(())
         }
     };
-    no_option(all && name != "list", "--all")?;
+    no_option(all && name != "list", ALL)?;
     no_option(way.is_some() && name != "send", "--steer or --queue")?;
-    no_option(limit.is_some() && name != "wait", "--timeout")?;
+    no_option(limit.is_some() && name != "wait", TIMEOUT)?;
     let more = match name.as_str() {
         "list" => thread.is_some(),
         "send" => words.next().is_some(),
@@ -211,7 +218,16 @@ mod tests {
         ] {
             assert!(!is_command(&typed(app)), "{app:?}");
         }
-        for asked in [&["list"][..], &["lsit"], &["--json", "list"], &["--help"]] {
+        for asked in [
+            &["list"][..],
+            &["lsit"],
+            &["--json", "list"],
+            &["--all", "list"],
+            &["--timeout", "5", "wait", "1"],
+            &["--steer", "send", "5", "Go"],
+            &["--queue", "send", "5", "Go"],
+            &["--help"],
+        ] {
             assert!(is_command(&typed(asked)), "{asked:?}");
         }
     }

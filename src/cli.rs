@@ -132,7 +132,7 @@ impl Ended {
             (State::Idle, Some(Outcome::Stopped)) => Self::Stopped,
             (State::Idle, None) => Self::AtRest,
             (State::NeedsApproval | State::NeedsAnswer, _) => Self::NeedsUser,
-            (State::Running | State::Waiting, _) => Self::TimeLimit,
+            (State::Running | State::Waiting | State::Subagents, _) => Self::TimeLimit,
         }
     }
 

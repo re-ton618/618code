@@ -26,7 +26,7 @@ const TAKEN_IN: Millis = 3_000;
 
 /// Whether the subagents of a thread still need its agent's process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Busy {
+pub(crate) enum Busy {
     Working,
     /// The last one ended, and until then its thread's agent may not know.
     Until(Millis),

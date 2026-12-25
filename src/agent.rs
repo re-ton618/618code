@@ -377,13 +377,19 @@ pub(crate) const SKILLS: &str = "skill:";
 
 /// The name of the command `text` begins with, without its slash, and what
 /// follows it; empty where it begins with none. A name ends at a colon as it
-/// does at white space, but for a skill's.
+/// does at white space, but for a skill's. The agents have that as JavaScript
+/// does, and what is one name to them is to be one here.
 pub(crate) fn command_in(text: &str) -> (&str, &str) {
     let Some(text) = text.strip_prefix('/') else {
         return ("", "");
     };
     let is_skill = text.starts_with(SKILLS);
-    let ends = |letter: char| letter.is_whitespace() || (letter == ':' && !is_skill);
+    let is_space = |letter: char| match letter {
+        '\u{feff}' => true,
+        '\u{85}' => false,
+        _ => letter.is_whitespace(),
+    };
+    let ends = |letter: char| is_space(letter) || (letter == ':' && !is_skill);
     text.split_once(ends).unwrap_or((text, ""))
 }
 
@@ -730,5 +736,22 @@ mod tests {
         assert_eq!(Max.nearest(&[Off, Low, High]), High);
         assert_eq!(High.nearest(&[Off]), Off);
         assert_eq!(High.nearest(&[]), High);
+    }
+    #[test]
+    fn a_name_ends_where_the_agents_end_it() {
+        // What `\s` matches in JavaScript: OMP's own commands end there, or at
+        // a colon. Pi ends a template's there, and an extension's command, as
+        // OMP does too, at a space alone.
+        let mut ends: Vec<char> = "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2028}\u{2029}\u{202f}\u{205f}\
+                                   \u{3000}\u{feff}"
+            .chars()
+            .chain('\u{2000}'..='\u{200a}')
+            .collect();
+        ends.push(':');
+        for letter in '\0'..=char::MAX {
+            let text = format!("/move{letter}/../tmp");
+            let (name, _) = command_in(&text);
+            assert_eq!(name == "move", ends.contains(&letter), "{letter:?}");
+        }
     }
 }

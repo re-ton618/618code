@@ -123,6 +123,7 @@ fn state(thread: &Line) -> &'static str {
     match (thread.state, thread.outcome) {
         (State::Running, _) => "Running",
         (State::Waiting, _) => "Waiting",
+        (State::Subagents, _) => "Subagents work",
         (State::NeedsApproval, _) => "Needs approval",
         (State::NeedsAnswer, _) => "Needs an answer",
         (State::Idle, Some(Outcome::Finished)) => "Finished",
@@ -132,13 +133,28 @@ fn state(thread: &Line) -> &'static str {
     }
 }
 
-/// How long it runs, or roughly how long ago it last changed.
-fn time(thread: &Line) -> String {
+/// Where the user put it, if it is out of the way.
+fn kept(thread: &Line) -> String {
+    let until = |until: i64| format::moment(until * 1_000, now() * 1_000);
+    match thread.snoozed_until {
+        _ if thread.archived => ", archived".to_owned(),
+        _ if thread.settled => ", settled".to_owned(),
+        Some(time) => format!(", snoozed until {}", until(time)),
+        None => String::new(),
+    }
+}
+
+/// The system's clock, in seconds.
+fn now() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let now = now.map_or(0, |now| now.as_secs() as i64);
-    let time = (now - thread.since) * 1_000;
+    now.map_or(0, |now| now.as_secs() as i64)
+}
+
+/// How long it works, or roughly how long ago it last changed.
+fn time(thread: &Line) -> String {
+    let time = (now() - thread.since) * 1_000;
     match thread.state {
-        State::Running => format::elapsed(time),
+        State::Running | State::Subagents => format::elapsed(time),
         _ => format::ago(time),
     }
     .to_string()
@@ -148,7 +164,7 @@ fn time(thread: &Line) -> String {
 fn doing(thread: &Line) -> String {
     match (thread.state, thread.outcome) {
         (State::Idle, Some(Outcome::Failed)) => shown(&thread.doing),
-        (State::Idle, _) => String::new(),
+        (State::Idle | State::Subagents, _) => String::new(),
         _ => shown(&thread.doing),
     }
 }
@@ -160,14 +176,9 @@ fn table(threads: &[Line]) -> String {
     let rows: Vec<[String; 6]> = threads
         .iter()
         .map(|thread| {
-            let kept = if thread.archived {
-                "Archived"
-            } else {
-                state(thread)
-            };
             [
                 thread.id.to_string(),
-                kept.to_owned(),
+                format!("{}{}", state(thread), kept(thread)),
                 shown(&thread.title),
                 shown(&thread.project),
                 time(thread),
@@ -220,16 +231,20 @@ fn details(One { thread, said }: &One) -> String {
         doing => format!(": {doing}"),
     };
     let unread = if thread.unread { ", not looked at" } else { "" };
-    let archived = if thread.archived { ", archived" } else { "" };
+    let kept = kept(thread);
+    let muted = if thread.muted { ", muted" } else { "" };
     let since = match thread.state {
-        State::Running => format!(" for {}", time(thread)),
+        State::Running | State::Subagents => format!(" for {}", time(thread)),
         _ => match time(thread) {
             now if now == "now" => " just now".to_owned(),
             ago => format!(" {ago} ago"),
         },
     };
     let state = state(thread);
-    row("State", format!("{state}{since}{unread}{archived}{doing}"));
+    row(
+        "State",
+        format!("{state}{since}{unread}{kept}{muted}{doing}"),
+    );
     if thread.queued > 0 {
         row("Queued", messages(thread.queued));
     }
@@ -298,7 +313,7 @@ fn waited(ended: Ended, thread: &Line) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::outside;
+    use crate::model::outside::{self, Time};
     use crate::testing::world;
 
     #[test]
@@ -306,7 +321,7 @@ mod tests {
         let mut model = world();
         let thread = model.threads.values_mut().next().unwrap();
         thread.title = "\u{1b}[2JFix\nlogin".into();
-        let list = outside::list(&model, 0, false);
+        let list = outside::list(&model, Time { epoch: 0, now: 0 }, false);
         let text = table(&list);
         assert_eq!(text.lines().count(), list.len());
         assert!(text.contains("  [2JFix login  "), "{text}");
