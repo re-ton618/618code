@@ -19,6 +19,7 @@ use crate::model::commands::Kind;
 use crate::model::field::Message as FieldMessage;
 use crate::model::hints::{self, Message as HintMessage, Row, What};
 use crate::model::{Message, ThreadId, recall};
+use crate::shell::chat::row::whole;
 use crate::shell::{Here, here, phone};
 use crate::theme as tokens;
 use crate::ui::Icon;
@@ -240,7 +241,9 @@ fn menu(thread: ThreadId, rows: Rows, most: impl Fn() -> usize + 'static) -> Vie
     });
     let list = list(count, move |at| {
         let row = computed(move || rows.with(|rows| rows.get(at.index()).cloned()));
-        line(row, computed(move || chosen.get() == at.index()))
+        // Only the keys choose one, and a phone has none.
+        let is_chosen = move || !phone::is_drawn() && chosen.get() == at.index();
+        line(row, computed(is_chosen))
     })
     .element_ref(&reach)
     .keyboard_taps(KeyboardTaps::Always)
@@ -307,7 +310,7 @@ fn line(row: Memo<Option<Row>>, chosen: Memo<bool>) -> impl IntoElement {
                 about,
                 ..
             } = row;
-            let one_line = |text: Text| text.number_of_lines(1);
+            let one_line = |text: Text| whole(text).number_of_lines(1);
             let name = one_line(marked(name).text_size(px(text_size())).text_color(color));
             let cut = match what {
                 What::File | What::Folder => EllipsizeMode::Head,

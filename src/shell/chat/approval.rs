@@ -22,7 +22,6 @@ use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, accent_button, button, caption, hint, pressable};
 
 const PADDING_Y: f32 = 8.0;
-const CHOICE_PADDING: f32 = 10.0;
 /// How much of a phone's page what is to be allowed takes before it scrolls,
 /// and a question with all of its choices.
 const WISH_SHARE: f32 = 1.0 / 3.0;
@@ -479,7 +478,7 @@ pub(in crate::shell) fn choices(
         let cell = cell
             .flex_shrink_0()
             .justify_center()
-            .px(px(CHOICE_PADDING))
+            .px(px(phone::size(10.0, phone::PADDING)))
             .border_b_1()
             .border_color(move || theme().border);
         pressable!(cell, background)
@@ -491,6 +490,7 @@ pub(in crate::shell) fn choices(
             .text_size(px(text_size()))
             .font_weight(FontWeight::SEMIBOLD)
             .when(!on_phone, |label| label.number_of_lines(1))
+            .when(on_phone, |label| label.line_height(px(text_line_height())))
             .text_color(color)
     };
     let primary = || theme().primary;

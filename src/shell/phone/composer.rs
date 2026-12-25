@@ -30,6 +30,7 @@ const CELL: f32 = 48.0;
 const MOST_MODEL: f32 = 150.0;
 const SEND_WIDTH: f32 = 64.0;
 const ICON_SIZE: f32 = 18.0;
+const STOP_SIZE: f32 = 16.0;
 const MODEL_SIZE: f32 = 13.0;
 const EFFORT_SIZE: f32 = 12.0;
 
@@ -189,6 +190,12 @@ fn attach_cell(thread: ThreadId, left_out: Signal<Option<SharedString>>) -> Butt
         .child(glyph(Icon::Attach, ICON_SIZE, Tone::Quiet))
 }
 
+/// It is told from the others without being pointed at.
+fn stop_glyph() -> Svg {
+    let icon = Icon::Stop.view(STOP_SIZE);
+    icon.text_color(move || theme().destructive)
+}
+
 /// Sends what is typed or, while nothing is, stops the turn that runs. Held, it
 /// sends the other way than Settings has it, where a turn runs.
 fn send_cell(thread: ThreadId) -> impl IntoElement {
@@ -208,7 +215,10 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
             .border_color(move || theme().border)
             .on_press(move || send(sends.message(thread)))
             .when(tone == Tone::Accent, |cell| cell.bg(tokens::chosen_tint))
-            .child(glyph(icon, ICON_SIZE, tone));
+            .child(match sends {
+                Sends::Stop => stop_glyph().into_element(),
+                _ => glyph(icon, ICON_SIZE, tone).into_element(),
+            });
         let has_two = matches!(sends, Sends::While(_))
             && store.peek(|model| steering::ways(model, thread).len() > 1);
         if has_two {
