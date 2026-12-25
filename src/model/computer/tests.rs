@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::agent::{Decision, RequestId};
+use crate::agent::{Decision, Event, Report, RequestId, TurnOutcome};
+use crate::model::phones::{self, tells::Telling};
 use crate::model::projects::ProjectId;
 use crate::model::saved::Work;
 use crate::model::settings::Settings;
@@ -13,6 +14,7 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{chat, update};
 use crate::remote::docs::{Change, Fields};
+use crate::remote::pairing::Phone;
 use crate::remote::wire::{Act, Choice, Grew, Said};
 
 const MAIN: WindowId = WindowId::MAIN;
@@ -21,6 +23,7 @@ const EPOCH: Millis = 1_800_000_000_000;
 const NOW: Millis = 5_000;
 const LOGIN: ThreadId = ThreadId(1);
 const OPUS: ThreadId = ThreadId(2);
+const LIMITS: ThreadId = ThreadId(4);
 
 fn fields(of: Value) -> Fields {
     crate::remote::docs::fields(&of)
@@ -565,4 +568,245 @@ fn a_phone_that_forgets_its_computer_has_nothing_of_it() {
     assert_eq!(forgotten, [Order::Forget]);
     assert!(model.threads.is_empty() && model.projects.is_empty());
     assert_eq!(select::focused(&model, MAIN), Some(Kind::Agents));
+}
+
+/// The computer's side, as its store runs it, with a phone on it.
+struct Desk {
+    model: Model,
+    telling: Telling,
+    phone: Model,
+}
+
+const KEY: Key = Key([7; 32]);
+/// The computer's app started a minute before the phone's.
+const THERE: Millis = EPOCH - 60_000;
+
+impl Desk {
+    fn new() -> Self {
+        let mut desk = Self {
+            model: crate::testing::world(),
+            telling: Telling::new(7),
+            phone: paired(),
+        };
+        let phone = Phone {
+            key: KEY,
+            name: "Pocket".into(),
+            since: THERE,
+            last_seen: THERE,
+        };
+        desk.does(phones::Message::Paired(phone));
+        desk.comes();
+        desk
+    }
+
+    fn does(&mut self, message: phones::Message) -> Vec<ToPhone> {
+        let message = crate::model::Message::Phones(message);
+        let done = update(&mut self.model, NOW + 60_000, message);
+        let answers = done.effects.into_iter().filter_map(|effect| match effect {
+            Effect::Phones(phones::Order::Answer { number, came, .. }) => {
+                Some(ToPhone::Done { number, came })
+            }
+            _ => None,
+        });
+        answers.collect()
+    }
+
+    fn comes(&mut self) {
+        let all = self.telling.came(KEY, "Desk".into(), &self.model, THERE);
+        self.does(phones::Message::Came(KEY, THERE));
+        let mut orders = hear(&mut self.phone, [Heard::Came]);
+        // That was on its way before the computer heard the phone.
+        orders.extend(told(&mut self.phone, all));
+        self.hears(orders);
+    }
+
+    /// The computer hears what the phone has to say, and the phone what comes of
+    /// it, until neither has anything more.
+    fn hears(&mut self, orders: Vec<Order>) {
+        let mut orders = orders;
+        while !orders.is_empty() {
+            let mut answers = Vec::new();
+            for order in orders {
+                let Order::Tell(told) = order else {
+                    continue;
+                };
+                let told = serde_json::to_string(&told).unwrap();
+                match serde_json::from_str(&told).unwrap() {
+                    ToComputer::Looks { at, in_front } => {
+                        let at = at.map(ThreadId);
+                        answers.extend(self.does(phones::Message::Looks {
+                            phone: KEY,
+                            at,
+                            in_front,
+                        }));
+                    }
+                    ToComputer::Open { thread, has } => {
+                        let id = ThreadId(thread);
+                        self.telling.open(KEY, &self.model, id, has);
+                    }
+                    ToComputer::Earlier { thread } => {
+                        let id = ThreadId(thread);
+                        answers.extend(self.telling.earlier(KEY, &self.model, id, THERE));
+                    }
+                    ToComputer::Do { number, run, what } => {
+                        answers.extend(self.does(phones::Message::Did {
+                            phone: KEY,
+                            number,
+                            of_this_run: run == 7,
+                            act: what,
+                        }));
+                    }
+                    ToComputer::Hello { .. } => {}
+                }
+            }
+            orders = self.tells(answers);
+        }
+    }
+
+    /// The phone is told what is new, and then this.
+    fn tells(&mut self, then: Vec<ToPhone>) -> Vec<Order> {
+        let mut all = self.telling.tell(KEY, &self.model, THERE);
+        all.extend(then);
+        let line = serde_json::to_string(&all).unwrap();
+        let all: Vec<ToPhone> = serde_json::from_str(&line).unwrap();
+        told(&mut self.phone, all)
+    }
+
+    /// The agent of the thread says something.
+    fn says(&mut self, thread: ThreadId, event: Event) {
+        let report = Report {
+            thread,
+            at: NOW + 60_000,
+            event,
+        };
+        let reports = crate::model::Message::Agents(vec![report]);
+        update(&mut self.model, NOW + 60_000, reports);
+        let orders = self.tells(Vec::new());
+        self.hears(orders);
+    }
+
+    fn does_there(&mut self, message: ThreadMessage) {
+        let orders = does(&mut self.phone, message);
+        self.hears(orders);
+    }
+
+    /// The phone's list is the computer's, and so is what was said in `open`, as
+    /// far as it has that.
+    fn is_same(&self, open: Option<ThreadId>) {
+        assert_eq!(on_its_way(&self.phone), 0);
+        assert!(refused(&self.phone, open.unwrap_or(LOGIN)).is_none());
+        let begun = self.model.threads.values().filter(|of| of.begun());
+        let ids: Vec<_> = begun.map(|of| of.id).collect();
+        assert_eq!(self.phone.threads.keys().copied().collect::<Vec<_>>(), ids);
+        for id in ids {
+            let [there, here] = [&self.model, &self.phone];
+            assert_eq!(select::line(here, id), select::line(there, id));
+            let asks = |model: &Model| {
+                let awaited = model.threads[&id].awaited();
+                awaited.filter(|_| model.threads[&id].status.awaits_user())
+            };
+            assert_eq!(asks(here), asks(there));
+            let waits = |model: &Model| model.threads[&id].queue.len();
+            assert_eq!(waits(here), waits(there));
+        }
+        if let Some(id) = open {
+            let [there, here] = [&self.model, &self.phone].map(|of| &of.threads[&id]);
+            assert_eq!(here.known, Known::Whole);
+            assert_eq!(here.conversation.len(), there.conversation.len());
+            for (at, entry) in here.conversation.iter() {
+                let of_there = there.conversation.get(at).unwrap();
+                assert_eq!(entry.at + EPOCH, of_there.at + THERE);
+                assert_eq!(
+                    std::mem::discriminant(&entry.kind),
+                    std::mem::discriminant(&of_there.kind)
+                );
+            }
+            assert_eq!(says(&self.phone, id).last(), says(&self.model, id).last());
+        }
+    }
+}
+
+#[test]
+fn a_day_on_a_phone_leaves_both_with_the_same() {
+    let mut desk = Desk::new();
+    desk.is_same(None);
+    // Allowed from the list, without a look at the thread.
+    let request = |model: &Model, id: ThreadId| {
+        let thread = &model.threads[&id];
+        match &thread
+            .conversation
+            .get(thread.awaited().unwrap())
+            .unwrap()
+            .kind
+        {
+            EntryKind::Approval { asked, .. } => asked.request,
+            EntryKind::Question { asked, .. } => asked.request,
+            kind => panic!("{kind:?}"),
+        }
+    };
+    let asked = request(&desk.phone, OPUS);
+    desk.does_there(ThreadMessage::Decided {
+        thread: OPUS,
+        request: asked,
+        decision: Decision::AllowAlways,
+    });
+    assert_eq!(desk.model.threads[&OPUS].status, Status::Running);
+    desk.is_same(None);
+
+    // A long one is opened, and read further up.
+    let flaky = ThreadId(8);
+    let opens = show(&mut desk.phone, flaky);
+    desk.hears(opens);
+    desk.is_same(Some(flaky));
+    assert_eq!(earlier(&desk.phone, flaky), Earlier::There);
+    let first = desk.phone.threads[&flaky].conversation.first();
+    let wanted = crate::model::Message::Computer(Message::EarlierWanted(flaky));
+    let wanted = orders(update(&mut desk.phone, NOW, wanted));
+    desk.hears(wanted);
+    assert!(desk.phone.threads[&flaky].conversation.first() < first);
+    desk.is_same(Some(flaky));
+
+    // A turn of a message, with one more that waits for its end.
+    let sent = send(&mut desk.phone, flaky, "Once more.");
+    desk.hears(sent);
+    desk.is_same(Some(flaky));
+    for chunk in ["It ", "works ", "now."] {
+        desk.says(flaky, Event::TextChunk(chunk.into()));
+        desk.is_same(Some(flaky));
+    }
+    let draft = ThreadMessage::DraftChanged(flaky, "And commit.".into());
+    desk.does_there(draft);
+    desk.does_there(ThreadMessage::SentOther(flaky));
+    assert_eq!(desk.model.threads[&flaky].queue.len(), 1);
+    desk.is_same(Some(flaky));
+    // It breaks, and is there again.
+    hear(&mut desk.phone, [Heard::Left("Gone.".into())]);
+    desk.model.threads.get_mut(&flaky).unwrap().muted = true;
+    let sent = send(&mut desk.phone, LIMITS, "Error at once");
+    assert_eq!(sent, []);
+    desk.comes();
+    assert!(desk.phone.threads[&flaky].muted);
+    assert_eq!(desk.model.threads[&LIMITS].status, Status::Running);
+    desk.is_same(Some(flaky));
+    desk.says(flaky, Event::TurnEnded(TurnOutcome::Finished));
+    assert_eq!(says(&desk.model, flaky).last().unwrap(), "And commit.");
+    desk.is_same(Some(flaky));
+
+    // One begins there.
+    let start = ThreadMessage::Started {
+        window: MAIN,
+        profile: None,
+        project: Some(ProjectId(1)),
+    };
+    desk.does_there(start);
+    let own = select::current(&desk.phone, MAIN).unwrap();
+    let sent = send(&mut desk.phone, own, "Begin.");
+    desk.hears(sent);
+    let begun = select::current(&desk.phone, MAIN).unwrap();
+    assert!(begun.0 < OWN_THREADS && desk.model.threads.contains_key(&begun));
+    desk.is_same(Some(begun));
+    desk.does_there(ThreadMessage::Stopped(begun));
+    desk.does_there(ThreadMessage::Archived(begun));
+    assert!(desk.model.threads[&begun].archived);
+    desk.is_same(None);
 }

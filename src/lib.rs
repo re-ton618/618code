@@ -23,6 +23,7 @@ mod markdown;
 mod model;
 mod omp;
 mod pi;
+mod pictures;
 mod plain;
 mod programs;
 mod readable;
@@ -153,6 +154,7 @@ fn begin(ours: instance::Ours) -> impl IntoElement {
         layout.as_ref(),
     );
     model.capri.talk = storage::load_talk(epoch);
+    model.phones.paired = storage::load_phones();
     model.background.unreached = !ours.reached;
     root(
         model,

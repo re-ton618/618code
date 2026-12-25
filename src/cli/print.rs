@@ -13,7 +13,7 @@ use unicode_width::UnicodeWidthStr;
 use super::args::HELP;
 use super::{Code, Ended, Trouble};
 use crate::format;
-use crate::instance::said::{Line, List, One, Outcome, Sent, State, Went, Whole};
+use crate::instance::said::{Line, List, One, Outcome, Pairing, Sent, State, Went, Whole};
 
 /// What came of a command.
 pub(super) enum Told {
@@ -24,6 +24,7 @@ pub(super) enum Told {
     Sent(Sent),
     Waited(Ended, One),
     Opened(Option<Line>),
+    Pairing(Pairing),
 }
 
 impl Told {
@@ -86,6 +87,7 @@ fn as_json(told: &Told) -> String {
         Told::Opened(thread) => line(&Opened {
             thread: thread.as_ref(),
         }),
+        Told::Pairing(pairing) => line(pairing),
     }
 }
 
@@ -99,6 +101,8 @@ fn as_text(told: &Told) -> String {
         Told::Waited(ended, one) => waited(*ended, &one.thread),
         Told::Opened(None) => "618code is in front.".to_owned(),
         Told::Opened(Some(thread)) => format!("{} is in front.", name(thread)),
+        // Alone, so that a script has it as it is.
+        Told::Pairing(pairing) => shown(&pairing.code),
     }
 }
 

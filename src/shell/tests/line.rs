@@ -1,0 +1,247 @@
+//! The app with the user's phones at the other end of the line: who is let in,
+//! what goes over and when, and what comes of what is done there.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use nsh_testing::{Headless, MemoryStorage};
+use tokio::sync::mpsc::unbounded_channel;
+
+use super::agents::{AUDIO, FRAME, chunk, send};
+use super::{SOON, seconds, start_with};
+use crate::agent::ThreadId;
+use crate::instance::said::{Answer, Pairing, Request, Why};
+use crate::instance::{Asker, Call};
+use crate::model::phones::CODE_HOLDS;
+use crate::remote::link::computer::{Event, Order};
+use crate::remote::pairing::{Code, Computer, Key, Place};
+use crate::remote::wire::{Act, Entry, ToComputer, ToPhone, Want};
+use crate::storage::PHONES_KEY;
+use crate::testing::{Fake, Folder};
+
+const PHONE: Key = Key([7; 32]);
+/// "How does the audio thread work?", at rest.
+const RESTING: u32 = 11;
+
+struct Desk {
+    app: Headless,
+    fake: Arc<Fake>,
+    storage: Arc<MemoryStorage>,
+    /// Its data.
+    data: Folder,
+}
+
+impl Desk {
+    fn new(name: &str, kept: Option<String>, fake: Fake) -> Self {
+        let fake = Arc::new(fake);
+        let storage = MemoryStorage::new(kept.map(|kept| (PHONES_KEY.to_owned(), kept)));
+        let data = Folder::new(name, &[("a", "")]);
+        let files = Some(data.to_path_buf());
+        let app = start_with(storage.clone(), fake.clone(), false, files);
+        Self {
+            app,
+            fake,
+            storage,
+            data,
+        }
+    }
+
+    /// One a phone is paired with, which is there and looks at this thread.
+    fn paired(name: &str, thread: u32) -> Self {
+        let phone = serde_json::json!({ "key": PHONE, "name": "Pocket", "since": 5 });
+        let kept = serde_json::json!({ "paired": [phone] }).to_string();
+        let mut desk = Self::new(name, Some(kept), Fake::default());
+        assert!(matches!(&desk.orders()[..],
+            [Order::Open { phones, .. }] if phones[..] == [PHONE]));
+        desk.tells(Event::Came(PHONE));
+        let told = desk.told();
+        assert!(matches!(
+            told[..],
+            [ToPhone::Hello { .. }, ToPhone::Is(_), ToPhone::Whole, ..]
+        ));
+        let at = Some(thread);
+        let in_front = true;
+        desk.says(ToComputer::Looks { at, in_front });
+        desk.says(ToComputer::Open { thread, has: None });
+        desk
+    }
+
+    fn tells(&mut self, event: Event) {
+        let line = self.fake.line.lock().unwrap();
+        line.as_ref().unwrap().events.send(event).unwrap();
+        drop(line);
+        self.app.run_for(FRAME).unwrap();
+    }
+
+    fn says(&mut self, told: ToComputer) {
+        self.tells(Event::Told(PHONE, told));
+    }
+
+    /// What the line was told since.
+    fn orders(&self) -> Vec<Order> {
+        let mut line = self.fake.line.lock().unwrap();
+        let orders = &mut line.as_mut().unwrap().orders;
+        std::iter::from_fn(|| orders.try_recv().ok()).collect()
+    }
+
+    /// What the phone was.
+    fn told(&self) -> Vec<ToPhone> {
+        let told = self.orders().into_iter().filter_map(|order| match order {
+            Order::Tell(PHONE, told) => Some(told),
+            _ => None,
+        });
+        told.collect()
+    }
+
+    fn wants(&mut self, want: Want) -> Result<Vec<u8>, String> {
+        self.orders();
+        self.tells(Event::Wants(PHONE, 5, want));
+        for _ in 0..500 {
+            self.app.run_for(FRAME).unwrap();
+            for order in self.orders() {
+                if let Order::Give(5, given) = order {
+                    return given;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        panic!("it is not answered");
+    }
+}
+
+#[test]
+fn the_command_tells_the_user_a_code_and_who_comes_by_it_is_kept() {
+    let (calls, hears) = unbounded_channel();
+    let fake = Fake::default();
+    *fake.calls.lock().unwrap() = Some(hears);
+    let mut desk = Desk::new("line-pair", None, fake);
+    assert!(desk.orders().is_empty(), "nothing is on the network");
+    let ask = |desk: &mut Desk, from| {
+        let (call, answered) = Call::new(Request::Pair, from, || false);
+        assert!(calls.send(call).is_ok());
+        seconds(&mut desk.app, 1);
+        answered
+    };
+    for from in [Asker::Agent(ThreadId(1)), Asker::Unknown] {
+        let refused = ask(&mut desk, from).try_recv().unwrap();
+        assert_eq!(refused.read::<Pairing>().unwrap_err().why, Why::OnlyUser);
+    }
+    assert!(desk.orders().is_empty());
+
+    let answered = ask(&mut desk, Asker::User);
+    assert!(answered.try_recv().is_err());
+    let secret = match desk.orders()[..] {
+        [Order::Open { ref phones, .. }, Order::Show(Some(secret))] if phones.is_empty() => secret,
+        ref others => panic!("{others:?}"),
+    };
+    let computer = Computer {
+        key: Key([3; 32]),
+        name: "Desk".into(),
+        place: Place::default(),
+    };
+    let code = Code { computer, secret };
+    desk.tells(Event::Shown(code.clone()));
+    let told: Answer = answered.try_recv().unwrap();
+    let told = told.read::<Pairing>().unwrap();
+    assert_eq!(told.code, code.to_string());
+    assert_eq!(told.until, 1_800_000_000 + CODE_HOLDS / 1_000 + 2);
+
+    desk.tells(Event::Paired(PHONE, "Pocket".into()));
+    desk.tells(Event::Came(PHONE));
+    let orders = desk.orders();
+    let lets_in =
+        |order: &Order| matches!(order, Order::Open { phones, .. } if phones[..] == [PHONE]);
+    assert!(orders.iter().any(lets_in));
+    assert!(
+        orders
+            .iter()
+            .any(|order| matches!(order, Order::Tell(PHONE, ToPhone::Whole)))
+    );
+    seconds(&mut desk.app, 1);
+    let kept = desk.storage.entries()[PHONES_KEY].clone();
+    assert!(
+        kept.contains("Pocket") && kept.contains(&String::from(PHONE)),
+        "{kept}"
+    );
+    let fake = desk.fake.clone();
+    desk.app
+        .wait_until("it is held", SOON, |_| fake.keeps_awake())
+        .unwrap();
+}
+
+#[test]
+fn a_phone_is_told_of_a_stream_once_a_second_and_at_once_of_what_it_did() {
+    let mut desk = Desk::paired("line-stream", RESTING);
+    send(&mut desk.app, &desk.fake, AUDIO, "Go on");
+    desk.fake.says(chunk("One"));
+    seconds(&mut desk.app, 2);
+    desk.orders();
+    for _ in 0..300 {
+        desk.fake.says(chunk(" and more"));
+        desk.app.run_for(FRAME).unwrap();
+    }
+    let told = desk.told();
+    let grew = told.iter().map(|told| match told {
+        ToPhone::Said(said) => said.grew.len(),
+        _ => 0,
+    });
+    let grew = grew.sum::<usize>();
+    assert!(
+        (4..=6).contains(&grew) && told.len() <= 2 * grew,
+        "{grew} of {}",
+        told.len()
+    );
+
+    let act = |number| ToComputer::Do {
+        number,
+        run: 0,
+        what: Act::Mute {
+            thread: RESTING,
+            muted: true,
+        },
+    };
+    seconds(&mut desk.app, 2);
+    desk.orders();
+    for _ in 0..2 {
+        desk.says(act(8));
+        let told = desk.told();
+        assert!(matches!(
+            told.last(),
+            Some(ToPhone::Done {
+                number: 8,
+                came: Ok(None)
+            })
+        ));
+    }
+    // At rest nothing goes over.
+    seconds(&mut desk.app, 30);
+    assert!(desk.told().is_empty());
+}
+
+#[test]
+fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file() {
+    let mut desk = Desk::paired("line-wants", RESTING);
+    let thread = RESTING;
+    let entry = desk.wants(Want::Entry { thread, entry: 3 }).unwrap();
+    let entry: Entry = serde_json::from_slice(&entry).unwrap();
+    assert_eq!(entry.left_out, 0);
+    assert!(desk.wants(Want::Entry { thread, entry: 999 }).is_err());
+    let typed = "a".to_owned();
+    // Its folder is nowhere.
+    assert_eq!(desk.wants(Want::Names { thread, typed }).unwrap(), b"[]");
+
+    let picture = desk.data.join("shot.png");
+    image::RgbImage::new(300, 200).save(&picture).unwrap();
+    let mut asks = |name: &str| {
+        let address = desk.data.join(name).to_string_lossy().into_owned();
+        desk.wants(Want::Picture {
+            thread,
+            address,
+            most: 100,
+        })
+    };
+    let small = asks("shot.png").unwrap();
+    let small = image::load_from_memory(&small).unwrap();
+    assert_eq!((small.width(), small.height()), (100, 67));
+    assert_eq!(asks("a"), Err("not a picture".to_owned()));
+}

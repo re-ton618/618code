@@ -33,6 +33,7 @@ mod hints;
 mod last_turn;
 pub(crate) mod news;
 mod offers;
+mod phones;
 mod search;
 mod skills;
 mod terminals;
@@ -155,6 +156,8 @@ pub(crate) struct Store {
     /// app is in the background.
     reached_by: Stored<computer::Reached>,
     keeps_in_touch: Signal<bool>,
+    /// The line to the phones, on the computer.
+    phones: Stored<Option<phones::Phones>>,
     /// The root's owner, which the store was made under: what its effects
     /// start lives as long as it does.
     owner: Owner,
@@ -230,6 +233,7 @@ struct Unsaved {
     layout: bool,
     work: bool,
     talk: bool,
+    phones: bool,
     /// Counts the changes: only the last one's wait ends in a save, or one
     /// that is over late.
     changes: u64,
@@ -304,6 +308,7 @@ impl Store {
             carrier: stored(carrier),
             reached_by: stored(computer::Reached::default()),
             keeps_in_touch: signal(false),
+            phones: stored(None),
             owner: Owner::current(),
         };
         store.run_news(told);
@@ -320,6 +325,7 @@ impl Store {
             store.tidy_capri();
             store.look_at_terminals();
             store.end_snoozes();
+            store.renew_code();
         });
         spawn(store.hear(hears));
         spawn(store.hear_branches(hears_branches));
@@ -328,6 +334,7 @@ impl Store {
         store.run_terminals(wrote);
         store.run_background();
         store.run_calls(calls);
+        store.run_phones(&*store.carrier.get());
         for agent in Agent::ALL {
             store.ask_offers(agent);
         }
@@ -521,6 +528,9 @@ impl Store {
         // handled under its view's: what an effect starts is the store's,
         // so it outlives the view that asked.
         self.owner.run(|| self.carry_out(outcome.effects));
+        if outcome.reach != Reach::Nothing {
+            self.phones_follow();
+        }
     }
 
     fn carry_out(&self, mut effects: Vec<Effect>) {
@@ -595,6 +605,8 @@ impl Store {
                 Effect::News(order) => self.order_news(order),
                 Effect::Skills(order) => self.order_skills(order),
                 Effect::Computer(order) => self.order_computer(order),
+                Effect::Phones(order) => self.order_phones(order),
+                Effect::SavePhones => self.save_soon(|unsaved| unsaved.phones = true),
             }
         }
     }
@@ -749,11 +761,15 @@ impl Store {
         tries(&mut unsaved.talk, &|model| {
             storage::save_talk(&model.capri.talk, epoch)
         });
+        tries(&mut unsaved.phones, &|model| {
+            storage::save_phones(&model.phones.paired)
+        });
         self.unsaved.with(|of| {
             of.settings = unsaved.settings;
             of.layout = unsaved.layout;
             of.work = unsaved.work;
             of.talk = unsaved.talk;
+            of.phones = unsaved.phones;
         });
         self.is_kept(why.map_or(Ok(()), Err));
     }
