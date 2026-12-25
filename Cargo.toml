@@ -20,14 +20,33 @@ nsh-core = "=0.11.0"
 # in the chat, so that both look alike. `term` draws a terminal and emulates it.
 nsh-base = { version = "=0.11.0", default-features = false, features = ["editor", "highlight", "term"] }
 base64 = "0.23"
+# Makes what a phone and the computer tell each other a fraction as long
+# (`src/remote/link.rs`): a phone pays for its data. NSH has it too.
+flate2 = "1.1"
+# The system's randomness, for the keys the two know each other by and the
+# secret of a code (`src/remote/pairing.rs`). NSH has it too.
+getrandom = "0.3"
+# Reads the pictures in an agent's answers, and makes them small enough for a
+# phone (`src/pictures.rs`). NSH has it too.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Carries what the app on a phone and the one on the computer tell each other
+# (`src/remote/link.rs`): QUIC to the other by its key, straight through the
+# routers between the two where that works, and through a relay that reads none
+# of it where it does not. Some 150 crates of its own; nothing is opened while no
+# phone is paired.
+iroh = { version = "1.7", default-features = false, features = ["portmapper", "tls-ring"] }
+# Draws the code a phone is paired with (`src/remote/pairing.rs`). It has no
+# crates of its own.
+qrcodegen = "1.8"
 # The time of day in the user's time zone, which `std` does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Tells whether what a folder has its agent run is what the user looked at.
 sha2 = { version = "0.11", default-features = false }
-# Takes what OMP's processes say from their threads to the UI's.
-tokio = { version = "1.54", features = ["sync"] }
+# Takes what OMP's processes say from their threads to the UI's, and runs what
+# carries that to a phone, which iroh builds anyway.
+tokio = { version = "1.54", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
 # The pseudo-terminals the user's shells run in, on every system.
 portable-pty = "0.9"
 # How many cells a character takes, as NSH's emulator counts them.
@@ -44,7 +63,7 @@ env_logger = "0.11"
 
 # `svg` draws the icons. Nothing else of the platforms' optional parts
 # (updater, network, WebView, media, shaders) is linked: what reaches the
-# network is OMP, in processes of its own.
+# network is OMP, in processes of its own, and the way to the user's phones.
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["svg"] }
 
@@ -53,6 +72,13 @@ nsh-platform-macos = { version = "=0.11.0", default-features = false, features =
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg"] }
+
+# The app on a phone, which drives the one on the computer. Named here, as its
+# library's own name (`nsh`) is lost to the crate NSH generates from this file.
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-android = { package = "nsh-platform-android", version = "=0.11.0", default-features = false, features = ["svg"] }
+# The application's `Context`, which NSH sets, for what is Java (`src/android.rs`).
+ndk-context = "0.1.1"
 
 [dev-dependencies]
 nsh-engine = { version = "=0.11.0", default-features = false }
