@@ -7,10 +7,10 @@ use nsh_core::prelude::*;
 
 use super::pastes;
 use crate::format;
-use crate::model::steering;
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId};
+use crate::model::{computer, steering};
 use crate::shell::chat::compact::one_line;
 use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here, phone};
@@ -58,6 +58,8 @@ struct Waits {
     number: u32,
     says: SharedString,
     how: How,
+    /// The computer does not have it yet.
+    sending: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,12 +74,15 @@ fn waiting(model: &Model, thread: ThreadId) -> Vec<Waits> {
     let Some(of) = model.threads.get(&thread) else {
         return Vec::new();
     };
+    let sending = computer::waiting(model, thread);
+    let is_sending = |number| sending.iter().any(|act| act.queued == Some(number));
     let steered = of.steered.iter().map(|steered| Waits {
         number: steered.message.id,
         says: says(&steered.message.draft),
         how: How::Steers {
             taken_back: steered.taken_back,
         },
+        sending: is_sending(steered.message.id),
     });
     let queued = of.queue.iter().enumerate().map(|(at, queued)| Waits {
         number: queued.id,
@@ -86,6 +91,7 @@ fn waiting(model: &Model, thread: ThreadId) -> Vec<Waits> {
             next: at == 0,
             can_steer: steering::queued_can_steer(model, thread, queued.id),
         },
+        sending: is_sending(queued.id),
     });
     steered.chain(queued).collect()
 }
@@ -98,6 +104,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
     let some = computed(move || waiting.with(|waiting| !waiting.is_empty()));
     let row = move |waits: ReadSignal<Waits>, _: ReadSignal<usize>| {
         let how = computed(move || waits.get().how);
+        let sending = computed(move || waits.get().sending);
         let send = move |message| store.dispatch(Message::Threads(message));
         let cell = |icon, label, tone, on_press: Box<dyn Fn()>| {
             chrome_button(icon, remove_icon_size(), label, tone, on_press)
@@ -174,6 +181,12 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                     .text_color(move || theme().muted_foreground)
                     .tooltip(hint(move || waits.get().says)),
             )
+            .child(when(sending, || {
+                caption("Sending\u{2026}", tag_size())
+                    .flex_shrink_0()
+                    .px(px(PADDING_X))
+                    .text_color(tokens::text_faint)
+            }))
             .child(dynamic(cells))
     };
     when(some, move || {

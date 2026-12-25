@@ -1,0 +1,227 @@
+//! The message box of a phone: the field over the whole width, and under it a
+//! row of cells, the one that sends at its end. Enter is a new line. Its strips
+//! and its field are the desktop's ([`crate::shell::chat::composer`]).
+//!
+//! ```text
+//! │ Message Opus…                         │  42 and more
+//! │ Opus   │ ? │ ⌇ │                  │ ↑ │  48
+//! │ Medium │   │   │                  │   │
+//! ```
+
+use nsh_base::{ButtonElement, button, theme};
+use nsh_core::prelude::*;
+
+use super::menu::{self, row};
+use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, setup};
+use crate::agent::Permission;
+use crate::model::computer::{self, Message as ComputerMessage};
+use crate::model::threads::Message as ThreadMessage;
+use crate::model::{Message, ThreadId, select, steering};
+use crate::shell::chat::composer::field::{PADDING_Y, field, line_height};
+use crate::shell::chat::composer::hints::hints;
+use crate::shell::chat::composer::{Sends, notices};
+use crate::shell::{Here, here};
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
+use crate::ui::{Icon, Tone, chrome_button, chrome_cell, glyph, pressable, warning_strip};
+
+/// A cell under the field, and the widest that of the model gets.
+const CELL: f32 = 48.0;
+const MOST_MODEL: f32 = 150.0;
+const SEND_WIDTH: f32 = 64.0;
+const ICON_SIZE: f32 = 18.0;
+const CLOSE_SIZE: f32 = 14.0;
+const MODEL_SIZE: f32 = 13.0;
+const EFFORT_SIZE: f32 = 12.0;
+
+pub(super) fn composer(thread: ThreadId) -> View {
+    let border = move || theme().border;
+    // How tall the field's text is.
+    let typed = signal(line_height());
+    // Why something that was picked does not go along.
+    let left_out = signal(None::<SharedString>);
+    view()
+        .w_full()
+        .flex_shrink_0()
+        .bg(move || theme().card)
+        .border_t_1()
+        .border_color(border)
+        .children(hints(thread, signal(0.0)))
+        .child(refused(thread))
+        .children(notices(thread))
+        .child(dynamic(move || {
+            let why = left_out.get()?;
+            Some(warning_strip(why).border_b_1().border_color(border))
+        }))
+        .child(
+            view()
+                .w_full()
+                .h(move || px(typed.get() + 2.0 * PADDING_Y))
+                .flex_row()
+                .child(field(thread, typed, signal(0.0))),
+        )
+        .child(
+            view()
+                .w_full()
+                .h(px(CELL + CHROME_BORDER_WIDTH))
+                .flex_row()
+                .border_t_1()
+                .border_color(border)
+                .child(model_cell(thread))
+                .child(permission_cell(thread))
+                .child(attach_cell(thread, left_out))
+                .child(view().flex_1())
+                .child(send_cell(thread)),
+        )
+}
+
+/// Why the last thing the user did in the thread was not done on the computer,
+/// until they read it. A message that was refused is in the field again.
+fn refused(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let refused = store.select(move |model| computer::refused(model, thread));
+    let border = move || theme().border;
+    let read = move || store.dispatch(Message::Computer(ComputerMessage::RefusalRead(thread)));
+    dynamic(move || {
+        let why = refused.get()?;
+        let close = chrome_button(Icon::Close, CLOSE_SIZE, "Dismiss", Tone::Quiet, read);
+        Some(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .bg(tokens::warning_tint)
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    warning_strip(why)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .bg(|| AdaptiveColor::TRANSPARENT),
+                )
+                .child(
+                    close
+                        .w(px(CELL_HEIGHT))
+                        .h(px(CELL_HEIGHT))
+                        .border_l_1()
+                        .border_color(border),
+                ),
+        )
+    })
+}
+
+/// A cell of the row, with its right edge.
+fn cell(on_press: impl Fn() + 'static) -> ButtonElement {
+    let cell = button()
+        .group()
+        .h_full()
+        .min_w(px(CELL))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .border_r_1()
+        .border_color(move || theme().border);
+    pressable!(cell, background).on_press(on_press)
+}
+
+/// The model over its effort. All that the thread runs with is chosen there.
+fn model_cell(thread: ThreadId) -> ButtonElement {
+    let Here { store, .. } = here();
+    let sheet = menu::sheet();
+    let name = store.select(move |model| select::runs_on(model, thread).0);
+    let effort = store.select(move |model| {
+        let desk = model.desk(thread);
+        desk.map_or("", |desk| desk.setup.effort.label())
+    });
+    let line = |says: Text, size: f32| {
+        says.text_size(px(size))
+            .max_font_size_multiplier(BAR_TEXT_MOST)
+            .number_of_lines(1)
+    };
+    cell(move || {
+        sheet.open("What it runs with", move || setup::rows(thread));
+    })
+    .accessibility_label("Model")
+    .max_w(px(MOST_MODEL))
+    .items_start()
+    .px(px(PADDING))
+    .child(
+        line(text(move || name.get()), MODEL_SIZE)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || theme().foreground),
+    )
+    .child(
+        line(text(move || effort.get()), EFFORT_SIZE).text_color(move || theme().muted_foreground),
+    )
+}
+
+fn permission_cell(thread: ThreadId) -> ButtonElement {
+    let Here { store, .. } = here();
+    let sheet = menu::sheet();
+    let holds = store.select(move |model| {
+        let desk = model.desk(thread);
+        desk.map(|desk| desk.setup.permission).unwrap_or_default()
+    });
+    let label = move || SharedString::from(format!("Permission: {}", holds.get().label()));
+    cell(move || {
+        sheet.open("Permission", move || setup::permissions(thread));
+    })
+    .accessibility_label(label)
+    .child(dynamic(move || {
+        let icon = match holds.get() {
+            Permission::Ask => Icon::AskFirst,
+            Permission::Edit => Icon::Edit,
+            Permission::Full => Icon::Unlocked,
+        };
+        glyph(icon, ICON_SIZE, Tone::Quiet)
+    }))
+}
+
+fn attach_cell(thread: ThreadId, left_out: Signal<Option<SharedString>>) -> ButtonElement {
+    let Here { store, .. } = here();
+    let sheet = menu::sheet();
+    let tell = move |why| left_out.set(Some(why));
+    let rows = move || {
+        view()
+            .child(row("Pictures", move || {
+                left_out.set(None);
+                store.attach_pictures(thread, tell);
+            }))
+            .child(row("Files", move || {
+                left_out.set(None);
+                store.attach_files(thread, tell);
+            }))
+    };
+    cell(move || sheet.open("Attach", rows))
+        .accessibility_label("Attach")
+        .child(glyph(Icon::Attach, ICON_SIZE, Tone::Quiet))
+}
+
+/// Sends what is typed or, while nothing is, stops the turn that runs. Held, it
+/// sends the other way than Settings has it, where a turn runs.
+fn send_cell(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let sends = store.select(move |model| Sends::of(model, thread));
+    let send = move |message| {
+        store.dispatch(Message::Threads(message));
+        // What comes of it is to be seen.
+        dismiss_keyboard();
+    };
+    dynamic(move || {
+        let sends = sends.get();
+        let (icon, label, tone) = sends.looks();
+        let cell = chrome_cell(label)
+            .w(px(SEND_WIDTH))
+            .border_l_1()
+            .border_color(move || theme().border)
+            .on_press(move || send(sends.message(thread)))
+            .when(tone == Tone::Accent, |cell| cell.bg(tokens::chosen_tint))
+            .child(glyph(icon, ICON_SIZE, tone));
+        let has_two = matches!(sends, Sends::While(_))
+            && store.peek(|model| steering::ways(model, thread).len() > 1);
+        if has_two {
+            cell.on_long_press(move || send(ThreadMessage::SentOther(thread)))
+        } else {
+            cell
+        }
+    })
+}

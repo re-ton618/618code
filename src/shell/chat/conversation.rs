@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::WheelEvent;
 use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
@@ -19,12 +19,13 @@ use super::find;
 use super::row;
 use super::turn;
 use crate::model::chat::{self, Message as ChatMessage, Scroll as Place};
+use crate::model::computer::{self, Earlier, Message as ComputerMessage};
 use crate::model::settings::WhileWorking;
 use crate::model::turns::{self, Row};
 use crate::model::{Message, Status, ThreadId};
 use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
-use crate::ui::{Icon, pressable};
+use crate::ui::{Icon, button, pressable, strip};
 
 /// The height of an entry nobody measured yet: a row's, as most are. A new
 /// row at the end then is where it stays; were it guessed taller, the list
@@ -180,7 +181,15 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     .follow_end(px(END_ROOM))
     .follow_end_animated(true)
     .content_padding_bottom(px(END_PADDING))
-    .footer(footer(thread));
+    .footer(footer(thread))
+    // Of a long thread a phone has only the end at first.
+    .when(phone::is_drawn(), |list| {
+        list.header(earlier(thread)).on_load_more_at_start(move || {
+            if store.peek(|model| computer::earlier(model, thread)) == Earlier::There {
+                store.dispatch(Message::Computer(ComputerMessage::EarlierWanted(thread)));
+            }
+        })
+    });
     let list = match left_at {
         Some(Place::At { row, offset }) => {
             let at = rows.with_untracked(|rows| turns::index_of(rows, row));
@@ -349,6 +358,33 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
         ))
 }
 
+/// Over the first entry a phone has, where there is more before it: the way to
+/// that, for a list too short to be scrolled there.
+fn earlier(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let earlier = store.select(move |model| computer::earlier(model, thread));
+    let bring = move || store.dispatch(Message::Computer(ComputerMessage::EarlierWanted(thread)));
+    let border = move || theme().border;
+    dynamic(move || match earlier.get() {
+        Earlier::None => None,
+        Earlier::There => Some(
+            button("Show what was said before", bring)
+                .w_full()
+                .h(px(phone::CELL_HEIGHT))
+                .justify_center()
+                .border_b_1()
+                .border_color(border)
+                .into_element(),
+        ),
+        Earlier::Asked => Some(
+            strip("Loading what was said before\u{2026}")
+                .border_b_1()
+                .border_color(border)
+                .into_element(),
+        ),
+    })
+}
+
 /// Under the last entry while the agent works, where the composer does not
 /// tell that it does.
 fn footer(thread: ThreadId) -> impl IntoElement {
@@ -400,7 +436,7 @@ fn to_the_end(thread: ThreadId, jump: impl Fn() + 'static) -> View {
             theme().primary
         }
     };
-    let cell = button()
+    let cell = nsh_base::button()
         .w_full()
         .h(px(jump_height()))
         .flex_row()

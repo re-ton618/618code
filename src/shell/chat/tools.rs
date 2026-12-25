@@ -9,6 +9,7 @@ use super::find::marked;
 use super::prose::{self, code_line_height, code_text_size};
 use super::row::{self, END_PADDING, Line, Loudness, MONO, Mark, Outcome, Time, mark_column};
 use crate::agent::{Change, FileDiff, Tool};
+use crate::model::computer;
 use crate::model::conversation::{CallState, Entry, EntryKind, ToolCall};
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here, phone};
@@ -174,7 +175,12 @@ fn body(thread: ThreadId, id: EntryId) -> AnyElement {
         });
         command(output, running, computed(Marks::default)).into_element()
     };
+    // What a phone does not have yet is told of under this.
+    let left_out = store.select(move |model| computer::left_out(model, thread, id).is_some());
     let body = move || {
+        if left_out.get() {
+            return view().into_element();
+        }
         // Why it failed is what it printed.
         let tool = tool.get().filter(|_| !failed.get());
         untracked(|| match tool {

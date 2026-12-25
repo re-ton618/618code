@@ -16,13 +16,14 @@ use super::row::{
 use super::{approval, local, passed_on, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
 use crate::model::chat;
+use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::find::Part;
 use crate::model::pasted::{self, Shortened};
-use crate::model::{EntryId, Millis, Model, ThreadId};
+use crate::model::{EntryId, Message, Millis, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
 use crate::shell::{Here, here, phone};
-use crate::ui::{Icon, caption, hint, pressable, tag};
+use crate::ui::{self, Icon, caption, hint, pressable, strip, tag};
 use crate::words::Marks;
 use crate::{format, plain, theme as tokens};
 
@@ -131,6 +132,39 @@ pub(super) fn entry(
             |s| s.border_t_1().border_color(move || theme().border),
         )
         .child(drawn)
+        .children(phone::is_drawn().then(|| rest(thread, id)))
+}
+
+/// What of an entry the computer left out, while that would show: a phone is
+/// told only how long something is that is folded at first.
+fn rest(thread: ThreadId, id: EntryId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let left = store.select(move |model| {
+        let left = computer::left_out(model, thread, id)?;
+        chat::unfolded(model, thread, id).then_some(left)
+    });
+    let border = move || theme().border;
+    dynamic(move || {
+        let left = left.get()?;
+        let more = format::bytes(left.letters.into());
+        Some(if left.asked {
+            strip(format!("{more} more, loading\u{2026}"))
+                .border_b_1()
+                .border_color(border)
+                .into_element()
+        } else {
+            let show = move || {
+                let wanted = ComputerMessage::EntryWanted(thread, id);
+                store.dispatch(Message::Computer(wanted));
+            };
+            ui::button(format!("Show {more} more"), show)
+                .w_full()
+                .h(px(phone::CELL_HEIGHT))
+                .border_b_1()
+                .border_color(border)
+                .into_element()
+        })
+    })
 }
 
 /// What the user said, on a block of its own: a turn begins here.
@@ -150,6 +184,12 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         _ => Vec::new(),
     });
     let at = store.entry(thread, id, |entry| entry.at);
+    let sending = phone::is_drawn().then(|| {
+        let sending = store.select(move |model| computer::is_sending(model, thread, id));
+        when(sending, || {
+            caption("Sending\u{2026}", ago_size()).text_color(tokens::text_faint)
+        })
+    });
     let through_capri = store.entry(thread, id, |entry| {
         matches!(
             entry.kind,
@@ -170,6 +210,7 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
     let says = view()
         .w_full()
         .child(says)
+        .children(sending)
         .child(when(through_capri, passed_on::mark));
     users_words(says, files, move || at.get())
 }
