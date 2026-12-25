@@ -60,7 +60,7 @@ mod linux {
             gio::Cancellable::NONE,
         )?;
         // What for, who, why, and that it is not only to be put off.
-        let what = ("sleep", crate::TITLE, "An agent is working", "block");
+        let what = ("sleep", crate::TITLE, "An agent works, or a phone may connect", "block");
         let (_, files) = bus.call_with_unix_fd_list_sync(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",

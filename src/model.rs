@@ -131,7 +131,6 @@ pub(crate) struct Model {
     pub(crate) aside: aside::State,
     pub(crate) news: news::State,
     pub(crate) unkept: unkept::State,
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) phones: phones::State,
     /// On a phone, whose copy this is; none on the computer.
     pub(crate) computer: Option<computer::State>,
@@ -183,7 +182,6 @@ pub(crate) enum Message {
     Outside(outside::Message),
     Context(context::Message),
     Unkept(unkept::Message),
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     Phones(phones::Message),
     #[allow(dead_code)] // Not all of the phone's app is joined yet.
     Computer(computer::Message),
@@ -292,6 +290,10 @@ pub(crate) enum Effect {
     News(news::Order),
     /// Asks an agent for its skills and MCP servers, or changes them.
     Skills(skills::Order),
+    /// Tells a phone something out of its turn.
+    Phones(phones::Order),
+    /// Keeps which phones are paired.
+    SavePhones,
 }
 
 /// Who is to hear of an update.
@@ -368,7 +370,8 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
-        Message::Phones(_) | Message::Computer(_) => Reach::Nothing.into(),
+        Message::Phones(message) => phones::update(model, now, message),
+        Message::Computer(_) => Reach::Nothing.into(),
     };
     for mind in [trust::mind, voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -490,8 +493,14 @@ impl Model {
     }
 
     /// The thread in front of the user is looked at: what it finished is
-    /// read, and it is the last one used.
+    /// read, and it is the last one used. One in front on a phone is read too.
     pub(crate) fn look_at_focused(&mut self) {
+        let on_phones: Vec<_> = phones::looked_at(self).collect();
+        for id in on_phones {
+            if let Some(thread) = self.threads.get_mut(&id) {
+                thread.seen();
+            }
+        }
         let front = self
             .windows
             .focused()

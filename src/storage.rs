@@ -1,6 +1,7 @@
 //! What the app remembers between runs, through NSH's platform storage (a
 //! file in the app's data directory on the desktops): its settings, the
-//! layout of its windows, its folders and threads, and the talk with Capri.
+//! layout of its windows, its folders and threads, the talk with Capri, and the
+//! phones that may come in.
 //! The conversations are their agents' to keep.
 //!
 //! A save that this build cannot read whole ([`crate::readable`]) is copied
@@ -21,17 +22,19 @@ use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Alerts, Capri, FIRST_VOLUME, Figures, Profile, ProfileId, RunningSubagents, Sending, Server,
+    Alerts, Capri, FIRST_VOLUME, Figures, Phones, Profile, ProfileId, RunningSubagents, Sending, Server,
     Settings, ToolDensity, Voice, WhenClosed, WhileWorking, next_profile,
 };
 use crate::model::windows::SavedLayout;
 use crate::readable::{self, LeftOut, List, Readable};
+use crate::remote::pairing::Phone;
 use crate::theme;
 
 pub(crate) const SETTINGS_KEY: &str = "618code.settings.v1";
 pub(crate) const LAYOUT_KEY: &str = "618code.layout.v1";
 pub(crate) const WORK_KEY: &str = "618code.work.v1";
 pub(crate) const TALK_KEY: &str = "618code.capri.v1";
+pub(crate) const PHONES_KEY: &str = "618code.phones.v1";
 
 /// The settings that are kept. One added later takes its default, so
 /// earlier saves keep loading.
@@ -68,9 +71,12 @@ struct SavedSettings {
     figures: Figures,
     #[serde(deserialize_with = "readable::fields")]
     bar: SavedBar,
+    #[serde(deserialize_with = "readable::fields")]
+    phones: SavedPhones,
 }
 
 impl Readable for SavedSettings {}
+impl Readable for SavedPhones {}
 impl Readable for SavedVoice {}
 impl Readable for SavedCapri {}
 impl Readable for SavedBar {}
@@ -133,6 +139,44 @@ impl From<&Voice> for SavedVoice {
             }),
         }
     }
+}
+
+/// How phones come in. Which may, is kept apart ([`PHONES_KEY`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedPhones {
+    on: bool,
+    awake: bool,
+    /// The address of the user's own.
+    relay: String,
+}
+
+impl Default for SavedPhones {
+    fn default() -> Self {
+        Self::from(&Phones::default())
+    }
+}
+
+impl From<&Phones> for SavedPhones {
+    fn from(phones: &Phones) -> Self {
+        Self {
+            on: phones.on,
+            awake: phones.awake,
+            relay: phones.relay.to_string(),
+        }
+    }
+}
+
+/// The phones that are paired. One that cannot be read is to be paired again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedPaired {
+    paired: List<Phone>,
+}
+
+impl Readable for SavedPaired {}
+impl Readable for Phone {
+    const NEEDS: &'static [&'static str] = &["key", "name", "since"];
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -231,6 +275,11 @@ pub(crate) fn load_settings() -> Settings {
         titles: saved.titles,
         figures: saved.figures,
         bar: Bar::kept(&saved.bar.order, &saved.bar.hidden),
+        phones: Phones {
+            on: saved.phones.on,
+            awake: saved.phones.awake,
+            relay: saved.phones.relay.into(),
+        },
     }
 }
 
@@ -286,6 +335,7 @@ pub(crate) fn save_settings(settings: &Settings) -> Kept {
             titles: settings.titles,
             figures: settings.figures,
             bar: SavedBar { order, hidden },
+            phones: SavedPhones::from(&settings.phones),
         },
     )
 }
@@ -328,6 +378,16 @@ pub(crate) fn load_talk(epoch: Millis) -> Talk {
 
 pub(crate) fn save_talk(talk: &Talk, epoch: Millis) -> Kept {
     save(TALK_KEY, &talk.saved(epoch))
+}
+
+pub(crate) fn load_phones() -> Vec<Phone> {
+    let saved: SavedPaired = load(PHONES_KEY).0.unwrap_or_default();
+    saved.paired.read
+}
+
+pub(crate) fn save_phones(paired: &[Phone]) -> Kept {
+    let paired = paired.to_vec().into();
+    save(PHONES_KEY, &SavedPaired { paired })
 }
 
 /// As much as can be read of what is kept under `key`, none where there is

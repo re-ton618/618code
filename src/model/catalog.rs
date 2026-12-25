@@ -24,7 +24,7 @@ pub(crate) struct Catalog {
 }
 
 /// What is known of an agent.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Offers {
     pub(crate) catalog: Catalog,
     /// How far it is with asking for that.
