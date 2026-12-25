@@ -86,7 +86,9 @@ impl Model {
             Action::Dictate => return self.speak_by_key(now, window, focus),
             Action::Stop => {
                 return match focus.and_then(Kind::thread) {
-                    Some(thread) => self.stop(now, thread),
+                    Some(thread) => {
+                        threads::update(self, now, ThreadMessage::Stopped(thread)).effects
+                    }
                     None => Vec::new(),
                 };
             }

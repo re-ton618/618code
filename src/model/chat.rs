@@ -42,6 +42,11 @@ impl View {
         }
     }
 
+    /// Whether the user pressed it, and not again since.
+    pub(super) fn is_flipped(&self, id: EntryId) -> bool {
+        self.flipped.contains(&id)
+    }
+
     /// Unfolds an entry, or folds it; whether it was the other way round.
     pub(super) fn unfold(
         &mut self,
@@ -86,6 +91,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             if let Some(thread) = model.threads.get_mut(&id) {
                 flip(&mut thread.view.flipped, entry);
             }
+            model.unfolded_by_hand(id, entry);
             Reach::Model.into()
         }
         Message::TurnFlipped(id, first) => {

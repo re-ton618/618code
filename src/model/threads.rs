@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 
 use super::aim::{Aim, Aimed};
+use super::computer::does::{Goes, goes};
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
 use super::spending::CameTo;
@@ -86,6 +87,16 @@ pub(crate) enum Message {
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    let goes = goes(model, now, &message);
+    if matches!(goes, Goes::Nowhere) {
+        return Reach::Model.into();
+    }
+    let outcome = change(model, now, message);
+    model.went(now, goes, outcome.reach);
+    outcome
+}
+
+fn change(model: &mut Model, now: Millis, message: Message) -> Outcome {
     let effects = match message {
         Message::Started {
             window,
@@ -627,7 +638,7 @@ impl Model {
         effects.into()
     }
 
-    /// Sends it to what it is meant for.
+    /// Sends it to what it is meant for: on a phone, by way of the computer.
     pub(super) fn send(
         &mut self,
         now: Millis,
@@ -636,6 +647,13 @@ impl Model {
         way: Way,
         aim: Aim,
     ) -> Vec<Effect> {
+        let says = self.says(id, &draft, way, aim);
+        let effects = self.give(now, id, draft, way, aim);
+        self.said(now, id, says);
+        effects
+    }
+
+    fn give(&mut self, now: Millis, id: ThreadId, draft: Draft, way: Way, aim: Aim) -> Vec<Effect> {
         let mut effects = Vec::new();
         let steers = self.steers(id, &draft, way);
         let Some(thread) = self.threads.get_mut(&id) else {

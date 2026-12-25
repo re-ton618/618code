@@ -26,12 +26,13 @@ mod background;
 mod calls;
 mod capri;
 mod commands;
+mod computer;
 mod editors;
 mod field;
 mod folders;
 mod hints;
 mod last_turn;
-mod news;
+pub(crate) mod news;
 mod offers;
 mod search;
 mod skills;
@@ -70,6 +71,7 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::unkept::Message as UnkeptMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
+use crate::remote::link::Carrier;
 use crate::search::Library;
 use crate::ui::Popup;
 use crate::{Computer, format, model, storage, theme};
@@ -148,6 +150,12 @@ pub(crate) struct Store {
     /// Where the folders are noted for what the threads' last turns change;
     /// none where the system gives the app no folder.
     noted_in: Stored<Option<PathBuf>>,
+    /// What runs the line to the user's phones, or to the computer.
+    carrier: Stored<Arc<dyn Carrier>>,
+    /// The line to the computer, on a phone, and whether it is to stay while the
+    /// app is in the background.
+    reached_by: Stored<computer::Reached>,
+    keeps_in_touch: Signal<bool>,
     /// The root's owner, which the store was made under: what its effects
     /// start lives as long as it does.
     owner: Owner,
@@ -252,6 +260,7 @@ impl Store {
             shells,
             awake,
             places,
+            carrier,
         } = computer;
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
@@ -293,8 +302,16 @@ impl Store {
             finds: stored(HashMap::new()),
             closing: stored(false),
             noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
+            carrier: stored(carrier),
+            reached_by: stored(computer::Reached::default()),
+            keeps_in_touch: signal(false),
             owner: Owner::current(),
         };
+        store.run_news(told);
+        if store.is_a_phones() {
+            store.run_on_a_phone();
+            return store;
+        }
         set_interval(CLOCK_TICK, move || {
             store.read_clock();
             store.report(|agents, now, reports| agents.tidy(now, reports));
@@ -312,7 +329,6 @@ impl Store {
         store.run_terminals(wrote);
         store.run_background();
         store.run_calls(calls);
-        store.run_news(told);
         for agent in Agent::ALL {
             store.ask_offers(agent);
         }
@@ -504,7 +520,10 @@ impl Store {
         self.owner.run(|| self.carry_out(outcome.effects));
     }
 
-    fn carry_out(&self, effects: Vec<Effect>) {
+    fn carry_out(&self, mut effects: Vec<Effect>) {
+        if self.is_a_phones() {
+            effects = self.on_a_phone(effects);
+        }
         for effect in effects {
             match effect {
                 Effect::Order(order) => self.order(order),
@@ -572,6 +591,7 @@ impl Store {
                 Effect::TypeRun(id) => self.type_run(id),
                 Effect::News(order) => self.order_news(order),
                 Effect::Skills(order) => self.order_skills(order),
+                Effect::Computer(order) => self.order_computer(order),
             }
         }
     }
@@ -637,7 +657,11 @@ impl Store {
 
     /// Lets the user choose files to go with the thread's next message.
     pub(crate) fn attach(&self, thread: ThreadId) {
-        let folder = self.peek(|model| model::select::folder(model, thread));
+        let folder = self.peek(|model| {
+            // The folder is on the computer, and the files are the phone's.
+            let is_here = model.computer.is_none();
+            is_here.then(|| model::select::folder(model, thread))?
+        });
         let mut dialog = file_dialog().title("Attach files");
         if let Some(folder) = folder {
             dialog = dialog.directory(folder.to_string());
@@ -728,8 +752,13 @@ impl Store {
             of.work = unsaved.work;
             of.talk = unsaved.talk;
         });
+        self.is_kept(why.map_or(Ok(()), Err));
+    }
+
+    /// The user is told of what is not.
+    fn is_kept(&self, kept: storage::Kept) {
         if !self.closing.get() {
-            self.dispatch(Message::Unkept(UnkeptMessage::Saved(why)));
+            self.dispatch(Message::Unkept(UnkeptMessage::Saved(kept.err())));
         }
     }
 

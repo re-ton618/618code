@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::agent::{Agent, Effort, Limits, Millis, Permission};
 use crate::model::bar::Bar;
 use crate::model::capri::talk::Talk;
+use crate::model::computer;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
@@ -26,12 +27,17 @@ use crate::model::settings::{
 };
 use crate::model::windows::SavedLayout;
 use crate::readable::{self, LeftOut, List, Readable};
+use crate::remote::docs::Docs;
 use crate::theme;
 
 pub(crate) const SETTINGS_KEY: &str = "618code.settings.v1";
 pub(crate) const LAYOUT_KEY: &str = "618code.layout.v1";
 pub(crate) const WORK_KEY: &str = "618code.work.v1";
 pub(crate) const TALK_KEY: &str = "618code.capri.v1";
+/// On a phone: which computer it is paired with and what that is still to be
+/// told, and the last that it told.
+pub(crate) const COMPUTER_KEY: &str = "618code.computer.v1";
+pub(crate) const COPY_KEY: &str = "618code.copy.v1";
 
 /// The settings that are kept. One added later takes its default, so
 /// earlier saves keep loading.
@@ -76,6 +82,7 @@ impl Readable for SavedCapri {}
 impl Readable for SavedBar {}
 impl Readable for Alerts {}
 impl Readable for Figures {}
+impl Readable for Docs {}
 
 /// The items of the bar under the workspace, by what each is kept as.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -328,6 +335,28 @@ pub(crate) fn load_talk(epoch: Millis) -> Talk {
 
 pub(crate) fn save_talk(talk: &Talk, epoch: Millis) -> Kept {
     save(TALK_KEY, &talk.saved(epoch))
+}
+
+pub(crate) fn load_computer() -> computer::Kept {
+    load(COMPUTER_KEY).0.unwrap_or_default()
+}
+
+pub(crate) fn save_computer(kept: &computer::Kept) -> Kept {
+    save(COMPUTER_KEY, kept)
+}
+
+pub(crate) fn load_copy() -> Docs {
+    load(COPY_KEY).0.unwrap_or_default()
+}
+
+pub(crate) fn save_copy(copy: &Docs) -> Kept {
+    save(COPY_KEY, copy)
+}
+
+/// The phone is to know nothing of the computer any more.
+pub(crate) fn forget_computer() {
+    Storage::remove_item(COMPUTER_KEY);
+    Storage::remove_item(COPY_KEY);
 }
 
 /// As much as can be read of what is kept under `key`, none where there is

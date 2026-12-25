@@ -14,7 +14,7 @@ use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
-use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
+use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, computer, subagents};
 use crate::agent::Agent;
 use crate::{format, plain};
 
@@ -274,6 +274,9 @@ pub(crate) fn last_line(model: &Model, id: ThreadId) -> SharedString {
     let Some(thread) = model.threads.get(&id) else {
         return SharedString::default();
     };
+    if let Some(says) = computer::says(model, id) {
+        return says;
+    }
     thread
         .conversation
         .iter()

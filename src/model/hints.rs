@@ -430,6 +430,11 @@ impl Model {
 
 // Selects.
 
+/// The thread in whose field the menu is open, or would be.
+pub(super) fn typed_in(model: &Model) -> Option<ThreadId> {
+    model.hints.open.as_ref().map(|(thread, _)| *thread)
+}
+
 /// What is to be looked for, and in which names; none while no file is.
 pub(crate) fn wanted(model: &Model) -> Option<(Arc<Names>, String)> {
     let (thread, token) = model.hints.open.as_ref()?;

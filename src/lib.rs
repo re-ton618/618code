@@ -4,10 +4,14 @@
 
 mod agent;
 mod agents;
+#[cfg(target_os = "android")]
+mod android;
 pub mod app;
 mod awake;
 mod cli;
 mod clock;
+#[allow(dead_code)] // Not all of the phone's app is joined yet.
+mod device;
 mod editors;
 mod files;
 mod format;
@@ -50,6 +54,8 @@ fn native(registry: &mut Registry) {
     // arguments of their own.
     #[cfg(not(test))]
     cli::run_if_asked();
+    #[cfg(target_os = "android")]
+    android::log_panics();
     registry.register::<App>();
 }
 
@@ -60,6 +66,8 @@ pub(crate) struct Computer {
     pub(crate) awake: Arc<dyn awake::Awake>,
     /// Where the agents keep what they used.
     pub(crate) places: ledger::Places,
+    /// What runs the line to the user's phones, or to the computer.
+    pub(crate) carrier: Arc<dyn remote::link::Carrier>,
 }
 
 impl Computer {
@@ -73,6 +81,7 @@ impl Computer {
                 home: std::env::home_dir(),
                 data: data_dir(),
             },
+            carrier: Arc::new(remote::link::Iroh),
         }
     }
 }
@@ -119,7 +128,9 @@ fn on_a_phone() -> impl IntoElement {
     let epoch = store::Store::epoch();
     let settings = storage::load_settings();
     let mut model = model::Model::new(settings, &storage::load_work(), epoch, None);
-    model.computer = Some(model::computer::State::default());
+    // Both hear and speak at the computer only.
+    (model.settings.voice.on, model.settings.capri.on) = (false, false);
+    model.restore_computer(storage::load_computer(), storage::load_copy(), epoch);
     let calls = instance::Ours::unreached().calls;
     let reached = agents::Reached::installed();
     let store = provided(model, epoch, reached, Computer::installed(), calls);
