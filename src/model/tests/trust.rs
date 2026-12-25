@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent::{Brought, Command, Decision, RequestId, Slashes, Trust};
+use crate::model::aim;
 use crate::model::commands::{self, Message as CommandMessage};
 use crate::model::projects::Message as ProjectMessage;
 use crate::model::side_questions;
@@ -58,6 +59,29 @@ fn a_turn_waits_for_it_as_for_any_approval() {
         project.as_object_mut().unwrap().remove("trust");
     }
     assert!(read(&kept).iter().all(Option::is_none));
+}
+
+#[test]
+fn no_text_answers_it() {
+    let mut model = model();
+    report(&mut model, LOGIN, [Event::Brings(brought("a"))]);
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(LOGIN, "Let it run".into()),
+    );
+    assert!(model.threads[&LOGIN].asks().is_none());
+    assert_eq!(aim::line(&model, LOGIN), None);
+    let sent = threads(&mut model, ThreadMessage::Sent(LOGIN));
+    let answers = |of: &&Command| {
+        matches!(
+            of,
+            Command::Reply { .. } | Command::Decide { .. } | Command::Trust(_)
+        )
+    };
+    assert_eq!(orders(&sent).iter().filter(|of| answers(of)).count(), 0);
+    assert!(model.threads[&LOGIN].desk.draft.is_empty(), "it went on");
+    assert_eq!(model.threads[&LOGIN].status, Status::AwaitsApproval);
+    assert_eq!(trust(&model, LOGIN), None);
 }
 
 #[test]

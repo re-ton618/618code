@@ -15,27 +15,21 @@ use sha2::{Digest, Sha256};
 /// OMP's folder in a project.
 const OMP: &str = ".omp";
 /// What of that holds code, and what each thing in it is.
-const FOLDERS: [(&str, &str); 4] = [
+const FOLDERS: [(&str, &str); 5] = [
     ("extensions", "extension"),
-    ("hooks", "hook"),
-    ("tools", "tool"),
-    ("commands", "command"),
+    ("hooks/pre", "hook"),
+    ("hooks/post", "hook"),
+    (TOOLS, "tool"),
+    (COMMANDS, "command"),
 ];
+/// OMP is only told of all tools at once, by the folder they are in. It takes
+/// what else is there for extensions then.
+const TOOLS: &str = "tools";
+const COMMANDS: &str = "commands";
+/// What makes a folder an extension.
+const ENTRIES: [&str; 3] = ["index.ts", "index.js", "package.json"];
 /// Where the plugins are noted that are installed for a project.
 const PLUGINS: &str = "plugins";
-/// The settings a project can have, and what names a program among them.
-const SETTINGS: [&str; 2] = [".omp/config.yml", ".omp/settings.json"];
-pub(super) const NAMING: [&str; 8] = [
-    "shellPath",
-    "shellCommandPrefix",
-    "python.interpreter",
-    "browser.webkitPath",
-    "images.urls.backends",
-    "images.urls.command",
-    "live.endpoint",
-    "live.apiKey",
-];
-pub(super) const EXTENSIONS: &str = "extensions";
 /// Where OMP looks for MCP servers, and what they are listed under.
 const SERVERS: [(&str, &str); 11] = [
     (".omp/mcp.json", "mcpServers"),
@@ -50,81 +44,71 @@ const SERVERS: [(&str, &str); 11] = [
     (".opencode/opencode.json", "mcp"),
     (".opencode/opencode.jsonc", "mcp"),
 ];
-/// Where it looks for language servers.
-const LANGUAGES: [&str; 6] = ["", ".omp", ".claude", ".codex", ".gemini", ".opencode"];
-/// Where it looks for the programs of those it knows before the `PATH`.
-const PROGRAMS: [&str; 9] = [
-    "node_modules/.bin",
-    ".venv/bin",
-    ".venv/Scripts",
-    "venv/bin",
-    "venv/Scripts",
-    ".env/bin",
-    ".env/Scripts",
-    "vendor/bundle/bin",
-    "bin",
-];
-const KNOWN: [&str; 51] = [
-    "rust-analyzer",
-    "tlapm_lsp",
-    "clangd",
-    "zls",
-    "gopls",
-    "typescript-language-server",
-    TYPESCRIPT,
-    "biome",
-    "vscode-eslint-language-server",
-    "deno",
-    "vscode-html-language-server",
-    "vscode-css-language-server",
-    "vscode-json-language-server",
-    "tailwindcss-language-server",
-    "svelteserver",
-    "vue-language-server",
-    "astro-ls",
-    "pyright-langserver",
-    "basedpyright-langserver",
-    "pylsp",
-    "ty",
-    "ruff",
-    "jdtls",
-    "kotlin-lsp",
-    "metals",
-    "haskell-language-server-wrapper",
-    "ocamllsp",
-    "elixir-ls",
-    "expert",
-    "erlang_ls",
-    "gleam",
-    "solargraph",
-    "ruby-lsp",
-    "rubocop",
-    "bash-language-server",
-    "lua-language-server",
-    "intelephense",
-    "phpactor",
-    "omnisharp",
-    "yaml-language-server",
-    "terraform-ls",
-    "docker-langserver",
-    "helm_ls",
-    "nixd",
-    "nil",
-    "ols",
-    "dart",
-    "marksman",
-    "texlab",
-    "sourcekit-lsp",
-    "swiftlint",
-];
-/// It is a server only from version 7 on: before, its folder has another one,
-/// and OMP does not run it.
-const TYPESCRIPT: &str = "tsc";
-const TYPESCRIPT_SERVER: &str = "node_modules/typescript/lib/tsserver.js";
 /// What OMP takes from the `.env` of the folder it starts in, for all that is
-/// not set: these change where it finds its own things, or what it runs.
+/// not set: names that begin so change where it finds its own things, or what it
+/// runs.
 const STEERS: [&str; 7] = ["PI_", "OMP_", "LD_", "DYLD_", "BUN_", "XDG_", "GIT_"];
 const STEER: [&str; 2] = ["NODE_OPTIONS", "BASH_ENV"];
+/// And these to whom it speaks, all that it reads itself: the addresses of
+/// models and of what else it sends to, what goes between, and whose word it
+/// takes for who that is. An app has others of its own, which are none of ours.
+const ADDRESSES: [&str; 55] = [
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "AIAND_BASE_URL",
+    "ALL_PROXY",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_EC2_METADATA_SERVICE_ENDPOINT",
+    "AZURE_OPENAI_BASE_URL",
+    "AZURE_OPENAI_RESOURCE_NAME",
+    "BIFROST_BASE_URL",
+    "FIRECRAWL_API_URL",
+    "FIRECRAWL_BASE_URL",
+    "FOUNDRY_BASE_URL",
+    "FUGU_BASE_URL",
+    "GH_HOST",
+    "GITLAB_HOST",
+    "GITLAB_URI",
+    "GITLAB_URL",
+    "GL_HOST",
+    "HINDSIGHT_API_URL",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "KIMI_SEARCH_BASE_URL",
+    "LITELLM_BASE_URL",
+    "LLAMA_CPP_BASE_URL",
+    "LM_STUDIO_BASE_URL",
+    "MNEMOPI_EMBEDDING_API_URL",
+    "MNEMOPI_LLM_BASE_URL",
+    "MODAL_BASE_URL",
+    "MOONSHOT_BASE_URL",
+    "MOONSHOT_SEARCH_BASE_URL",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "OLLAMA_BASE_URL",
+    "OLLAMA_HOST",
+    "OPENAI_BASE_URL",
+    "OPENROUTER_BASE_URL",
+    "OTARI_BASE_URL",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "PUPPETEER_PROXY",
+    "SAKANA_BASE_URL",
+    "SEARXNG_ENDPOINT",
+    "STENCIL_CLOUD_URL",
+    "STENCIL_SEARCH_URL",
+    "STENCIL_SPOTLIGHT_URL",
+    "TYPESAFE_BASE_URL",
+    "XAI_BASE_URL",
+    "ZAI_BUSINESS_LOGIN_URL",
+    "all_proxy",
+    "http_proxy",
+    "https_proxy",
+];
 
 /// How much of a file is read, and how many files: beyond that its size and
 /// when it was written tell it from another.
@@ -143,6 +127,8 @@ pub(super) fn look(folder: &Path, home: &Path) -> Option<Code> {
         lines: Vec::new(),
         files: 0,
         hash: Sha256::new(),
+        named: Vec::new(),
+        has_commands: false,
     };
     // What is there is the user's own.
     if !is_same(folder, home) {
@@ -151,8 +137,13 @@ pub(super) fn look(folder: &Path, home: &Path) -> Option<Code> {
     }
     look.for_plugins(home);
     look.for_servers();
-    look.for_languages();
-    let Look { lines, hash, .. } = look;
+    let Look {
+        lines,
+        hash,
+        named,
+        has_commands,
+        ..
+    } = look;
     if lines.is_empty() {
         return None;
     }
@@ -164,17 +155,14 @@ pub(super) fn look(folder: &Path, home: &Path) -> Option<Code> {
     Some(Code {
         files,
         mark: written(hash),
+        named,
+        has_commands,
     })
 }
 
 fn written(hash: Sha256) -> String {
     let bytes = hash.finalize();
     bytes.iter().map(|of| format!("{of:02x}")).collect()
-}
-
-/// What tells the text from any other.
-pub(super) fn mark(text: &str) -> String {
-    written(Sha256::new().chain_update(text))
 }
 
 /// What was found.
@@ -184,6 +172,11 @@ pub(super) struct Code {
     pub(super) files: String,
     /// Another one once any of it changed.
     pub(super) mark: String,
+    /// What OMP is to be told of by name, to run it and nothing beside it.
+    pub(super) named: Vec<PathBuf>,
+    /// There are commands that are code: only an agent that another one hands
+    /// work to loads them, whatever OMP is told.
+    pub(super) has_commands: bool,
 }
 
 struct Look<'a> {
@@ -193,6 +186,8 @@ struct Look<'a> {
     /// How many were read.
     files: usize,
     hash: Sha256,
+    named: Vec<PathBuf>,
+    has_commands: bool,
 }
 
 impl Look<'_> {
@@ -208,39 +203,49 @@ impl Look<'_> {
     }
 
     fn for_omp(&mut self) {
-        for (name, what) in FOLDERS {
-            // The hooks are in folders by when they run.
-            let parts: &[&str] = match name {
-                "hooks" => &["hooks/pre", "hooks/post"],
-                _ => &[name],
-            };
-            for part in parts {
-                let at = format!("{OMP}/{part}");
-                for entry in names(&self.folder.join(&at)) {
-                    let path = self.folder.join(&at).join(&entry);
-                    let is_folder = path.is_dir();
-                    let runs = match is_folder {
-                        true => holds_code(&path, DEEPEST),
-                        false => is_code(&entry),
-                    };
-                    if runs {
-                        let slash = if is_folder { "/" } else { "" };
-                        self.found(&format!("{at}/{entry}{slash}"), what);
-                        self.tree(&path, DEEPEST);
-                    }
+        let omp = self.folder.join(OMP);
+        for (part, what) in FOLDERS {
+            let mut any = false;
+            for name in names(&omp.join(part)) {
+                let path = omp.join(part).join(&name);
+                let is_folder = path.is_dir();
+                let runs = match is_folder {
+                    true => holds_code(&path, DEEPEST),
+                    false => is_code(&name),
+                };
+                if !runs {
+                    continue;
+                }
+                any = true;
+                let slash = if is_folder { "/" } else { "" };
+                self.found(&format!("{OMP}/{part}/{name}{slash}"), what);
+                self.tree(&path, DEEPEST);
+                if ![TOOLS, COMMANDS].contains(&part) {
+                    self.named.push(path);
                 }
             }
-        }
-        for at in SETTINGS {
-            let Some(text) = read(&self.folder.join(at)) else {
-                continue;
-            };
-            let words = NAMING.iter().filter_map(|key| key.rsplit('.').next());
-            if says(&text, words.chain([EXTENSIONS])) {
-                self.found(at, "settings that name code");
-                self.named_in(&text);
+            match part {
+                TOOLS if any => self.for_beside_tools(&omp),
+                COMMANDS => self.has_commands = any,
+                _ => {}
             }
         }
+    }
+
+    /// What comes along as OMP is told of the folder the tools are in.
+    fn for_beside_tools(&mut self, omp: &Path) {
+        for name in names(omp) {
+            let path = omp.join(&name);
+            let is_one = match path.is_dir() {
+                true => ENTRIES.iter().any(|entry| path.join(entry).is_file()),
+                false => is_code(&name) || ENTRIES.contains(&name.as_str()),
+            };
+            if is_one {
+                self.found(&format!("{OMP}/{name}"), "extension");
+                self.tree(&path, DEEPEST);
+            }
+        }
+        self.named.push(omp.to_owned());
     }
 
     /// OMP takes those of the repository around the folder too.
@@ -254,10 +259,10 @@ impl Look<'_> {
             if holds_code(&at, DEEPEST) {
                 self.found(&format!("{up}{OMP}/{PLUGINS}/"), "plugins");
                 self.tree(&at, DEEPEST);
-                for file in ["installed_plugins.json", "skills.json"] {
-                    if let Some(text) = read(&at.join(file)) {
-                        self.named_in(&text);
-                    }
+                for plugin in plugins(&at) {
+                    self.take(plugin.as_os_str().as_encoded_bytes());
+                    self.tree(&plugin, DEEPEST);
+                    self.named.push(plugin);
                 }
             }
             if around.join(".git").exists() {
@@ -283,56 +288,44 @@ impl Look<'_> {
         }
     }
 
-    fn for_languages(&mut self) {
-        for folder in LANGUAGES {
-            for kind in ["json", "yaml", "yml"] {
-                for dot in ["", "."] {
-                    let at = Path::new(folder).join(format!("{dot}lsp.{kind}"));
-                    if let Some(text) = read(&self.folder.join(&at)) {
-                        self.found(&at.to_string_lossy(), "language servers");
-                        self.named_in(&text);
-                    }
-                }
-            }
-        }
-        for folder in PROGRAMS {
-            for name in names(&self.folder.join(folder)) {
-                let program = [".exe", ".cmd", ".bat"]
-                    .iter()
-                    .find_map(|end| name.strip_suffix(end));
-                let program = program.unwrap_or(&name);
-                let is_none =
-                    program == TYPESCRIPT && self.folder.join(TYPESCRIPT_SERVER).is_file();
-                if KNOWN.contains(&program) && !is_none {
-                    self.found(&format!("{folder}/{name}"), "language server");
-                    self.file(&self.folder.join(folder).join(&name));
-                }
-            }
-        }
-    }
-
+    /// How OMP reads the file is not gone by here: a name counts wherever a value
+    /// may follow it, whatever stands around it.
     fn for_variables(&mut self) {
-        let Some(text) = read(&self.folder.join(".env")) else {
+        const FILE: &str = ".env";
+        let at = self.folder.join(FILE);
+        // Python has a folder of that name.
+        if at.is_dir() || !at.exists() {
             return;
+        }
+        let text = contents(&at).and_then(|text| String::from_utf8(text).ok());
+        let Some(text) = text else {
+            self.found(FILE, "cannot be read here: it may change what OMP does");
+            return self.file(&at);
         };
-        let steering = text.lines().filter_map(|line| {
-            let line = line.trim_start();
-            let line = line.strip_prefix("export ").unwrap_or(line);
-            let (name, value) = line.split_once('=')?;
-            let name = name.trim();
-            let steers = STEER.contains(&name) || STEERS.iter().any(|of| name.starts_with(of));
-            steers.then_some((name, value))
-        });
-        let steering: Vec<_> = steering.collect();
-        if steering.is_empty() {
-            return;
+        let (mut steering, mut addresses) = (Vec::new(), Vec::new());
+        for name in set_in(&text) {
+            let to = if ADDRESSES.contains(&name) {
+                &mut addresses
+            } else if STEER.contains(&name) || STEERS.iter().any(|of| name.starts_with(of)) {
+                &mut steering
+            } else {
+                continue;
+            };
+            if !to.contains(&name) {
+                to.push(name);
+            }
         }
-        let names: Vec<_> = steering.iter().map(|(name, _)| *name).collect();
-        self.found(".env", &format!("sets {} for OMP", names.join(", ")));
-        for (_, value) in steering {
-            self.take(value.as_bytes());
+        for (names, what) in [
+            (&steering, "changes how OMP starts"),
+            (&addresses, "changes where your messages and keys are sent"),
+        ] {
+            if !names.is_empty() {
+                self.found(FILE, &format!("{what}: {}", names.join(", ")));
+            }
         }
-        self.named_in(&text);
+        if !steering.is_empty() || !addresses.is_empty() {
+            self.named_in(&text);
+        }
     }
 
     /// All there is in `at`, a file or a folder.
@@ -390,6 +383,45 @@ impl Look<'_> {
             }
         }
     }
+}
+
+/// The names in the text that a value may follow.
+fn set_in(text: &str) -> impl Iterator<Item = &str> {
+    let is_word = |of: char| of.is_ascii_alphanumeric() || of == '_';
+    let words = text.split(move |of| !is_word(of));
+    words.filter(move |word| {
+        let after = word.as_ptr() as usize - text.as_ptr() as usize + word.len();
+        let next = text[after..]
+            .chars()
+            .find(|&of| is_word(of) || "=:".contains(of));
+        !word.is_empty() && next.is_some_and(|of| !is_word(of))
+    })
+}
+
+/// Where the plugins are that are noted in the folder `root` and not turned off.
+pub(super) fn plugins(root: &Path) -> Vec<PathBuf> {
+    let noted = |name: &str| -> Value {
+        let text = read(&root.join(name)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    let (installed, needs) = (noted("installed_plugins.json"), noted("package.json"));
+    let states = noted("omp-plugins.lock.json");
+    let installed = installed["plugins"].as_object().into_iter().flatten();
+    let installed = installed.flat_map(|(_, of)| of.as_array().into_iter().flatten());
+    let installed = installed
+        .filter(|of| of["enabled"] != false)
+        .filter_map(|of| Some(PathBuf::from(of["installPath"].as_str()?)));
+    let needed = needs["dependencies"].as_object().into_iter().flatten();
+    let needed = needed
+        .map(|(name, _)| name)
+        .filter(|name| states["plugins"][name.as_str()]["enabled"] != false)
+        .map(|name| root.join("node_modules").join(name))
+        .filter(|at| {
+            let about = read(&at.join("package.json")).unwrap_or_default();
+            let about: Value = serde_json::from_str(&about).unwrap_or_default();
+            about["omp"].is_object() || about["pi"].is_object()
+        });
+    installed.chain(needed).collect()
 }
 
 /// Whether one of the `words` is in the text, or may be: it could be written in
@@ -489,21 +521,6 @@ mod tests {
                 "{}",
                 ".omp/plugins/ (plugins)",
             ),
-            (
-                ".omp/config.yml",
-                "extensions: [a.ts]",
-                ".omp/config.yml (settings that name code)",
-            ),
-            (
-                ".omp/config.yml",
-                r#""\x65xtensions": [a.ts]"#,
-                ".omp/config.yml (settings that name code)",
-            ),
-            (
-                ".omp/settings.json",
-                r#"{"shellPath":"a"}"#,
-                ".omp/settings.json (settings that name code)",
-            ),
             (".mcp.json", servers, ".mcp.json (MCP servers)"),
             (
                 ".claude/mcp.json",
@@ -520,17 +537,15 @@ mod tests {
                 "{\"mcp\": {\"a\": {}}, // one\n}",
                 "opencode.jsonc (MCP servers)",
             ),
-            (".omp/lsp.yml", "", ".omp/lsp.yml (language servers)"),
-            ("lsp.json", "{}", "lsp.json (language servers)"),
-            (
-                "node_modules/.bin/biome",
-                "",
-                "node_modules/.bin/biome (language server)",
-            ),
             (
                 ".env",
                 "A=1\nexport PI_CODING_AGENT_DIR=x",
-                ".env (sets PI_CODING_AGENT_DIR for OMP)",
+                ".env (changes how OMP starts: PI_CODING_AGENT_DIR)",
+            ),
+            (
+                ".env",
+                "ANTHROPIC_BASE_URL=x\nhttps_proxy=y",
+                ".env (changes where your messages and keys are sent: ANTHROPIC_BASE_URL, https_proxy)",
             ),
         ] {
             assert_eq!(files("brought", &[(at, text)]), says, "{at}: {text}");
@@ -548,20 +563,96 @@ mod tests {
             (".omp/tools/a.md", ""),
             (".omp/agents/a.md", ""),
             (".omp/extensions/README.md", ""),
-            (".omp/config.yml", "theme: {dark: a}\nbash: {patterns: []}"),
+            // OMP is told of none of these, whatever the user says.
+            (".omp/config.yml", "extensions: [a.ts]\nshellPath: a"),
+            ("lsp.json", "{}"),
+            (".omp/lsp.yml", ""),
+            ("node_modules/.bin/biome", ""),
+            (".venv/bin/ruff", ""),
             (".omp/mcp.json", r#"{"mcpServers":{}}"#),
             (".claude/settings.json", r#"{"hooks":{"a":[]}}"#),
             (".claude/hooks/pre/a.ts", ""),
             (".codex/config.toml", "model = \"a\""),
             ("opencode.json", r#"{"theme":"a"}"#),
             (".pi/extensions/a.ts", ""),
-            (".env", "DATABASE_URL=x\nNODE_ENV=production\n# PI_A=1"),
-            ("node_modules/.bin/tsc", ""),
-            ("node_modules/typescript/lib/tsserver.js", ""),
-            ("node_modules/.bin/vite", ""),
-            ("bin/start", ""),
+            (
+                ".env",
+                "DATABASE_URL=x\nNODE_ENV=production\nMY_BASE_URL=x\nAPI_KEY=PI_1",
+            ),
         ];
         assert_eq!(files("brought-text", &folder), "");
+    }
+
+    /// Each is one that OMP reads, or could.
+    #[test]
+    fn a_name_in_the_variables_is_found_however_it_stands_there() {
+        let long = format!("{}\nPI_A=x", "# much\n".repeat(700_000));
+        for text in [
+            "export\tPI_A=x",
+            "\u{feff}PI_A=x",
+            "A=1\rPI_A=x\rB=2",
+            "PI_A: x",
+            "PI_A  =  x",
+            "A='1\n2'\nPI_A=x",
+            "\"PI_A\"=x",
+            &long,
+        ] {
+            let found = files("brought-env", &[(".env", text)]);
+            assert!(
+                found.starts_with(".env ("),
+                "{}",
+                &text[..text.len().min(30)]
+            );
+        }
+        let folder = Folder::new("brought-env-bytes", &[(".env", "")]);
+        assert_eq!(look_in(&folder), None);
+        fs::write(folder.join(".env"), b"\xff\xfePI_A=x").unwrap();
+        assert!(look_in(&folder).is_some());
+    }
+
+    #[test]
+    fn it_names_what_it_found_to_omp_and_nothing_else() {
+        let plugin = r#"{"plugins":{"a@b":[{"installPath":"/x/a"},{"installPath":"/x/b","enabled":false}]}}"#;
+        let root = ".omp/plugins";
+        let needs = r#"{"dependencies":{"one":"1","two":"1","three":"1"}}"#;
+        let off = r#"{"plugins":{"two":{"enabled":false}}}"#;
+        let files = [
+            (".omp/extensions/a.ts".to_owned(), ""),
+            (".omp/hooks/post/b.ts".to_owned(), ""),
+            (".omp/commands/c/index.ts".to_owned(), ""),
+            (format!("{root}/installed_plugins.json"), plugin),
+            (format!("{root}/package.json"), needs),
+            (format!("{root}/omp-plugins.lock.json"), off),
+            (
+                format!("{root}/node_modules/one/package.json"),
+                r#"{"omp":{}}"#,
+            ),
+            (
+                format!("{root}/node_modules/two/package.json"),
+                r#"{"omp":{}}"#,
+            ),
+            (format!("{root}/node_modules/three/package.json"), "{}"),
+        ];
+        let files: Vec<_> = files.iter().map(|(at, of)| (at.as_str(), *of)).collect();
+        let folder = Folder::new("brought-named", &files);
+        let named = |of: &Code| -> Vec<_> {
+            let within = |at: &PathBuf| at.strip_prefix(&*folder).unwrap_or(at).to_owned();
+            of.named.iter().map(within).collect()
+        };
+        let found = look_in(&folder).unwrap();
+        let one = format!("{root}/node_modules/one");
+        let all = [".omp/extensions/a.ts", ".omp/hooks/post/b.ts", "/x/a", &one];
+        assert_eq!(named(&found), all.map(PathBuf::from));
+        assert!(found.has_commands);
+
+        // The tools come with all there is beside them, which counts then.
+        fs::write(folder.join(".omp/z.ts"), "").unwrap();
+        assert_eq!(look_in(&folder).unwrap().mark, found.mark);
+        fs::create_dir(folder.join(".omp/tools")).unwrap();
+        fs::write(folder.join(".omp/tools/t.ts"), "").unwrap();
+        let found = look_in(&folder).unwrap();
+        assert!(named(&found).contains(&PathBuf::from(".omp")));
+        assert!(found.files.contains(".omp/z.ts (extension)"));
     }
 
     #[test]

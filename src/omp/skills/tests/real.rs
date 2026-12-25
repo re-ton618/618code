@@ -11,9 +11,9 @@ use super::*;
 use crate::omp::process::{Installed, Program};
 
 /// The real OMP in a home of its own.
-struct Home {
-    at: PathBuf,
-    omp: Installed,
+pub(in crate::omp) struct Home {
+    pub(in crate::omp) at: PathBuf,
+    pub(in crate::omp) omp: Installed,
 }
 
 const SETTINGS: &str = "# by hand\ntheme:\n    dark:   nord     # nice\n\
@@ -25,7 +25,7 @@ const SERVERS: &str = "{\n    \"disabledServers\": [\"other\"],\n    \"mcpServer
 
 impl Home {
     /// `name` is one test's alone.
-    fn new(name: &str) -> Self {
+    pub(in crate::omp) fn new(name: &str) -> Self {
         let at = std::env::current_dir().unwrap();
         let at = at.join(format!("target/618code-omp-{name}-{}", std::process::id()));
         fs::create_dir_all(at.join("home/.omp/agent")).unwrap();

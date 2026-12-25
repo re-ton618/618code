@@ -1,5 +1,5 @@
 #[cfg(unix)]
-mod real;
+pub(in crate::omp) mod real;
 
 use super::*;
 use crate::model::voice::engines::Secret;

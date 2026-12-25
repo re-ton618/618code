@@ -142,8 +142,8 @@ pub(crate) fn ask(
         Way::Asks {
             files,
             mark,
-            without_own,
-        } => Err(Untold::Brings(guard::question(files, mark, without_own))),
+            has_commands,
+        } => Err(Untold::Brings(guard::question(files, mark, has_commands))),
     }
 }
 

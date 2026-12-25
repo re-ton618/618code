@@ -395,9 +395,9 @@ impl Omp {
                     Ok(Way::Asks {
                         files,
                         mark,
-                        without_own,
+                        has_commands,
                     }) => {
-                        let asked = guard::question(files, mark, without_own);
+                        let asked = guard::question(files, mark, has_commands);
                         tell(Event::Brings(asked.clone()));
                         link.held = Some(asked);
                         self.links.insert(thread, link);

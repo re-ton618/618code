@@ -1,12 +1,17 @@
 //! How OMP is started in a folder: what that brings runs only where the user
 //! said so, for just what is there now ([`super::brought`]).
 //!
-//! Elsewhere OMP finds none of it, nor what an agent puts there while it works:
-//! OMP loads an extension at once as the settings beside it change. What the
-//! user has for all folders goes on. `--no-extensions` leaves that out as well,
-//! so it is named again; OMP has no way to name a command of the user's that is
-//! code, nor a plugin. Where there are such, only a folder that brings something
-//! is without them, and the question says so.
+//! OMP finds nothing by itself (`--no-extensions`): it would load an extension at
+//! once as the settings beside it change, so also what an agent puts there while
+//! it works. What may run is named to it: what the user has for all folders and,
+//! where they said so, what the folder brought as they were asked. MCP servers
+//! have no names there, but OMP looks for them only as it starts.
+//!
+//! What it has no way to be told of by name stays off in every folder: extensions
+//! and programs that a project's settings name, language servers of a project,
+//! which it looks for as it needs one, and commands that are code. Those it still
+//! loads in an agent that another one hands work to: where the user said no to
+//! some, no agent hands on any.
 //!
 //! All of this was seen in runs of OMP 19.8.14.
 
@@ -15,10 +20,24 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::brought::{self, EXTENSIONS, NAMING, holds_code, names, read, says};
+use super::brought::{self, holds_code, plugins, read, says};
 use super::process::Programs;
 use super::{home, own};
 use crate::agent::{Brought, Permission, Trust};
+
+/// The settings that name a program or whom to speak to: a project has no say in
+/// them.
+const NAMING: [&str; 8] = [
+    "shellPath",
+    "shellCommandPrefix",
+    "python.interpreter",
+    "browser.webkitPath",
+    "images.urls.backends",
+    "images.urls.command",
+    "live.endpoint",
+    "live.apiKey",
+];
+const EXTENSIONS: &str = "extensions";
 
 /// How a process is to start in a folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,7 +48,7 @@ pub(super) enum Way {
     Asks {
         files: String,
         mark: String,
-        without_own: bool,
+        has_commands: bool,
     },
 }
 
@@ -44,12 +63,12 @@ impl Way {
 }
 
 /// What the user is asked of a folder that brings the `files`.
-pub(super) fn question(files: String, mark: String, without_own: bool) -> Brought {
-    let mut why = "OMP runs this by itself as it starts here, whatever the permission. \
+pub(super) fn question(files: String, mark: String, has_commands: bool) -> Brought {
+    let mut why = "OMP takes this up by itself as it starts here, whatever the permission. \
         Let it run only if you trust where the folder comes from."
         .to_owned();
-    if without_own {
-        why.push_str(" Without it, your own OMP plugins and command files are off here too.");
+    if has_commands {
+        why.push_str(" Without it, an agent here cannot hand work to others.");
     }
     Brought {
         files: files.into(),
@@ -67,7 +86,7 @@ pub(super) fn way(
     trust: Option<&Trust>,
     permission: Permission,
 ) -> Result<Way, String> {
-    let own = Own::of(home::folder(""));
+    let own = Own(home::folder(""));
     way_with(&own, omp, folder, trust, permission)
 }
 
@@ -79,66 +98,69 @@ fn way_with(
     permission: Permission,
 ) -> Result<Way, String> {
     let brought = brought::look(Path::new(folder), &brought::home());
-    let Some(brought) = brought else {
-        // Whatever it lacks here would be missed for nothing.
-        let mut args = settings(&[], permission == Permission::Full)?;
-        if !own.is_lost {
-            args.extend(own.named(&own.settings(omp)));
+    let said = brought.as_ref().map(|brought| {
+        let trust = trust.filter(|trust| trust.mark == brought.mark);
+        (brought, trust.map(|trust| trust.runs))
+    });
+    let (allowed, refused) = match said {
+        Some((brought, None)) => {
+            return Ok(Way::Asks {
+                files: brought.files.clone(),
+                mark: brought.mark.clone(),
+                has_commands: brought.has_commands,
+            });
         }
-        return Ok(Way::Goes {
-            within: folder.to_owned(),
-            args,
-        });
+        Some((brought, Some(true))) => (Some(brought), None),
+        Some((brought, Some(false))) => (None, Some(brought)),
+        None => (None, None),
     };
-    match trust.filter(|trust| trust.mark == brought.mark.as_str()) {
-        None => Ok(Way::Asks {
-            files: brought.files,
-            mark: brought.mark,
-            without_own: own.is_lost,
-        }),
-        Some(trust) if trust.runs => Ok(Way::plain(folder)),
-        Some(_) => {
-            let theirs = own.settings(omp);
-            let own_or_none = |key: &str| {
-                let value = theirs.get(key).cloned().unwrap_or_default();
-                (key.to_owned(), value)
-            };
-            let mut args = settings(&NAMING.map(own_or_none), false)?;
-            args.extend(own.named(&theirs));
-            args.extend(["--cwd".to_owned(), folder.to_owned()]);
-            // OMP takes the variables of a `.env` where it is started.
-            Ok(Way::Goes {
-                within: own::nowhere()?.to_string_lossy().into_owned(),
-                args,
-            })
-        }
+    let theirs = own.settings(omp);
+    let mut all = json!({
+        "mcp": { "enableProjectConfig": allowed.is_some() },
+        "lsp": {
+            "projectConfig": false,
+            "localBinaries": false,
+            // The project's own checks, which run its code without a question.
+            "workspaceDiagnostics": refused.is_none() && permission == Permission::Full,
+        },
+    });
+    for key in NAMING {
+        let place = key.split('.').fold(&mut all, |all, part| &mut all[part]);
+        *place = theirs.get(key).cloned().unwrap_or_default();
     }
+    if refused.is_some_and(|brought| brought.has_commands) {
+        all["task"] = json!({ "maxRecursionDepth": 0 });
+    }
+    let settings = own::settings("folder.yml", &all.to_string())?;
+    let mut args = vec![
+        "--config".to_owned(),
+        settings,
+        "--no-extensions".to_owned(),
+    ];
+    let named = allowed.map_or(&[][..], |brought| &brought.named);
+    for at in own.named(&theirs).iter().chain(named) {
+        args.extend(["-e".to_owned(), at.to_string_lossy().into_owned()]);
+    }
+    let mut within = folder.to_owned();
+    if refused.is_some() {
+        args.extend(["--cwd".to_owned(), within]);
+        // OMP takes the variables of a `.env` where it is started.
+        within = own::nowhere()?.to_string_lossy().into_owned();
+    }
+    Ok(Way::Goes { within, args })
 }
 
-/// What the user has of OMP for all folders.
-struct Own {
-    folder: PathBuf,
-    /// Some of that cannot be named to OMP.
-    is_lost: bool,
-}
+/// What the user has of OMP for all folders, by where that is.
+struct Own(PathBuf);
 
 impl Own {
-    fn of(folder: PathBuf) -> Self {
-        let commands = folder.join("commands");
-        let has_command = |name: &String| holds_code(&commands.join(name), 0);
-        let plugins = folder.parent().map(|root| root.join("plugins"));
-        let is_lost = names(&commands).iter().any(has_command)
-            || plugins.is_some_and(|plugins| holds_code(&plugins, 1));
-        Self { folder, is_lost }
-    }
-
     /// Those settings of the user's that count here, by their names. OMP is
     /// asked only where the file may have one.
     fn settings(&self, omp: &dyn Programs) -> Map<String, Value> {
         let words = NAMING.iter().filter_map(|key| key.rsplit('.').next());
         let words: Vec<_> = words.chain([EXTENSIONS]).collect();
         let files = ["config.yml", "settings.json"];
-        let files = files.map(|file| read(&self.folder.join(file)));
+        let files = files.map(|file| read(&self.0.join(file)));
         if !files
             .iter()
             .flatten()
@@ -158,53 +180,31 @@ impl Own {
         list
     }
 
-    /// The arguments that name them, and nothing else that is code.
-    fn named(&self, settings: &Map<String, Value>) -> Vec<String> {
-        let mut args = vec!["--no-extensions".to_owned()];
-        let mut name = |at: &Path| {
-            args.extend(["-e".to_owned(), at.to_string_lossy().into_owned()]);
-        };
-        let extensions = self.folder.join(EXTENSIONS);
+    /// What is to be named to OMP of that.
+    fn named(&self, settings: &Map<String, Value>) -> Vec<PathBuf> {
+        let mut named = Vec::new();
         // The hooks and tools of a folder that is named come with it.
-        if ["hooks", "tools"].map(|of| holds_code(&self.folder.join(of), 2)) != [false; 2] {
-            name(&self.folder);
+        if ["hooks", "tools"].map(|of| holds_code(&self.0.join(of), 2)) != [false; 2] {
+            named.push(self.0.clone());
         }
+        let extensions = self.0.join(EXTENSIONS);
         if holds_code(&extensions, 2) {
-            name(&extensions);
+            named.push(extensions);
         }
         let more = settings.get(EXTENSIONS).and_then(Value::as_array);
-        for at in more.into_iter().flatten().filter_map(Value::as_str) {
-            // Any other would be one of the folder's.
-            let at = Path::new(at);
-            if at.is_absolute() || at.starts_with("~") {
-                name(at);
-            }
+        let more = more.into_iter().flatten().filter_map(Value::as_str);
+        // Any other would be one of the folder's.
+        let more = more.map(PathBuf::from);
+        named.extend(more.filter(|at| at.is_absolute() || at.starts_with("~")));
+        if let Some(root) = self.0.parent() {
+            named.extend(plugins(&root.join("plugins")));
         }
-        args
+        named
     }
 }
 
-/// The arguments that give OMP the app's file over all settings of the folder:
-/// no server that it names, and what is `named` in place of its own.
-/// `checks` lets a model have the project's own checks run without a question.
-fn settings(named: &[(String, Value)], checks: bool) -> Result<Vec<String>, String> {
-    let mut all = json!({
-        "mcp": { "enableProjectConfig": false },
-        "lsp": { "projectConfig": false, "localBinaries": false },
-    });
-    if !checks {
-        all["lsp"]["workspaceDiagnostics"] = false.into();
-    }
-    for (key, value) in named {
-        let place = key.split('.').fold(&mut all, |all, part| &mut all[part]);
-        *place = value.clone();
-    }
-    let text = all.to_string();
-    // OMP follows the file: another one is not to change under it.
-    let name = format!("folder-{}.yml", &brought::mark(&text)[..12]);
-    Ok(vec!["--config".to_owned(), own::settings(&name, &text)?])
-}
-
+#[cfg(all(test, unix))]
+mod real;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,14 +212,14 @@ mod tests {
 
     const LIST: &str = "config list --scope global --json";
 
-    fn args(own: &Folder, folder: &Folder, omp: &Fake) -> String {
+    fn args(own: &Folder, folder: &Folder, omp: &Fake, runs: bool) -> String {
         let folder = folder.to_str().unwrap();
-        let own = Own::of(own.join("agent"));
+        let own = Own(own.join("agent"));
         let way =
             |trust: Option<&Trust>| way_with(&own, omp, folder, trust, Permission::Ask).unwrap();
         let trust = match way(None) {
             Way::Goes { args, .. } => return args.join(" "),
-            Way::Asks { mark, .. } => Trust { runs: false, mark },
+            Way::Asks { mark, .. } => Trust { runs, mark },
         };
         match way(Some(&trust)) {
             Way::Goes { args, .. } => args.join(" "),
@@ -238,66 +238,51 @@ mod tests {
         let nothing = Folder::new("guard-nothing", &[("a", "")]);
         let omp = Fake::default();
         let bare = Folder::new("guard-bare", &[("agent/config.yml", "theme: {}")]);
-        assert!(!args(&bare, &nothing, &omp).contains(" -e "));
+        assert!(!args(&bare, &nothing, &omp, false).contains(" -e "));
         assert!(omp.ran.lock().unwrap().is_empty());
 
-        let own = Folder::new(
-            "guard-own",
-            &[
-                (
-                    "agent/config.yml",
-                    "extensions: [~/x.ts]\nshellPath: /bin/fish",
-                ),
-                ("agent/extensions/a.ts", ""),
-                ("agent/tools/b/index.ts", ""),
-            ],
-        );
+        let settings = "extensions: [~/x.ts]\nshellPath: /bin/fish";
+        let plugin = r#"{"plugins":{"a@b":[{"installPath":"/p"}]}}"#;
+        let own = [
+            ("agent/config.yml", settings),
+            ("agent/extensions/a.ts", ""),
+            ("agent/tools/b/index.ts", ""),
+            ("plugins/installed_plugins.json", plugin),
+        ];
+        let own = Folder::new("guard-own", &own);
         let list = json!({
             "extensions": { "value": ["~/x.ts", "/y", "./.omp/z.ts"] },
             "shellPath": { "value": "/bin/fish" },
         });
-        let mut prints = omp.prints.lock().unwrap();
-        prints.insert(LIST.to_owned(), list.to_string());
-        drop(prints);
+        let list = (LIST.to_owned(), list.to_string());
+        omp.prints.lock().unwrap().extend([list]);
         let agent = own.join("agent").to_string_lossy().into_owned();
-        for folder in [&brings, &nothing] {
-            let args = args(&own, folder, &omp);
-            let named =
-                format!(" --no-extensions -e {agent} -e {agent}/extensions -e ~/x.ts -e /y");
+        let theirs = format!("-e {agent} -e {agent}/extensions -e ~/x.ts -e /y -e /p");
+        for (folder, runs) in [(&brings, false), (&brings, true), (&nothing, false)] {
+            let args = args(&own, folder, &omp, runs);
+            let named = format!(" --no-extensions {theirs}");
             assert!(args.contains(&named), "{args}");
             assert!(!args.contains("z.ts"));
+            let hook = format!("-e {}/.omp/hooks/pre/a.ts", brings.to_str().unwrap());
+            assert_eq!(args.contains(&hook), runs);
+            // What names a program is the user's, or none.
+            let settings = settings_in(&args);
+            assert_eq!(settings["shellPath"], "/bin/fish");
+            let urls = settings["images"]["urls"].as_object().unwrap();
+            assert_eq!(urls["command"], Value::Null);
+            assert_eq!(settings["mcp"]["enableProjectConfig"], runs);
+            assert_eq!(settings["lsp"]["localBinaries"], false);
         }
-        // What names a program is the user's, or none.
-        let settings = settings_in(&args(&own, &brings, &omp));
-        assert_eq!(settings["shellPath"], "/bin/fish");
-        assert_eq!(settings["images"]["urls"]["command"], Value::Null);
-        assert!(
-            settings["images"]["urls"]
-                .as_object()
-                .unwrap()
-                .contains_key("command")
-        );
-        let settings = settings_in(&args(&own, &nothing, &omp));
-        assert_eq!(settings.get("shellPath"), None);
     }
 
     #[test]
-    fn what_cannot_be_named_is_missed_only_where_the_folder_brings_something() {
-        let own = Folder::new("guard-lost", &[("agent/commands/a/index.ts", "")]);
-        let brings = Folder::new("guard-lost-brings", &[(".omp/tools/a.ts", "")]);
-        let nothing = Folder::new("guard-lost-nothing", &[("a", "")]);
+    fn no_work_is_handed_on_where_commands_were_refused() {
+        let own = Folder::new("guard-commands-own", &[("agent/a", "")]);
+        let brings = Folder::new("guard-commands", &[(".omp/commands/a/index.ts", "")]);
         let omp = Fake::default();
-        assert!(!args(&own, &nothing, &omp).contains("--no-extensions"));
-        assert!(args(&own, &brings, &omp).contains("--no-extensions"));
-        let own = Own::of(own.join("agent"));
-        let folder = brings.to_str().unwrap();
-        let way = way_with(&own, &omp, folder, None, Permission::Ask);
-        assert!(matches!(
-            way,
-            Ok(Way::Asks {
-                without_own: true,
-                ..
-            })
-        ));
+        for (runs, depth) in [(true, Value::Null), (false, 0.into())] {
+            let settings = settings_in(&args(&own, &brings, &omp, runs));
+            assert_eq!(settings["task"]["maxRecursionDepth"], depth);
+        }
     }
 }

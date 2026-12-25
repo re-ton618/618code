@@ -251,4 +251,4 @@ fn words(said: &Value) -> Vec<SharedString> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
