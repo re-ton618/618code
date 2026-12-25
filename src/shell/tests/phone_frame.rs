@@ -2,14 +2,17 @@
 //! pairing, and the ways back.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use nsh_core::MountItem;
 use nsh_core::prelude::*;
 use nsh_testing::Headless;
 
 use super::on_a_phone::phone;
 use super::{bounds, count, gone, seconds};
-use crate::model::Model;
+use crate::agent::{ApprovalRequest, Event, RequestId, Tool};
 use crate::model::computer::{Line, Pairing, State};
+use crate::model::{Model, Status, ThreadId};
 use crate::remote::link::Way;
 use crate::remote::pairing::{Computer, Key, Place};
 
@@ -59,16 +62,44 @@ fn the_list_has_who_waits_first_and_answers_it_in_place() {
     let answer = top(&app, "label:Allow once");
     let folder = top(&app, "label:Collapse harbor");
     assert!(asks < answer && answer < folder);
-    // In a folder too, who works comes after who waits.
-    let limits = top(&app, &row("Rate limit the token endpoint"));
-    assert!(folder < limits && limits < top(&app, &row(LOGIN)));
+    // Who waits is there once, and not in its folder too.
+    let limits = "Rate limit the token endpoint";
+    assert_eq!(count(&app, &format!("text:{limits}")), 1);
+    assert_eq!(count(&app, &row(limits)), 0);
+    assert!(folder < top(&app, &row(LOGIN)));
 
     app.press("label:Allow once").unwrap();
     gone(&mut app, "label:Allow once");
     gone(&mut app, &format!("label:Open {AUDIO}"));
+    app.wait_for(&row(AUDIO)).unwrap();
     app.wait_for("text:4 running").unwrap();
     // It was answered from the list, which still shows.
     assert_eq!(count(&app, "label:Message"), 0);
+}
+
+#[test]
+fn a_command_is_allowed_from_the_list_only_where_its_end_shows() {
+    fn asks(model: &mut Model, words: usize) {
+        there(model);
+        let asked = ApprovalRequest {
+            request: RequestId(9),
+            call: None,
+            tool: Tool::Command {
+                line: format!("echo {}; rm -r .", "a ".repeat(words)).into(),
+            },
+            reason: "".into(),
+            always: true,
+        };
+        let thread = model.threads.get_mut(&ThreadId(1)).unwrap();
+        thread.apply(0, Event::ApprovalAsked(asked));
+        assert_eq!(thread.status, Status::AwaitsApproval);
+    }
+    // The one that waited before is the other.
+    let app = list(|model| asks(model, 150));
+    assert_eq!(count(&app, "label:Allow once"), 2);
+    let app = list(|model| asks(model, 300));
+    assert_eq!(count(&app, "label:Allow once"), 1);
+    assert_eq!(count(&app, "text:/^This is too long to show here/"), 1);
 }
 
 #[test]
@@ -78,6 +109,10 @@ fn the_search_leaves_what_it_finds_and_back_brings_all_again() {
     app.type_text("label:Search threads", "axis").unwrap();
     gone(&mut app, &row(LOGIN));
     app.wait_for(&row(CHART)).unwrap();
+    // One that waits is found as any other.
+    app.clear("label:Search threads").unwrap();
+    app.type_text("label:Search threads", "rate limit").unwrap();
+    app.wait_for(&row("Rate limit the token endpoint")).unwrap();
     app.type_text("label:Search threads", "nothing is called this")
         .unwrap();
     app.wait_for("text:No threads found.").unwrap();
@@ -196,9 +231,23 @@ fn nothing_is_under_the_keyboard_or_the_systems_bars_however_large_the_text() {
     assert!(bounds(&app, &row(LOGIN)).size.height.0 > 62.0);
     app.press("label:New thread").unwrap();
     app.wait_for("label:Message").unwrap();
+    // What is over it goes along with it, laid out once.
+    let slides = Arc::new(AtomicUsize::new(0));
+    let seen = slides.clone();
+    app.observe(move |_, batch| {
+        let slide = |item: &&MountItem| {
+            let MountItem::LayoutAnimation(animation) = item else {
+                return false;
+            };
+            animation.update.is_some_and(|of| of.duration_ms == 250.0)
+        };
+        seen.fetch_add(batch.items.iter().filter(slide).count(), Ordering::Relaxed);
+    });
     app.set_environment("the keyboard", |environment| {
         environment.keyboard_height = px(320.0);
+        environment.keyboard_duration = 250.0;
     })
     .unwrap();
+    assert_eq!(slides.load(Ordering::Relaxed), 1);
     assert!(ends(&app, "label:Message") <= 915.0 - 320.0);
 }

@@ -219,6 +219,7 @@ pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
         .child(verb)
         .child(
             whole(marked(target, marks(0)))
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
                 .text_size(px(text_size()))
                 .number_of_lines(1)

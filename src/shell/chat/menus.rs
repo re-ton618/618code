@@ -242,7 +242,7 @@ pub(super) fn permission(thread: ThreadId, open: Signal<bool>) -> impl IntoEleme
     bar_menu_of(open, cell, move || permissions(thread))
 }
 
-const fn icon(permission: Permission) -> Icon {
+pub(in crate::shell) const fn icon(permission: Permission) -> Icon {
     match permission {
         Permission::Ask => Icon::AskFirst,
         Permission::Edit => Icon::Edit,
