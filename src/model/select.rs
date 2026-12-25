@@ -122,6 +122,12 @@ pub(crate) fn stays_in_touch(model: &Model) -> Option<usize> {
     stays.then_some(at_work)
 }
 
+/// Whether the phone is to stay in touch for no longer than an agent works.
+pub(crate) fn rests_with_the_agents(model: &Model) -> bool {
+    let paired = |of: &super::computer::State| of.paired.is_some();
+    model.settings.in_touch == InTouch::WhileWorking && model.computer.as_ref().is_some_and(paired)
+}
+
 /// The threads by project, as the sidebar lists them: the projects in
 /// their order, the threads of each by their [`Group`] and in it as they
 /// were begun, so that a row only moves as its thread's state changes.

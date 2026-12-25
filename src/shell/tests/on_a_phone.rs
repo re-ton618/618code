@@ -149,15 +149,16 @@ fn a_finger_that_scrolls_up_stays_there_as_more_is_said() {
         .unwrap();
 }
 
+fn keyboard(app: &mut Headless, height: f32) {
+    app.set_environment("the keyboard", |environment| {
+        environment.keyboard_height = px(height);
+    })
+    .unwrap();
+}
+
 #[test]
 fn nothing_leads_to_the_latest_once_the_keyboard_went_and_all_of_it_shows() {
     let mut app = thread(ASKS_TO_RUN);
-    let keyboard = |app: &mut Headless, height| {
-        app.set_environment("the keyboard", |environment| {
-            environment.keyboard_height = px(height);
-        })
-        .unwrap();
-    };
     keyboard(&mut app, 420.0);
     app.scroll("text:Gapless playback of Opus >> nth=1", px(-2000.0)).unwrap();
     app.wait_for("label:Jump to latest").unwrap();

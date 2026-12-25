@@ -374,7 +374,10 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
                 || put
                     .get()
                     .is_some_and(|at| nsh_core::time::now().saturating_duration_since(at) < PUT);
-            if follows.get_untracked() && !by_user && !now.moved_up_from(before) {
+            // On a phone nothing but a finger does, and Android tells of each place the
+            // list passes as the keyboard comes and goes or the phone is turned.
+            let by_user = by_user || !phone::is_drawn() && now.moved_up_from(before);
+            if follows.get_untracked() && !by_user {
                 owner.run(&settle);
                 return;
             }

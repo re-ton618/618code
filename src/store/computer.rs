@@ -25,7 +25,7 @@ use super::{CLOCK_TICK, FRAME, Store};
 use crate::files::names::Names;
 use crate::model::computer::{self, Heard, Message as ComputerMessage, Order};
 use crate::model::hints::{self, Message as HintMessage, There};
-use crate::model::{Effect, Message, ProjectId, ThreadId};
+use crate::model::{Effect, Message, ProjectId, ThreadId, select};
 use crate::pictures::{self, Found};
 use crate::remote::link::phone::{Event, Order as LineOrder};
 use crate::remote::wire::{SPEAKS, ToComputer, Want};
@@ -34,6 +34,10 @@ use crate::{device, storage};
 /// How long the app is in the background before it lets go of the line, where
 /// nothing keeps it.
 const RESTS: Duration = Duration::from_secs(30);
+/// How long the app stays in touch once no agent works any more: that one
+/// finished or failed is told a moment after it did ([`crate::model::news`]), and
+/// a phone whose screen is off hears nothing by then unless it is kept awake.
+const LINGERS: Duration = Duration::from_secs(20);
 /// How often the copy is kept at the most, which is a hundred kilobytes, while
 /// the user looks at the app.
 const COPY_KEEPS: Duration = Duration::from_secs(30);
@@ -89,6 +93,34 @@ impl Store {
                 store.dispatch(Message::Computer(ComputerMessage::LinkFollowed(link)));
             }
         });
+    }
+
+    /// How many agents work, for as long as the app is to go on in the background.
+    pub(crate) fn stays_in_touch(&self) -> Memo<Option<usize>> {
+        let at_work = self.select(select::stays_in_touch);
+        let rests = self.select(select::rests_with_the_agents);
+        let lingers = signal(false);
+        let ended = stored(0_u64);
+        effect(move || {
+            let works = at_work.get().is_some();
+            let mine = ended.with(|ended| {
+                *ended += 1;
+                *ended
+            });
+            if works {
+                lingers.set(true);
+                return;
+            }
+            set_timeout(LINGERS, move || {
+                if ended.get() == mine {
+                    lingers.set(false);
+                }
+            });
+        });
+        computed(move || {
+            let lingers = lingers.get() && rests.get();
+            at_work.get().or(lingers.then_some(0))
+        })
     }
 
     /// Whether the line is to stay while the app is in the background.

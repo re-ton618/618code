@@ -223,7 +223,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
 /// Has the phone go on in the background, and the line with it, for as long as
 /// Settings has it so.
 fn stay_in_touch(Here { store, .. }: Here) {
-    let at_work = store.select(select::stays_in_touch);
+    let at_work = store.stays_in_touch();
     let name = store.select(bar::computers_name);
     effect(move || {
         let stays = at_work.get().map(|count| device::Stays {

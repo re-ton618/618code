@@ -91,11 +91,13 @@ fn Pocket(props: PocketProps) -> impl IntoElement {
     });
     let waits = store.select(|model| format!("waits: {}", computer::on_its_way(model)));
     let says = store.last_line(id);
+    let stays = store.stays_in_touch();
     let picture = store.picture(id, "shot.png".into());
     view()
         .child(text(move || titles.get()))
         .child(text(move || waits.get()))
         .child(text(move || format!("says: {}", says.get())))
+        .child(text(move || format!("stays: {:?}", stays.get())))
         .child(text(move || match picture.get() {
             Picture::Looking => "picture: looks".to_owned(),
             Picture::Shown { width, height, .. } => format!("picture: {width} x {height}"),
@@ -309,6 +311,30 @@ fn the_line_rests_in_the_background_and_is_looked_for_as_the_user_or_a_network_i
     assert!(eager(&phone.orders()));
     phone.tells([Event::Refused]);
     assert!(matches!(phone.orders()[..], [LineOrder::Rest]));
+}
+
+#[test]
+fn the_app_stays_until_what_came_of_the_last_agent_was_told() {
+    let mut phone = Phone::start(MemoryStorage::new(None));
+    phone.tells([Event::Paired(desk()), Event::Came]);
+    phone.tells(all());
+    phone.app.wait_for("text:stays: None").unwrap();
+    let mut is = |status: &str, stays: &str| {
+        let set = crate::remote::docs::fields(&json!({ "status": status }));
+        let change = Change {
+            name: "thread/1".to_owned(),
+            set,
+            ..Change::default()
+        };
+        phone.tells([Event::Told(ToPhone::Is(vec![change]))]);
+        phone.app.wait_for(stays).unwrap();
+    };
+    is("running", "text:stays: Some(1)");
+    is("idle", "text:stays: Some(0)");
+    is("running", "text:stays: Some(1)");
+    is("idle", "text:stays: Some(0)");
+    phone.app.run_for(LINGERS).unwrap();
+    phone.app.wait_for("text:stays: None").unwrap();
 }
 
 #[test]
