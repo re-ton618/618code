@@ -3,6 +3,7 @@ mod aside;
 mod background;
 mod capri;
 mod capri_acts;
+mod capri_doubts;
 mod commands;
 mod find;
 mod kept;

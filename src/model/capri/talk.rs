@@ -44,6 +44,9 @@ pub(crate) enum Words<T = SharedString> {
     Said(T),
     /// Why the question before it got no answer.
     Failed(T),
+    /// Why the wish before it came to nothing: the user cut her off before
+    /// she knew what it was.
+    Dropped(T),
     /// A message of the user's that she passes on `to` a thread.
     Told { to: T, words: T, went: Went<T> },
 }
@@ -54,6 +57,8 @@ pub(crate) enum Words<T = SharedString> {
 pub(crate) enum Went<T = SharedString> {
     /// It is once she has said it.
     Soon,
+    /// The thread has it, and it is not said there yet.
+    Waits,
     Yes,
     /// And why not.
     No(T),
@@ -65,11 +70,13 @@ impl<T> Words<T> {
             Self::Asked(words) => Words::Asked(of(words)),
             Self::Said(words) => Words::Said(of(words)),
             Self::Failed(why) => Words::Failed(of(why)),
+            Self::Dropped(why) => Words::Dropped(of(why)),
             Self::Told { to, words, went } => Words::Told {
                 to: of(to),
                 words: of(words),
                 went: match went {
                     Went::Soon => Went::Soon,
+                    Went::Waits => Went::Waits,
                     Went::Yes => Went::Yes,
                     Went::No(why) => Went::No(of(why)),
                 },
@@ -145,12 +152,18 @@ impl Talk {
             at: of.at - epoch,
             words: of.words.map(|words| words.clone().into()),
         });
-        let mut talk = Self {
-            entries: entries.collect(),
+        let mut entries: Vec<_> = entries.collect();
+        for entry in &mut entries {
+            if let Words::Told { went, .. } = &mut entry.words
+                && matches!(went, Went::Soon | Went::Waits)
+            {
+                *went = Went::No("The app was closed before it went".into());
+            }
+        }
+        Self {
+            entries,
             ..Self::default()
-        };
-        talk.went(Went::No("The app was closed".into()));
-        talk
+        }
     }
 
     pub(crate) fn saved(&self, epoch: Millis) -> SavedTalk {
@@ -173,14 +186,22 @@ impl Talk {
         self.drop_first(self.entries.len().saturating_sub(KEPT));
     }
 
-    /// What came of the message she was about to pass on, if there is one.
-    pub(super) fn went(&mut self, how: Went) {
-        let told = self.entries.iter_mut().rev();
-        let mut soon = told.filter_map(|entry| match &mut entry.words {
-            Words::Told { went, .. } if *went == Went::Soon => Some(went),
-            _ => None,
-        });
-        if let Some(went) = soon.next() {
+    /// What came of the message she was about to pass on, if there is one;
+    /// and the number of its entry.
+    pub(super) fn went(&mut self, how: Went) -> Option<u32> {
+        let is_soon =
+            |of: &Entry| matches!(&of.words, Words::Told { went, .. } if *went == Went::Soon);
+        let at = self.entries.iter().rposition(is_soon)?;
+        let number = self.gone + at as u32;
+        self.came_to(number, how);
+        Some(number)
+    }
+
+    /// What came of the message of this entry.
+    pub(super) fn came_to(&mut self, number: u32, how: Went) {
+        let at = number.checked_sub(self.gone);
+        let entry = at.and_then(|at| self.entries.get_mut(at as usize));
+        if let Some(Words::Told { went, .. }) = entry.map(|entry| &mut entry.words) {
             *went = how;
         }
     }
@@ -207,7 +228,20 @@ impl Talk {
     /// they stopped.
     pub(super) fn was_stopped(&self) -> bool {
         let last = self.before().last().map(|entry| &entry.words);
-        matches!(last, Some(Words::Told { went: Went::No(why), .. }) if *why == STOPPED)
+        match last {
+            Some(Words::Told { went, .. }) => *went == Went::No(STOPPED.into()),
+            Some(Words::Dropped(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the last thing before the user spoke now was a wish that they
+    /// cut her off with, and nothing they are told now has that in it.
+    pub(super) fn is_to_hear_of_dropped(&self) -> bool {
+        let before = self.before();
+        let is_told = |of: &Entry| matches!(of.words, Words::Told { .. });
+        matches!(before.last().map(|of| &of.words), Some(Words::Dropped(_)))
+            && !self.entries[before.len()..].iter().any(is_told)
     }
 
     /// What was said before the user asked last: her model has that apart.

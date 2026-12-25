@@ -44,6 +44,12 @@ pub(in crate::shell) fn passed_on(to: SharedString, words: SharedString, went: W
     let says = |of: &'static str| Outcome::Said(of.into(), Loudness::Faint);
     let (mark, verb, outcome, why) = match went {
         Went::Soon => (Mark::Live, "Telling", says("Alt+` stops it"), None),
+        Went::Waits => (
+            Mark::Of(Icon::Send, Loudness::Quiet),
+            "Told",
+            says("Waits"),
+            None,
+        ),
         Went::Yes => {
             let mark = Mark::Of(Icon::Send, Loudness::Quiet);
             (mark, "Told", says("Sent"), None)

@@ -3,70 +3,65 @@
 //!
 //! It has to be theirs alone: what an agent or a file wrote in a thread is
 //! never a reason to send something, and she reads a lot of it. So she is
-//! asked in two steps. Where what was said has a word one passes a message
-//! on with ([`may_be`]), her model first fills in a form of one line
-//! ([`prompt`]) and is shown for that only the user's own words and what the
-//! threads are called: nothing that was said in one, nor what she said of
-//! one before. Only what is no such wish is then asked with all of that, and
-//! what is answered there is spoken and never sent.
+//! asked in two steps. Where what was said tells her to pass something on
+//! ([`may_be`]), her model first fills in a form of one line ([`prompt`]) and
+//! is shown for that only the user's own words and what the threads are
+//! called: nothing that was said in one, nor what she said of one before. Only
+//! what is no such wish is then asked with all of that, and what is answered
+//! there is spoken and never sent.
 //!
 //! Nor is the form taken at its word. The thread has to be the one that the
-//! user's words name, and the only one ([`meant`]). The message has to be
-//! made of the user's words ([`is_theirs`]), so no title can add any. Else
-//! nothing is sent, and she asks.
+//! user's words name, and the only one ([`meant`]). The message has to be made
+//! of the user's words, with all that changes it ([`words`]), so no title can
+//! add any. Else nothing is sent, and she asks.
+
+mod meant;
+mod words;
 
 use std::fmt::Write;
 
+pub(super) use self::meant::{about, meant};
+use self::words::{HEADS, PASSES, words as words_in};
+pub(super) use self::words::{is_short_of_an_if, is_small, is_theirs};
 use super::brief::sentence;
 use crate::model::{Status, ThreadId};
 
-/// What passes a message on, as it is told someone to do.
-const PASSES: [&str; 16] = [
-    "tell", "ask", "say", "send", "message", "write", "remind", "reply", "respond", "answer",
-    "pass", "relay", "forward", "inform", "ping", "text",
-];
-/// These do too, at the head of a sentence, "have login run the tests", which
-/// is where nothing comes before or one of the others.
-const HEADS: [&str; 5] = ["have", "get", "make", "let", "drop"];
+/// What may come before one of [`HEADS`].
 const BEFORE: [&str; 13] = [
     "and", "then", "ok", "okay", "hey", "please", "so", "now", "also", "just", "alright", "yeah",
     "you",
 ];
 /// Whom such a word is about where it is no wish.
 const NOT_A_THREAD: [&str; 8] = ["me", "us", "i", "you", "we", "they", "any", "there"];
-
-/// Words that say nothing of their own: which thread is meant does not hang
-/// on them, and a message may have them though the user did not say them.
-const SMALL: &str = " a an the this that these those it its i im ive id my me mine you your youre \
-    youve yours yourself itself they them their we us our \
-    is are was were be been being am do does did have has had can could will would should may \
-    might to of in on at for with from by as and or but if so then too also just please hey hi \
-    there here one ones thread threads agent project ";
-
-/// Without one of these a message says something else.
-const NOT: [&str; 18] = [
-    "not", "never", "without", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent",
-    "wont", "wouldnt", "cant", "cannot", "couldnt", "shouldnt", "havent", "hasnt",
+/// Who has one of these before it only tells what somebody else wants.
+const REPORTS: [&str; 18] = [
+    "says",
+    "said",
+    "wants",
+    "wanted",
+    "thinks",
+    "thought",
+    "asks",
+    "asked",
+    "told",
+    "tells",
+    "suggests",
+    "suggested",
+    "keeps",
+    "claims",
+    "recommends",
+    "recommended",
+    "insists",
+    "insisted",
 ];
-/// They ask for something all the same.
-const POLITE: [&str; 5] = [
-    "why dont you",
-    "why not",
-    "cant you",
-    "couldnt you",
-    "wont you",
+/// What a clause ends with, as far as that is a word.
+const JOINS: [&str; 4] = ["and", "so", "then", "but"];
+/// What is said before anything else, and says nothing.
+const FILLS: [&str; 14] = [
+    "actually", "oh", "hmm", "uh", "um", "okay", "ok", "right", "wait", "well", "so", "and", "hey",
+    "ah",
 ];
-
-/// What makes a message hang on something, which she cannot wait for: the
-/// thread has to be told of it. "If" may begin a question too.
-const IF: &str = "if";
-const HANGS_ON: [&str; 7] = ["unless", "when", "once", "until", "till", "after", "before"];
-
-const IT: [&str; 7] = ["it", "its", "that", "this", "them", "him", "her"];
-const YES: [&str; 12] = [
-    "yes", "yeah", "yep", "yup", "right", "correct", "exactly", "sure", "ok", "okay", "mhm", "do",
-];
-const NO: [&str; 10] = [
+const NO: [&str; 11] = [
     "no",
     "nah",
     "nope",
@@ -77,150 +72,84 @@ const NO: [&str; 10] = [
     "stop",
     "nothing",
     "dont",
+    "not",
 ];
 /// What may come with those.
-const TOO: [&str; 4] = ["mind", "send", "wait", "thanks"];
+const TOO: [&str; 8] = [
+    "mind", "send", "wait", "thanks", "hold", "on", "sorry", "leave",
+];
 const ASKS: [&str; 16] = [
     "what", "whats", "how", "hows", "why", "who", "whos", "when", "where", "wheres", "is", "are",
     "did", "does", "do", "has",
 ];
-/// The threads she asked about, by their place.
-const PLACES: [(&str, usize); 5] = [
-    ("first", 0),
-    ("former", 0),
-    ("second", 1),
-    ("latter", 1),
-    ("third", 2),
-];
 
-/// Verbs that change more than their end.
-const ODD: [(&str, &str); 26] = [
-    ("broke", "break"),
-    ("broken", "break"),
-    ("built", "build"),
-    ("came", "come"),
-    ("chose", "choose"),
-    ("done", "do"),
-    ("did", "do"),
-    ("does", "do"),
-    ("found", "find"),
-    ("gave", "give"),
-    ("given", "give"),
-    ("got", "get"),
-    ("went", "go"),
-    ("gone", "go"),
-    ("kept", "keep"),
-    ("left", "leave"),
-    ("lost", "lose"),
-    ("made", "make"),
-    ("meant", "mean"),
-    ("ran", "run"),
-    ("said", "say"),
-    ("sent", "send"),
-    ("thought", "think"),
-    ("told", "tell"),
-    ("took", "take"),
-    ("wrote", "write"),
-];
-const NUMBERS: [&str; 13] = [
-    "zero", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-    "twelve",
-];
-
-/// The words of `text`, without their case and marks: "don't" is `dont`.
-fn words(text: &str) -> Vec<String> {
-    let text = text.to_lowercase().replace(['\'', '\u{2019}'], "");
-    let words = text.split(|letter: char| !letter.is_alphanumeric());
-    let number = |word: &str| {
-        let at = NUMBERS
-            .iter()
-            .position(|of| *of == word && !of.is_empty())?;
-        Some(at.to_string())
-    };
-    let some = words.filter(|word| !word.is_empty());
-    some.map(|word| number(word).unwrap_or_else(|| word.to_owned()))
-        .collect()
-}
-
-pub(super) fn is_small(word: &str) -> bool {
-    SMALL.contains(&format!(" {word} "))
-}
-
-/// What `word` may be a form of.
-fn bases(word: &str) -> Vec<String> {
-    let mut all = vec![word.to_owned()];
-    all.extend(
-        ODD.iter()
-            .filter(|(of, _)| *of == word)
-            .map(|(_, base)| (*base).to_owned()),
-    );
-    for end in ["ing", "ed", "es", "s", "d"] {
-        let Some(base) = word.strip_suffix(end).filter(|base| base.len() > 1) else {
-            continue;
-        };
-        all.push(base.to_owned());
-        all.push(format!("{base}e"));
-        if let Some(base) = base.strip_suffix('i') {
-            all.push(format!("{base}y"));
-        }
-        let mut last = base.chars().rev();
-        if let (Some(one), Some(two)) = (last.next(), last.next())
-            && one == two
-        {
-            all.push(base[..base.len() - one.len_utf8()].to_owned());
-        }
+/// The clauses of `text`, by their words.
+fn clauses(text: &str) -> Vec<Vec<String>> {
+    let mut clauses = Vec::new();
+    for part in text.split(['.', ',', '?', '!', ';', ':', '\u{2013}', '\u{2014}']) {
+        let words = words_in(part);
+        let parts = words.split(|word| JOINS.contains(&&**word));
+        clauses.extend(parts.filter(|of| !of.is_empty()).map(<[String]>::to_vec));
     }
-    all
+    clauses
 }
 
-/// Whether two words are one: in another form, or in a long one with a
-/// letter misheard.
-fn same(one: &str, other: &str) -> bool {
-    if one == other {
-        return true;
-    }
-    let others = bases(other);
-    bases(one).iter().any(|of| others.contains(of)) || is_near(one, other)
+/// How many words `text` has up to the end of each of its sentences, or of
+/// each part between commas too.
+fn sentence_ends(text: &str, commas: bool) -> Vec<usize> {
+    let ends = |of: char| matches!(of, '.' | '?' | '!' | ';') || commas && of == ',';
+    let mut ends: Vec<usize> = text
+        .match_indices(ends)
+        .map(|(at, _)| words_in(&text[..at]).len())
+        .collect();
+    ends.push(words_in(text).len());
+    ends
 }
 
-/// Whether two long words differ in no more than one letter.
-fn is_near(one: &str, other: &str) -> bool {
-    let (one, other): (Vec<char>, Vec<char>) = (one.chars().collect(), other.chars().collect());
-    let (short, long) = if one.len() < other.len() {
-        (one, other)
-    } else {
-        (other, one)
-    };
-    if short.len() < 5 || long.len() - short.len() > 1 {
+/// Whether what the user said may have her pass a message on: it tells her to
+/// do so, and not that somebody should, did or wants it. Where it does not,
+/// nothing can be sent, whatever her model makes of it.
+pub(super) fn may_be(said: &str) -> bool {
+    clauses(said).iter().any(|clause| {
+        (0..clause.len()).any(|at| {
+            let word = clause[at].as_str();
+            let before = at.checked_sub(1).map(|at| clause[at].as_str());
+            let is_head =
+                HEADS.contains(&word) && before.is_none_or(|before| BEFORE.contains(&before));
+            let next = clause.get(at + 1).map(String::as_str);
+            let is_whom = next.is_none_or(|next| !NOT_A_THREAD.contains(&next));
+            (is_head || PASSES.contains(&word)) && is_whom && tells_her(&clause[..at])
+        })
+    })
+}
+
+/// Whether what comes `before` a word in its clause leaves that a thing she
+/// is told to do.
+fn tells_her(before: &[String]) -> bool {
+    if before.iter().any(|word| REPORTS.contains(&&**word)) {
         return false;
     }
-    let begins = short.iter().zip(&long).take_while(|(a, b)| a == b).count();
-    let other = usize::from(short.len() == long.len());
-    short[begins + other..] == long[begins + 1..]
-}
-
-/// The words and every two that follow one another as one: "log in" is what
-/// was heard of "login".
-fn with_pairs(words: &[String]) -> Vec<String> {
-    let pairs = words.windows(2).map(|two| two.concat());
-    words.iter().cloned().chain(pairs).collect()
-}
-
-/// Whether what the user said may have her pass a message on. Where it does
-/// not, nothing can be sent, whatever her model makes of it.
-pub(super) fn may_be(said: &str) -> bool {
-    let said = words(said);
-    said.iter().enumerate().any(|(at, word)| {
-        let word = word.as_str();
-        let next = said.get(at + 1).map(String::as_str);
-        let before = at.checked_sub(1).map(|at| said[at].as_str());
-        let head = HEADS.contains(&word)
-            && match (before, at.checked_sub(2).map(|at| said[at].as_str())) {
-                (Some("you"), Some("do" | "did")) => false,
-                (before, _) => before.is_none_or(|of| BEFORE.contains(&of)),
-            };
-        (head || PASSES.contains(&word)) && next.is_none_or(|next| !NOT_A_THREAD.contains(&next))
-    })
+    let mut before = before.iter().rev().map(String::as_str);
+    let mut last = before.next();
+    while last.is_some_and(|of| matches!(of, "just" | "please" | "also" | "now" | "maybe")) {
+        last = before.next();
+    }
+    let who = before.next();
+    match last {
+        Some("to") => matches!(who, Some("you" | "sure")),
+        Some("should" | "must" | "could" | "can" | "would" | "will" | "might") => {
+            who == Some("you")
+        }
+        Some("you") => !matches!(
+            who,
+            Some("did" | "do" | "have" | "had" | "should" | "if" | "when" | "were")
+        ),
+        Some(
+            "i" | "we" | "they" | "he" | "she" | "it" | "ill" | "id" | "ive" | "well" | "gonna"
+            | "already" | "never" | "dont" | "didnt" | "not" | "cant" | "wont",
+        ) => false,
+        _ => true,
+    }
 }
 
 /// A thread as it is told of in the form.
@@ -290,8 +219,10 @@ pub(super) fn prompt(
          Answer with one line, one of these:\n\
          NO\n\
          He does not, in no part of it. He asks you how a thread is or what was said, tells you something, just \
-         talks, or takes it back. Or he wants something of you that is no message: to allow, \
-         deny, stop, start, open, close or change something.\n\
+         talks, or takes it back. Or he only tells you that somebody should tell a thread \
+         something, wants it or did it: \"Anna says I should tell login to stop\". Or he wants \
+         something of you that is no message: to allow, deny, stop, start, open, close or change \
+         something.\n\
          3 | the message\n\
          He does, and means thread 3. \"Tell\", \"ask\", \"let it know\", \"have it do\" a \
          thread something are all that: what he has you ask it is a message too, even if you know \
@@ -303,7 +234,9 @@ pub(super) fn prompt(
          3 |\n\
          He does, but did not say what the message is.\n\
          ? 3 5 | the message\n\
-         He does, and may mean 3 or 5. With no number if none of them is what he means.\n\
+         He does, and may mean 3 or 5, or means more than one: \"everyone\", \"all but login\", \
+         \"login and chart\". With no number if none of them is what he means: never take \
+         another one for it.\n\
          3 + | the message\n\
          The same with a +, if he also asks you something in the same breath, before or after: \
          \"what is chart doing, and tell login to commit\". What he asks you is no part of the \
@@ -331,14 +264,19 @@ pub(super) enum Form {
 }
 
 /// Reads the form of a list of `count`. What is not filled in as it is to be
-/// is no wish.
+/// is no wish. What comes behind it in lines of its own is of its message:
+/// left out, it would be the part that nobody hears is missing.
 pub(super) fn read(answer: &str, count: usize) -> Form {
-    let mut wishes = answer.lines().filter_map(|line| wish(line, count));
-    match (wishes.next(), wishes.next()) {
-        (Some(wish), None) => wish,
-        (Some(_), Some(_)) => Form::Several,
-        (None, _) => Form::No,
+    let mut form = Form::No;
+    for line in answer.lines().filter(|line| !line.trim().is_empty()) {
+        match (&mut form, wish(line, count)) {
+            (Form::No, Some(wish)) => form = wish,
+            (_, Some(_)) => return Form::Several,
+            (Form::Wish { message, .. }, None) => *message = tidy(&format!("{message} {line}")),
+            _ => {}
+        }
     }
+    form
 }
 
 fn wish(line: &str, count: usize) -> Option<Form> {
@@ -373,193 +311,39 @@ fn tidy(message: &str) -> String {
     sentence(&words.join(" "))
 }
 
-/// Whether the `message` is made of what the user `said`: of its words in
-/// any form, and of small ones. It says "not" only where they did. And it is
-/// no command, which begins with a mark.
-pub(super) fn is_theirs(message: &str, said: &str) -> bool {
-    let plain = message.chars().next().is_some_and(char::is_alphanumeric);
-    let heard = with_pairs(&words(said));
-    let is_heard = |word: &str| heard.iter().any(|of| same(of, word));
-    let message = words(message);
-    let theirs = (0..message.len()).all(|at| {
-        let word = message[at].as_str();
-        let pair = |from: usize| {
-            let two = message.get(from..from + 2);
-            two.is_some_and(|two| is_heard(&two.concat()))
-        };
-        is_small(word) || is_not(word) || is_heard(word) || pair(at) || at > 0 && pair(at - 1)
-    });
-    let mut asked = words(said).join(" ");
-    for polite in POLITE {
-        asked = asked.replace(polite, "");
-    }
-    let says_not = message.iter().any(|word| is_not(word));
-    plain && theirs && says_not == asked.split(' ').any(is_not)
-}
-
-/// Whether the user `said` on what the message hangs, and it does not have
-/// that: "if it is done, tell it to push".
-pub(super) fn is_short_of_an_if(message: &str, said: &str) -> bool {
-    let (message, said) = (words(message), words(said));
-    let passes = |of: &String| PASSES.contains(&&**of) || HEADS.contains(&&**of);
-    let to = said.iter().rposition(passes).unwrap_or(0);
-    let hangs = |of: &[String]| of.iter().any(|of| HANGS_ON.contains(&&**of));
-    let is_if = |of: &[String]| of.iter().any(|of| of == IF);
-    (hangs(&said) || is_if(&said[..to])) && !hangs(&message) && !is_if(&message)
-}
-
-fn is_not(word: &str) -> bool {
-    NOT.contains(&word)
-}
-
 /// Whether what the user says now cannot be the answer to what she asked of
 /// their wish.
 pub(super) fn is_another(says: &str, open: &Open) -> bool {
-    let says = words(says);
+    let mut says = words_in(says);
+    let fills = says.iter().take_while(|of| FILLS.contains(&&***of)).count();
+    says.drain(..fills);
     let Some(first) = says.first().map(String::as_str) else {
-        return true;
+        // "Okay." is a yes.
+        return fills == 0;
     };
     // "No, the other one." is one, and what to say may be anything.
     let is_no = |of: &str| NO.contains(&of) || TOO.contains(&of) || is_small(of);
-    let refuses = NO.contains(&first) && says.iter().all(|of| is_no(of));
-    refuses || !open.what && ASKS.contains(&first) && first != "do"
+    let refuses = says
+        .iter()
+        .any(|of| NO.contains(&&**of) || of == "hold" || of == "leave");
+    let refuses = refuses && says.iter().all(|of| is_no(of));
+    // One that is asked what to say may be asked "are you done?", and only she
+    // "is it done?".
+    let has = |all: &[&str]| says.iter().any(|of| all.contains(&&**of));
+    let of_it = || has(&["it", "that"]) && !has(&["you", "your"]);
+    let asks = ASKS.contains(&first) && first != "do";
+    refuses || asks && (!open.what || of_it())
 }
 
-/// The threads that what the user `said` names, but for the `message` in it:
-/// one, where it is clear.
-pub(super) fn meant(
-    said: &str,
-    message: &str,
-    threads: &[Listed],
-    open: Option<&Open>,
-    it: Option<ThreadId>,
-) -> Vec<ThreadId> {
-    let now = words(said);
-    let all: Vec<String> = match open {
-        Some(open) => words(&open.said).into_iter().chain(now.clone()).collect(),
-        None => now.clone(),
+/// The words of the user's that the message is made of: of what they say now
+/// or, where that only told which thread, of what they said before.
+pub(super) fn source(said: &str, open: Option<&Open>, message: &str) -> String {
+    let Some(open) = open else {
+        return said.to_owned();
     };
-    // The message comes last, as people talk, and may name what the thread is
-    // called after.
-    let mut of_message = vec![false; all.len()];
-    let mut begins = all.len();
-    for word in words(message).iter().rev() {
-        let is = |at: &usize| !of_message[*at] && same(&all[*at], word);
-        if let Some(at) = (0..all.len()).rev().find(is) {
-            of_message[at] = true;
-            if !is_small(word) {
-                begins = begins.min(at);
-            }
-        }
-    }
-    let names = |from: usize, to: usize| -> Vec<String> {
-        let rest = (from..to).filter(|at| !of_message[*at]);
-        rest.map(|at| all[at].clone()).collect()
-    };
-    // They may ask of another thread in the same breath: "and tell login to".
-    let passes = |of: &String| PASSES.contains(&&**of) || HEADS.contains(&&**of);
-    let to = all[..begins].iter().rposition(passes);
-    let mut named = to.map_or_else(Vec::new, |to| by_name(&names(to, begins), threads));
-    let names = names(0, all.len());
-    if open.is_some() || named.is_empty() {
-        named = by_name(&names, threads);
-    }
-    if let [_] = named[..] {
-        return named;
-    }
-    if let Some(open) = open.filter(|open| !open.what) {
-        let place = PLACES
-            .iter()
-            .find(|(word, _)| now.iter().any(|of| of == word));
-        let last = now.iter().any(|of| of == "last");
-        let answers = match (&open.threads[..], place) {
-            ([one], None) if now.iter().any(|of| YES.contains(&&**of)) => Some(*one),
-            (some, Some((_, at))) => some.get(*at).copied(),
-            (some, None) if last => some.last().copied(),
-            _ => None,
-        };
-        if let Some(one) = answers {
-            return vec![one];
-        }
-    }
-    let of_state = by_state(&names, threads, &named);
-    if !of_state.is_empty() {
-        return of_state;
-    }
-    if named.is_empty() && names.iter().any(|of| IT.contains(&&**of)) {
-        return it.into_iter().collect();
-    }
-    named
-}
-
-/// Those that most of the `names` are of. Of several, those the user has
-/// before them.
-fn by_name(names: &[String], threads: &[Listed]) -> Vec<ThreadId> {
-    let mut names = names.to_vec();
-    names.retain(|of| !PASSES.contains(&&**of) && !ASKS.contains(&&**of));
-    let names = with_pairs(&names);
-    let is_named = |word: &String| {
-        !is_small(word)
-            && names.iter().any(|name| {
-                // "618player" is written, and "player" is said.
-                same(name, word) || name.len() >= 5 && word.contains(name.as_str())
-            })
-    };
-    let score = |of: &Listed| {
-        let mut all = words(&of.title);
-        all.extend(words(&of.project));
-        all.sort();
-        all.dedup();
-        all.iter().filter(|word| is_named(word)).count()
-    };
-    let scores: Vec<_> = threads.iter().map(score).collect();
-    let best = scores.iter().copied().max().unwrap_or_default();
-    if best == 0 {
-        return Vec::new();
-    }
-    let named = threads.iter().zip(scores).filter(|(_, of)| *of == best);
-    let named: Vec<_> = named.map(|(of, _)| of).collect();
-    let any_here = named.iter().any(|of| of.is_here);
-    let shown = named.iter().filter(|of| of.is_here || !any_here);
-    shown.map(|of| of.id).collect()
-}
-
-/// The ones of `among`, or of all, that are as the user says: "the one that
-/// failed".
-fn by_state(names: &[String], threads: &[Listed], among: &[ThreadId]) -> Vec<ThreadId> {
-    let has = |words: &[&str]| names.iter().any(|of| words.contains(&&**of));
-    let pick = |is: fn(Status) -> bool| -> Vec<ThreadId> {
-        let of = threads.iter().filter(|of| {
-            is(of.status) && of.is_here && (among.is_empty() || among.contains(&of.id))
-        });
-        of.map(|of| of.id).collect()
-    };
-    if has(&["failed", "broken", "crashed"]) {
-        return pick(Status::failed);
-    }
-    if has(&["running", "working", "busy"]) {
-        return pick(|of| of == Status::Running);
-    }
-    if has(&["finished", "done", "ready"]) {
-        let news = pick(|of| of == Status::Done);
-        return if news.is_empty() {
-            pick(|of| of == Status::Idle)
-        } else {
-            news
-        };
-    }
-    Vec::new()
-}
-
-/// The thread that a question was about by its name, for an "it" after that.
-/// None where it named several or none; `last` where it said "it" too.
-pub(super) fn about(said: &str, threads: &[Listed], last: Option<ThreadId>) -> Option<ThreadId> {
-    let said = words(said);
-    match by_name(&said, threads)[..] {
-        [one] => Some(one),
-        [] => last.filter(|_| said.iter().any(|of| IT.contains(&&**of))),
-        _ => None,
-    }
+    let both = format!("{} {said}", open.said);
+    let mut of = [said.to_owned(), open.said.clone()].into_iter();
+    of.find(|of| is_theirs(message, of)).unwrap_or(both)
 }
 
 #[cfg(test)]

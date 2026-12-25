@@ -195,6 +195,21 @@ fn a_thread_is_meant_where_what_was_said_names_it_and_no_other() {
     assert_eq!(meant("Tell the one that failed to go on", "Go on"), [REDIS]);
     assert_eq!(meant("Tell the finished one to push", "Push"), [PAGE]);
     assert_eq!(meant("Tell the database one to push", "Push"), []);
+    let twice = meant(
+        "Have the redis one to run the redis tests",
+        "Run the redis tests",
+    );
+    assert_eq!(twice, [REDIS]);
+    let twice = meant("Get the redis one to push", "Push the redis one");
+    assert_eq!(twice, [REDIS]);
+    let not = meant("Tell redis not to push", "Don't push");
+    assert_eq!(not, [REDIS]);
+    let sent = "Send the redis thread a message that it can go on";
+    assert_eq!(meant(sent, "You can go on"), [REDIS]);
+    assert_eq!(meant("Tell the animation one to push", "Push"), [PAGE]);
+    assert_eq!(meant("Tell log in at harbor to push", "Push"), [LOGIN]);
+    // What it is not is no name of it.
+    assert_eq!(meant("Tell the harbor one, not login, to push", "Push"), []);
     assert_eq!(meant("Tell it to push", "Push"), []);
     let it = super::meant("Tell it to push", "Push", &threads, None, Some(OPUS));
     assert_eq!(it, [OPUS]);
@@ -230,6 +245,8 @@ fn what_she_asked_is_answered_by_a_name_a_place_or_a_yes() {
         ..open("Ask redis something", &[REDIS])
     };
     assert!(!is_another("How far are you?", &what));
+    assert!(!is_another("Did you break it?", &what));
+    assert!(is_another("What did it do last?", &what));
     assert!(is_another("Never mind.", &what));
 }
 
@@ -240,4 +257,109 @@ fn it_is_the_thread_that_was_asked_about() {
     assert_eq!(about("Is it done?", &threads, Some(REDIS)), Some(REDIS));
     assert_eq!(about("What's up?", &threads, Some(REDIS)), None);
     assert_eq!(about("How's the login?", &threads, Some(REDIS)), None);
+}
+
+#[test]
+fn a_wish_that_is_only_told_of_is_none() {
+    for said in [
+        "Anna said I should tell the chart axis one to commit.",
+        "The redis one says I should tell the login one to push.",
+        "The login one wants me to ask the chart one to commit.",
+        "Login wants you to tell the chart axis one to commit.",
+        "I was going to tell the chart axis one to commit.",
+        "I'll tell the chart axis one to commit later.",
+        "Did I tell the chart axis one to commit?",
+        "Should I tell the chart axis one to commit?",
+        "What happens if I tell the chart axis one to commit?",
+        "Remind me to tell the chart axis one to commit.",
+        "I'd never tell the chart axis one to commit.",
+        "Don't tell the chart axis one to commit.",
+        "Did you tell login to push?",
+    ] {
+        assert!(!may_be(said), "{said}");
+    }
+    for said in [
+        "Redis failed, so tell it to retry.",
+        "Login said it's stuck. Tell it to go on.",
+        "I want you to tell login to commit.",
+        "Could you tell login to commit?",
+        "You can tell login to commit.",
+        "Why don't you tell login to commit.",
+        "Okay, and please ask redis why it failed.",
+        "Go ahead and tell login to commit.",
+        "Never mind that, tell login to commit.",
+    ] {
+        assert!(may_be(said), "{said}");
+    }
+}
+
+#[test]
+fn a_message_keeps_what_changes_it() {
+    for (message, said) in [
+        ("Push", "tell login to push if the build is green"),
+        (
+            "Run the integration tests",
+            "tell login to run only the integration tests",
+        ),
+        (
+            "Delete everything",
+            "tell login to delete everything except the docs",
+        ),
+        ("Use port 18081", "tell login to use port 18080"),
+        (
+            "Use port 18080",
+            "tell login to use port 18080 and 15 workers",
+        ),
+        ("Add dependencies", "tell login to add no dependencies"),
+        ("Commit", "tell login to commit without the docs"),
+        ("Push", "tell login to push before the tests"),
+        ("Push", "tell login to push after the tests"),
+        (
+            "Don't push the docs",
+            "tell login don't push the docs and not the tests",
+        ),
+        (
+            "Keep the tests and delete the docs",
+            "tell login to keep the docs and delete the tests",
+        ),
+        ("Merge main into dev", "tell login to merge dev into main"),
+        ("If it is green push", "tell login to push"),
+    ] {
+        assert!(!is_whole(message, said), "{message} < {said}");
+    }
+    for (message, said) in [
+        (
+            "Push if the build is green",
+            "tell login to push if the build is green",
+        ),
+        (
+            "If the build is green, push",
+            "tell login to push if the build is green",
+        ),
+        ("Did you break anything?", "ask login if it broke anything"),
+        (
+            "Use port 18080 and fifteen workers",
+            "tell login to use port 18080 and 15 workers",
+        ),
+        ("Use 25 workers", "tell login to use twenty five workers"),
+        ("No new dependencies", "tell login no new dependencies"),
+        ("Commit", "tell login to commit, no wait, no, to commit"),
+        (
+            "Don't touch the colors, but fix the labels",
+            "tell login not to touch the colors but to fix the labels",
+        ),
+        ("Commit", "I'm not sure about redis. Tell login to commit"),
+        ("Make it 16", "tell login to make it twelve, no, sixteen"),
+        (
+            "Commit",
+            "what's the only one left, and tell login to commit",
+        ),
+    ] {
+        assert!(is_whole(message, said), "{message} < {said}");
+    }
+}
+
+/// Whether the message has all that the user's words need of it.
+fn is_whole(message: &str, said: &str) -> bool {
+    is_theirs(message, said) && !is_short_of_an_if(message, said)
 }

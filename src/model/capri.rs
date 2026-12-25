@@ -30,7 +30,7 @@ mod wish;
 
 use nsh_core::prelude::SharedString;
 
-use self::errand::{Errand, Heard};
+use self::errand::{Errand, Heard, OnWay};
 use self::talk::{Talk, Went, Words};
 use self::wish::Open;
 
@@ -62,6 +62,8 @@ const NO_ANSWER: &str = "I can't get my head straight right now. My tab says why
 /// Why a message was not passed on.
 const STOPPED: &str = "You stopped it";
 const UNHEARD: &str = "She could not say it to you first";
+const TOO_QUICK: &str = "Not sent: you cut her off before she knew what to";
+const NO_VOLUME: &str = "The app's volume is at 0, so you cannot hear her";
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -70,6 +72,8 @@ pub(crate) struct State {
     speech: Option<Speech>,
     /// What is to be spoken after that ([`mind`] has it begin).
     next: Vec<Say>,
+    /// What was passed on and is not said in its thread yet.
+    on_way: Vec<OnWay>,
     pub(crate) talk: Talk,
     /// What she asked of a wish of the user's, and when.
     open: Option<(Open, Millis)>,
@@ -134,6 +138,8 @@ struct Speech {
     number: u32,
     /// What is done once that is over.
     errand: Option<Errand>,
+    /// The app's volume was at 0 as it began.
+    mute: bool,
 }
 
 /// What she does now.
@@ -201,19 +207,20 @@ pub(crate) enum Cue {
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Pressed => model.talk_to_capri(now).into(),
-        Message::Hushed => model.hush_capri().into(),
+        Message::Hushed => model.hush_capri(now).into(),
         Message::Answered(number, answer) => model.capri_answered(now, number, answer),
         Message::Spoken(number, how) => {
             let capri = &mut model.capri;
             let Some(speech) = capri.speech.take_if(|of| of.number == number) else {
                 return Reach::Nothing.into();
             };
+            let mute = speech.mute || model.settings.volume == 0;
             match (how, speech.errand) {
-                (Ok(()), Some(errand)) => model.pass_on(now, errand).into(),
+                (Ok(()), Some(errand)) if !mute => model.pass_on(now, errand).into(),
                 (Ok(()), None) => Reach::Model.into(),
-                (Err(why), errand) => {
-                    capri.trouble = Some(why);
-                    // The user did not hear what it was going to be.
+                // The user did not hear what it was going to be.
+                (how, errand) => {
+                    capri.trouble = Some(how.err().unwrap_or_else(|| NO_VOLUME.into()));
                     if errand.is_some() {
                         capri.talk.went(Went::No(UNHEARD.into()));
                     }
@@ -227,8 +234,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::Forgotten => {
             // An answer to what is forgotten would be one to nothing.
-            let mut effects = model.hush_capri();
+            let mut effects = model.hush_capri(now);
             model.capri.talk.forget();
+            model.capri.on_way.clear();
             model.capri.open = None;
             model.capri.about = None;
             effects.push(Effect::SaveTalk);
@@ -245,17 +253,21 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 /// neither listens nor thinks without end, and says what waits to be said
 /// once she can. None where nothing had to change.
 pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
+    let mut effects = Vec::new();
+    if model.follow_errands() {
+        effects.push(Effect::SaveTalk);
+    }
     if model.capri.rests() {
-        return None;
+        return (!effects.is_empty()).then_some(effects);
     }
     if !model.settings.capri.on {
-        return Some(model.hush_capri());
+        effects.extend(model.hush_capri(now));
+        return Some(effects);
     }
-    let mut effects = Vec::new();
     let capri = &mut model.capri;
     let long = |ear: &Ear| ear.stage == Stage::Recording && now - ear.since >= MOST;
     if capri.ear.as_ref().is_some_and(long) {
-        effects = capri.heard_enough();
+        effects.extend(capri.heard_enough());
     }
     let short = |ask: &mut Ask| {
         matches!(ask.about, About::Finished(_)) && now - ask.since >= finished::WORDS
@@ -268,7 +280,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
     } else if let Some(ask) = &mut capri.ask {
         let thinks = now - ask.since;
         if thinks >= GIVES_UP {
-            effects = model.hush_capri();
+            effects.extend(model.stop_all());
             effects.push(Effect::SaveTalk);
             let why = "Her model did not answer in time.";
             model.capri.answers_not(now, why.into());
@@ -380,7 +392,7 @@ impl Model {
                 untold.extend(threads);
             }
         }
-        let mut effects = self.hush_capri();
+        let mut effects = self.hush_capri(now);
         self.news.tell_again(&untold);
         self.capri.trouble = None;
         if let Some(why) = self.deaf() {
@@ -416,7 +428,20 @@ impl Model {
     }
 
     /// Ends all she does.
-    fn hush_capri(&mut self) -> Vec<Effect> {
+    fn hush_capri(&mut self, now: Millis) -> Vec<Effect> {
+        let ask = self.capri.ask.as_ref().map(|ask| &ask.about);
+        let is_wish = matches!(ask, Some(About::Wish(_)));
+        let mut effects = self.stop_all();
+        if is_wish {
+            // What the user wanted sent is not, and nothing else tells.
+            self.capri.talk.add(now, Words::Dropped(TOO_QUICK.into()));
+            effects.push(Effect::SaveTalk);
+        }
+        effects
+    }
+
+    /// The same, where the user is told of it anyway.
+    fn stop_all(&mut self) -> Vec<Effect> {
         let capri = &mut self.capri;
         let mut effects = Vec::new();
         if let Some(ear) = capri.ear.take() {
@@ -523,7 +548,11 @@ impl Model {
                 }
             };
             let number = self.capri.number();
-            self.capri.speech = Some(Speech { number, errand });
+            self.capri.speech = Some(Speech {
+                number,
+                errand,
+                mute: self.settings.volume == 0,
+            });
             effects.push(Effect::Capri(Order::Say(number, says)));
             return effects;
         }
@@ -551,7 +580,13 @@ impl Model {
                 said if said.is_empty() => {
                     capri.answers_not(now, "Her model answered nothing.".into());
                 }
-                said => capri.says(now, said),
+                said => {
+                    let mut says = said;
+                    if capri.talk.is_to_hear_of_dropped() {
+                        says = format!("{} {says}", errand::NOT_THE_LAST).into();
+                    }
+                    capri.says(now, says);
+                }
             },
         }
         effects.into()

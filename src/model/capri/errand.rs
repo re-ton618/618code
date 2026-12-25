@@ -11,7 +11,11 @@
 //! runs or after it, as Settings has it. Not to a thread that waits for the
 //! user, which would take it for the answer, nor to an archived one; and one
 //! at a time, as the turn it is a part of has to end first ([`refusal`]).
-//! That is looked at as she is told and once more as it goes.
+//! That is looked at as she is told and once more as it goes. One that waits
+//! in the thread for the turn to end may still come back from there, so it is
+//! followed until it was said ([`Model::follow_errands`]).
+
+use std::fmt::Write;
 
 use nsh_core::prelude::SharedString;
 
@@ -34,17 +38,21 @@ const OPEN: Millis = 2 * 60_000;
 const SPOKE_OF: Millis = 10 * 60_000;
 /// The most threads she names as she asks which.
 const NAMED: usize = 3;
-/// The most words she reads out of a message, and how many of a longer one.
-const READ_OUT: usize = 30;
-const BEGINS: usize = 20;
-/// The same of a title, which is often a whole first message.
+/// The most words of a title she says whole, and how many of a longer one: it
+/// is often a whole first message.
 const WHOLE_TITLE: usize = 5;
 const TITLE_BEGINS: usize = 4;
 
 const WHICH: &str = "Which thread do you mean?";
 const ONE_AT_A_TIME: &str = "One thread at a time. Give me the first one again.";
 const NO_IFS: &str = "That hangs on an if, and I can't wait for one. Tell me when it's time.";
-const NOT_THE_LAST: &str = "The one before didn't go out, you cut me off.";
+pub(super) const NOT_THE_LAST: &str = "The one before didn't go out, you cut me off.";
+/// Of a message that went to a thread at its spending limit.
+const AT_ITS_LIMIT: &str = "It's at its spending limit, so that waits until you raise it.";
+/// Why one that was given to a thread did not go.
+const GONE: &str = "The thread is gone";
+const IS_BACK: &str = "It came back, and is in the thread's message box";
+const TAKEN_BACK: &str = "You took it back";
 const NOT_YOURS: &str = "I'd be putting words in your mouth there. Say it again, a bit plainer?";
 
 /// A message that she is about to pass on.
@@ -55,6 +63,26 @@ pub(super) struct Errand {
     /// The one before it did not go, as the user was too quick with this one
     /// or did not want it. They are to know which.
     after_stopped: bool,
+}
+
+/// What the user wants passed on, once it is clear to whom.
+struct Wish {
+    thread: ThreadId,
+    message: String,
+    /// Their words that it is made of, and all they said about it.
+    source: String,
+    all: String,
+}
+
+/// A message that a thread was given, and that is not said there yet.
+#[derive(Debug)]
+pub(super) struct OnWay {
+    thread: ThreadId,
+    /// Its entry in the talk.
+    number: u32,
+    words: SharedString,
+    /// How many of hers were said in the thread before it.
+    sent: usize,
 }
 
 /// Why a thread takes no message of hers.
@@ -79,7 +107,16 @@ impl Model {
     /// wish or the rest of one.
     pub(super) fn ask_for_wish(&mut self, now: Millis, said: &SharedString) -> Option<Vec<Effect>> {
         let open = self.capri.open.take();
-        let open = open.filter(|(open, at)| now - at < OPEN && !wish::is_another(said, open));
+        let open = open.filter(|(open, at)| {
+            let are_there = open.threads.iter().all(|id| self.threads.contains_key(id));
+            // What to say to one is no question about another.
+            let of_another = || {
+                let about = wish::about(said, &listed(self, now), None);
+                open.what && about.is_some_and(|id| !open.threads.contains(&id))
+            };
+            let is_another = || wish::is_another(said, open) || of_another();
+            are_there && now - at < OPEN && !is_another()
+        });
         if open.is_none() && !wish::may_be(said) {
             return None;
         }
@@ -114,63 +151,85 @@ impl Model {
                 message,
             } => (threads, doubts, asks, message),
         };
-        let picked: Vec<_> = places.into_iter().map(|at| threads[at]).collect();
-        let all = match &open {
+        // As they are now: one may be gone since.
+        let mut now_listed = listed(self, now);
+        now_listed.retain(|of| threads.contains(&of.id));
+        let picked = places.into_iter().map(|at| threads[at]);
+        let picked: Vec<_> = picked
+            .filter(|id| now_listed.iter().any(|of| of.id == *id))
+            .collect();
+        let it = self.spoke_of(now);
+        let meant = wish::meant(&said, &message, &now_listed, open.as_ref(), it);
+        // Her model and the user's words have to agree on it, with no doubt.
+        if let ([one], [other]) = (&meant[..], &picked[..])
+            && one == other
+            && !doubts
+        {
+            let source = wish::source(&said, open.as_ref(), &message);
+            let all = match &open {
+                Some(open) => format!("{} {said}", open.said),
+                None => said.to_string(),
+            };
+            let wish = Wish {
+                thread: *one,
+                message,
+                source,
+                all,
+            };
+            return self.wish_for(now, wish, &said, asks);
+        }
+        let mut may_be = picked;
+        may_be.extend(meant);
+        may_be.sort();
+        may_be.dedup();
+        let all = match open {
             Some(open) => format!("{} {said}", open.said),
             None => said.to_string(),
         };
-        // As they are now.
-        let mut now_listed = listed(self, now);
-        now_listed.retain(|of| threads.contains(&of.id));
-        let it = self.spoke_of(now);
-        let mut meant = wish::meant(&said, &message, &now_listed, open.as_ref(), it);
-        // Her model and the user's words have to agree.
-        match (&meant[..], &picked[..]) {
-            ([], _) => meant = picked,
-            ([one], [other]) if !doubts && one != other => meant.push(*other),
-            ([_], _) => {
-                let thread = meant[0];
-                return self.wish_for(now, thread, message, &said, all, asks);
-            }
-            _ => {}
-        }
-        let says = self.which(&meant);
-        self.ask_back(now, all, meant, false, says);
+        let says = self.which(&may_be);
+        self.ask_back(now, all, may_be, false, says);
         Vec::new()
     }
 
-    /// The user wants `thread` told the `message`. It is part of `all` they
-    /// said about it.
+    /// Passes it on, or says why not. What the user asked with it is answered
+    /// either way.
     fn wish_for(
         &mut self,
         now: Millis,
-        thread: ThreadId,
-        message: String,
+        wish: Wish,
         said: &SharedString,
-        all: String,
         asks: bool,
     ) -> Vec<Effect> {
+        let Wish {
+            thread,
+            message,
+            source,
+            all,
+        } = wish;
         self.capri.about = Some((thread, now));
         let name = name(self, thread);
         if let Some(why) = refusal(self, thread) {
             self.capri
                 .says(now, brief::sentence(&why.spoken(&name)).into());
-            return Vec::new();
-        }
-        if message.is_empty() {
+        } else if message.is_empty() {
             let says = format!("Tell {name} what?");
             self.ask_back(now, all, vec![thread], true, says);
             return Vec::new();
-        }
-        if !wish::is_theirs(&message, &all) {
-            self.capri.says(now, NOT_YOURS.into());
-            return Vec::new();
-        }
-        if wish::is_short_of_an_if(&message, &all) {
+        } else if wish::is_short_of_an_if(&message, &source) {
             self.capri.says(now, NO_IFS.into());
-            return Vec::new();
+        } else if !wish::is_theirs(&message, &source) {
+            self.capri.says(now, NOT_YOURS.into());
+        } else {
+            self.is_to_tell(now, thread, message.into());
         }
-        let words = SharedString::from(message);
+        if asks {
+            return self.ask_question(now, said, true);
+        }
+        Vec::new()
+    }
+
+    /// She says next what she passes on, and to whom.
+    fn is_to_tell(&mut self, now: Millis, thread: ThreadId, words: SharedString) {
         let after_stopped = self.capri.talk.was_stopped();
         let title = &self.threads[&thread].title;
         let to = format!("{title} \u{b7} {}", select::works_in(self, thread).0);
@@ -183,15 +242,12 @@ impl Model {
             },
         );
         self.capri.next.retain(|next| !matches!(next, Say::Moment));
-        self.capri.next.push(Say::Errand(Errand {
+        let errand = Errand {
             thread,
             words,
             after_stopped,
-        }));
-        if asks {
-            return self.ask_question(now, said, true);
-        }
-        Vec::new()
+        };
+        self.capri.next.push(Say::Errand(errand));
     }
 
     /// She asks which thread the user means, or `what` to say to it.
@@ -246,23 +302,21 @@ impl Model {
         }
     }
 
-    /// What she says as she passes the message on.
+    /// What she says as she passes the message on: all of it, however long.
+    /// The user can only stop what they heard.
     pub(super) fn telling(&self, errand: &Errand) -> SharedString {
-        let words: Vec<_> = errand.words.split_whitespace().collect();
-        let name = name(self, errand.thread);
-        let mut says = if words.len() <= READ_OUT {
-            let end = if errand.words.ends_with(['.', '!', '?']) {
-                ""
-            } else {
-                "."
-            };
-            format!("Telling {name}: {}{end}", errand.words)
+        let Errand { thread, words, .. } = errand;
+        let end = if words.ends_with(['.', '!', '?']) {
+            ""
         } else {
-            let begins = words[..BEGINS].join(" ");
-            format!("Telling {name}: {begins}, and the rest as you said it.")
+            "."
         };
+        let mut says = format!("Telling {}: {words}{end}", name(self, *thread));
+        if self.threads.get(thread).is_some_and(Thread::is_at_limit) {
+            let _ = write!(says, " {AT_ITS_LIMIT}");
+        }
         if errand.after_stopped {
-            says = format!("{says} {NOT_THE_LAST}");
+            let _ = write!(says, " {NOT_THE_LAST}");
         }
         says.into()
     }
@@ -271,27 +325,76 @@ impl Model {
     pub(super) fn pass_on(&mut self, now: Millis, errand: Errand) -> Vec<Effect> {
         let Errand { thread, words, .. } = errand;
         let mut effects = vec![Effect::SaveTalk];
-        if let Some(why) = refusal(self, thread) {
-            let says = brief::sentence(&why.spoken(&name(self, thread)));
+        let refused = match refusal(self, thread) {
+            Some(why) => Some(brief::sentence(&why.spoken(&name(self, thread)))),
+            None if self.threads.contains_key(&thread) => None,
+            None => Some(GONE.to_owned()),
+        };
+        if let Some(says) = refused {
             self.capri.talk.went(Went::No(says.clone().into()));
             let says = format!("That didn't go out. {says}");
             self.capri.answers(says.into());
             return effects;
         }
-        self.capri.talk.went(Went::Yes);
+        let number = self.capri.talk.went(Went::Waits);
+        let sent = |of: &Self| of.threads.get(&thread).map_or(0, |of| of.passed_on.len());
+        if let Some(number) = number {
+            self.capri.on_way.push(OnWay {
+                thread,
+                number,
+                words: words.clone(),
+                sent: sent(self),
+            });
+        }
         let draft = Draft {
             text: words.to_string(),
             through_capri: true,
             ..Draft::default()
         };
         effects.extend(self.write_to(now, thread, draft, Way::Set));
+        self.follow_errands();
         effects
+    }
+
+    /// Looks at the messages that were given to a thread and not said there
+    /// yet: whether one was by now, or will not be any more. True where one
+    /// did.
+    pub(super) fn follow_errands(&mut self) -> bool {
+        if self.capri.on_way.is_empty() {
+            return false;
+        }
+        let threads = &self.threads;
+        let went = |of: &OnWay| {
+            let Some(thread) = threads.get(&of.thread) else {
+                return Some(Went::No(GONE.into()));
+            };
+            if thread.passed_on.len() > of.sent {
+                return Some(Went::Yes);
+            }
+            if thread.has_one_of_hers_waiting() {
+                return None;
+            }
+            let is_back = thread.desk.draft.text.contains(&*of.words);
+            let why = if is_back { IS_BACK } else { TAKEN_BACK };
+            Some(Went::No(why.into()))
+        };
+        let talk = &mut self.capri.talk;
+        let before = self.capri.on_way.len();
+        self.capri.on_way.retain(|of| match went(of) {
+            Some(how) => {
+                talk.came_to(of.number, how);
+                false
+            }
+            None => true,
+        });
+        self.capri.on_way.len() < before
     }
 
     /// The thread that is "it".
     fn spoke_of(&self, now: Millis) -> Option<ThreadId> {
         let (thread, at) = self.capri.about?;
-        (now - at < SPOKE_OF).then_some(thread)
+        let is_there = self.threads.contains_key(&thread);
+        (is_there && now - at < SPOKE_OF).then_some(thread)
     }
 
     /// Notes which thread a question is about.

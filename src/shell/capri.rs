@@ -127,7 +127,7 @@ fn entry(of: Row) -> View {
             users_words(spoken(words), files, move || at)
         }
         Words::Said(words) => plain_prose(words),
-        Words::Failed(why) => failed(why),
+        Words::Failed(why) | Words::Dropped(why) => failed(why),
         Words::Told { to, words, went } => passed_on(to, words, went),
     };
     view()

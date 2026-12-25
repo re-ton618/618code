@@ -90,7 +90,7 @@ pub(super) fn talk(model: &Model) -> Vec<String> {
     let line = |words: Words| match words {
         Words::Asked(words) => format!("> {words}"),
         Words::Said(words) => words.to_string(),
-        Words::Failed(why) => format!("! {why}"),
+        Words::Failed(why) | Words::Dropped(why) => format!("! {why}"),
         Words::Told { to, words, went } => format!("{to} < {words} ({went:?})"),
     };
     rows.map(|row| line(row.entry.words)).collect()

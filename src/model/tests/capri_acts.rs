@@ -12,13 +12,19 @@ use crate::model::news::{Message as NewsMessage, Order as NewsOrder};
 use crate::model::settings::Message as SettingsMessage;
 use crate::model::voice::{Message as VoiceMessage, News};
 
-const CHART: ThreadId = ThreadId(3);
+pub(super) const CHART: ThreadId = ThreadId(3);
 const COVER: ThreadId = ThreadId(5);
-const REDIS: ThreadId = ThreadId(7);
+pub(super) const REDIS: ThreadId = ThreadId(7);
 
 /// What the user wants of her, which her model takes for `form`: a `#` in it
 /// stands for the number of the thread called `title`.
-fn wish(model: &mut Model, turn: u32, says: &str, title: &str, form: &str) -> Vec<Effect> {
+pub(super) fn wish(
+    model: &mut Model,
+    turn: u32,
+    says: &str,
+    title: &str,
+    form: &str,
+) -> Vec<Effect> {
     let prompt = ask(model, 0, turn, says);
     assert!(prompt.starts_with("Do not talk to him now."), "{prompt}");
     let named = format!("\"{title}\" in ");
@@ -28,7 +34,7 @@ fn wish(model: &mut Model, turn: u32, says: &str, title: &str, form: &str) -> Ve
 }
 
 /// Her model answers what it was asked last.
-fn answers(model: &mut Model, says: &str) -> Vec<Effect> {
+pub(super) fn answers(model: &mut Model, says: &str) -> Vec<Effect> {
     for number in (0..200).rev() {
         let answered = CapriMessage::Answered(number, Ok(says.to_owned()));
         let outcome = update(model, 0, Message::Capri(answered));
@@ -40,7 +46,7 @@ fn answers(model: &mut Model, says: &str) -> Vec<Effect> {
 }
 
 /// What she says of these effects, and its number.
-fn says(effects: &[Effect]) -> Option<(u32, String)> {
+pub(super) fn says(effects: &[Effect]) -> Option<(u32, String)> {
     effects.iter().find_map(|effect| match effect {
         Effect::Capri(Order::Say(number, says)) => Some((*number, says.to_string())),
         _ => None,
@@ -48,7 +54,7 @@ fn says(effects: &[Effect]) -> Option<(u32, String)> {
 }
 
 /// She has said what she says in these effects; what comes of that.
-fn said(model: &mut Model, effects: &[Effect]) -> Outcome {
+pub(super) fn said(model: &mut Model, effects: &[Effect]) -> Outcome {
     said_at(model, 0, effects)
 }
 
@@ -59,7 +65,7 @@ fn said_at(model: &mut Model, now: Millis, effects: &[Effect]) -> Outcome {
 }
 
 /// The messages in these effects.
-fn sent(outcome: &Outcome) -> Vec<String> {
+pub(super) fn sent(outcome: &Outcome) -> Vec<String> {
     let sent = orders(outcome).into_iter().filter_map(|order| match order {
         Command::Prompt { text, .. } | Command::Steer { text, .. } => Some(text.to_string()),
         _ => None,
@@ -69,7 +75,7 @@ fn sent(outcome: &Outcome) -> Vec<String> {
 
 const COMMIT: &str = "Tell the chart one to commit.";
 
-fn commit(model: &mut Model, turn: u32) -> Vec<Effect> {
+pub(super) fn commit(model: &mut Model, turn: u32) -> Vec<Effect> {
     wish(model, turn, COMMIT, "Chart axis", "# | commit")
 }
 
@@ -339,7 +345,7 @@ fn what_she_passed_on_is_known_in_the_next_run() {
     let effects = commit(&mut model, 1);
     // Closed before it went: it did not.
     let next = next_run(&model, 0, 0);
-    assert!(talk(&next)[1].ends_with("< Commit (No(\"The app was closed\"))"));
+    assert!(talk(&next)[1].ends_with("< Commit (No(\"The app was closed before it went\"))"));
     said(&mut model, &effects);
     let next = next_run(&model, 0, 0);
     assert!(talk(&next)[1].ends_with("< Commit (Yes)"));

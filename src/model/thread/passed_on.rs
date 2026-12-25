@@ -49,12 +49,16 @@ impl Thread {
         }
     }
 
-    /// Whether a message of hers is still to be said, or the turn it is a
-    /// part of goes on.
-    pub(in crate::model) fn has_one_of_hers(&self) -> bool {
+    /// Whether a message of hers is still to be said.
+    pub(in crate::model) fn has_one_of_hers_waiting(&self) -> bool {
         let steered = self.steered.iter().filter(|of| !of.taken_back);
         let mut waiting = steered.map(|of| &of.message).chain(&self.queue);
         waiting.any(|message| message.draft.through_capri)
+    }
+
+    /// Whether one is, or the turn it is a part of goes on.
+    pub(in crate::model) fn has_one_of_hers(&self) -> bool {
+        self.has_one_of_hers_waiting()
             || self.status.in_turn() && {
                 let entries = self.conversation.iter().rev().map(|(_, entry)| &entry.kind);
                 let mut turn = entries.take_while(|of| !matches!(of, EntryKind::TurnEnd { .. }));

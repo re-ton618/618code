@@ -142,6 +142,12 @@ pub(super) fn prompt(model: &Model, now: Millis, asks: &str, telling: bool) -> S
     if !so_far.is_empty() {
         to.push_str("\nYour talk so far:\n");
         said(&mut to, so_far);
+        if model.capri.talk.is_to_hear_of_dropped() {
+            to.push_str(
+                "He hears first, and not from you, that the message he cut you off with did not \
+                 go out. Say nothing of it.\n",
+            );
+        }
         // The talk goes on over a restart, which ends what a thread asked.
         to.push_str(
             "What you two said of a thread there was so then, and may be over: he may have \
@@ -243,6 +249,10 @@ fn said(to: &mut String, entries: &[talk::Entry]) {
             Words::Asked(words) => writeln!(to, "He: {}", cut(words, ANSWERED)),
             Words::Said(words) => writeln!(to, "You: {}", cut(words, ANSWERED)),
             Words::Failed(_) => writeln!(to, "(You could not answer that.)"),
+            Words::Dropped(_) => writeln!(
+                to,
+                "(He cut you off before that was passed on. Nothing went to a thread.)"
+            ),
             Words::Told {
                 to: of,
                 words,
@@ -251,6 +261,11 @@ fn said(to: &mut String, entries: &[talk::Entry]) {
                 let words = cut(words, ANSWERED);
                 match went {
                     Went::Yes => writeln!(to, "(He had you tell {of}: \"{words}\". It went out.)"),
+                    Went::Waits => writeln!(
+                        to,
+                        "(He had you tell {of}: \"{words}\". The thread has it, but it waits \
+                         there and did not go out yet.)"
+                    ),
                     Went::No(why) => writeln!(
                         to,
                         "(He had you tell {of}: \"{words}\". It did not go out: {why}.)"
