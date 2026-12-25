@@ -314,6 +314,13 @@ impl Pi {
         }
     }
 
+    /// The app ends.
+    pub(crate) fn quits(&self) {
+        for link in self.links.values() {
+            link.quits();
+        }
+    }
+
     /// Lets go of the processes that rested for long enough, and of the
     /// questions that no longer wait. To be called now and then.
     pub(crate) fn tidy(&mut self, now: Millis, reports: &mut Vec<Report>) {
@@ -487,7 +494,7 @@ impl Link {
         let again = self.steering.stopping;
         if again {
             // Once more: it ends without waiting for Pi to say so.
-            self.steering = Steering::default();
+            self.leaves_steers();
         } else if self.stops_later() {
             return;
         }

@@ -18,6 +18,7 @@ const SUMMED_UP: &str = "compaction";
 /// of one that was left running.
 const NOTED: &str = "custom";
 const BEGAN: &str = "tool_execution_start";
+const ALLOWED: &str = "tool_approval_resolved";
 const CAME: &str = "job_result";
 
 /// What a tool that printed nothing says as it is stopped.
@@ -68,7 +69,8 @@ pub(super) fn past<'a>(
             _ => message["role"].as_str(),
         };
         match role {
-            Some(BEGAN) => {
+            // It waited until then to be allowed.
+            Some(BEGAN | ALLOWED) => {
                 let id = message["data"]["toolCallId"].as_str().unwrap_or_default();
                 ran_from.insert(id, at);
             }
@@ -288,7 +290,13 @@ pub(super) fn message(entry: &Value) -> Option<&Value> {
     match entry["type"].as_str() {
         Some("message") => Some(&entry["message"]),
         Some("custom_message" | SUMMED_UP) => Some(entry),
-        Some(NOTED) if [BEGAN, CAME].iter().any(|of| entry["customType"] == **of) => Some(entry),
+        Some(NOTED)
+            if [BEGAN, ALLOWED, CAME]
+                .iter()
+                .any(|of| entry["customType"] == **of) =>
+        {
+            Some(entry)
+        }
         _ => None,
     }
 }

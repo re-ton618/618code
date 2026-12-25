@@ -12,7 +12,7 @@ use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, Entry
 use super::pasted::Paste;
 use super::recall::Recalled;
 use super::settings::{Profile, ProfileId, Settings};
-use super::steering::Steered;
+use super::steering::{Steered, TypedAgain};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
@@ -191,6 +191,8 @@ pub(crate) struct Thread {
     pub(crate) queue: Vec<Queued>,
     /// What is on its way into the turn that runs, as it was sent.
     pub(crate) steered: Vec<Steered>,
+    /// What was on its way as the app ended, and is typed again.
+    pub(super) typed_again: Vec<TypedAgain>,
     /// The user stopped the turn while something was: it ends once the agent
     /// told what became of that.
     pub(super) stopping: bool,
@@ -234,6 +236,7 @@ impl Thread {
             runs_on: None,
             queue: Vec::new(),
             steered: Vec::new(),
+            typed_again: Vec::new(),
             stopping: false,
             next_queued: 0,
             typed: BTreeMap::new(),
@@ -278,6 +281,7 @@ impl Thread {
             }
         };
         self.known = Known::Whole;
+        self.forget_taken(&past);
         let known = self.said();
         let changed_at = self.changed_at;
         for past in past {

@@ -37,6 +37,9 @@ pub(super) struct Steering {
     clears: u32,
     /// How many were sent: each has a prompt of its own.
     sent: u32,
+    /// The prompts nobody waits for any more, as the turn was stopped twice,
+    /// and that Pi has not answered.
+    left: Vec<String>,
 }
 
 struct Steer {
@@ -107,6 +110,22 @@ impl Link {
                 steers: true,
             });
         }
+    }
+
+    /// The app ends: Pi would take in what is queued as it ends too, and the
+    /// app keeps that as not sent.
+    pub(super) fn quits(&self) {
+        let mut steers = self.steering.steers.iter();
+        if steers.any(|steer| steer.is != Is::Here) {
+            self.send(json!({ "id": CLEAR, "type": "clear_queue" }));
+        }
+    }
+
+    /// The turn that is to stop ends without waiting for what becomes of them.
+    pub(super) fn leaves_steers(&mut self) {
+        let Steering { steers, left, .. } = std::mem::take(&mut self.steering);
+        let sent = steers.into_iter().filter(|steer| steer.is == Is::Sent);
+        self.steering.left = left.into_iter().chain(sent.map(|of| of.prompt)).collect();
     }
 
     pub(super) fn take_back(
@@ -181,6 +200,15 @@ impl Link {
         tell: &mut impl FnMut(Event),
     ) -> bool {
         let id = said["id"].as_str().unwrap_or_default();
+        if self.steering.left.iter().any(|left| left == id) {
+            self.steering.left.retain(|left| left != id);
+            match said["data"]["disposition"].as_str() {
+                Some("queued") => self.clear(),
+                Some("started") => self.abort(),
+                _ => {}
+            }
+            return true;
+        }
         let mut steers = self.steering.steers.iter();
         let Some(at) = steers.position(|steer| steer.prompt == id) else {
             return false;
@@ -294,7 +322,9 @@ impl Link {
 
     /// None of them is taken any more. Whether there were any.
     pub(super) fn gives_up(&mut self, tell: &mut impl FnMut(Event)) -> bool {
+        let left = std::mem::take(&mut self.steering.left);
         let steers = std::mem::take(&mut self.steering).steers;
+        self.steering.left = left;
         let any = !steers.is_empty();
         for steer in steers {
             tell(Event::NotSteered(steer.message));

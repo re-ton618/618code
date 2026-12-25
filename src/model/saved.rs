@@ -9,6 +9,7 @@ use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
+use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
 use crate::agent::{Agent, Effort, Permission};
@@ -77,6 +78,10 @@ struct SavedThread {
     in_turn: bool,
     #[serde(default)]
     muted: bool,
+    /// What of the draft was on its way into that turn, by the system's
+    /// clock: the agent may have it.
+    #[serde(default)]
+    typed_again: Vec<TypedAgain>,
 }
 
 fn known<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Aside>, D::Error> {
@@ -137,6 +142,8 @@ impl Work {
             thread.muted = saved.muted;
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
+            let typed_again = saved.typed_again.iter();
+            thread.typed_again = typed_again.map(|of| of.moved(-epoch)).collect();
             thread.session = saved.session.as_deref().map(text);
             if thread.session.is_some() {
                 thread.known = Known::Unread;
@@ -203,6 +210,11 @@ impl Model {
                 aside_at: Some(thread.aside_at + epoch),
                 in_turn: thread.status.in_turn(),
                 muted: thread.muted,
+                typed_again: thread
+                    .on_its_way()
+                    .iter()
+                    .map(|of| of.moved(epoch))
+                    .collect(),
             }
         });
         Work {

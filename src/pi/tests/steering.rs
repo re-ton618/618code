@@ -115,3 +115,34 @@ fn a_process_that_goes_has_not_taken_it() {
     told.extend(failed("It broke"));
     assert_eq!(bench.events(), told);
 }
+
+#[test]
+fn one_that_was_not_answered_as_it_was_stopped_twice_is_not_gone_on_with() {
+    for (answer, then) in [("started", "abort"), ("queued", "clear_queue")] {
+        let (mut bench, id) = steered();
+        bench.order(Command::Stop);
+        bench.order(Command::Stop);
+        bench.told();
+        bench.says(cleared(&[]));
+        bench.says(json!({ "type": "agent_settled", "aborted": true }));
+        bench.says(stopped());
+        assert!(bench.answers(&id, answer).is_empty());
+        assert_eq!(bench.told(), [then], "{answer}");
+        if answer == "started" {
+            assert!(bench.says(json!({ "type": "agent_start" })).is_empty());
+        }
+    }
+}
+
+#[test]
+fn what_is_on_its_way_as_the_app_ends_is_not_left_to_pi() {
+    let (bench, _) = steered();
+    bench.told();
+    bench.pi.quits();
+    assert_eq!(bench.told(), ["clear_queue"]);
+    // One that has none is let be.
+    let bench = Bench::working();
+    bench.told();
+    bench.pi.quits();
+    assert!(bench.told().is_empty());
+}

@@ -84,7 +84,7 @@ impl Icon {
             Self::Send => r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#,
             Self::Steer => r#"<path d="M5 4v11h15M15 10l5 5-5 5"/>"#,
             Self::Queue => r#"<path d="M4 5h16M4 11h16M4 17h7M17 14v6M14 17h6"/>"#,
-            Self::Stop => r#""<path d="M4 4h16v16H4z" fill="currentColor"/>"#,
+            Self::Stop => r#"<path d="M4 4h16v16H4z" fill="currentColor"/>"#,
             Self::Attach => {
                 r#"<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.700"/>"#
             }

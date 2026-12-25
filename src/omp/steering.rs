@@ -197,8 +197,9 @@ impl Link {
             if removed {
                 // Of those that say the same OMP gives the first back.
                 let steers = &mut self.steering.steers;
+                let says = |steer: &Steer| with_files(&steer.text, &steer.files);
                 let of =
-                    |steer: &Steer| (steer.sent, &steer.text) == (Sent::Taken, &steers[at].text);
+                    |steer: &Steer| steer.sent == Sent::Taken && says(steer) == says(&steers[at]);
                 let first = steers.iter().position(of).unwrap_or(at);
                 let (given, wanted) = (steers[first].message, steers[at].message);
                 (steers[first].message, steers[at].message) = (wanted, given);

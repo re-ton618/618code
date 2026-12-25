@@ -129,7 +129,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if let Some(thread) = model.threads.get_mut(&id) {
                 thread.queue.retain(|queued| queued.id != number);
             }
-            Vec::new()
+            vec![Effect::SaveWork]
         }
         Message::QueuedSteered(id, number) => model.steer_queued(now, id, number),
         Message::TakenBack(id, number) => model.take_back(id, number),
@@ -474,7 +474,9 @@ impl Model {
         thread.view.scroll = chat::Scroll::default();
         thread.hears(aside::News::Said);
         effects.push(Effect::SaveWork);
-        if thread.known != Known::Reading && thread.status == Status::AwaitsAnswer {
+        // What was asked in a turn that is to stop is answered no more.
+        let asks = thread.status == Status::AwaitsAnswer && !thread.stopping;
+        if thread.known != Known::Reading && asks {
             // The files stay for the next message.
             let text = draft.message();
             thread.desk.draft.files.extend(draft.files);

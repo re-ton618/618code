@@ -207,6 +207,11 @@ impl Agents {
         }
     }
 
+    /// The app ends, and the processes with it, once this was told them.
+    pub(crate) fn quits(&self) {
+        self.pi.quits();
+    }
+
     /// Lets go of what rested for long enough. To be called now and then.
     pub(crate) fn tidy(&mut self, now: Millis, reports: &mut Vec<Report>) {
         self.omp.tidy(now, reports);

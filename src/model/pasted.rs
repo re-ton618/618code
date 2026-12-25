@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use nsh_core::prelude::SharedString;
 
 use super::field::{Written, units};
+use super::steering::BETWEEN;
 use super::thread::Draft;
 use super::{Effect, Model, ThreadId};
 use crate::format;
@@ -151,7 +152,7 @@ impl Draft {
             }
             if !draft.text.trim().is_empty() {
                 if !joined.text.is_empty() {
-                    joined.text.push_str("\n\n");
+                    joined.text.push_str(BETWEEN);
                 }
                 joined.text.push_str(&draft.replaced(|paste, to| {
                     let mark = marks.iter().find(|(of, _)| *of == paste.mark);

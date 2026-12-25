@@ -114,6 +114,7 @@ impl Store {
     fn keep_all(&self) {
         self.closing.replace(true);
         self.save();
+        self.agents.with(|agents| agents.quits());
         self.close_usage();
     }
 }

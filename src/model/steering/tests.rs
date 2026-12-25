@@ -1,11 +1,15 @@
-use nsh_core::prelude::SharedString;
+use nsh_core::prelude::{SharedString, Size, px};
 
 use super::*;
-use crate::agent::{CallId, Effort, Event, Permission, Report, Tool, TurnOutcome};
+use crate::agent::{
+    CallId, Effort, Event, Permission, Question, Report, RequestId, Tool, TurnOutcome,
+};
 use crate::model::conversation::EntryKind;
+use crate::model::field::{Field, Message as FieldMessage};
+use crate::model::keybinds::Action;
 use crate::model::pasted::Paste;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Outcome, update};
+use crate::model::{Message, Outcome, WindowId, update};
 use crate::testing::world;
 
 /// One that works, and one that asks something.
@@ -361,4 +365,81 @@ fn a_turn_that_failed_is_tried_again_from_its_beginning() {
     let failed = Event::TurnEnded(TurnOutcome::Failed("No".into()));
     tell(&mut model, [failed]);
     assert_eq!(model.threads[&BUSY].last_message().unwrap().text, began);
+}
+
+#[test]
+fn a_question_of_a_turn_that_is_to_stop_takes_no_message_for_its_answer() {
+    let mut model = world();
+    let message = steers(&mut model, "One");
+    let asked = Question {
+        request: RequestId(77),
+        text: "Which?".into(),
+        choices: Vec::new(),
+        many: false,
+    };
+    tell(&mut model, [Event::QuestionAsked(asked)]);
+    threads(&mut model, ThreadMessage::Stopped(BUSY));
+    assert!(says(&mut model, "Two").is_empty());
+    let next = tell(&mut model, [Event::NotSteered(message), STOPPED]);
+    assert_eq!(prompt(&orders(next)), "Two");
+    assert_eq!(draft(&model), "One");
+}
+
+#[test]
+fn what_is_removed_from_the_queue_is_not_kept_either() {
+    let mut model = world();
+    model.settings.sending = Sending::Queue;
+    says(&mut model, "One");
+    let number = model.threads[&BUSY].queue[0].id;
+    let outcome = threads(&mut model, ThreadMessage::Unqueued(BUSY, number));
+    assert!(outcome.effects.contains(&Effect::SaveWork));
+}
+
+#[test]
+fn the_key_sends_only_from_the_message_box() {
+    let mut model = world();
+    types(&mut model, "One");
+    let mut press = |focused| {
+        let field = Field {
+            focused,
+            ..Field::default()
+        };
+        update(
+            &mut model,
+            0,
+            Message::Field(FieldMessage::Changed(BUSY, field)),
+        );
+        let key = Message::Key {
+            window: WindowId::MAIN,
+            action: Action::SendOther,
+            area: Size::new(px(1_000.0), px(800.0)),
+        };
+        orders(update(&mut model, 0, key))
+    };
+    assert!(press(false).is_empty(), "the keyboard is in another field");
+    press(true);
+    assert_eq!(draft(&model), "");
+}
+
+/// The app was cut off while "One" and "Two" were on their way, and "Two" was
+/// said before too.
+#[test]
+fn what_the_agent_took_as_the_app_went_is_not_typed_again() {
+    let mut model = world();
+    model.threads.get_mut(&BUSY).unwrap().session = Some("kept".into());
+    steers(&mut model, "One");
+    steers(&mut model, "Two");
+    types(&mut model, "Three");
+    let kept = serde_json::to_string(&model.work(0)).unwrap();
+    let work = serde_json::from_str(&kept).unwrap();
+    let mut again = Model::new(model.settings.clone(), &work, 0, None);
+    assert_eq!(draft(&again), "One\n\nTwo\n\nThree");
+    threads(&mut again, ThreadMessage::Shown(BUSY));
+    let said = |at, text: &str| Past::Prompt {
+        at,
+        text: text.to_owned().into(),
+    };
+    let past = vec![said(-90_000, "Two"), said(2_010, "One")];
+    tell(&mut again, [Event::Remembered(Ok(past))]);
+    assert_eq!(draft(&again), "Two\n\nThree");
 }

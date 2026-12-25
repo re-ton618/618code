@@ -91,7 +91,10 @@ impl Model {
             }
             Action::Find => return self.find_here(window, focus),
             Action::SendOther => {
-                let Some(thread) = focus.and_then(Kind::thread) else {
+                // Only from its own message box: another field has the key for
+                // what is typed there, or for nothing.
+                let writes = |thread: &ThreadId| self.field.of(*thread).focused;
+                let Some(thread) = focus.and_then(Kind::thread).filter(writes) else {
                     return Vec::new();
                 };
                 let sent = ThreadMessage::SentOther(thread);

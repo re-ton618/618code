@@ -203,3 +203,34 @@ fn a_second_stop_and_a_process_that_goes_end_it_at_once() {
         .collect();
     assert_eq!(bench.events(), told);
 }
+
+#[test]
+fn of_two_that_say_the_same_the_one_with_these_files_is_taken_back() {
+    let (mut bench, _) = Bench::prompted(setup());
+    bench.all([json!({ "type": "agent_start" }), user("Go", false)]);
+    for (message, file) in [(ONE, "/tmp/a.log"), (TWO, "/tmp/b.log")] {
+        bench.order(Command::Steer {
+            message,
+            text: "Look".into(),
+            files: vec![file.into()],
+        });
+    }
+    let ids = bench.steers();
+    for id in &ids {
+        let taken = json!({ "id": id, "type": "response", "command": "prompt", "success": true });
+        bench.says(taken);
+    }
+    bench.order(Command::TakeBack(TWO));
+    let events = bench.all([
+        json!({
+            "id": format!("take-back {}", ids[1]), "type": "response",
+            "command": "remove_queued_message", "success": true, "data": { "removed": true },
+        }),
+        json!({
+            "type": "prompt_result", "id": ids[1], "agentInvoked": true, "status": "aborted",
+            "sessionSettled": false,
+        }),
+        user("Look\n\nAttached files:\n- /tmp/a.log", true),
+    ]);
+    assert_eq!(events, [Event::NotSteered(TWO), Event::Steered(ONE)]);
+}

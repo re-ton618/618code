@@ -625,6 +625,46 @@ fn a_turn_that_was_cut_off_did_not_go_on_until_it_was_read_again() {
     assert_eq!(past.last(), Some(&end));
 }
 
+#[test]
+fn a_command_ran_from_when_it_was_allowed() {
+    // As OMP kept one that a message put into the background at once.
+    let noted = |kind: &str, at: &str| {
+        json!({
+            "type": "custom", "customType": kind, "timestamp": at,
+            "data": { "toolCallId": "c1", "toolName": "bash" },
+        })
+    };
+    let messages = [
+        json!({ "role": "user", "timestamp": 1_798_163_013_873_i64, "content": "Go" }),
+        json!({
+            "role": "assistant", "timestamp": 1_798_163_013_924_i64, "duration": 888,
+            "stopReason": "toolUse", "content": [{
+                "type": "toolCall", "id": "c1", "name": "bash",
+                "arguments": { "command": "sleep 6; echo one" },
+            }],
+        }),
+        noted("tool_execution_start", "2026-12-25T01:43:34.817Z"),
+        noted("tool_approval_resolved", "2026-12-25T01:43:37.821Z"),
+        json!({
+            "role": "toolResult", "toolCallId": "c1", "isError": false,
+            "timestamp": 1_798_163_017_825_i64,
+            "content": [{ "type": "text", "text": "[backgrounded as sleep-1]" }],
+            "details": { "async": { "state": "running", "jobId": "sleep-1", "type": "bash" } },
+        }),
+    ];
+    let past = history::past(&messages, FOLDER, 0, || 1).past;
+    let at = |is: fn(&Event) -> bool| {
+        let found = past.iter().find_map(|past| match past {
+            Past::Event { at, event } if is(event) => Some(*at),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    let ran = at(|event| matches!(event, Event::ToolEnded { .. }))
+        - at(|event| matches!(event, Event::ToolStarted { .. }));
+    assert_eq!(ran, 4);
+}
+
 /// A message of the agent's, as it ends and as it is kept.
 fn answer(at: i64, text: &str) -> Value {
     json!({

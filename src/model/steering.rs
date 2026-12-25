@@ -14,11 +14,19 @@
 //! as the agent carries it out itself; and all of an agent that cannot be
 //! steered.
 
+use serde::{Deserialize, Serialize};
+
 use super::settings::Sending;
 use super::thread::{Draft, Known, Queued, Status, Thread};
 use super::threads::order;
 use super::{Effect, Millis, Model, ThreadId, select};
-use crate::agent::{Ability, Command, SKILLS, SteerId, command_in};
+use crate::agent::{Ability, Command, Past, SKILLS, SteerId, command_in};
+
+/// What is between two messages that are typed again, as one.
+pub(super) const BETWEEN: &str = "\n\n";
+/// How far the agent's word of when a message came may be before the app's of
+/// when it was sent, in milliseconds.
+const CLOCKS: Millis = 1_000;
 
 /// Which way a message to a thread that works is to go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +48,79 @@ pub(crate) struct Steered {
     refused: bool,
 }
 
+/// One of the last run of the app that is in the draft of this one, as it was
+/// not known whether the agent had it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct TypedAgain {
+    /// When it was sent.
+    at: Millis,
+    text: String,
+    files: Vec<String>,
+}
+
+impl TypedAgain {
+    /// The same by a clock that is `by` ahead.
+    pub(super) fn moved(&self, by: Millis) -> Self {
+        Self {
+            at: self.at + by,
+            ..self.clone()
+        }
+    }
+
+    /// The agent has it: it was said after it was sent.
+    fn is_in(&self, past: &[Past]) -> bool {
+        let is = |of: &Past| match of {
+            Past::Prompt { at, text } => {
+                // With files it goes on with their names.
+                let rest = text.strip_prefix(self.text.as_str());
+                let same = rest.is_some_and(|rest| rest.is_empty() || !self.files.is_empty());
+                same && *at >= self.at - CLOCKS
+            }
+            _ => false,
+        };
+        !self.text.trim().is_empty() && past.iter().any(is)
+    }
+}
+
 impl Thread {
+    /// What is on its way, as it is kept for the next run.
+    pub(super) fn on_its_way(&self) -> Vec<TypedAgain> {
+        let steered = self.steered.iter().filter(|of| !of.taken_back);
+        let now = steered.map(|of| TypedAgain {
+            at: of.at,
+            text: of.message.draft.message().to_string(),
+            files: of
+                .message
+                .draft
+                .files
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        });
+        self.typed_again.iter().cloned().chain(now).collect()
+    }
+
+    /// What was typed again and is in the `past` goes from the draft, where it
+    /// still stands there as it was.
+    pub(super) fn forget_taken(&mut self, past: &[Past]) {
+        for TypedAgain { text, files, .. } in std::mem::take(&mut self.typed_again)
+            .iter()
+            .filter(|of| of.is_in(past))
+        {
+            let draft = &mut self.desk.draft;
+            let parts: Vec<&str> = draft.text.split(BETWEEN).collect();
+            let own: Vec<&str> = text.split(BETWEEN).collect();
+            let Some(at) = parts.windows(own.len()).position(|of| *of == own[..]) else {
+                continue;
+            };
+            let left = [&parts[..at], &parts[at + own.len()..]].concat();
+            draft.text = left.join(BETWEEN);
+            draft
+                .files
+                .retain(|file| !files.iter().any(|of| of == file.as_str()));
+        }
+    }
+
     /// Sends the message into the turn.
     fn steer(&mut self, now: Millis, message: Queued) -> Effect {
         let command = Command::Steer {
