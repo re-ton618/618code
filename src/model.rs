@@ -323,6 +323,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     let to_front = |effect: &Effect| matches!(effect, Effect::FocusWindow(_));
     if model.background.away && outcome.effects.iter().any(to_front) {
         model.come_back();
+        outcome.reach = Reach::Model;
     }
     if find::follow(model) {
         outcome.reach = Reach::Model;
