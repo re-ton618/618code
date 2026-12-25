@@ -160,7 +160,8 @@ fn keyboard(app: &mut Headless, height: f32) {
 fn nothing_leads_to_the_latest_once_the_keyboard_went_and_all_of_it_shows() {
     let mut app = thread(ASKS_TO_RUN);
     keyboard(&mut app, 420.0);
-    app.scroll("text:Gapless playback of Opus >> nth=1", px(-2000.0)).unwrap();
+    app.scroll("text:Gapless playback of Opus >> nth=1", px(-2000.0))
+        .unwrap();
     app.wait_for("label:Jump to latest").unwrap();
     super::seconds(&mut app, 1);
     keyboard(&mut app, 0.0);
