@@ -20,7 +20,8 @@
 //!
 //! Pi passes over an `abort` that comes before it took the message in, and
 //! goes on with that. One that was not answered yet is stopped once more as
-//! it is.
+//! it is. A command of an extension is not stopped by that, and may ask for
+//! something much later: nobody is asked for a stopped one ([`Link::left`]).
 
 mod answers;
 mod asking;
@@ -43,7 +44,7 @@ use self::asking::Asked;
 use self::messages::{asked, made_room, outcome, plain, spent, spent_on};
 use crate::agent::{
     Ability, Agent, CallId, Command, Effort, Event, Millis, Order, Permission, Report, RequestId,
-    ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
+    Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::omp::process::{Ends, Frame, Line, Pipe, Program, Programs};
@@ -113,6 +114,9 @@ struct Link {
     stops: u32,
     /// The prompt that was sent is of a stopped turn, and may yet begin.
     late: bool,
+    /// The prompts of stopped turns that it has not answered, each a command
+    /// of an extension: it may still go on.
+    left: HashSet<String>,
     /// It works on something, whoever began that.
     runs: bool,
     turn: Option<Turn>,
@@ -121,6 +125,8 @@ struct Link {
     reads_past: bool,
     /// What it wrote of a message or a thought, while that is only blanks.
     blank: Option<String>,
+    /// What it spent since the last turn: it is of the next one.
+    owed: Spent,
     /// The tools it called in this turn, by the ids it gave them.
     calls: HashMap<String, Called>,
     asked: HashMap<RequestId, Asked>,
@@ -264,12 +270,7 @@ impl Pi {
             }
             Frame::Gone(complaint) => {
                 let link = self.links.remove(&thread).expect("it was there");
-                // What it warned of as it began is not why.
-                let why = if complaint.starts_with("Warning:") {
-                    "Pi stopped.".into()
-                } else {
-                    SharedString::from(complaint)
-                };
+                let why = SharedString::from(plain(&complaint));
                 if link.wants_past || link.reads_past {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -352,11 +353,13 @@ impl Pi {
             sent: None,
             stops: 0,
             late: false,
+            left: HashSet::new(),
             runs: false,
             turn: None,
             wants_past: false,
             reads_past: false,
             blank: Some(String::new()),
+            owed: Spent::default(),
             calls: HashMap::new(),
             asked: HashMap::new(),
             of_extensions: HashSet::new(),
@@ -386,6 +389,12 @@ impl Link {
     /// What it says now is of a turn that was stopped.
     fn is_muted(&self) -> bool {
         self.stops > 0 || self.late
+    }
+
+    /// A command of an extension may ask and tell something now: that of the
+    /// turn under way, and none that was stopped.
+    fn asks(&self) -> bool {
+        self.turn.is_some() && !self.is_muted() && self.left.is_empty()
     }
 
     /// Whether it could go without anyone missing it.
@@ -452,12 +461,13 @@ impl Link {
             return;
         }
         self.abort();
-        if self.sent.is_some() {
+        if let Some(sent) = self.sent.take() {
             // A command of an extension may never be answered, and keeps Pi
             // from nothing.
             if self.of_extensions.contains(command_in(&turn.typed).0) {
-                self.sent = None;
+                self.left.insert(sent);
             } else {
+                self.sent = Some(sent);
                 self.late = true;
             }
         }
@@ -482,8 +492,21 @@ impl Link {
             "response" => return self.answered(now, said, epoch, numbers, tell),
             "extension_ui_request" => return self.requested(now, said, numbers, tell),
             "extension_error" => {
-                log::warn!("618code: an extension of Pi failed: {}", said["error"]);
+                let why = said["error"].as_str().unwrap_or_default();
+                log::warn!("618code: an extension of Pi failed: {why}");
+                // Its command says nothing else of that.
+                if said["event"] == "command"
+                    && self.asks()
+                    && let Some(turn) = &mut self.turn
+                {
+                    turn.outcome = TurnOutcome::Failed(plain(why).into());
+                }
                 return;
+            }
+            "entry_appended" if said["entry"]["type"] == "usage" => {
+                if let Some(spent) = spent(&said["entry"]["usage"]) {
+                    self.owed += spent;
+                }
             }
             "agent_start" => {
                 self.runs = true;
@@ -512,6 +535,9 @@ impl Link {
         }
         // What is still said between two turns is of none.
         let Some(turn) = &mut self.turn else { return };
+        if self.owed != Spent::default() {
+            tell(Event::Spent(std::mem::take(&mut self.owed)));
+        }
         match kind {
             "agent_settled" => {
                 let outcome = if said["aborted"] == true {
@@ -554,10 +580,20 @@ impl Link {
                             tell(Event::Spent(spent));
                         }
                     }
+                    // A tool may ask a model too.
+                    Some("toolResult") => {
+                        if let Some(spent) = spent(&message["usage"]) {
+                            tell(Event::Spent(spent));
+                        }
+                    }
                     _ => {}
                 }
             }
-            "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
+            // What a script calls is told by what the script prints: a past
+            // does not have what came of each.
+            "tool_execution_start" | "tool_execution_update" | "tool_execution_end"
+                if said["parentToolCallId"].is_null() =>
+            {
                 self.called(kind, said, numbers, tell);
             }
             "auto_retry_start" | "summarization_retry_scheduled" => {

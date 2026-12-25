@@ -89,7 +89,7 @@ impl Link {
             "notify" => {
                 let says = said["message"].as_str().unwrap_or_default();
                 // How a command of an extension answers.
-                if self.sent.is_some() && !self.is_muted() {
+                if self.sent.is_some() && self.asks() {
                     tell(Event::Printed(says.to_owned()));
                 } else {
                     log::info!("618code: Pi says: {says}");
@@ -100,7 +100,7 @@ impl Link {
             _ => return,
         };
         let id = said["id"].as_str().unwrap_or_default();
-        if self.turn.is_none() || self.is_muted() {
+        if !self.asks() {
             self.cancel(id);
             return;
         }

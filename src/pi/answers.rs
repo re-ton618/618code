@@ -81,7 +81,11 @@ impl Link {
         said: &Value,
         tell: &mut impl FnMut(Event),
     ) {
-        let handled = said["data"]["disposition"] == "handled";
+        if self.left.remove(id) {
+            return;
+        }
+        let data = &said["data"];
+        let handled = data["disposition"] == "handled";
         if self.sent.as_deref() == Some(id) {
             self.sent = None;
             if std::mem::take(&mut self.late) {
@@ -95,6 +99,16 @@ impl Link {
         if prompt.is_none() || prompt != Some(id.strip_suffix(HANDLED).unwrap_or(id)) {
             return;
         }
+        let looked = id.ends_with(HANDLED);
+        if looked
+            && let Some(session) = data["sessionId"].as_str()
+            && self.session != session
+        {
+            // The command went to another.
+            self.session = session.to_owned().into();
+            self.begun = true;
+            tell(Event::SessionNamed(self.session.clone()));
+        }
         if let Some(why) = failed {
             if said["command"] == "prompt" {
                 tell(Event::NotTaken);
@@ -102,8 +116,12 @@ impl Link {
             self.end(now, TurnOutcome::Failed(why), tell);
         } else if handled {
             self.send(json!({ "id": format!("{id}{HANDLED}"), "type": "get_state" }));
-        } else if said["command"] == "compact" || (id.ends_with(HANDLED) && !self.runs) {
-            self.end(now, TurnOutcome::Finished, tell);
+        } else if said["command"] == "compact"
+            // It runs before it tells that it began.
+            || (looked && !self.runs && data["isStreaming"] != true)
+        {
+            let turn = self.turn.as_ref().expect("the prompt is of it");
+            self.end(now, turn.outcome.clone(), tell);
         }
     }
 }

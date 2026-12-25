@@ -1,6 +1,7 @@
 //! What the adapter tells its processes and what it makes of what they say,
 //! which is as Pi 1.10 and 1.11 say it.
 
+mod extensions;
 mod kept;
 mod replayed;
 
@@ -13,8 +14,8 @@ use super::commands::REFUSED;
 use super::messages::plain;
 use super::{Pi, RESTS, offers};
 use crate::agent::{
-    Agent, Command, Effort, Event, Order, Permission, Question, Report, ThreadId, TurnOutcome,
-    TurnSetup,
+    Agent, Command, Effort, Event, Order, Permission, Question, Report, Spent, ThreadId,
+    TurnOutcome, TurnSetup,
 };
 use crate::agents::Heard;
 use crate::omp::process::Line;
@@ -443,12 +444,17 @@ fn a_failure_is_told_in_a_line_with_what_to_do() {
     let sent = r#"401: {"message":"The API key you provided is invalid.","param":null}"#;
     assert_eq!(plain(sent), "401: The API key you provided is invalid.");
     assert_eq!(plain("It {broke}\nat 1"), "It {broke}");
+    let unknown = "Error: Model \"acme/one\" not found. Use --list-models to see available models.";
+    assert_eq!(
+        plain(unknown),
+        "Model \"acme/one\" not found. Choose another model."
+    );
 }
 
 #[test]
 fn a_process_that_is_gone_ends_what_waits_for_it_and_one_that_rests_goes() {
     let mut bench = Bench::working();
-    bench.fake.is_gone(0, "Warning: No models match");
+    bench.fake.is_gone(0, "Pi stopped.");
     assert_eq!(bench.events(), failed("Pi stopped."));
 
     let mut bench = Bench::working();

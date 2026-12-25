@@ -532,21 +532,20 @@ fn read(
     }
     let complaint = complaints.and_then(|complaints| complaints.join().ok());
     let complaint = complaint.unwrap_or_default();
-    heard(Frame::Gone(if complaint.trim().is_empty() {
-        format!("{called} stopped.")
-    } else {
-        last_words(&complaint)
-    }));
+    heard(Frame::Gone(
+        reason(&complaint).map_or_else(|| format!("{called} stopped."), str::to_owned),
+    ));
 }
 
 /// The first line of what is said at the end: the advice after it is for a
-/// terminal.
+/// terminal, and what was warned of before it is not why.
+fn reason(complaint: &str) -> Option<&str> {
+    let mut said = complaint.lines().map(str::trim);
+    said.find(|line| !(line.is_empty() || line.starts_with("at ") || line.starts_with("Warning:")))
+}
+
 pub(super) fn last_words(complaint: &str) -> String {
-    let said = complaint.lines().map(str::trim);
-    said.filter(|line| !line.is_empty())
-        .find(|line| !line.starts_with("at "))
-        .unwrap_or("OMP stopped.")
-        .to_owned()
+    reason(complaint).unwrap_or("OMP stopped.").to_owned()
 }
 
 /// Puts together what is too long for a line of the protocol.
@@ -618,6 +617,11 @@ mod tests {
         let said = "\nModel \"nope\" not found\n\nRun `omp models` to list all.\n";
         assert_eq!(last_words(said), "Model \"nope\" not found");
         assert_eq!(last_words(""), "OMP stopped.");
+        // As Pi 1.10 says it.
+        let said = "Warning: No project session found with id 'x'; creating a new session with \
+                    that id.\nError: Model \"a/b\" not found.\n";
+        assert_eq!(reason(said), Some("Error: Model \"a/b\" not found."));
+        assert_eq!(reason("Warning: No models match\n"), None);
     }
 
     #[cfg(unix)]

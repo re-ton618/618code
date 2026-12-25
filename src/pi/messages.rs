@@ -74,6 +74,11 @@ pub(super) fn made_room(summed_up: &Value) -> Option<Event> {
 /// there in its terminal.
 pub(super) fn plain(why: &str) -> String {
     let first = why.trim().lines().next().unwrap_or_default();
+    // As it does not begin at all: this is what it says to a terminal.
+    let first = first.strip_prefix("Error: ").unwrap_or(first);
+    if let Some((unknown, _)) = first.split_once(" Use --list-models") {
+        return format!("{unknown} Choose another model.");
+    }
     if why.contains("/login") {
         return format!("{first} Log in with pi in a terminal.");
     }

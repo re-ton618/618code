@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::messages::{asked, made_room, outcome, spent, spent_on};
 use super::tools;
-use crate::agent::{CallId, Event, Millis, Past, Tool, TurnOutcome};
+use crate::agent::{CallId, Event, Millis, Past, Spent, Tool, TurnOutcome};
 
 /// What a tool says at the end that was stopped, after what it printed.
 const ABORTED: [&str; 2] = ["Command aborted", "Operation aborted"];
@@ -42,6 +42,8 @@ pub(super) fn past(
     let mut answer = &Value::Null;
     let mut woken = false;
     let mut calls: HashMap<&str, Open> = HashMap::new();
+    // What was spent between two turns: it is of the next one.
+    let mut owed = Spent::default();
     let way = way(kept);
     for (place, entry) in way.iter().enumerate() {
         let message = &entry["message"];
@@ -75,6 +77,16 @@ pub(super) fn past(
             Some("custom_message") if rested => {
                 woken = ending.as_ref().is_some_and(|(ended, _)| whole > *ended);
             }
+            // To keep the model's cache warm, as a rule.
+            Some("usage") => {
+                if let Some(spent) = spent(&entry["usage"]) {
+                    if ending.is_some() && !rested {
+                        event(whole, Event::Spent(spent));
+                    } else {
+                        owed += spent;
+                    }
+                }
+            }
             // Whether the user asked for it is not kept: it is of the turn
             // before it, as when Pi does it by itself.
             Some("compaction") => {
@@ -95,6 +107,9 @@ pub(super) fn past(
                 {
                     event(ended, Event::TurnEnded(outcome));
                     event(at, Event::Woke);
+                }
+                if owed != Spent::default() {
+                    event(at, Event::Spent(std::mem::take(&mut owed)));
                 }
                 // What it was still writing as it was cut off never ran.
                 let cut_off = matches!(message["stopReason"].as_str(), Some("aborted" | "error"));
@@ -156,6 +171,9 @@ pub(super) fn past(
             Some("toolResult") => {
                 if let Some((ended, _)) = &mut ending {
                     *ended = whole.max(*ended);
+                }
+                if let Some(spent) = spent(&message["usage"]) {
+                    event(whole, Event::Spent(spent));
                 }
                 let id = message["toolCallId"].as_str().unwrap_or_default();
                 let Some(of) = calls.remove(id) else {
