@@ -56,6 +56,8 @@ pub(crate) struct Window {
     /// of it.
     pub(crate) folder: Sidebar,
     pub(crate) page: Page,
+    /// Which changes the second page has.
+    pub(crate) since: Since,
 }
 
 /// The sidebars a window has.
@@ -66,12 +68,22 @@ pub(crate) enum Region {
 }
 
 /// What the sidebar on the right shows of a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Page {
     #[default]
     Files,
     Git,
+}
+
+/// Since when what changed in a folder is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Since {
+    #[default]
+    Commit,
+    /// Since the last turn of the window's current thread began.
+    Turn,
 }
 
 impl Window {
@@ -82,6 +94,7 @@ impl Window {
             sidebar,
             folder: Sidebar::default(),
             page: Page::default(),
+            since: Since::default(),
         }
     }
 
@@ -203,6 +216,8 @@ struct SavedWindow {
     folder: Sidebar,
     #[serde(default)]
     page: Page,
+    #[serde(default)]
+    since: Since,
 }
 
 #[derive(Debug, Clone)]
@@ -248,6 +263,7 @@ pub(crate) enum Message {
         width: f32,
         of: f32,
     },
+    SinceChosen(WindowId, Since),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
@@ -346,6 +362,13 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             window.sidebar_mut(region).drag(width, of);
             vec![Effect::SaveLayout].into()
         }
+        Message::SinceChosen(window, since) => {
+            let Some(window) = model.windows.get_mut(window) else {
+                return Reach::Nothing.into();
+            };
+            window.since = since;
+            vec![Effect::SaveLayout].into()
+        }
     }
 }
 
@@ -387,6 +410,7 @@ impl Windows {
                 sidebar: saved.sidebar.in_range(),
                 folder: saved.folder.in_range(),
                 page: saved.page,
+                since: saved.since,
             });
         }
         if windows.list.is_empty() {
@@ -414,6 +438,7 @@ impl Windows {
                 sidebar: window.sidebar,
                 folder: window.folder,
                 page: window.page,
+                since: window.since,
             })
         });
         SavedLayout {

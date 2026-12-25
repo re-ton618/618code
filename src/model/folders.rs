@@ -1,6 +1,7 @@
 //! What the app shows of the folders the agents work in: the tree of files
 //! and the changes of the sidebar on the right, and the files that are open
-//! in tabs.
+//! in tabs. What the last turn of a thread changed is in [`last_turn`], and
+//! looked up with the rest.
 //!
 //! None of it is followed all the time. A folder is looked at when someone
 //! comes to see its tree ([`Model::see_folders`]), as a window gets the
@@ -18,9 +19,9 @@ use nsh_core::prelude::SharedString;
 use super::projects::ProjectId;
 use super::select;
 use super::tabs::Kind;
-use super::windows::{Page, Region};
-use super::{Effect, Model, Outcome, Reach, WindowId};
-use crate::files::{Contents, Found, Listing, Request, Wanted};
+use super::windows::{Page, Region, Since};
+use super::{Effect, Model, Outcome, Reach, ThreadId, WindowId, last_turn};
+use crate::files::{Contents, Found, Listing, Request, Wanted, WantedTurn};
 use crate::git::{Status, What};
 
 /// A file that is open in a tab. Given once in a run.
@@ -33,6 +34,8 @@ pub(crate) enum View {
     Text,
     /// How it differs from the last commit.
     Changes,
+    /// What the last turn of the thread changed in it.
+    Turn(ThreadId),
 }
 
 pub(crate) struct Open {
@@ -79,6 +82,19 @@ enum Look {
     UnderWay { again: bool },
 }
 
+/// A list of the sidebar.
+pub(crate) type Place = (Page, Since);
+
+/// What there is to see of a project's folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Sight {
+    /// Its tree, or its changes since the last commit.
+    Whole,
+    File(FileId),
+    /// What the last turn of the thread changed.
+    Turn(ThreadId),
+}
+
 #[derive(Default)]
 struct Folder {
     unfolded: HashSet<SharedString>,
@@ -87,8 +103,8 @@ struct Folder {
     listings: HashMap<SharedString, Listing>,
     status: Option<Result<Rc<Status>, SharedString>>,
     rows: Rc<[Row]>,
-    /// The first line of each page that was in sight, by [`Page`].
-    first: [usize; 2],
+    /// The first line of each page that was in sight.
+    first: HashMap<Place, usize>,
     look: Look,
 }
 
@@ -98,9 +114,8 @@ pub(crate) struct State {
     open: BTreeMap<FileId, Open>,
     /// The number of the next file that is opened.
     next: u32,
-    /// What was in sight when this was last asked: the tree of a project, or
-    /// a file of it.
-    seen: Vec<(ProjectId, Option<FileId>)>,
+    /// What was in sight when this was last asked.
+    seen: Vec<(ProjectId, Sight)>,
 }
 
 #[derive(Debug, Clone)]
@@ -117,7 +132,7 @@ pub(crate) enum Message {
     },
     Scrolled(FileId, (f32, f32)),
     /// The first line in sight of a page of the sidebar is this one.
-    PageScrolled(ProjectId, Page, usize),
+    PageScrolled(ProjectId, Place, usize),
     /// Something of the project's folder was read.
     Found(ProjectId, Found),
     /// The project's folder is being looked at.
@@ -158,7 +173,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         }
         Message::PageScrolled(project, page, first) => {
             if let Some(folder) = model.folders.folders.get_mut(&project) {
-                folder.first[page as usize] = first;
+                folder.first.insert(page, first);
             }
             Reach::Nothing.into()
         }
@@ -166,7 +181,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             if !model.is_folder(project, &found.folder) {
                 return Reach::Nothing.into();
             }
-            model.folders.take(project, found).into()
+            model.take_found(project, found).into()
         }
         Message::LookBegan(project) => {
             if let Some(folder) = model.folders.folders.get_mut(&project) {
@@ -178,7 +193,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             if !model.is_folder(project, &found.folder) {
                 return Reach::Nothing.into();
             }
-            let reach = model.folders.take(project, found);
+            let reach = model.take_found(project, found);
             let Some(folder) = model.folders.folders.get_mut(&project) else {
                 return reach.into();
             };
@@ -371,25 +386,43 @@ impl Model {
     pub(super) fn see_folders(&mut self) -> Vec<Effect> {
         let trees = self.windows.iter().filter_map(|window| {
             let shown = window.sidebar(Region::Folder).is_shown();
-            Some((shown.then(|| project(self, window.id)).flatten()?, None))
+            let whole = shown.then(|| project(self, window.id)).flatten()?;
+            Some((whole, Sight::Whole))
+        });
+        let turns = self.windows.iter().filter_map(|window| {
+            let shown = window.sidebar(Region::Folder).is_shown()
+                && (window.page, window.since) == (Page::Git, Since::Turn);
+            let thread = select::current(self, window.id).filter(|_| shown)?;
+            Some((self.desk(thread)?.project, Sight::Turn(thread)))
         });
         let files = self.folders.open.iter().filter_map(|(&id, open)| {
             let mut windows = self.windows.iter();
             let shown = windows.any(|window| window.tabs.shows(Kind::File(id)));
-            shown.then_some((open.project, Some(id)))
+            shown.then_some((open.project, Sight::File(id)))
         });
-        let mut seen: Vec<_> = trees.chain(files).collect();
+        let mut seen: Vec<_> = trees.chain(turns).chain(files).collect();
         seen.sort_unstable();
         seen.dedup();
         let before = std::mem::replace(&mut self.folders.seen, seen);
         let mut new = self.folders.seen.clone();
         new.retain(|sight| !before.contains(sight));
         new.into_iter()
-            .filter_map(|(project, file)| match file {
-                Some(file) => Some(Effect::ReadFile(file)),
-                None => self.look_at(project),
+            .filter_map(|(project, sight)| match sight {
+                Sight::File(file) => Some(Effect::ReadFile(file)),
+                Sight::Whole | Sight::Turn(_) => self.look_at(project),
             })
             .collect()
+    }
+
+    /// Takes in what was found of the project's folder.
+    fn take_found(&mut self, project: ProjectId, mut found: Found) -> Reach {
+        let mut reach = Reach::Nothing;
+        for (thread, noted, status) in std::mem::take(&mut found.turns) {
+            if self.last_turns.take(thread, noted, status) {
+                reach = Reach::Model;
+            }
+        }
+        reach.max(self.folders.take(project, found))
     }
 
     /// Whether the project is there and has this folder still: the number
@@ -440,19 +473,53 @@ pub(crate) fn project(model: &Model, window: WindowId) -> Option<ProjectId> {
 pub(crate) fn wanted(model: &Model, project: ProjectId) -> Option<Request> {
     let State { folders, seen, .. } = &model.folders;
     let folder = folders.get(&project)?;
-    let tree = seen.contains(&(project, None));
+    let tree = seen.contains(&(project, Sight::Whole));
     let mut list = Vec::new();
     if tree {
         list.push(SharedString::default());
         list.extend(folder.unfolded_rows());
     }
-    let files = seen.iter().filter(|sight| sight.0 == project);
+    let seen = seen.iter().filter(|sight| sight.0 == project);
+    let mut open = Vec::new();
+    let mut shown = Vec::new();
+    for (_, sight) in seen {
+        match *sight {
+            Sight::Whole => {}
+            Sight::File(id) => open.extend(file(model, id)),
+            Sight::Turn(thread) => shown.push(thread),
+        }
+    }
     Some(Request {
         folder: model.project(project)?.folder.clone(),
         list,
         status: tree,
-        open: files.filter_map(|sight| file(model, sight.1?)).collect(),
+        turns: turns(model, &open, &shown),
+        open,
+        noted_in: None,
     })
+}
+
+/// What there is to look up of the last turns whose changes are `shown`, and
+/// of those the files that are `open` show.
+fn turns(model: &Model, open: &[Wanted], shown: &[ThreadId]) -> Vec<WantedTurn> {
+    let of_file = |of: &Wanted| match of.view {
+        View::Turn(thread) => Some(thread),
+        View::Text | View::Changes => None,
+    };
+    let mut threads: Vec<_> = open.iter().filter_map(of_file).collect();
+    threads.extend(shown);
+    threads.sort_unstable();
+    threads.dedup();
+    let wanted = |thread| {
+        let status = shown.contains(&thread) && !last_turn::is_settled(model, thread);
+        let shows = status || open.iter().any(|of| of_file(of) == Some(thread));
+        Some(WantedTurn {
+            thread,
+            noted: last_turn::noted(model, thread).filter(|_| shows)?,
+            status,
+        })
+    };
+    threads.into_iter().filter_map(wanted).collect()
 }
 
 /// Where an open file is, from the root on.
@@ -465,9 +532,11 @@ pub(crate) fn full_path(model: &Model, id: FileId) -> Option<SharedString> {
 /// What there is to look up of an open file, by itself.
 pub(crate) fn wanted_file(model: &Model, id: FileId) -> Option<(ProjectId, Request)> {
     let project = open(model, id)?.project;
+    let open: Vec<_> = file(model, id).into_iter().collect();
     let request = Request {
         folder: model.project(project)?.folder.clone(),
-        open: file(model, id).into_iter().collect(),
+        turns: turns(model, &open, &[]),
+        open,
         ..Request::default()
     };
     Some((project, request))
@@ -475,7 +544,11 @@ pub(crate) fn wanted_file(model: &Model, id: FileId) -> Option<(ProjectId, Reque
 
 fn file(model: &Model, id: FileId) -> Option<Wanted> {
     let open = open(model, id)?;
-    let status = status(model, open.project).and_then(Result::ok);
+    let status = match open.view {
+        View::Turn(thread) => last_turn::status(model, thread),
+        View::Text | View::Changes => status(model, open.project),
+    };
+    let status = status.and_then(Result::ok);
     Some(Wanted {
         id,
         path: open.path.clone(),
@@ -505,9 +578,11 @@ pub(crate) fn status(
 }
 
 /// The line a page of the sidebar begins with as it shows the folder again.
-pub(crate) fn first_row(model: &Model, project: ProjectId, page: Page) -> usize {
+pub(crate) fn first_row(model: &Model, project: ProjectId, page: Place) -> usize {
     let folder = model.folders.folders.get(&project);
-    folder.map_or(0, |folder| folder.first[page as usize])
+    folder
+        .and_then(|folder| folder.first.get(&page).copied())
+        .unwrap_or(0)
 }
 
 pub(crate) fn open(model: &Model, id: FileId) -> Option<&Open> {
@@ -520,6 +595,7 @@ pub(crate) fn title(open: &Open) -> SharedString {
     match open.view {
         View::Text => name.to_owned().into(),
         View::Changes => format!("{name} \u{b7} changes").into(),
+        View::Turn(_) => format!("{name} \u{b7} last turn").into(),
     }
 }
 
@@ -529,7 +605,7 @@ pub(crate) fn parted(path: &str) -> (&str, &str) {
 }
 
 /// Whether `path` is `folder`, or in it.
-fn is_within(path: &str, folder: &str) -> bool {
+pub(super) fn is_within(path: &str, folder: &str) -> bool {
     let rest = path.strip_prefix(folder);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }

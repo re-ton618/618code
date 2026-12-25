@@ -165,6 +165,10 @@ pub(crate) struct Thread {
     pub(crate) doing: SharedString,
     /// When the turn under way began.
     pub(crate) turn_began: Option<Millis>,
+    /// How many turns began in it, in this run or as they were told of.
+    pub(super) turns_begun: u32,
+    /// The agent began the last one by itself.
+    pub(super) woke_by_itself: bool,
     /// What that turn took so far, of what is told in the conversation.
     pub(super) spent: Spent,
     /// When it last had something to show.
@@ -199,6 +203,8 @@ impl Thread {
             status: Status::Idle,
             doing: "No messages yet".into(),
             turn_began: None,
+            turns_begun: 0,
+            woke_by_itself: false,
             spent: Spent::default(),
             changed_at: now,
             context_used: 0,
@@ -301,7 +307,11 @@ impl Thread {
         self.status = Status::Running;
         self.doing = "Starting".into();
         // It may be for one that works.
-        self.turn_began.get_or_insert(at);
+        if self.turn_began.is_none() {
+            self.turn_began = Some(at);
+            self.turns_begun += 1;
+            self.woke_by_itself = false;
+        }
         self.changed_at = at;
     }
 
@@ -417,6 +427,8 @@ impl Thread {
         self.status = Status::Running;
         self.doing = "Working".into();
         self.turn_began = Some(at);
+        self.turns_begun += 1;
+        self.woke_by_itself = true;
         self.changed_at = at;
     }
 

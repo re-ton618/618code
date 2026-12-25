@@ -2,7 +2,9 @@
 //! ([`crate::files`]). When, is the model's to say
 //! ([`crate::model::folders`]); how often at the most, is said here.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,26 +48,40 @@ impl Store {
                 timer(wait).await;
             }
             tell(FolderMessage::LookBegan(project));
-            let Some(request) = store.peek(|model| folders::wanted(model, project)) else {
+            let Some(mut request) = store.peek(|model| folders::wanted(model, project)) else {
                 return;
             };
+            request.noted_in = store.noted_in.get();
             let nothing = Found {
                 folder: request.folder.clone(),
                 ..Found::default()
             };
             let request = Arc::new(request);
-            // Both at once: `git` may take its time.
-            let (first, second) = (request.clone(), request);
-            let compared = blocking(move || files::compare(&second));
-            if let Some(found) = result(blocking(move || files::find(&first))).await {
-                tell(FolderMessage::Found(project, found));
+            // All at once, and each is told as it comes: `git` may take its
+            // time. The look is over with the last of them, whatever came of
+            // them.
+            let mut parts: Vec<fn(&Request) -> Found> = vec![files::find, files::compare];
+            if !request.turns.is_empty() {
+                parts.push(files::compare_turns);
             }
-            // The look is over, whatever came of it.
-            let found = result(compared).await.unwrap_or(nothing);
-            store.looked.with(|looked| {
-                looked.insert(project, nsh_core::time::now());
-            });
-            tell(FolderMessage::Looked(project, found));
+            let left = Rc::new(Cell::new(parts.len()));
+            for part in parts {
+                let (request, left) = (request.clone(), left.clone());
+                let nothing = nothing.clone();
+                spawn(async move {
+                    let found = result(blocking(move || part(&request))).await;
+                    let found = found.unwrap_or(nothing);
+                    left.set(left.get() - 1);
+                    if left.get() > 0 {
+                        tell(FolderMessage::Found(project, found));
+                        return;
+                    }
+                    store.looked.with(|looked| {
+                        looked.insert(project, nsh_core::time::now());
+                    });
+                    tell(FolderMessage::Looked(project, found));
+                });
+            }
         });
     }
 
@@ -82,12 +98,12 @@ impl Store {
     }
 
     pub(super) fn read_file(&self, id: FileId) {
-        if let Some((project, request)) = self.peek(|model| folders::wanted_file(model, id)) {
-            let shows_text = request.open.iter().any(|of| of.view == View::Text);
-            let by = if shows_text {
-                files::find
-            } else {
-                files::compare
+        if let Some((project, mut request)) = self.peek(|model| folders::wanted_file(model, id)) {
+            request.noted_in = self.noted_in.get();
+            let by = match request.open.first().map(|of| of.view) {
+                Some(View::Changes) => files::compare,
+                Some(View::Turn(_)) => files::compare_turns,
+                _ => files::find,
             };
             self.look_up(project, request, by);
         }

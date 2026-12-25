@@ -1,6 +1,6 @@
 //! The tab of a file, only to be read: its text in the colors of its
-//! language, or its changes since the last commit. It follows the file as
-//! that changes.
+//! language, or its changes, since the last commit or in the last turn of a
+//! thread. It follows the file as that changes.
 
 mod changes;
 
@@ -17,7 +17,8 @@ use super::{Here, here};
 use crate::files::Contents;
 use crate::model::Message;
 use crate::model::editors::{self, Message as EditorMessage};
-use crate::model::folders::{self, FileId, Message as FolderMessage, parted};
+use crate::model::folders::{self, FileId, Message as FolderMessage, View as FileView, parted};
+use crate::model::select;
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::{Icon, Tone, chrome_button, hint, strip};
 
@@ -86,9 +87,24 @@ fn bar(id: FileId, contents: Shown) -> View {
         let open = folders::open(model, id);
         open.map(|open| open.path.clone()).unwrap_or_default()
     });
-    let part = move |of: fn((&str, &str)) -> String| {
-        move || SharedString::from(path.with(|path| of(parted(path))))
-    };
+    let name = move || SharedString::from(path.with(|path| parted(path).1.to_owned()));
+    // Where it is and, if so, whose last turn changed it.
+    let within = store.select(move |model| {
+        let Some(open) = folders::open(model, id) else {
+            return SharedString::default();
+        };
+        let (within, _) = parted(&open.path);
+        let FileView::Turn(thread) = open.view else {
+            return within.to_owned().into();
+        };
+        let title = select::line(model, thread).title;
+        let whose = format!("last turn of \u{201c}{title}\u{201d}");
+        match within {
+            "" => whose,
+            _ => format!("{within} \u{b7} {whose}"),
+        }
+        .into()
+    });
     let figure = move || {
         let small = |says: String| {
             text(says)
@@ -122,14 +138,14 @@ fn bar(id: FileId, contents: Shown) -> View {
         .label(move || path.get())
         .tooltip(hint(move || path.get()))
         .child(
-            text(part(|(_, name)| name.to_owned()))
+            text(name)
                 .min_w(px(0.0))
                 .text_size(px(NAME_SIZE))
                 .number_of_lines(1)
                 .text_color(move || theme().foreground),
         )
         .child(
-            text(part(|(within, _)| within.to_owned()))
+            text(move || within.get())
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(FOLDER_SIZE))

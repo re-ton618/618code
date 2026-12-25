@@ -24,6 +24,7 @@ mod editors;
 mod field;
 mod folders;
 mod hints;
+mod last_turn;
 mod offers;
 mod terminals;
 mod usage;
@@ -110,6 +111,9 @@ pub(crate) struct Store {
     unsaved: Stored<Unsaved>,
     /// The app is closing: what its windows still tell changes nothing.
     closing: Stored<bool>,
+    /// Where the folders are noted for what the threads' last turns change;
+    /// none where the system gives the app no folder.
+    noted_in: Stored<Option<PathBuf>>,
     /// The root's owner, which the store was made under: what its effects
     /// start lives as long as it does.
     owner: Owner,
@@ -209,6 +213,7 @@ impl Store {
             written: signal(BTreeMap::new()),
             unsaved: stored(Unsaved::default()),
             closing: stored(false),
+            noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
             owner: Owner::current(),
         };
         set_interval(CLOCK_TICK, move || {
@@ -229,6 +234,7 @@ impl Store {
         store.read_branches();
         store.find_editors();
         store.find_engines();
+        store.tidy_turns();
         store
     }
 
@@ -334,6 +340,12 @@ impl Store {
     /// The day and the time of day it was at `at`.
     pub(crate) fn date(&self, at: Millis) -> SharedString {
         format::date(self.epoch + at)
+    }
+
+    /// From when to when it was, or since when it goes on.
+    pub(crate) fn span(&self, from: Millis, to: Option<Millis>) -> SharedString {
+        let of = |at| self.epoch + at;
+        format::span(of(from), to.map(of), of(self.now()))
     }
 
     /// How long the thread runs, to the second, or roughly how long ago it
@@ -442,6 +454,8 @@ impl Store {
                 Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
                 Effect::ApplyTheme(id) => theme::apply(id),
                 Effect::SaveTalk => self.save_soon(|unsaved| unsaved.talk = true),
+                Effect::NoteTurn(note) => self.note_turn(note),
+                Effect::ForgetTurn(place) => self.forget_turn(&place),
             }
         }
     }

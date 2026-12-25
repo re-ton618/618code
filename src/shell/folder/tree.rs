@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use super::{PADDING, head, in_front, letter, open};
 use crate::git::What;
 use crate::model::folders::{self, Message as FolderMessage, Of, Row, View as FileView};
-use crate::model::windows::Page;
+use crate::model::windows::{Page, Since};
 use crate::model::{Message, ProjectId};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
@@ -57,7 +57,7 @@ fn list_of(project: ProjectId, rows: Rows) -> List {
     super::kept(
         here,
         project,
-        Page::Files,
+        (Page::Files, Since::default()),
         ROW_HEIGHT,
         list(count, move |at| {
             let row =

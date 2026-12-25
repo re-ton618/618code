@@ -1,5 +1,6 @@
 //! What the app reads of the folders the agents work in: what is in them,
-//! how they differ from their last commit, and the files that are open.
+//! how they differ from their last commit, what a thread's last turn changed,
+//! and the files that are open.
 //! All of it is looked up off the UI's thread. What needs no `git` that may
 //! take long ([`find`]) does not wait for what does ([`compare`]).
 
@@ -8,12 +9,15 @@ pub(crate) mod names;
 use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nsh_core::prelude::SharedString;
 
-use crate::git::{self, PatchLine, Status};
+use crate::git::noted::{Between, LARGE, Place};
+use crate::git::{self, Patch, PatchLine, Status};
+use crate::model::ThreadId;
 use crate::model::folders::{FileId, View};
+use crate::model::last_turn::Noted;
 
 /// The most of a file, or of its changes, that is shown.
 pub(crate) const MOST_BYTES: u64 = 2 * 1024 * 1024;
@@ -59,6 +63,20 @@ pub(crate) struct Request {
     /// How it differs from its last commit, too.
     pub(crate) status: bool,
     pub(crate) open: Vec<Wanted>,
+    /// The turns of which something is to be told.
+    pub(crate) turns: Vec<WantedTurn>,
+    /// The folder of the app's own where turns are noted; the store's to say.
+    pub(crate) noted_in: Option<PathBuf>,
+}
+
+/// The last turn of a thread.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WantedTurn {
+    pub(crate) thread: ThreadId,
+    /// Or why there is no telling what it changed.
+    pub(crate) noted: Result<Noted, SharedString>,
+    /// Which files it changed, and not only what in those that are open.
+    pub(crate) status: bool,
 }
 
 /// A file that is open.
@@ -79,6 +97,8 @@ pub(crate) struct Found {
     pub(crate) listings: Vec<(SharedString, Listing)>,
     pub(crate) status: Option<Result<Status, SharedString>>,
     pub(crate) open: Vec<(FileId, Contents)>,
+    /// What each turn changed that was asked for, by what was noted of it.
+    pub(crate) turns: Vec<(ThreadId, Noted, Result<Status, SharedString>)>,
 }
 
 /// What is in a folder, the folders first, or why there is no telling.
@@ -96,11 +116,12 @@ pub(crate) fn find(request: &Request) -> Found {
         open: texts
             .map(|of| (of.id, read(&folder.join(of.path.as_str()))))
             .collect(),
+        turns: Vec::new(),
     }
 }
 
-/// How the folder differs from its last commit, and the files that show
-/// their changes.
+/// How the folder differs from its last commit, what the turns changed, and
+/// the files that show their changes.
 pub(crate) fn compare(request: &Request) -> Found {
     let folder = Path::new(request.folder.as_str());
     let changed = request.open.iter().filter(|of| of.view == View::Changes);
@@ -109,8 +130,46 @@ pub(crate) fn compare(request: &Request) -> Found {
         listings: Vec::new(),
         status: request.status.then(|| git::status(folder)),
         open: changed.map(|of| (of.id, changes(folder, of))).collect(),
+        turns: Vec::new(),
     }
 }
+
+/// What the turns changed, and the files that show that.
+pub(crate) fn compare_turns(request: &Request) -> Found {
+    let folder = Path::new(request.folder.as_str());
+    let mut found = Found {
+        folder: request.folder.clone(),
+        ..Found::default()
+    };
+    for turn in &request.turns {
+        // One look for all that is told of it.
+        let between = turn.noted.clone().and_then(|noted| {
+            let within = request.noted_in.as_deref().ok_or(NOWHERE)?;
+            let place = Place::new(within, &noted.place);
+            place.since(folder, &noted.began, noted.ended.as_deref())
+        });
+        if turn.status
+            && let Ok(noted) = &turn.noted
+        {
+            let status = between.as_ref().map_err(Clone::clone);
+            let status = status.and_then(Between::status);
+            found.turns.push((turn.thread, noted.clone(), status));
+        }
+        let of_turn = |of: &&Wanted| of.view == View::Turn(turn.thread);
+        for of in request.open.iter().filter(of_turn) {
+            let contents = match &between {
+                Ok(between) => changes_between(folder, of, between),
+                Err(why) => Contents::Nothing(why.clone()),
+            };
+            found.open.push((of.id, contents));
+        }
+    }
+    found
+}
+
+/// Why nothing can be noted where the system gives the app no folder.
+pub(crate) const NOWHERE: SharedString =
+    SharedString::new_static("There is no folder to keep how it was.");
 
 /// What is in `folder` that git is not told to leave alone.
 pub(crate) fn list(folder: &Path) -> Listing {
@@ -181,13 +240,35 @@ fn changes(folder: &Path, of: &Wanted) -> Contents {
     if is_misread(&folder.join(of.path.as_str())) {
         return Contents::Nothing(misread("file"));
     }
-    let patch = match git::patch(folder, &of.path, of.was.as_deref()) {
-        Ok(patch) => patch,
-        Err(why) => return Contents::Nothing(why),
-    };
-    let nothing = |why: &'static str| Contents::Nothing(why.into());
+    match git::patch(folder, &of.path, of.was.as_deref()) {
+        Ok(patch) if !patch.differs => nothing("Nothing changed since the last commit."),
+        Ok(patch) => patched(of, patch),
+        Err(why) => Contents::Nothing(why),
+    }
+}
+
+fn changes_between(folder: &Path, of: &Wanted, between: &Between) -> Contents {
+    let is_large = || fs::metadata(folder.join(of.path.as_str())).is_ok_and(|of| of.len() > LARGE);
+    match between.patch(&of.path, of.was.as_deref()) {
+        Ok(patch) if !patch.differs => nothing("The last turn did not change this file."),
+        Ok(patch) if patch.is_of_repository() => {
+            nothing("This is a repository of its own. What changed in it is not told here.")
+        }
+        Ok(patch) if patch.count.is_none() && is_large() => {
+            nothing("This file is too large to keep how it was, so there are no lines to compare.")
+        }
+        Ok(patch) => patched(of, patch),
+        Err(why) => Contents::Nothing(why),
+    }
+}
+
+fn nothing(why: &'static str) -> Contents {
+    Contents::Nothing(why.into())
+}
+
+/// What a file shows whose changes are those of the patch.
+fn patched(of: &Wanted, patch: Patch) -> Contents {
     match patch.count {
-        _ if !patch.differs => nothing("Nothing changed since the last commit."),
         None => nothing("This file is not text, so it has no lines to compare."),
         Some(_) if patch.lines.is_empty() => Contents::Nothing(match &of.was {
             Some(was) => format!("Renamed from {was}. No line changed.").into(),

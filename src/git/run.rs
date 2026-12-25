@@ -1,6 +1,6 @@
 //! Runs the `git` program and takes what it writes.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -15,6 +15,23 @@ use nsh_core::prelude::SharedString;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// What the line that names the problem begins with.
 const NAMING: [&str; 2] = ["fatal: ", "error: "];
+/// What names a repository, or a part of one, in the place of the one a `git`
+/// is started in: a hook, say, has them, and whatever it starts.
+const ELSEWHERE: [&str; 10] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+];
+
+/// What a `git` finds in its environment.
+pub(super) type Env = [(String, OsString)];
 
 /// What a `git` that ended wrote, and how it ended.
 pub(super) struct Output {
@@ -56,25 +73,21 @@ pub(super) fn run<A: AsRef<OsStr>>(
     input: Vec<u8>,
     most: u64,
 ) -> Result<Output, SharedString> {
-    run_for(PATIENCE, folder, args, input, most)
+    run_for(PATIENCE, &[], folder, args, input, most)
 }
 
-fn run_for<A: AsRef<OsStr>>(
+/// The same with this much patience, and with `env` besides what the app has.
+pub(super) fn run_for<A: AsRef<OsStr>>(
     patience: Duration,
+    env: &Env,
     folder: &Path,
     args: impl IntoIterator<Item = A>,
     input: Vec<u8>,
     most: u64,
 ) -> Result<Output, SharedString> {
-    let mut command = Command::new("git");
+    let mut command = command(env, folder);
     command
-        .current_dir(folder)
-        .args(["-c", "core.quotepath=false"])
         .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -133,6 +146,25 @@ fn run_for<A: AsRef<OsStr>>(
     })
 }
 
+/// A `git` that works in `folder` and nowhere else, whatever the app was
+/// started with.
+fn command(env: &Env, folder: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(folder)
+        .args(["-c", "core.quotepath=false"]);
+    for name in ELSEWHERE {
+        command.env_remove(name);
+    }
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("LC_ALL", "C")
+        .envs(env.iter().map(|(name, value)| (name, value)));
+    command
+}
+
 /// Ends a `git` that hangs, and with it what it waits for: a filter of the
 /// user's, say. One that waits for a disk does not even end then, so nobody
 /// waits for that.
@@ -168,13 +200,29 @@ mod tests {
     use crate::testing::Folder;
 
     #[test]
+    fn a_git_works_where_it_is_started_whatever_the_app_was() {
+        let index = [("GIT_INDEX_FILE".to_owned(), OsString::from("mine"))];
+        let command = command(&index, Path::new("."));
+        let is = |name: &str| {
+            let mut all = command.get_envs();
+            all.find(|(of, _)| *of == name)
+                .unwrap()
+                .1
+                .map(OsStr::to_owned)
+        };
+        assert_eq!(is("GIT_DIR"), None);
+        assert_eq!(is("GIT_OBJECT_DIRECTORY"), None);
+        assert_eq!(is("GIT_INDEX_FILE"), Some("mine".into()));
+    }
+
+    #[test]
     fn a_git_that_hangs_is_given_up() {
         let folder = Folder::repository("hangs", &[("a.txt", "a\n")]);
         let began = Instant::now();
         // It hangs in something it started, which has its pipes too.
         let args = ["-c", "alias.hang=!sleep 60", "hang"];
         let patience = Duration::from_millis(200);
-        let ran = run_for(patience, &folder, args, Vec::new(), 10);
+        let ran = run_for(patience, &[], &folder, args, Vec::new(), 10);
         assert_eq!(ran.err().unwrap().as_str(), "Git did not answer.");
         assert!(began.elapsed() < Duration::from_secs(30));
     }

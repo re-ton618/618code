@@ -65,7 +65,7 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
         Kind::File(id) => {
             let view = store.peek(|model| folders::open(model, id).map(|open| open.view));
             let icon = match view {
-                Some(FileView::Changes) => Icon::Edit,
+                Some(FileView::Changes | FileView::Turn(_)) => Icon::Edit,
                 _ => Icon::File,
             };
             Some(

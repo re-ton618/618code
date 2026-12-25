@@ -70,6 +70,31 @@ pub(crate) fn date(time: Millis) -> SharedString {
         .into()
 }
 
+/// From when to when something went on, as the user's clock has it, or since
+/// when it does: "14:32 \u{2013} 14:35", "Since 14:32". Of another day than
+/// `now` it has that too: "22 Dec, 14:32 \u{2013} 14:35".
+pub(crate) fn span(from: Millis, to: Option<Millis>, now: Millis) -> SharedString {
+    let local = |time| Some(DateTime::from_timestamp_millis(time)?.with_timezone(&Local));
+    let (Some(from), Some(now)) = (local(from), local(now)) else {
+        return SharedString::default();
+    };
+    let day = if from.date_naive() == now.date_naive() {
+        "%H:%M"
+    } else {
+        "%-d %b, %H:%M"
+    };
+    match to.map(local) {
+        Some(to) => {
+            let time = |of: DateTime<Local>| of.format("%H:%M").to_string();
+            let to = to.map(time).filter(|to| *to != time(from));
+            let to = to.map(|to| format!(" \u{2013} {to}")).unwrap_or_default();
+            format!("{}{to}", from.format(day))
+        }
+        None => format!("Since {}", from.format(day)),
+    }
+    .into()
+}
+
 /// How many there are of something, roughly: "840", "1.2k", "42k", "1.3M",
 /// "2.2B".
 pub(crate) fn count(number: u64) -> SharedString {
@@ -124,7 +149,23 @@ pub(crate) fn one_line(said: &str, most: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeZone;
+
     use super::*;
+
+    #[test]
+    fn a_span_has_its_day_only_where_that_is_another() {
+        let at = |day, hour, minute| {
+            let time = Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0);
+            time.unwrap().timestamp_millis()
+        };
+        let (from, to, now) = (at(22, 9, 5), at(22, 9, 40), at(23, 1, 0));
+        assert_eq!(span(from, Some(to), to), "09:05 \u{2013} 09:40");
+        assert_eq!(span(from, Some(to), now), "22 Dec, 09:05 \u{2013} 09:40");
+        assert_eq!(span(from, Some(from + 40 * SECOND), to), "09:05");
+        assert_eq!(span(from, None, to), "Since 09:05");
+        assert_eq!(span(from, None, now), "Since 22 Dec, 09:05");
+    }
 
     #[test]
     fn times_are_written_in_their_two_largest_units() {

@@ -67,11 +67,11 @@ fn folder() -> PathBuf {
     kept.unwrap_or_else(|| env::temp_dir().join(format!("618code-voice-{}", std::process::id())))
 }
 
-/// One for all tests, which go on side by side: none of them can clear it.
+/// One for all tests, which go on side by side: none of them can clear it,
+/// nor have it in a folder that goes as it ends.
 #[cfg(test)]
 fn folder() -> PathBuf {
-    let kept = FOLDER.get().cloned();
-    kept.unwrap_or_else(|| env::current_dir().unwrap().join("target/618code-voice"))
+    env::current_dir().unwrap().join("target/618code-voice")
 }
 
 /// The arguments and the environment of a process that listens as `voice`

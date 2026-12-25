@@ -1,17 +1,18 @@
 //! The sidebar on the right: the folder the window's current thread works
-//! in, as a tree of its files or as what changed in it since the last
-//! commit. Only to look at; what is pressed opens in a tab.
+//! in, as a tree of its files or as what changed in it, since the last
+//! commit or in the thread's last turn. Only to look at; what is pressed opens in a tab.
 
 mod changes;
+mod last_turn;
 mod tree;
 
-use nsh_base::{button, theme};
+use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
 use super::parts::STRIP_HEIGHT;
 use super::{Here, here};
 use crate::git::What;
-use crate::model::folders::{self, Message as FolderMessage, View as FileView};
+use crate::model::folders::{self, Message as FolderMessage, Place, View as FileView};
 use crate::model::tabs::Kind;
 use crate::model::windows::{Message as WindowMessage, Page};
 use crate::model::{Message, ProjectId};
@@ -51,46 +52,65 @@ pub(super) fn folder() -> impl IntoElement {
 /// The two pages, in line with the tabs.
 fn header(page: Memo<Page>) -> View {
     let here = here();
-    let border = move || theme().border;
     let cell = move |of: Page, says: &'static str| {
-        let chosen = move || page.get() == of;
-        let color = move |other: fn() -> AdaptiveColor| {
-            move || {
-                if chosen() { theme().primary } else { other() }
-            }
-        };
-        let cell = button()
-            .group()
-            .flex_1()
-            .h_full()
-            .items_center()
-            .justify_center()
-            .style_when(chosen, |s| s.bg(tokens::chosen_tint));
-        pressable!(cell, background)
-            .accessibility_label(says)
-            .selected(chosen)
-            .on_press(move || {
-                let chosen = WindowMessage::PageChosen(here.window, of);
-                here.dispatch(Message::Windows(chosen));
-            })
-            .child(
-                text(says)
-                    .text_size(px(PAGE_TEXT_SIZE))
-                    .number_of_lines(1)
-                    .text_color(color(|| theme().muted_foreground))
-                    .group_hover(move |s| s.text_color(color(|| theme().foreground))),
-            )
+        half(
+            move || says.into(),
+            move || page.get() == of,
+            move || WindowMessage::PageChosen(here.window, of),
+        )
     };
+    halves(
+        STRIP_HEIGHT,
+        cell(Page::Files, "Files"),
+        cell(Page::Git, "Git"),
+    )
+}
+
+/// A row of two cells, of which one is chosen.
+fn halves(height: f32, first: ButtonElement, second: ButtonElement) -> View {
+    let border = move || theme().border;
     view()
         .w_full()
-        .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+        .h(px(height + CHROME_BORDER_WIDTH))
         .flex_shrink_0()
         .flex_row()
         .bg(move || theme().card)
         .border_b_1()
         .border_color(border)
-        .child(cell(Page::Files, "Files"))
-        .child(cell(Page::Git, "Git").border_l_1().border_color(border))
+        .child(first)
+        .child(second.border_l_1().border_color(border))
+}
+
+/// One of them, which chooses by `message`.
+fn half(
+    says: impl Fn() -> SharedString + Copy + 'static,
+    chosen: impl Fn() -> bool + Copy + 'static,
+    message: impl Fn() -> WindowMessage + 'static,
+) -> ButtonElement {
+    let here = here();
+    let color = move |other: fn() -> AdaptiveColor| {
+        move || {
+            if chosen() { theme().primary } else { other() }
+        }
+    };
+    let cell = button()
+        .group()
+        .flex_1()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .style_when(chosen, |s| s.bg(tokens::chosen_tint));
+    pressable!(cell, background)
+        .accessibility_label(says)
+        .selected(chosen)
+        .on_press(move || here.dispatch(Message::Windows(message())))
+        .child(
+            text(says)
+                .text_size(px(PAGE_TEXT_SIZE))
+                .number_of_lines(1)
+                .text_color(color(|| theme().muted_foreground))
+                .group_hover(move |s| s.text_color(color(|| theme().foreground))),
+        )
 }
 
 /// The line over a page.
@@ -134,7 +154,7 @@ fn open(here: Here, project: ProjectId, path: SharedString, view: FileView) {
 
 /// `rows`, each `height` high, where they were when this page last showed
 /// the folder.
-fn kept(here: Here, project: ProjectId, page: Page, height: f32, rows: List) -> List {
+fn kept(here: Here, project: ProjectId, page: Place, height: f32, rows: List) -> List {
     let store = here.store;
     let first = store.peek(|model| folders::first_row(model, project, page));
     rows.estimated_item_size(px(height))

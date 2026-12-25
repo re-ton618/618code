@@ -1,14 +1,16 @@
 //! What the app reads of git: which branch a folder is on, by itself; how
-//! it differs from its last commit ([`changes`]), from the program.
+//! it differs from its last commit ([`changes`]) or from how it was noted
+//! before ([`noted`]), from the program.
 
 mod changes;
 mod names;
+pub(crate) mod noted;
 mod run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(crate) use changes::{Changed, PatchLine, Status, What, ignored, patch, status};
+pub(crate) use changes::{Changed, Patch, PatchLine, Status, What, ignored, patch, status};
 pub(crate) use names::{Touched, names, touched};
 
 /// The branch that is checked out where `folder` is, or the short name of

@@ -6,7 +6,7 @@ use std::path::Path;
 use nsh_core::prelude::SharedString;
 
 use super::branch;
-use super::run::{all, run};
+use super::run::{Output, all, run};
 use crate::agent::{Change, DiffLine};
 use crate::files::{self, MOST_BYTES, clipped};
 
@@ -19,7 +19,7 @@ const MOST_LINES: usize = 20_000;
 const TAB: &str = "    ";
 /// How every diff is asked for, whatever the user's own settings say: by
 /// git's own differ, of this folder alone and with paths from it on.
-const PLAIN: [&str; 8] = [
+pub(super) const PLAIN: [&str; 8] = [
     "--no-color",
     "--submodule=short",
     "--no-ext-diff",
@@ -71,7 +71,8 @@ pub(crate) struct Changed {
     pub(crate) lines: Option<(u32, u32)>,
 }
 
-/// How a folder stands.
+/// How a folder stands, or how it changed between two moments: no branch is
+/// told of then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Status {
     pub(crate) branch: SharedString,
@@ -173,6 +174,11 @@ pub(crate) fn patch(folder: &Path, path: &str, was: Option<&str>) -> Result<Patc
         }
         output = ask(&["diff", "--no-index"], &["/dev/null", path])?;
     }
+    read_patch(&output)
+}
+
+/// The patch that `git diff --numstat --patch` wrote of one file.
+pub(super) fn read_patch(output: &Output) -> Result<Patch, SharedString> {
     if output.code != 0 && output.written.is_empty() {
         return Err(output.why());
     }
@@ -340,7 +346,7 @@ fn unknown(folder: &Path, path: Option<&str>) -> Result<Vec<String>, SharedStrin
 
 /// The files `git diff --raw --numstat -z` tells of: first what happened to
 /// each, then how many lines of each it was, in the same order.
-fn changed(written: &[u8]) -> Vec<Changed> {
+pub(super) fn changed(written: &[u8]) -> Vec<Changed> {
     let mut files: Vec<Changed> = Vec::new();
     let mut pieces = pieces(written);
     let mut next = move || pieces.next().map(SharedString::from);

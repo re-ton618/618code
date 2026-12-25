@@ -38,6 +38,7 @@ pub(crate) mod folders;
 pub(crate) mod hints;
 pub(crate) mod input;
 pub(crate) mod keybinds;
+pub(crate) mod last_turn;
 pub(crate) mod layout_text;
 pub(crate) mod pasted;
 pub(crate) mod projects;
@@ -97,6 +98,7 @@ pub(crate) struct Model {
     pub(crate) hints: hints::State,
     pub(crate) terminals: terminals::State,
     pub(crate) usage: usage::State,
+    pub(crate) last_turns: last_turn::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -122,6 +124,7 @@ pub(crate) enum Message {
     Hints(hints::Message),
     Terminals(terminals::Message),
     Usage(usage::Message),
+    LastTurn(last_turn::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -214,6 +217,10 @@ pub(crate) enum Effect {
     ApplyTheme(crate::theme::Id),
     /// Keeps what the user and Capri said.
     SaveTalk,
+    /// Notes how the folder of a thread is, for what a turn of it changes.
+    NoteTurn(last_turn::Note),
+    /// Deletes what was noted in this place.
+    ForgetTurn(SharedString),
 }
 
 /// Who is to hear of an update.
@@ -273,6 +280,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Hints(message) => hints::update(model, now, message),
         Message::Terminals(message) => terminals::update(model, message),
         Message::Usage(message) => usage::update(model, now, message),
+        Message::LastTurn(message) => last_turn::update(model, message),
         Message::Key {
             window,
             action,
@@ -290,6 +298,10 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         model.look_at_focused();
     }
     if outcome.reach != Reach::Entries {
+        if let Some(effects) = model.follow_turns(now) {
+            outcome.reach = Reach::Model;
+            outcome.effects.extend(effects);
+        }
         outcome.effects.extend(model.see_folders());
         outcome.effects.extend(model.see_usage(now));
         if let Some(effects) = model.follow_typing(now) {
@@ -336,6 +348,7 @@ impl Model {
             hints: hints::State::default(),
             terminals: terminals::State::default(),
             usage: usage::State::default(),
+            last_turns: work.last_turns(epoch),
             opening: None,
         };
         model.look_at_focused();

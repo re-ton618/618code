@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
@@ -53,6 +54,9 @@ struct SavedThread {
     /// The pastes that are folded in the draft, each with its mark.
     #[serde(default)]
     pastes: Vec<(char, String)>,
+    /// What was noted of its last turn.
+    #[serde(default)]
+    last_turn: Option<SavedTurn>,
 }
 
 impl Work {
@@ -106,6 +110,14 @@ impl Work {
             thread
         })
     }
+
+    /// What was noted of their last turns.
+    pub(super) fn last_turns(&self, epoch: Millis) -> last_turn::State {
+        let threads = self.threads.iter();
+        let turns =
+            threads.filter_map(|saved| Some((ThreadId(saved.id), saved.last_turn.as_ref()?)));
+        last_turn::State::restored(epoch, turns)
+    }
 }
 
 impl Model {
@@ -144,6 +156,7 @@ impl Model {
                     .into_iter()
                     .map(|paste| (paste.mark, paste.text.to_string()))
                     .collect(),
+                last_turn: self.last_turns.saved(thread.id, epoch),
             }
         });
         Work {

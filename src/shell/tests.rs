@@ -17,6 +17,7 @@ mod usage;
 mod voice;
 mod voice_page;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -40,7 +41,18 @@ fn start(storage: Arc<MemoryStorage>) -> Headless {
 /// The app on the test world or, `empty`, on what `storage` has, with `fake`
 /// in OMP's place.
 fn start_on(storage: Arc<MemoryStorage>, fake: Arc<Fake>, empty: bool) -> Headless {
+    start_with(storage, fake, empty, None)
+}
+
+/// The same, with a folder for the app's own files.
+fn start_with(
+    storage: Arc<MemoryStorage>,
+    fake: Arc<Fake>,
+    empty: bool,
+    files: Option<PathBuf>,
+) -> Headless {
     let mut config = EngineConfig::new(testing::root(fake, empty));
+    config.data_dir = files;
     config.viewport = WINDOW;
     config.environment.os = nsh_core::platform::Os::Linux;
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;

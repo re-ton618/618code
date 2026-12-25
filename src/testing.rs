@@ -89,6 +89,8 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
     model.commands.refuse(crate::omp::commands::REFUSED);
     model.take_touched();
     model.look_at_focused();
+    // Those that run began before the test did.
+    model.follow_turns(0);
     model
 }
 
