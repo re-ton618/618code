@@ -152,8 +152,8 @@ pub(crate) struct Offered {
     pub(crate) efforts: Vec<Effort>,
 }
 
-/// What the agent may do without asking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// What the agent may do without asking, the least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Permission {
     /// Reads; edits and commands are asked for.

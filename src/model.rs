@@ -45,6 +45,7 @@ pub(crate) mod keybinds;
 pub(crate) mod last_turn;
 pub(crate) mod layout_text;
 pub(crate) mod news;
+pub(crate) mod outside;
 pub(crate) mod pace;
 pub(crate) mod pasted;
 pub(crate) mod projects;
@@ -160,6 +161,7 @@ pub(crate) enum Message {
     Search(search::Message),
     Aside(aside::Message),
     News(news::Message),
+    Outside(outside::Message),
 }
 
 /// What an update asks the store to do.
@@ -334,6 +336,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Search(message) => search::update(model, message),
         Message::Aside(message) => aside::update(model, now, message),
         Message::News(message) => news::update(model, message),
+        Message::Outside(message) => outside::update(model, now, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {

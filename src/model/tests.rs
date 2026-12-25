@@ -5,6 +5,7 @@ mod capri;
 mod commands;
 mod find;
 mod news;
+mod outside;
 mod subagents;
 mod voice;
 

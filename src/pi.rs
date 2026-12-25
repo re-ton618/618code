@@ -50,6 +50,7 @@ use crate::agent::{
     Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
 };
 use crate::agents::{Facts, Heard, Numbers};
+use crate::instance;
 use crate::omp::process::{Ends, Frame, Line, Pipe, Program, Programs};
 
 pub(crate) const FACTS: Facts = Facts {
@@ -357,7 +358,7 @@ impl Pi {
         let pipe = self.programs.start(
             &setup.folder,
             &launch(setup),
-            &[],
+            &instance::mark(thread),
             Ends::ByItself,
             Box::new(move |frame| {
                 // Nobody listens any more as the app closes.

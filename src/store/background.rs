@@ -1,7 +1,6 @@
 //! What goes on while no window is there, as the store carries it out: the
-//! app itself, until it is to quit; the later starts of it, which have the
-//! windows open again ([`crate::instance`]); and the computer, which stays
-//! awake while an agent works ([`crate::awake`]).
+//! app itself, until it is to quit; and the computer, which stays awake while
+//! an agent works ([`crate::awake`]).
 
 use std::any::Any;
 use std::sync::Arc;
@@ -12,7 +11,6 @@ use nsh_core::prelude::*;
 
 use super::Store;
 use crate::awake::Awake;
-use crate::instance::{Calls, Request};
 use crate::model::Message;
 use crate::model::background::{self, Message as BackgroundMessage};
 
@@ -38,9 +36,9 @@ impl Wakefulness {
 }
 
 impl Store {
-    /// Has the app go on as its last window closes, hears for as long as it
-    /// is there who wants one back, and minds the computer's sleep.
-    pub(super) fn run_background(&self, mut calls: Calls) {
+    /// Has the app go on as its last window closes, and minds the computer's
+    /// sleep.
+    pub(super) fn run_background(&self) {
         let store = *self;
         set_quit_mode(QuitMode::Explicit);
         // The system ends it too, as the user logs out.
@@ -48,21 +46,8 @@ impl Store {
             store.keep_all();
             std::future::ready(())
         });
-        let open = move || store.dispatch(Message::Background(BackgroundMessage::Opening));
         // The Dock of a Mac.
-        on_reopen(open);
-        spawn(async move {
-            while let Some(call) = calls.recv().await {
-                // One that ends does not answer: who asked takes its place.
-                if store.closing.get() {
-                    continue;
-                }
-                match call.request {
-                    Request::Open => open(),
-                }
-                call.done();
-            }
-        });
+        on_reopen(move || store.dispatch(Message::Background(BackgroundMessage::Opening)));
         let works = self.select(background::keeps_awake);
         effect(move || {
             let works = works.get();

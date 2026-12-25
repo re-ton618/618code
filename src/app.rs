@@ -16,6 +16,7 @@ pub fn run() -> impl std::process::Termination {
     #[cfg(target_os = "windows")]
     use nsh_platform_windows as platform;
 
+    crate::cli::run_if_asked();
     env_logger::init();
     platform::run_app(
         // The root carries the id too: what the app keeps is under it.

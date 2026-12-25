@@ -233,7 +233,7 @@ impl Model {
 
 /// Whether the message is a command the agent carries out itself, or may be:
 /// only a skill is for the model.
-fn is_command(draft: &Draft) -> bool {
+pub(super) fn is_command(draft: &Draft) -> bool {
     let message = draft.message();
     let (name, _) = command_in(&message);
     !name.is_empty() && !name.contains('/') && !name.starts_with(SKILLS)

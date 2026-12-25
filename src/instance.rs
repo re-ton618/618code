@@ -1,6 +1,7 @@
 //! One app a data folder. The first one started on it holds a lock there for
 //! as long as its process lives; one started later asks the first to open
-//! its window, and ends.
+//! its window, and ends. The `618code` command asks it for more
+//! ([`crate::cli`]).
 //!
 //! What counts is the folder and not the app's id: a test's app runs beside
 //! the user's own, each on a folder of its own, and neither reaches the
@@ -14,32 +15,42 @@
 //!
 //! # What is said over the socket
 //!
-//! JSON, a line each way: a [`Request`], then its answer. A connection may
-//! ask more than once.
+//! JSON, a line each way: a [`Request`], then its answer ([`said`]). A
+//! connection may ask more than once.
 //!
 //! ```text
 //! > {"do":"open"}
 //! < {"ok":true}
 //! > {"do":"dance"}
-//! < {"ok":false,"error":"unknown variant `dance`, expected `open`"}
+//! < {"ok":false,"error":"unknown variant `dance`, expected one of ..."}
 //! ```
 //!
 //! A line has a megabyte at the most. An app that ends answers nothing, so
 //! who asks knows that nobody took it in. One that hangs answers nothing
-//! either: the user is asked whether to end it ([`end`]).
+//! either: the user is asked whether to end it ([`end`]). What was asked by
+//! one that left since is not done: they were told that it was not.
 //!
 //! Windows has the lock and no socket: there the tray's icon is the way back
 //! to a window.
 
+mod asker;
+pub(crate) mod client;
+pub(crate) mod said;
+
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::de::IgnoredAny;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::sync::oneshot;
+
+use crate::agent::ThreadId;
+pub(crate) use asker::{mark, signed};
+use said::{Answer, Refusal, Request};
 
 /// What the folder of the lock and the socket is called, and those.
 const FOLDER: &str = "running";
@@ -61,47 +72,50 @@ const LONGEST: u64 = 1024 * 1024;
 /// How long an answer may take.
 #[cfg(unix)]
 const ANSWERS: Duration = Duration::from_secs(5);
-
-/// What the app that runs can be asked for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "do", rename_all = "kebab-case")]
-pub(crate) enum Request {
-    /// Its windows are to be there, and in front.
-    Open,
-}
-
-/// What came of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Answer {
-    ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-impl Answer {
-    #[cfg(unix)]
-    fn refused(why: &dyn std::fmt::Display) -> Self {
-        Self {
-            ok: false,
-            error: Some(why.to_string()),
-        }
-    }
-}
+/// How often it is looked whether who waits for an answer is still there.
+#[cfg(unix)]
+const LOOKS: Duration = Duration::from_secs(1);
 
 /// Something the app was asked for. Dropped, it goes without an answer.
 pub(crate) struct Call {
     pub(crate) request: Request,
-    answer: oneshot::Sender<Answer>,
+    /// The thread whose agent asks, where it is not the user.
+    pub(crate) from: Option<ThreadId>,
+    answer: Sender<Answer>,
+    has_left: Box<dyn Fn() -> bool + Send>,
 }
 
 impl Call {
-    /// It is done.
-    pub(crate) fn done(self) {
-        // Who asked may have left.
-        let _ = self.answer.send(Answer {
-            ok: true,
-            error: None,
-        });
+    /// One of the tests' own, and what it is answered.
+    #[cfg(test)]
+    pub(crate) fn new(
+        request: Request,
+        from: Option<ThreadId>,
+        has_left: impl Fn() -> bool + Send + 'static,
+    ) -> (Self, std::sync::mpsc::Receiver<Answer>) {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let call = Self {
+            request,
+            from,
+            answer,
+            has_left: Box::new(has_left),
+        };
+        (call, answered)
+    }
+
+    /// Whether who asked is gone, and hears no answer any more.
+    pub(crate) fn has_left(&self) -> bool {
+        (self.has_left)()
+    }
+
+    /// What came of it.
+    pub(crate) fn answer(self, told: Result<impl Serialize, Refusal>) {
+        let answer = match told {
+            Ok(told) => Answer::told(&told),
+            Err(refusal) => refusal.into(),
+        };
+        // They may have left just now.
+        let _ = self.answer.send(answer);
     }
 }
 
@@ -140,23 +154,26 @@ pub(crate) enum Claim {
 /// The lock. It is let go by the system as the process ends and not before:
 /// the last of what the app keeps is written after all of it is gone.
 static HELD: OnceLock<File> = OnceLock::new();
+/// The data folder that is this process's.
+static OURS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Takes the data folder `data` for this process or, where another app has
 /// it, has that one open its window. It waits for one that is about to end.
 pub(crate) fn claim(data: &Path) -> Claim {
-    keep(claim_within(data, PATIENCE, true))
+    keep(data, claim_within(data, PATIENCE, true))
 }
 
 /// Ends the app that has the data folder and hangs, and takes it. It waits
 /// for that.
 pub(crate) fn end(data: &Path) -> Claim {
-    keep(end_first(data))
+    keep(data, end_first(data))
 }
 
-fn keep((claim, lock): (Claim, Option<File>)) -> Claim {
+fn keep(data: &Path, (claim, lock): (Claim, Option<File>)) -> Claim {
     if let Some(lock) = lock {
         // A second app in one process would have found it locked.
         let _ = HELD.set(lock);
+        let _ = OURS.set(data.to_owned());
     }
     claim
 }
@@ -177,7 +194,7 @@ fn claim_within(data: &Path, patience: Duration, asks: bool) -> (Claim, Option<F
         match lock.try_lock() {
             Ok(()) => {
                 let (tell, calls) = unbounded_channel();
-                let listens = sign(&lock).and_then(|()| listen(&folder, tell));
+                let listens = sign(&lock).and_then(|()| listen(data, tell));
                 if let Err(error) = &listens {
                     log::error!("618code: a later start cannot reach this one: {error}");
                 }
@@ -191,9 +208,9 @@ fn claim_within(data: &Path, patience: Duration, asks: bool) -> (Claim, Option<F
             Err(TryLockError::WouldBlock) => {}
         }
         if asks {
-            match ask(&folder, &Request::Open) {
-                Ok(()) => return (Claim::Theirs, None),
-                Err(error) => log::debug!("618code: the one that runs does not answer: {error}"),
+            match client::ask(data, &Request::Open { thread: None }) {
+                Ok(IgnoredAny) => return (Claim::Theirs, None),
+                Err(why) => log::debug!("618code: the one that runs does not answer: {why:?}"),
             }
         }
         if began.elapsed() >= patience {
@@ -270,13 +287,14 @@ fn make_private(folder: &Path) -> io::Result<()> {
 /// Hears what is asked over the socket until the process ends. Only who
 /// holds the lock may call it: it takes the place of one that was left.
 #[cfg(unix)]
-fn listen(folder: &Path, tell: UnboundedSender<Call>) -> io::Result<()> {
-    let at = folder.join(SOCKET);
+fn listen(data: &Path, tell: UnboundedSender<Call>) -> io::Result<()> {
+    let at = data.join(FOLDER).join(SOCKET);
     match fs::remove_file(&at) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
     let listener = std::os::unix::net::UnixListener::bind(&at)?;
+    let data = data.to_owned();
     std::thread::Builder::new()
         .name("instance".to_owned())
         .spawn(move || {
@@ -286,9 +304,9 @@ fn listen(folder: &Path, tell: UnboundedSender<Call>) -> io::Result<()> {
                     std::thread::sleep(AGAIN);
                     continue;
                 };
-                let tell = tell.clone();
+                let (tell, data) = (tell.clone(), data.clone());
                 let heard = std::thread::Builder::new().spawn(move || {
-                    if let Err(error) = hear(&stream, &tell) {
+                    if let Err(error) = hear(&stream, &data, &tell) {
                         log::debug!("618code: who asked is gone: {error}");
                     }
                 });
@@ -308,7 +326,13 @@ fn listen(_: &Path, _: UnboundedSender<Call>) -> io::Result<()> {
 /// Takes in what one connection asks, a line at a time, until it is over or
 /// the app does not answer any more.
 #[cfg(unix)]
-fn hear(stream: &std::os::unix::net::UnixStream, tell: &UnboundedSender<Call>) -> io::Result<()> {
+fn hear(
+    stream: &std::os::unix::net::UnixStream,
+    data: &Path,
+    tell: &UnboundedSender<Call>,
+) -> io::Result<()> {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    stream.set_write_timeout(Some(ANSWERS))?;
     let mut lines = io::BufReader::new(stream);
     loop {
         let line = match read_line(&mut lines) {
@@ -323,19 +347,42 @@ fn hear(stream: &std::os::unix::net::UnixStream, tell: &UnboundedSender<Call>) -
         }
         let answer = match serde_json::from_str(&line) {
             Ok(request) => {
-                let (answer, answered) = oneshot::channel();
-                if tell.send(Call { request, answer }).is_err() {
+                let (answer, answered) = channel();
+                let asker = stream.try_clone()?;
+                let call = Call {
+                    request,
+                    from: asker::thread(stream, data),
+                    answer,
+                    has_left: Box::new(move || has_left(&asker)),
+                };
+                if tell.send(call).is_err() {
                     return Ok(());
                 }
-                match answered.blocking_recv() {
-                    Ok(answer) => answer,
-                    Err(_) => return Ok(()),
+                loop {
+                    match answered.recv_timeout(LOOKS) {
+                        Ok(answer) => break answer,
+                        Err(RecvTimeoutError::Timeout) if !has_left(stream) => {}
+                        Err(_) => return Ok(()),
+                    }
                 }
             }
             Err(error) => Answer::refused(&error),
         };
         say(stream, &answer)?;
     }
+}
+
+/// Whether nobody is at the other end any more. One that only has nothing
+/// more to ask is.
+#[cfg(unix)]
+fn has_left(stream: &std::os::unix::net::UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut ends = [PollFd::new(stream, PollFlags::empty())];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut ends, Some(&now)).is_ok() && ends[0].revents().contains(PollFlags::HUP)
 }
 
 /// The next line, with its end; empty as there is none.
@@ -351,29 +398,18 @@ fn read_line(from: &mut impl BufRead) -> io::Result<String> {
     Ok(line)
 }
 
-/// Asks the app that has the folder, and waits until it did that.
+/// Writes the answer as a line of its own.
 #[cfg(unix)]
-fn ask(folder: &Path, request: &Request) -> io::Result<()> {
-    let stream = std::os::unix::net::UnixStream::connect(folder.join(SOCKET))?;
-    stream.set_read_timeout(Some(ANSWERS))?;
-    say(&stream, request)?;
-    let line = read_line(&mut io::BufReader::new(&stream))?;
-    let answer: Answer = serde_json::from_str(&line)?;
-    match answer.error {
-        _ if answer.ok => Ok(()),
-        error => Err(io::Error::other(error.unwrap_or_default())),
+fn say(stream: &std::os::unix::net::UnixStream, answer: &Answer) -> io::Result<()> {
+    let mut line = serde_json::to_vec(answer)?;
+    if line.len() as u64 >= LONGEST {
+        line = serde_json::to_vec(&Answer::refused(&"There is too much to tell."))?;
     }
+    write_line(stream, line)
 }
 
-#[cfg(not(unix))]
-fn ask(_: &Path, _: &Request) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
-/// Writes `what` as a line of its own.
 #[cfg(unix)]
-fn say(mut stream: &std::os::unix::net::UnixStream, what: &impl Serialize) -> io::Result<()> {
-    let mut line = serde_json::to_vec(what)?;
+fn write_line(mut stream: &std::os::unix::net::UnixStream, mut line: Vec<u8>) -> io::Result<()> {
     line.push(b'\n');
     stream.write_all(&line)
 }
@@ -388,6 +424,7 @@ mod tests {
     use crate::testing::Folder;
 
     const SHORT: Duration = Duration::from_millis(300);
+    const OPEN: Request = Request::Open { thread: None };
 
     /// The app that has the folder, for as long as the lock is there.
     fn first(data: &Path) -> (Calls, File) {
@@ -414,8 +451,8 @@ mod tests {
             move || claim_within(&data, PATIENCE, true)
         });
         let call = calls.blocking_recv().unwrap();
-        assert_eq!(call.request, Request::Open);
-        call.done();
+        assert_eq!(call.request, OPEN);
+        call.answer(Ok(()));
         assert!(matches!(later.join().unwrap(), (Claim::Theirs, None)));
         assert!(others.try_recv().is_err());
 
@@ -439,9 +476,9 @@ mod tests {
         ends.join().unwrap();
 
         // The socket is its own from now on.
-        let folder = data.join(FOLDER);
-        let asks = std::thread::spawn(move || ask(&folder, &Request::Open));
-        calls.blocking_recv().unwrap().done();
+        let at = data.to_path_buf();
+        let asks = std::thread::spawn(move || client::ask::<()>(&at, &OPEN));
+        calls.blocking_recv().unwrap().answer(Ok(()));
         asks.join().unwrap().unwrap();
     }
 
@@ -455,7 +492,7 @@ mod tests {
         let refused = answers.next().unwrap().unwrap();
         assert!(refused.starts_with(r#"{"ok":false,"error":"#), "{refused}");
         stream.write_all(b"{\"do\":\"open\"}\n").unwrap();
-        calls.blocking_recv().unwrap().done();
+        calls.blocking_recv().unwrap().answer(Ok(()));
         assert_eq!(answers.next().unwrap().unwrap(), r#"{"ok":true}"#);
     }
 

@@ -325,7 +325,11 @@ pub(super) enum Refusal {
 /// Whether what is typed in the thread is a command that cannot be sent. What
 /// names none is a message.
 pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
-    let draft = &commanded(model, thread)?.desk.draft;
+    refusal_of(model, thread, &commanded(model, thread)?.desk.draft)
+}
+
+/// The same of a message that is not typed there.
+pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Option<Refusal> {
     if !draft.begins_with_slash() {
         return None;
     }

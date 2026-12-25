@@ -21,6 +21,7 @@
 
 mod aside;
 mod background;
+mod calls;
 mod capri;
 mod commands;
 mod editors;
@@ -201,8 +202,8 @@ pub(crate) fn store() -> Store {
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
     /// the agents, which are `reached` so, what they offer, and looks what
-    /// there is on this `computer`. `calls` are what later starts of the app
-    /// ask for. It started at `epoch`, by which `model` counts its times too.
+    /// there is on this `computer`. `calls` are what is asked from outside the
+    /// app. It started at `epoch`, by which `model` counts its times too.
     pub(crate) fn new(
         model: Model,
         epoch: Millis,
@@ -270,7 +271,8 @@ impl Store {
         store.run_voice(hears_voice);
         store.run_capri(hears_capri);
         store.run_terminals(wrote);
-        store.run_background(calls);
+        store.run_background();
+        store.run_calls(calls);
         store.run_news(told);
         for agent in Agent::ALL {
             store.ask_offers(agent);

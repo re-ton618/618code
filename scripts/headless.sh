@@ -21,6 +21,7 @@
 #   scripts/headless.sh msg ...        anything else, as swaymsg takes it
 #   scripts/headless.sh restart        the app again, with what it kept
 #   scripts/headless.sh again          starts it a second time beside the first
+#   scripts/headless.sh ask ...        asks it something, as the 618code command
 #   scripts/headless.sh stop
 #
 # Needs sway, grim, xkbcli and python3. Several may run at once, each with a RUN of its
@@ -92,6 +93,7 @@ CONF
     ;;
   restart) end app; app; sleep "${WAIT:-2}" ;;
   again) (start "$dir/again.log") ;;
+  ask) shift; XDG_DATA_HOME="$dir/data" exec "$binary" "$@" ;;
   stop) end app; end input; end sway ;;
   shot) session; WAYLAND_DISPLAY=$WAYLAND_DISPLAY grim "$2" ;;
   key) input "key $2" ;;
@@ -109,5 +111,5 @@ CONF
     sleep 0.8
     ;;
   msg) session; shift; swaymsg -s "$SWAYSOCK" -- "$@" ;;
-  *) sed -n '2,27p' "$0"; exit 2 ;;
+  *) sed -n '2,28p' "$0"; exit 2 ;;
 esac

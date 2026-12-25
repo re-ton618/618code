@@ -1,0 +1,366 @@
+//! What is asked of the user's threads from outside the app, by the `618code`
+//! command ([`crate::cli`]): how they are, and to send one a message.
+//!
+//! A message goes by the rules of the message box, with less that it can do.
+//! To a thread that waits for the user it would be the answer, so it is
+//! refused: only the user answers. A command could change what the thread may
+//! do, or OMP's settings, so only one that is a skill goes. What is typed in
+//! the thread stays as it is, and so does what the user reads there.
+//!
+//! An agent has a shell and so may be who asks. It cannot write to its own
+//! thread, where that would be the user's word for what it wants to do, nor to
+//! one that may do more than its own. What it writes says who it is from.
+
+use super::chat::Scroll;
+use super::chrome::Group;
+use super::commands::{self, Refusal as NotSent};
+use super::conversation::EntryKind;
+use super::settings::Sending;
+use super::steering::{self, Way};
+use super::tabs::Kind;
+use super::thread::{Draft, Known, Thread};
+use super::{Effect, Millis, Model, Outcome, Reach, Status, ThreadId, WindowId, select, subagents};
+use crate::agent::{SKILLS, TurnOutcome, command_in};
+use crate::instance;
+use crate::instance::said::{Line, One, Outcome as Ended, Refusal, State, Went, Whole, Why};
+
+/// The most of what an agent said last that is told, in letters.
+const MOST_SAID: usize = 100_000;
+
+#[derive(Debug, Clone)]
+pub(crate) enum Message {
+    /// The thread is to be in front, in a window.
+    Opened(ThreadId),
+    /// The thread is told something, if that is not refused.
+    Sent(ThreadId, Letter),
+}
+
+/// What a thread is to be told.
+#[derive(Debug, Clone)]
+pub(crate) struct Letter {
+    pub(crate) text: String,
+    /// Where a turn runs: into it, or after it. None for as Settings has it.
+    pub(crate) way: Option<Sending>,
+    /// The thread whose agent writes it, where that is not the user.
+    pub(crate) from: Option<ThreadId>,
+}
+
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    match message {
+        Message::Opened(id) => {
+            let tab = Kind::Thread(id);
+            let mut effects = model.show(WindowId::MAIN, tab);
+            let home = model.windows.window_of(tab).unwrap_or(WindowId::MAIN);
+            // Who asks looks at a terminal, whatever had the keyboard last.
+            let front = Effect::FocusWindow(home);
+            if !effects.contains(&front) {
+                effects.push(front);
+            }
+            effects.into()
+        }
+        Message::Sent(id, letter) => {
+            if refusal(model, id, &letter).is_some() {
+                return Reach::Nothing.into();
+            }
+            model.send_letter(now, id, letter).into()
+        }
+    }
+}
+
+impl Model {
+    fn send_letter(&mut self, now: Millis, id: ThreadId, letter: Letter) -> Vec<Effect> {
+        let Letter { text, way, from } = letter;
+        let title = |of: ThreadId| select::tab_title(self, Kind::Thread(of));
+        let text = match from {
+            Some(from) => instance::signed(from, &title(from), &text),
+            None => text,
+        };
+        let way = match way {
+            Some(way) if way != self.settings.sending => Way::Other,
+            _ => Way::Set,
+        };
+        let mut effects = Vec::new();
+        // It goes out once what was said before is read, or that would come
+        // after it.
+        if self
+            .threads
+            .get(&id)
+            .is_some_and(|of| of.known == Known::Unread)
+        {
+            effects.extend(self.read(id));
+        }
+        let scroll = self.threads.get(&id).map(|of| of.view.scroll);
+        effects.extend(self.send(now, id, written(text), way));
+        // The user may be reading there.
+        if let Some(thread) = self.threads.get_mut(&id) {
+            thread.view.scroll = scroll.unwrap_or(Scroll::End);
+        }
+        effects
+    }
+}
+
+fn written(text: String) -> Draft {
+    Draft {
+        text,
+        ..Draft::default()
+    }
+}
+
+fn refused(why: Why, error: impl Into<String>) -> Refusal {
+    Refusal::new(why, error)
+}
+
+/// The thread as an error names it.
+fn named(thread: &Thread) -> String {
+    format!("Thread {}, \u{201c}{}\u{201d},", thread.id.0, thread.title)
+}
+
+// Selects.
+
+/// The user's own threads.
+fn own(model: &Model) -> impl Iterator<Item = &Thread> {
+    let all = model.threads.values();
+    all.filter(|thread| thread.parent.is_none())
+}
+
+/// The thread that is meant by its number, or by how its title begins, where
+/// that fits one only. All of a title goes before the beginning of another.
+pub(crate) fn find(model: &Model, name: &str) -> Result<ThreadId, Refusal> {
+    let name = name.trim();
+    let none = |error: String| Err(refused(Why::NoThread, error));
+    if name.is_empty() {
+        return none("No thread is named.".to_owned());
+    }
+    // One that is a number is never taken for a title: a script means the
+    // thread that had it, which may be gone.
+    if name.bytes().all(|byte| byte.is_ascii_digit()) {
+        let id = name.parse().ok().map(ThreadId);
+        return match id.and_then(|id| model.threads.get(&id)) {
+            None => none(format!("There is no thread {name}.")),
+            Some(thread) => match thread.works_for() {
+                Some(of) => none(format!("{name} is not a thread but a part of {}.", of.0)),
+                None => Ok(thread.id),
+            },
+        };
+    }
+    let wanted = name.to_lowercase();
+    let listed = own(model).filter(|thread| !thread.archived);
+    let titles = listed.map(|thread| (thread, thread.title.to_lowercase()));
+    let begin: Vec<_> = titles.filter(|(_, of)| of.starts_with(&wanted)).collect();
+    let whole: Vec<_> = begin.iter().filter(|(_, of)| *of == wanted).collect();
+    let fits = if whole.is_empty() {
+        begin.iter().map(|(thread, _)| *thread).collect()
+    } else {
+        whole.iter().map(|(thread, _)| *thread).collect::<Vec<_>>()
+    };
+    match fits[..] {
+        [] => none(format!("No thread is called \u{201c}{name}\u{201d}.")),
+        [one] => Ok(one.id),
+        _ => {
+            let mut error = format!("Several threads are called \u{201c}{name}\u{201d}:");
+            for thread in fits {
+                let project = model.project(thread.desk.project);
+                let project = project.map(|of| of.name.as_str()).unwrap_or_default();
+                error.push_str(&format!(
+                    "\n  {}  {} ({project})",
+                    thread.id.0, thread.title
+                ));
+            }
+            Err(refused(Why::SeveralThreads, error))
+        }
+    }
+}
+
+/// Why the thread is not to be told this; none where it is.
+pub(crate) fn refusal(model: &Model, id: ThreadId, letter: &Letter) -> Option<Refusal> {
+    let Some(thread) = model.threads.get(&id).filter(|of| of.parent.is_none()) else {
+        return Some(refused(
+            Why::NoThread,
+            format!("There is no thread {}.", id.0),
+        ));
+    };
+    let name = named(thread);
+    if letter.text.trim().is_empty() {
+        return Some(refused(Why::Refused, "There is nothing to send."));
+    }
+    if let Some(from) = letter.from {
+        if from == id {
+            let error = "An agent cannot write to its own thread: that is for the user.";
+            return Some(refused(Why::OwnThread, error));
+        }
+        let may = |thread: &Thread| thread.runs_with.unwrap_or(thread.desk.setup.permission);
+        // One that is gone may do nothing any more.
+        let its_own = model.threads.get(&from).map(may);
+        // What waits goes out with the permission that is chosen by then.
+        let theirs = thread.desk.setup.permission.max(may(thread));
+        if its_own.is_none_or(|own| own < theirs) {
+            let error = format!(
+                "{name} may do more without asking than thread {}, whose agent wants to write to \
+                 it. Only the user can.",
+                from.0
+            );
+            return Some(refused(Why::MorePermission, error));
+        }
+    }
+    // Signed, it would be none.
+    let (command, _) = command_in(letter.text.trim_start());
+    if letter.from.is_some() && command.starts_with(SKILLS) {
+        let error = "An agent cannot use a skill in another thread.";
+        return Some(refused(Why::IsCommand, error));
+    }
+    if thread.archived {
+        return Some(refused(Why::Archived, format!("{name} is archived.")));
+    }
+    let waits = match thread.status {
+        Status::AwaitsApproval => "for the user to allow something",
+        Status::AwaitsAnswer => "for the user's answer to a question",
+        _ => return not_sent(model, id, &letter.text),
+    };
+    let error = format!("{name} waits {waits}. That is answered in the app.");
+    Some(refused(Why::NeedsUser, error))
+}
+
+/// Why this is no message.
+fn not_sent(model: &Model, id: ThreadId, text: &str) -> Option<Refusal> {
+    let draft = written(text.to_owned());
+    if steering::is_command(&draft) {
+        let error = "A message that begins with / is a command, and only skills \
+                     (/skill:name) can be sent this way. Type it in the app.";
+        return Some(refused(Why::IsCommand, error));
+    }
+    let error = match commands::refusal_of(model, id, &draft)? {
+        NotSent::Unfinished => "There is no skill called so.".into(),
+        NotSent::For(why) => why,
+    };
+    Some(refused(Why::IsCommand, error.as_str()))
+}
+
+/// Where a message went that was just sent, when `steered` were on their way
+/// into the turn before it.
+pub(crate) fn went(model: &Model, id: ThreadId, steered: usize) -> Went {
+    match model.threads.get(&id) {
+        Some(thread) if thread.steered.len() > steered => Went::Steer,
+        Some(thread) if !thread.queue.is_empty() => Went::Queue,
+        _ => Went::Now,
+    }
+}
+
+/// How many messages are on their way into the turn of the thread.
+pub(crate) fn steered(model: &Model, id: ThreadId) -> usize {
+    model.threads.get(&id).map_or(0, |of| of.steered.len())
+}
+
+/// Nothing goes on in the thread, and nothing waits to be sent.
+fn is_at_rest(thread: &Thread) -> bool {
+    !thread.status.in_turn()
+        && thread.queue.is_empty()
+        && thread.steered.is_empty()
+        && !thread.stopping
+}
+
+/// Whether who waits for the thread is to hear of it: it is at rest, needs the
+/// user, or is gone.
+pub(crate) fn is_waited_for(model: &Model, id: ThreadId) -> bool {
+    let thread = model.threads.get(&id);
+    thread.is_none_or(|thread| thread.status.awaits_user() || is_at_rest(thread))
+}
+
+/// The thread as it is told of. The app started at `epoch`, in milliseconds of
+/// the system's clock.
+pub(crate) fn line(model: &Model, epoch: Millis, id: ThreadId) -> Option<Line> {
+    let thread = model.threads.get(&id)?;
+    let project = model.project(thread.desk.project);
+    let setup = &thread.desk.setup;
+    let on_its_way = thread.steered.iter().filter(|of| !of.taken_back);
+    let state = match thread.status {
+        Status::AwaitsApproval => State::NeedsApproval,
+        Status::AwaitsAnswer => State::NeedsAnswer,
+        Status::Running => State::Running,
+        _ if is_at_rest(thread) => State::Idle,
+        _ => State::Waiting,
+    };
+    let doing = match state {
+        State::Waiting if thread.known == Known::Reading => "Reading what was said before",
+        State::Waiting if thread.can_go_on() => "Waiting for its subagents",
+        State::Waiting => "Waiting for its agent",
+        _ => thread.doing.as_str(),
+    };
+    let since = thread.turn_began.filter(|_| state == State::Running);
+    Some(Line {
+        id: id.0,
+        title: thread.title.to_string(),
+        state,
+        outcome: outcome(thread).filter(|_| state == State::Idle),
+        doing: doing.to_owned(),
+        since: (epoch + since.unwrap_or(thread.changed_at)) / 1_000,
+        unread: matches!(thread.status, Status::Done | Status::Failed { seen: false }),
+        queued: on_its_way.count() + thread.queue.len(),
+        subagents: subagents::counts(model, id).1,
+        archived: thread.archived,
+        project: project.map(|of| of.name.to_string()).unwrap_or_default(),
+        folder: project.map(|of| of.folder.to_string()).unwrap_or_default(),
+        agent: setup.agent,
+        profile: model.profile_of(thread).map(|of| of.name.to_string()),
+        model: setup.model.to_string(),
+        effort: setup.effort,
+        permission: setup.permission,
+    })
+}
+
+/// How the last turn ended, as far as the app knows.
+fn outcome(thread: &Thread) -> Option<Ended> {
+    match thread.status {
+        Status::Done => return Some(Ended::Finished),
+        Status::Failed { .. } => return Some(Ended::Failed),
+        _ => {}
+    }
+    let mut entries = thread.conversation.iter().rev();
+    entries.find_map(|(_, entry)| match &entry.kind {
+        EntryKind::TurnEnd { outcome, .. } => Some(match outcome {
+            TurnOutcome::Finished => Ended::Finished,
+            TurnOutcome::Stopped => Ended::Stopped,
+            TurnOutcome::Failed(_) => Ended::Failed,
+        }),
+        _ => None,
+    })
+}
+
+/// The same with what its agent said last.
+pub(crate) fn one(model: &Model, epoch: Millis, id: ThreadId) -> Option<One> {
+    let mut entries = model.threads.get(&id)?.conversation.iter().rev();
+    let said = entries.find_map(|(_, entry)| match &entry.kind {
+        EntryKind::Assistant { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+        _ => None,
+    });
+    Some(One {
+        thread: line(model, epoch, id)?,
+        said: said.map(|said| match said.char_indices().nth(MOST_SAID) {
+            Some((at, _)) => format!("{}\u{2026}", &said[..at]),
+            None => said.to_owned(),
+        }),
+    })
+}
+
+/// The user's threads by project, and in each as the sidebar has them; where
+/// `all` are asked for, the archived ones after them.
+pub(crate) fn list(model: &Model, epoch: Millis, all: bool) -> Vec<Line> {
+    let mut threads: Vec<&Thread> = own(model).filter(|of| all || !of.archived).collect();
+    let project = |thread: &Thread| {
+        let mut projects = model.projects.iter();
+        projects.position(|of| of.id == thread.desk.project)
+    };
+    threads.sort_by_key(|of| (of.archived, project(of), Group::of(of.status), of.id));
+    let lines = threads.iter().map(|thread| line(model, epoch, thread.id));
+    lines.flatten().collect()
+}
+
+/// How the app is.
+pub(crate) fn whole(model: &Model) -> Whole {
+    let listed = || own(model).filter(|thread| !thread.archived);
+    Whole {
+        threads: listed().count(),
+        running: listed().filter(|of| of.status == Status::Running).count(),
+        needs_user: listed().filter(|of| of.status.awaits_user()).count(),
+        window: !super::background::windows(model).is_empty(),
+    }
+}

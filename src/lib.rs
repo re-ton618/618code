@@ -6,6 +6,7 @@ mod agent;
 mod agents;
 pub mod app;
 mod awake;
+mod cli;
 mod clock;
 mod editors;
 mod files;
@@ -40,6 +41,10 @@ pub(crate) const TITLE: &str = "618code";
 
 #[native_module("618code/native")]
 fn native(registry: &mut Registry) {
+    // The first of the app's own that the `main` of NSH calls. The tests have
+    // arguments of their own.
+    #[cfg(not(test))]
+    cli::run_if_asked();
     registry.register::<App>();
 }
 

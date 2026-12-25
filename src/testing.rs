@@ -27,6 +27,7 @@ use crate::agent::{
 use crate::agents::Reached;
 use crate::awake::Awake;
 use crate::editors::{Editor, Editors};
+use crate::instance::Calls;
 use crate::ledger::Places;
 use crate::model::Model;
 use crate::model::catalog::{Asked, Catalog, Offers};
@@ -357,6 +358,8 @@ pub(crate) struct Fake {
     pub(crate) hangs: AtomicBool,
     /// Where its conversations are kept.
     pub(crate) sessions: Mutex<PathBuf>,
+    /// What its app is asked from outside.
+    pub(crate) calls: Mutex<Option<Calls>>,
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
 }
@@ -842,7 +845,8 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         omp: fake.clone(),
         pi: fake.pi.clone().unwrap_or_else(missing),
     };
-    let (_, calls) = unbounded_channel();
+    let calls = fake.calls.lock().unwrap().take();
+    let calls = calls.unwrap_or_else(|| unbounded_channel().1);
     let computer = Computer {
         editors: fake.clone(),
         shells: fake.clone(),

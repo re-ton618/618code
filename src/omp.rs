@@ -52,6 +52,7 @@ use crate::agent::{
     TurnOutcome, TurnSetup,
 };
 use crate::agents::{Facts, Heard, Numbers};
+use crate::instance;
 
 pub(crate) const FACTS: Facts = Facts {
     name: "OMP",
@@ -415,7 +416,7 @@ impl Omp {
         let pipe = self.programs.start(
             &setup.folder,
             &[launch(&setup), power::args()].concat(),
-            &[],
+            &instance::mark(thread),
             Ends::ByItself,
             Box::new(move |frame| {
                 // Nobody listens any more as the app closes.
