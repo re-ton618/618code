@@ -10,7 +10,7 @@ use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::copy::copy_cell;
-use super::links::{self, Written};
+use super::links;
 use super::row::{END_PADDING, MARK_COLUMN, MONO};
 use crate::model::conversation::EntryKind;
 use crate::model::{EntryId, ThreadId};
@@ -266,18 +266,11 @@ fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
         preserve_line_breaks: true,
         ..streamed()
     };
-    let written = computed(move || Written::of(text(), options));
+    let read = links::reader(options);
     text_view()
-        .markdown(move || match written.get() {
-            Written::Markdown(text) => Some(text),
-            Written::Read(_) => None,
-        })
-        .document(move || match written.get() {
-            Written::Markdown(_) => None,
-            Written::Read(document) => Some(document),
-        })
+        .document(move || read(text()))
         .options(options)
-        .on_link_press(links::follow)
+        .on_link_press(links::follow())
         // A link has the menu of the text around it, to copy what is selected.
         .context_menu(Vec::new())
         .selectable(true)

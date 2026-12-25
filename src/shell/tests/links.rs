@@ -28,6 +28,21 @@ fn a_link_that_is_pressed_opens_once() {
 }
 
 #[test]
+fn a_double_press_opens_a_link_once() {
+    let mut app = says("It is in [the docs](https://docs.rs/a) or [the book](https://b.rs/).");
+    app.press("text:the docs").unwrap();
+    app.press("text:the docs").unwrap();
+    assert_eq!(app.screen().opened_urls().len(), 1);
+    // Another one, or the same a while later, is meant.
+    app.press("text:the book").unwrap();
+    assert_eq!(app.screen().opened_urls().len(), 2);
+    seconds(&mut app, 1);
+    app.press("text:the book").unwrap();
+    let opened = ["https://docs.rs/a", "https://b.rs/", "https://b.rs/"];
+    assert_eq!(app.screen().opened_urls(), opened);
+}
+
+#[test]
 fn text_selected_across_a_link_opens_nothing() {
     let mut app = says("It is in [the docs of the decoder](https://docs.rs/a) for all.");
     let mut drag = |from: &str, by: f32| {
