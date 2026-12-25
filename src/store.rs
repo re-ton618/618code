@@ -90,10 +90,12 @@ pub(crate) struct Store {
     capri: Stored<crate::omp::capri::Capri>,
     reached: Stored<Reached>,
     editors: Stored<Arc<dyn Editors>>,
-    /// When the providers' limits were last asked for.
+    /// When the providers' limits were last asked for, and whether that is
+    /// not answered yet.
     usage_asked: Stored<Option<Instant>>,
     /// What the agents used, as far as it was read.
     books: Stored<usage::Books>,
+    usage_awaited: Stored<bool>,
     /// When each project's folder was last looked at.
     looked: Stored<HashMap<ProjectId, Instant>>,
     wakefulness: Stored<background::Wakefulness>,
@@ -212,6 +214,7 @@ impl Store {
             editors: stored(editors),
             usage_asked: stored(None),
             books: stored(usage::Books::new(places)),
+            usage_awaited: stored(false),
             looked: stored(HashMap::new()),
             wakefulness: stored(background::Wakefulness::new(awake)),
             downloads: stored(Arc::default()),

@@ -6,10 +6,17 @@
 //! is read from a line through what is known: nothing was, as the window
 //! began, and then what the app was told since it runs. So right after a
 //! start the pace is that of the window as a whole, and gets to be the
-//! present one as more is seen. While no more is used it falls by itself.
+//! present one as more is seen.
+//!
+//! The stretch ends with what was told last, and not at the present: until
+//! more is told nothing is known of what was used since. Only once it should
+//! have been told, it is taken that nothing was, and the pace falls by
+//! itself.
 //!
 //! No pace is told of a window that is younger than a stretch, nor of one
 //! that is not known to last a certain time.
+
+use std::time::Duration;
 
 use nsh_core::prelude::SharedString;
 
@@ -19,9 +26,17 @@ const MINUTE: Millis = 60_000;
 const HOUR: Millis = 60 * MINUTE;
 const DAY: Millis = 24 * HOUR;
 
+/// How often the limits are asked for while a thread runs that counts
+/// against one: a turn may take hours, and nothing else tells of the pace.
+pub(crate) const RENEWS: Duration = Duration::from_secs(5 * 60);
+/// How long what was told is as good as the present.
+const FRESH: Millis = 2 * RENEWS.as_millis() as Millis;
 /// How many stretches there are in a window.
 const STRETCHES: Millis = 7;
-/// Providers tell of whole percents, so that one more may be next to none.
+/// Providers tell of whole percents, so that one more may be next to none,
+/// and a steady pace goes up and down by that. So a limit is told of once it
+/// runs out early even if this much less was used, and until it lasts even
+/// if this much more was: it does not come and go.
 const ROUNDING: f64 = 0.01;
 /// What part of its window a limit has to run out early for it to be told:
 /// less than that nobody can tell.
@@ -30,6 +45,17 @@ const LEAST_EARLY: Millis = 20;
 /// for it to be the same window: some providers count from the present.
 const SAME_WINDOW: Millis = 100;
 
+/// Where a limit is in what was told: which provider's, and which of those.
+pub(crate) type Place = (usize, usize);
+
+/// All limits in `usage`, and where each is.
+pub(super) fn places(usage: &[Usage]) -> impl Iterator<Item = (Place, &Usage, &UsageWindow)> {
+    usage.iter().enumerate().flat_map(|(which, of)| {
+        let windows = of.windows.iter().enumerate();
+        windows.map(move |(at, window)| ((which, at), of, window))
+    })
+}
+
 /// What was told of the limits since the app runs.
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
@@ -37,8 +63,9 @@ pub(crate) struct Pace {
 }
 
 /// What was told of a limit since it last started over.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Seen {
+    place: Place,
     provider: SharedString,
     label: SharedString,
     lasts: Millis,
@@ -46,68 +73,83 @@ struct Seen {
     /// How much of it was used, and when that was told. Of what was told
     /// again and again only the first time and the last are there.
     told: Vec<(Millis, f64)>,
+    /// It was to be told that it runs out early, as of the last time.
+    early: bool,
 }
 
 impl Pace {
     /// `usage` was told at `now`.
     pub(super) fn told(&mut self, now: Millis, usage: &[Usage]) {
-        let mut before = std::mem::take(&mut self.limits);
-        for of in usage {
-            for window in &of.windows {
-                let Some((lasts, resets_at)) = lasts(&window.lasts).zip(window.resets_at) else {
-                    continue;
-                };
-                // An account more has limits of the same names.
-                let known = before.iter().position(|seen| {
-                    seen.is(&of.provider, window)
-                        && (seen.resets_at - resets_at).abs() <= lasts / SAME_WINDOW
-                });
-                let told = known.map(|at| before.swap_remove(at).told);
-                let mut seen = Seen {
-                    provider: of.provider.clone(),
-                    label: window.label.clone(),
-                    lasts,
-                    resets_at,
-                    told: told.unwrap_or_default(),
-                };
-                seen.add(now, f64::from(window.used));
-                self.limits.push(seen);
+        let limits = places(usage).filter_map(|(place, of, window)| {
+            Some(Seen {
+                place,
+                provider: of.provider.clone(),
+                label: window.label.clone(),
+                lasts: window
+                    .length
+                    .filter(|length| *length > 0)
+                    .or_else(|| lasts(&window.lasts))?,
+                resets_at: window.resets_at?,
+                told: vec![(now, f64::from(window.used))],
+                early: false,
+            })
+        });
+        let before = std::mem::replace(&mut self.limits, limits.collect());
+        // Those of several accounts may be all the same but for how much is
+        // used. They are told in one order; where one is missing, or new,
+        // nobody knows which is which.
+        let alike = |limits: &[Seen], as_this: &Seen| {
+            let places = 0..limits.len();
+            places
+                .filter(|at| limits[*at].is_window_of(as_this))
+                .collect::<Vec<_>>()
+        };
+        for at in 0..self.limits.len() {
+            let ours = alike(&self.limits, &self.limits[at]);
+            let theirs = alike(&before, &self.limits[at]);
+            if ours.len() == theirs.len()
+                && let Some(which) = ours.iter().position(|of| *of == at)
+            {
+                self.limits[at].go_on_from(&before[theirs[which]]);
             }
+            let early = self.limits[at].early(now).is_some();
+            self.limits[at].early = early;
         }
     }
 
-    /// How long before it starts over the limit runs out, roughly; none
-    /// where it lasts.
-    pub(super) fn early(
-        &self,
-        provider: &SharedString,
-        window: &UsageWindow,
-        now: Millis,
-    ) -> Option<Millis> {
-        let same =
-            |seen: &&Seen| seen.is(provider, window) && window.resets_at == Some(seen.resets_at);
-        self.limits.iter().find(same)?.early(now).map(roughly)
+    /// How long before it starts over the limit at `place` runs out, roughly;
+    /// none where it lasts.
+    pub(super) fn early(&self, place: Place, now: Millis) -> Option<Millis> {
+        let seen = self.limits.iter().find(|seen| seen.place == place)?;
+        seen.early(now).map(roughly)
     }
 }
 
 impl Seen {
-    fn is(&self, provider: &SharedString, window: &UsageWindow) -> bool {
-        self.provider == *provider && self.label == window.label
+    fn is_window_of(&self, other: &Self) -> bool {
+        self.provider == other.provider
+            && self.label == other.label
+            && self.lasts == other.lasts
+            && (self.resets_at - other.resets_at).abs() <= self.lasts / SAME_WINDOW
     }
 
     fn stretch(&self) -> Millis {
         self.lasts / STRETCHES
     }
 
-    fn add(&mut self, now: Millis, used: f64) {
-        // It started over before its time.
-        if self
+    /// Takes what was told of it `before` the one time it has itself.
+    fn go_on_from(&mut self, before: &Self) {
+        let (now, used) = self.told[0];
+        // Else it started over before its time.
+        if before
             .told
             .last()
-            .is_some_and(|(_, before)| before - used > 1.5 * ROUNDING)
+            .is_none_or(|(_, last)| last - used > 1.5 * ROUNDING)
         {
-            self.told.clear();
+            return;
         }
+        self.early = before.early;
+        self.told.clone_from(&before.told);
         match &mut self.told[..] {
             [.., (_, one), (at, other)] if *one == used && *other == used => *at = now,
             _ => self.told.push((now, used)),
@@ -120,18 +162,24 @@ impl Seen {
 
     fn early(&self, now: Millis) -> Option<Millis> {
         let began = self.resets_at - self.lasts;
-        let from = now - self.stretch();
-        let (_, used) = *self.told.last()?;
+        let (at, used) = *self.told.last()?;
+        // What the stretch ends with, and what is to come begins.
+        let to = at.max(now - FRESH);
+        let from = to - self.stretch();
         if from < began || now >= self.resets_at || used >= 1.0 {
             return None;
         }
-        let more = used - self.used_at(began, from) - ROUNDING;
-        if more <= 0.0 {
+        let more = used - self.used_at(began, from);
+        if more <= ROUNDING {
             return None;
         }
-        let runs_out_in = (1.0 - used) / more * self.stretch() as f64;
-        let early = self.resets_at - now - runs_out_in as Millis;
-        (early >= self.lasts / LEAST_EARLY).then_some(early)
+        let early = |more: f64| {
+            let runs_out_in = (1.0 - used) / more * self.stretch() as f64;
+            self.resets_at - to - runs_out_in as Millis
+        };
+        let sure = if self.early { ROUNDING } else { -ROUNDING };
+        let least = self.lasts / LEAST_EARLY;
+        (early(more + sure) >= least).then(|| early(more).max(least))
     }
 
     /// How much of it was used at `time`, in a window that `began` then.
@@ -203,6 +251,7 @@ mod tests {
                 models: Vec::new(),
                 used,
                 resets_at: Some(resets_at),
+                length: None,
             }],
         }]
     }
@@ -224,10 +273,9 @@ mod tests {
 
     #[test]
     fn a_limit_told_once_goes_on_as_its_window_did_so_far() {
-        // Half of it in two hours: the rest lasts two more, a little longer
-        // for what may be rounded.
+        // Half of it in two hours: the rest lasts two more.
         let pace = five_hours(&[(120, 0.5)]);
-        assert_eq!(early(&pace, 2 * HOUR), Some(55 * MINUTE));
+        assert_eq!(early(&pace, 2 * HOUR), Some(HOUR));
         // At this one it lasts.
         assert_eq!(early(&five_hours(&[(120, 0.35)]), 2 * HOUR), None);
         // A quarter of an hour is the least that is told.
@@ -239,15 +287,100 @@ mod tests {
         let pace = five_hours(&[(5, 0.1), (30, 0.4)]);
         assert_eq!(early(&pace, 30 * MINUTE), None);
         assert_eq!(early(&pace, 42 * MINUTE), None);
-        assert!(early(&pace, 43 * MINUTE).is_some());
+        let pace = five_hours(&[(5, 0.1), (30, 0.4), (45, 0.5)]);
+        assert!(early(&pace, 45 * MINUTE).is_some());
         // Of a week that is the first day.
         let mut pace = Pace::default();
         pace.told(8 * HOUR, &limit("7 day", 0.2, 7 * DAY));
         assert_eq!(early(&pace, 8 * HOUR), None);
-        assert_eq!(early(&pace, 23 * HOUR), None);
-        assert_eq!(early(&pace, DAY), Some(2 * DAY));
         pace.told(DAY, &limit("7 day", 0.3, 7 * DAY));
         assert_eq!(early(&pace, DAY), Some(4 * DAY));
+    }
+
+    /// How early a limit of five hours that is used at this pace, in percents
+    /// an hour, was told to run out, each minute that it could be: it is
+    /// told every five minutes, in whole percents.
+    fn minutes(pace: f64) -> Vec<Option<Millis>> {
+        let mut seen = Pace::default();
+        let mut says = Vec::new();
+        for minute in 0..200 {
+            if minute % 5 == 0 {
+                let used = (pace * minute as f64 / 60.0).round() / 100.0;
+                seen.told(minute * MINUTE, &limit("5 hour", used as f32, RESET));
+            }
+            if minute >= 45 {
+                says.push(early(&seen, minute * MINUTE));
+            }
+        }
+        says
+    }
+
+    #[test]
+    fn at_a_steady_pace_what_is_told_stands_still() {
+        for pace in [21.5, 22.0, 22.5, 23.0, 25.0, 30.0] {
+            let says = minutes(pace);
+            // Between two readings nothing is news.
+            for five in says.chunks(5) {
+                assert!(five.iter().all(|says| *says == five[0]), "{pace}: {says:?}");
+            }
+            // Once told, it is told on.
+            let first = says.iter().position(Option::is_some).unwrap();
+            assert!(
+                says[first..].iter().all(Option::is_some),
+                "{pace}: {says:?}"
+            );
+        }
+        // It lasts, or as good as that.
+        for pace in [15.0, 20.0, 20.5] {
+            let says = minutes(pace);
+            assert!(says.iter().all(Option::is_none), "{pace}: {says:?}");
+        }
+    }
+
+    #[test]
+    fn what_should_have_been_told_anew_falls_by_itself() {
+        let pace = five_hours(&[(60, 0.1), (100, 0.4)]);
+        let told = early(&pace, 100 * MINUTE);
+        assert!(told.is_some());
+        assert_eq!(early(&pace, 110 * MINUTE), told);
+        assert!(early(&pace, 120 * MINUTE) < told);
+        assert_eq!(early(&pace, 145 * MINUTE), None);
+    }
+
+    #[test]
+    fn limits_of_the_same_name_and_reset_have_a_pace_each() {
+        let of = |used: &[f32]| {
+            let mut usage = limit("7 day", 0.0, 7 * DAY);
+            let window = usage[0].windows[0].clone();
+            let windows = used.iter().map(|used| UsageWindow {
+                used: *used,
+                ..window.clone()
+            });
+            usage[0].windows = windows.collect();
+            usage
+        };
+        let mut pace = Pace::default();
+        let told = |pace: &Pace, day| [0, 1].map(|at| pace.early((0, at), day * DAY).is_some());
+        // The first was used before that, and the other since.
+        pace.told(DAY, &of(&[0.5, 0.02]));
+        pace.told(2 * DAY, &of(&[0.51, 0.3]));
+        assert_eq!(told(&pace, 2), [false, true]);
+        // One is missing for once: neither goes on from the other.
+        pace.told(3 * DAY, &of(&[0.31]));
+        pace.told(3 * DAY + HOUR, &of(&[0.52, 0.31]));
+        let line = |at: usize| pace.limits[at].told.len();
+        assert_eq!((line(0), line(1)), (1, 1));
+    }
+
+    #[test]
+    fn a_window_is_as_long_as_is_told_whatever_it_is_called() {
+        let mut usage = limit("5h", 0.5, RESET);
+        let mut pace = Pace::default();
+        pace.told(2 * HOUR, &usage);
+        assert!(pace.limits.is_empty(), "the name does not tell");
+        usage[0].windows[0].length = Some(5 * HOUR);
+        pace.told(2 * HOUR, &usage);
+        assert_eq!(pace.early((0, 0), 2 * HOUR), Some(HOUR));
     }
 
     #[test]
@@ -271,9 +404,9 @@ mod tests {
             pace.told(at * MINUTE, &limit("5 hour", used, RESET));
         }
         assert_eq!(early(&pace, 140 * MINUTE), None);
-        // Nothing is, and nothing is told either.
-        let pace = five_hours(&[(60, 0.1), (100, 0.4)]);
-        assert_eq!(early(&pace, 130 * MINUTE), None);
+        // Nothing is.
+        let pace = five_hours(&[(60, 0.1), (100, 0.4), (105, 0.4), (143, 0.4)]);
+        assert_eq!(early(&pace, 143 * MINUTE), None);
     }
 
     #[test]

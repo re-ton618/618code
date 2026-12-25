@@ -96,6 +96,7 @@ pub(crate) fn usage(printed: &str, epoch: Millis) -> Vec<Usage> {
                     models: models_of(report, limit),
                     used: limit["amount"]["usedFraction"].as_f64()? as f32,
                     resets_at: limit["window"]["resetsAt"].as_i64().map(|at| at - epoch),
+                    length: limit["window"]["durationMs"].as_i64(),
                 })
             })
             .collect();
@@ -200,7 +201,7 @@ mod tests {
     fn a_limit_has_a_share_and_starts_over_in_the_apps_time() {
         let printed = r#"{"reports":[
             {"provider":"anthropic","limits":[
-                {"label":"Claude 7 Day","window":{"label":"7 Day","resetsAt":5000},"amount":{"usedFraction":0.22}},
+                {"label":"Claude 7 Day","window":{"label":"7 Day","resetsAt":5000,"durationMs":604800000},"amount":{"usedFraction":0.22}},
                 {"label":"Odd","amount":{}}]},
             {"provider":"other","limits":[]}]}"#;
         let [usage] = &usage(printed, 2_000)[..] else {
@@ -211,6 +212,7 @@ mod tests {
             panic!("one can be told");
         };
         assert_eq!(window.resets_at, Some(3_000));
+        assert_eq!(window.length, Some(604_800_000));
         assert_eq!(window.lasts.as_str(), "7 day");
         assert_eq!(window.used, 0.22);
         assert!(super::usage("nonsense", 0).is_empty());

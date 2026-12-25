@@ -683,6 +683,8 @@ pub(crate) struct UsageWindow {
     pub(crate) used: f32,
     /// When it starts over, where that is known.
     pub(crate) resets_at: Option<Millis>,
+    /// How long it lasts, where that is told in more than words.
+    pub(crate) length: Option<Millis>,
 }
 
 #[cfg(test)]

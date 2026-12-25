@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
@@ -128,6 +129,7 @@ fn usage() -> Vec<Usage> {
         models: Vec::new(),
         used,
         resets_at: Some(resets_in),
+        length: None,
     };
     vec![
         Usage {
@@ -348,6 +350,8 @@ pub(crate) struct Fake {
     pub(crate) places: Mutex<Places>,
     /// There as often as the computer is kept awake.
     awake: Arc<()>,
+    /// What is to answer within a time does not.
+    pub(crate) hangs: AtomicBool,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -454,6 +458,15 @@ impl Programs for Fake {
             printed: printed.unwrap_or_default(),
             complaint: "It is not there.".to_owned(),
         })
+    }
+
+    /// It takes as long as the test has it.
+    fn ask_within(&self, args: &[&str], _: Duration) -> Result<String, String> {
+        let printed = self.ask(args);
+        while self.hangs.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        printed
     }
 
     fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {

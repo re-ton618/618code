@@ -201,11 +201,8 @@ fn provider(of: usize) -> View {
         .children((0..windows).map(|at| {
             let window =
                 store.select(move |model| model.offers.usage.get(of)?.windows.get(at).cloned());
-            let early = store.select(move |model| {
-                let usage = model.offers.usage.get(of)?;
-                let window = usage.windows.get(at)?;
-                chrome::runs_out_early(model, &usage.provider, window, clock.get())
-            });
+            let early =
+                store.select(move |model| chrome::runs_out_early(model, (of, at), clock.get()));
             limit(window, early)
         }))
 }

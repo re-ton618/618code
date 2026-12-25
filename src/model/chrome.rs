@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsh_core::prelude::SharedString;
 
 use super::conversation::EntryKind;
+use super::pace::{self, Place};
 use super::voice::engines::Task;
 use super::{Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, select};
@@ -317,31 +318,28 @@ pub(crate) struct Limit {
 /// up, then one that runs out before it starts over, and then the one that
 /// is used up the most.
 pub(crate) fn tightest_limit(model: &Model, now: Millis) -> Option<Limit> {
-    tightest(model, now, &model.offers.usage, |_| true)
+    tightest(model, now, |_, _| true)
 }
 
 /// The one of those that the thread's model counts against; none where its
 /// provider tells of none, nor where its agent does not.
 pub(crate) fn limit_of(model: &Model, thread: ThreadId, now: Millis) -> Option<Limit> {
     let (own, name) = usage_of(model, thread)?;
-    tightest(model, now, std::slice::from_ref(own), |window| {
-        counts(window, &name)
+    tightest(model, now, |of, window| {
+        of.provider == own.provider && counts(window, &name)
     })
 }
 
-/// How long before `window`, a limit of `provider`, starts over it runs out
-/// at the present pace; none where it does not, and while no thread that
-/// counts against it runs.
-pub(crate) fn runs_out_early(
-    model: &Model,
-    provider: &SharedString,
-    window: &UsageWindow,
-    now: Millis,
-) -> Option<Millis> {
-    let early = model.offers.pace.early(provider, window, now)?;
+/// How long before the limit at `place` starts over it runs out at the
+/// present pace; none where it does not, and while no thread that counts
+/// against it runs.
+pub(crate) fn runs_out_early(model: &Model, place: Place, now: Millis) -> Option<Millis> {
+    let early = model.offers.pace.early(place, now)?;
+    let of = model.offers.usage.get(place.0)?;
+    let window = of.windows.get(place.1)?;
     let used = |thread: &Thread| {
         let own = usage_of(model, thread.id);
-        own.is_some_and(|(own, name)| own.provider == *provider && counts(window, &name))
+        own.is_some_and(|(own, name)| own.provider == of.provider && counts(window, &name))
     };
     running(model).any(used).then_some(early)
 }
@@ -381,18 +379,15 @@ fn counts(window: &UsageWindow, name: &str) -> bool {
 fn tightest(
     model: &Model,
     now: Millis,
-    usage: &[Usage],
-    counts: impl Fn(&UsageWindow) -> bool,
+    counts: impl Fn(&Usage, &UsageWindow) -> bool,
 ) -> Option<Limit> {
     let runs_out = |of: &Limit| Some(of.window.resets_at? - of.early?);
-    usage
-        .iter()
-        .flat_map(|of| of.windows.iter().map(move |window| (&of.provider, window)))
-        .filter(|(_, window)| counts(window))
-        .map(|(provider, window)| Limit {
-            provider: provider.clone(),
+    pace::places(&model.offers.usage)
+        .filter(|(_, of, window)| counts(of, window))
+        .map(|(place, of, window)| Limit {
+            provider: of.provider.clone(),
             window: window.clone(),
-            early: runs_out_early(model, provider, window, now),
+            early: runs_out_early(model, place, now),
         })
         .max_by(|one, other| {
             let nearly = |of: &Limit| of.window.used >= NEARLY_USED;
@@ -537,6 +532,7 @@ mod tests {
             models: of.iter().map(|of| (*of).into()).collect(),
             used,
             resets_at: Some(hours * HOUR),
+            length: None,
         };
         let told = |windows: Vec<UsageWindow>| {
             let mut model = model();
@@ -564,10 +560,9 @@ mod tests {
 
         // One for other models is not this thread's, nor used by it.
         let of_sonnet = window("5 hours", 0.6, 5, &["Sonnet"]);
-        let other = told(vec![week(0.2), of_sonnet.clone()]);
+        let other = told(vec![week(0.2), of_sonnet]);
         assert_eq!(tells(&other), ("week".to_owned(), false));
-        let early =
-            |model: &Model| runs_out_early(model, &"Anthropic".into(), &of_sonnet, now).is_some();
+        let early = |model: &Model| runs_out_early(model, (0, 1), now).is_some();
         assert!(!early(&other));
         let mut other = other;
         other.desk_mut(ThreadId(1)).unwrap().setup.model = "anthropic/sonnet".into();

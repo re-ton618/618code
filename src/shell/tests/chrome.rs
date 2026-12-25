@@ -2,6 +2,8 @@
 //! Settings.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
@@ -206,6 +208,37 @@ fn a_limit_that_runs_out_before_it_starts_over_is_told_until_it_lasts() {
     gone(&mut app, says);
     app.wait_for(&format!("{cell} >> text:5 hour \u{b7} 2h left"))
         .unwrap();
+}
+
+#[test]
+fn limits_that_are_not_told_are_not_asked_for_twice() {
+    let fake = Arc::<Fake>::default();
+    let printed = json!({ "reports": [{ "provider": "anthropic", "limits": [{
+        "label": "5 Hour", "amount": { "usedFraction": 0.2 },
+    }] }] });
+    let mut prints = fake.prints.lock().unwrap();
+    prints.insert("usage --json".to_owned(), printed.to_string());
+    drop(prints);
+    let asked = |fake: &Fake| {
+        let ran = fake.ran.lock().unwrap();
+        ran.iter()
+            .filter(|(args, _)| args == "usage --json")
+            .count()
+    };
+    let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
+    app.wait_until("they are told", Duration::from_secs(5), |_| {
+        asked(&fake) == 1
+    })
+    .unwrap();
+    // A thread that counts against one runs all the time.
+    fake.hangs.store(true, Ordering::Relaxed);
+    seconds(&mut app, 30 * 60);
+    assert_eq!(asked(&fake), 2);
+    fake.hangs.store(false, Ordering::Relaxed);
+    app.wait_until("they are asked for again", Duration::from_secs(5), |_| {
+        asked(&fake) == 3
+    })
+    .unwrap();
 }
 
 #[test]

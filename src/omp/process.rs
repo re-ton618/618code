@@ -123,6 +123,10 @@ pub(crate) trait Programs: Send + Sync {
         }
     }
 
+    /// The same, where it is no use after `patience`: it is killed then, with
+    /// all it started.
+    fn ask_within(&self, args: &[&str], patience: Duration) -> Result<String, String>;
+
     /// Runs it with `args` and gives it `input`, without waiting: `ended` is
     /// told what came of it, from another thread. It is killed, with all it
     /// started, as what this returns is dropped.
@@ -237,6 +241,12 @@ impl Programs for Installed {
         })
     }
 
+    fn ask_within(&self, args: &[&str], patience: Duration) -> Result<String, String> {
+        let mut command = Command::new(self.0.at()?);
+        command.args(args);
+        printed_within(command, self.0.name, patience)
+    }
+
     fn begin(&self, args: &[&str], input: &str, ended: Ended) -> Result<Box<dyn Any>, String> {
         let mut command = Command::new(self.0.at()?);
         command.args(args);
@@ -308,6 +318,26 @@ fn begin(command: Command, called: &str, input: Vec<u8>, ended: Ended) -> Result
         });
     });
     Ok(run)
+}
+
+/// What `command` prints, if it does within `patience`; else it is killed.
+fn printed_within(command: Command, called: &str, patience: Duration) -> Result<String, String> {
+    let mut child = spawn(command, called, true)?;
+    drop(child.stdin.take());
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let run = Run(Running(Arc::new(Mutex::new(child))));
+    let (says, printed) = channel();
+    let (complains, complaint) = channel();
+    // Nobody hears them where it took too long.
+    thread::spawn(move || drop(says.send(text(stdout))));
+    thread::spawn(move || drop(complains.send(text(stderr))));
+    let printed = printed.recv_timeout(patience);
+    let printed = printed.map_err(|_| format!("{called} did not answer."))?;
+    if run.0.leaves(LEAVES) && run.0.succeeded() {
+        return Ok(printed);
+    }
+    let complaint = complaint.recv_timeout(LEAVES).unwrap_or_default();
+    Err(last_words(&complaint))
 }
 
 /// All that comes out of `from`, until its end.
@@ -610,6 +640,23 @@ mod tests {
         drop(run);
         drop(start("sleep 60; sleep 60"));
         assert!(matches!(ended.recv_timeout(soon), Ok(Err(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_that_is_to_answer_in_time_is_killed_after_it() {
+        let ask = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            printed_within(command, "sh", Duration::from_millis(300))
+        };
+        assert_eq!(ask("cat; echo hello"), Ok("hello\n".to_owned()));
+        assert_eq!(ask("echo; echo why >&2; exit 1"), Err("why".to_owned()));
+        let began = Instant::now();
+        // What it started has its output too.
+        let hangs = ask("sleep 60; sleep 60");
+        assert_eq!(hangs, Err("sh did not answer.".to_owned()));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     /// One that does not care that its input ended, and has started another.

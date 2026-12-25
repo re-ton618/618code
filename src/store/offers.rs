@@ -7,17 +7,15 @@ use nsh_core::prelude::*;
 
 use super::Store;
 use crate::agent::Agent;
-use crate::model::Message;
 use crate::model::catalog::{self, Message as OfferMessage};
-use crate::model::chrome;
+use crate::model::{Message, chrome, pace};
 use crate::omp::offers;
 
 /// How long the providers' limits are not asked for again: that goes over
 /// the network.
 const USAGE_KEEPS: Duration = Duration::from_secs(60);
-/// How often they are while a thread runs that counts against one: a turn
-/// may take hours, and nothing else tells at what pace they are used.
-const USAGE_RENEWS: Duration = Duration::from_secs(5 * 60);
+/// How long an answer may take. One that hangs would do so for good.
+const USAGE_TAKES: Duration = Duration::from_secs(60);
 
 impl Store {
     /// Asks the agent which models there are.
@@ -35,17 +33,21 @@ impl Store {
         });
     }
 
-    /// Asks what is left of the providers' limits, unless it was just asked.
+    /// Asks what is left of the providers' limits, unless it was just asked
+    /// or still is.
     pub(super) fn ask_usage(&self) {
-        if !self.usage_older_than(USAGE_KEEPS) {
+        if self.usage_awaited.get() || !self.usage_older_than(USAGE_KEEPS) {
             return;
         }
+        self.usage_awaited.replace(true);
         self.usage_asked.replace(Some(nsh_core::time::now()));
         let store = *self;
         let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
         self.owner.run(|| {
             spawn(async move {
-                let printed = blocking(move || programs.ask(&["usage", "--json"])).await;
+                let ask = move || programs.ask_within(&["usage", "--json"], USAGE_TAKES);
+                let printed = blocking(ask).await;
+                store.usage_awaited.replace(false);
                 match printed {
                     Ok(Ok(printed)) => {
                         let usage = offers::usage(&printed, store.epoch);
@@ -67,7 +69,7 @@ impl Store {
     /// now and then while they are used: no turn has to end for that.
     pub(super) fn renew_usage(&self) {
         let now = self.now();
-        let old = self.usage_older_than(USAGE_RENEWS);
+        let old = self.usage_older_than(pace::RENEWS);
         if self
             .peek(|model| catalog::usage_is_past(model, now) || old && chrome::uses_limits(model))
         {
