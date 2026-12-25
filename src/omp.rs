@@ -22,6 +22,7 @@ mod form;
 mod guard;
 pub(crate) mod history;
 mod home;
+mod lines;
 mod links;
 mod local;
 pub(crate) mod offers;
@@ -426,6 +427,7 @@ impl Omp {
                 } else {
                     link.said(now, &said, self.epoch, &mut self.numbers, &mut tell);
                 }
+                process::let_go(said);
                 self.settle(now, thread, &mut tell);
             }
             Frame::Gone(complaint) => {

@@ -17,8 +17,9 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::agent::{
     Ability, Agent, Command, Event, Millis, Order, Permission, Refused, Report, SideOrder, Slashes,
@@ -234,6 +235,27 @@ impl Agents {
         }
     }
 
+    /// Takes in what the processes said, beginning with `first`, in the order
+    /// it came: all that waits in `hears`, or as much as is done `within` that
+    /// time.
+    pub(crate) fn hear(
+        &mut self,
+        now: Millis,
+        first: Heard,
+        hears: &mut UnboundedReceiver<Heard>,
+        within: Duration,
+        reports: &mut Vec<Report>,
+    ) {
+        let began = nsh_core::time::now();
+        self.take(now, first, reports);
+        while !hears.is_empty()
+            && nsh_core::time::now() - began < within
+            && let Ok(more) = hears.try_recv()
+        {
+            self.take(now, more, reports);
+        }
+    }
+
     /// Takes in what a process said, and adds what that is to `reports`.
     pub(crate) fn take(&mut self, now: Millis, heard: Heard, reports: &mut Vec<Report>) {
         match heard.agent {
@@ -256,11 +278,29 @@ impl Agents {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
     use crate::agent::{Effort, Limits};
     use crate::testing::Fake;
+
+    fn prompt(agent: Agent) -> Command {
+        Command::Prompt {
+            text: "Go".into(),
+            files: Vec::new(),
+            setup: TurnSetup {
+                agent,
+                folder: "/home/me/app".into(),
+                session: None,
+                model: "acme/one".into(),
+                effort: Effort::High,
+                permission: Permission::Full,
+                limits: Limits::default(),
+                trust: None,
+            },
+        }
+    }
 
     #[test]
     fn a_threads_orders_go_to_the_agent_it_was_last_set_up_with() {
@@ -275,20 +315,6 @@ mod tests {
             let thread = ThreadId(1);
             agents.order(0, Order { thread, command }, &mut Vec::new());
         };
-        let prompt = |agent| Command::Prompt {
-            text: "Go".into(),
-            files: Vec::new(),
-            setup: TurnSetup {
-                agent,
-                folder: "/home/me/app".into(),
-                session: None,
-                model: "acme/one".into(),
-                effort: Effort::High,
-                permission: Permission::Full,
-                limits: Limits::default(),
-                trust: None,
-            },
-        };
         order(Command::Stop);
         order(prompt(Agent::Pi));
         assert_eq!((omp.started(), pi.started()), (0, 1));
@@ -300,6 +326,53 @@ mod tests {
         assert!(pi.ended(0));
         order(Command::Leave);
         assert!(omp.ended(0));
+    }
+
+    /// However much waits, what was taken in so far can be shown.
+    #[test]
+    fn what_waits_is_taken_in_by_parts_and_all_of_it_in_its_order() {
+        let fake = Arc::new(Fake::default());
+        let reached = Reached {
+            omp: fake.clone(),
+            pi: Arc::new(Fake::default()),
+        };
+        let (heard, mut hears) = unbounded_channel();
+        let mut agents = Agents::new(&reached, &heard, 0);
+        for thread in [ThreadId(1), ThreadId(2)] {
+            let command = prompt(Agent::Omp);
+            agents.order(0, Order { thread, command }, &mut Vec::new());
+            fake.is_ready("acme/one");
+        }
+        let mut hear = |within| {
+            let mut reports = Vec::new();
+            let first = hears.try_recv().ok()?;
+            agents.hear(0, first, &mut hears, within, &mut reports);
+            Some(reports)
+        };
+        let whole = Duration::from_secs(60);
+        hear(whole);
+        let says = |line: usize| {
+            let event = json!({ "type": "text_delta", "delta": line.to_string() });
+            let said = json!({ "type": "message_update", "assistantMessageEvent": event });
+            fake.says_from(line % 2, said);
+        };
+        let told = |reports: Vec<Report>| {
+            let line = |of: Report| match of.event {
+                Event::TextChunk(line) => (of.thread.0, line.parse::<usize>().unwrap()),
+                other => panic!("nothing else was said: {other:?}"),
+            };
+            reports.into_iter().map(line).collect::<Vec<_>>()
+        };
+        let sent = |line: usize| (line as u32 % 2 + 1, line);
+
+        (0..6).for_each(says);
+        for line in 0..6 {
+            assert_eq!(told(hear(Duration::ZERO).unwrap()), [sent(line)]);
+        }
+        (6..12).for_each(says);
+        let rest: Vec<_> = (6..12).map(sent).collect();
+        assert_eq!(told(hear(whole).unwrap()), rest);
+        assert!(hear(whole).is_none());
     }
 
     #[test]

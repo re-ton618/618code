@@ -51,7 +51,7 @@ use crate::agent::{
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::instance;
-use crate::omp::process::{Ends, Frame, Line, Pipe, Program, Programs};
+use crate::omp::process::{Ends, Frame, Line, Pipe, Program, Programs, let_go};
 
 pub(crate) const FACTS: Facts = Facts {
     name: "Pi",
@@ -304,6 +304,7 @@ impl Pi {
         match frame {
             Frame::Said(said) => {
                 link.said(now, &said, self.epoch, &mut self.numbers, &mut tell);
+                let_go(said);
             }
             Frame::Gone(complaint) => {
                 let mut link = self.links.remove(&thread).expect("it was there");

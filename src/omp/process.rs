@@ -24,6 +24,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
+use super::lines::Chunks;
 use super::{own, sessions, sound};
 use crate::programs;
 
@@ -85,6 +86,8 @@ impl Program {
 }
 /// The least of what a process complained of that is kept, in bytes.
 const COMPLAINT: usize = 4_096;
+/// How much of what it says is read at once, in bytes: what a pipe holds.
+const PIPE: usize = 65_536;
 /// How long one that is to be gone has to leave by itself.
 const LEAVES: Duration = Duration::from_secs(1);
 /// How often it is looked whether it did.
@@ -190,6 +193,14 @@ pub(crate) enum Frame {
     Said(Value),
     /// It ended, and what it complained of last.
     Gone(String),
+}
+
+/// Lets go of what was said. A whole conversation has so many parts that to
+/// free them takes as long as a frame: that is done on a thread of its own.
+pub(crate) fn let_go(said: Value) {
+    if said["data"]["entries"].is_array() {
+        thread::spawn(move || drop(said));
+    }
 }
 
 /// What it is told.
@@ -586,14 +597,11 @@ fn read(
     if let Some(stdout) = stdout {
         let mut chunks = Chunks::default();
         let mut line = Vec::new();
-        let mut stdout = BufReader::new(stdout);
+        let mut stdout = BufReader::with_capacity(PIPE, stdout);
         while let Ok(1..) = stdout.read_until(b'\n', &mut line) {
-            match serde_json::from_slice(&line) {
-                Ok(said) => {
-                    if let Some(said) = chunks.whole(said) {
-                        heard(Frame::Said(said));
-                    }
-                }
+            match chunks.read(&line) {
+                Ok(Some(said)) => heard(Frame::Said(said)),
+                Ok(None) => {}
                 Err(error) => {
                     log::warn!("618code: a line of {called} is passed over: {error}");
                 }
@@ -622,52 +630,9 @@ pub(super) fn last_words(complaint: &str) -> String {
     reason(complaint).unwrap_or("OMP stopped.").to_owned()
 }
 
-/// Puts together what is too long for a line of the protocol.
-#[derive(Default)]
-struct Chunks(Vec<u8>);
-
-impl Chunks {
-    /// What was said, unless it is a part of something with more to come.
-    fn whole(&mut self, said: Value) -> Option<Value> {
-        if said["type"] != "rpc_chunk" {
-            return Some(said);
-        }
-        let (index, count) = (said["index"].as_u64()?, said["count"].as_u64()?);
-        if index == 0 {
-            self.0.clear();
-        }
-        let part = BASE64_STANDARD.decode(said["data"].as_str()?).ok()?;
-        self.0.extend(part);
-        if index + 1 < count {
-            return None;
-        }
-        serde_json::from_slice(&std::mem::take(&mut self.0))
-            .inspect_err(|error| log::warn!("618code: OMP was cut short: {error}"))
-            .ok()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn what_comes_in_parts_is_put_together() {
-        let said = json!({ "type": "response", "data": "a long one" });
-        let bytes = said.to_string().into_bytes();
-        let (first, second) = bytes.split_at(9);
-        let part = |index, data: &[u8]| {
-            json!({
-                "type": "rpc_chunk", "chunkId": "1", "index": index, "count": 2,
-                "byteLength": bytes.len(), "data": BASE64_STANDARD.encode(data),
-            })
-        };
-        let mut chunks = Chunks::default();
-        assert_eq!(chunks.whole(part(0, first)), None);
-        assert_eq!(chunks.whole(part(1, second)), Some(said));
-        let other = json!({ "type": "ready" });
-        assert_eq!(chunks.whole(other.clone()), Some(other));
-    }
 
     #[test]
     fn files_are_named_and_images_are_sent() {

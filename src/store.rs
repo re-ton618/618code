@@ -14,7 +14,8 @@
 //!
 //! The agents' processes are heard on threads of their own. One loop takes
 //! in what they said, at most once a frame and for all threads together,
-//! and dispatches it as one message. It sleeps while none says anything: an
+//! and dispatches it as one message. What is too much for a frame waits for
+//! the next ones, in its order. It sleeps while none says anything: an
 //! app at rest only tells the time, once a second, and asks for the limits
 //! again as one of them starts over. While they are used it asks every few
 //! minutes.
@@ -76,6 +77,9 @@ use crate::{Computer, format, model, storage, theme};
 /// second. A timer and not the display's frames, which stop while the
 /// window they are asked of is out of sight, though another shows a thread.
 const FRAME: Duration = Duration::from_micros(16_667);
+/// How long at the most what the agents said is taken in for at once, however
+/// much there is: half a frame, as what came of it is still to be drawn.
+const HEARS: Duration = Duration::from_millis(8);
 /// How often the times on screen go on.
 const CLOCK_TICK: Duration = Duration::from_secs(1);
 /// How far the system's clock goes from the app's own before it is taken to
@@ -611,10 +615,7 @@ impl Store {
     async fn hear(self, mut hears: UnboundedReceiver<Heard>) {
         while let Some(first) = hears.recv().await {
             self.report(|agents, now, reports| {
-                agents.take(now, first, reports);
-                while let Ok(more) = hears.try_recv() {
-                    agents.take(now, more, reports);
-                }
+                agents.hear(now, first, &mut hears, HEARS, reports);
             });
             timer(FRAME).await;
         }
