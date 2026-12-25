@@ -46,13 +46,34 @@ const SCREEN: (f32, f32) = (412.0, 915.0);
 /// Has a computer draw it.
 const LAYOUT: &str = "CODE618_LAYOUT";
 
+#[cfg(test)]
+thread_local! {
+    /// Each app of the tests is on a thread of its own.
+    static DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Has the test's app on this thread be drawn so.
+#[cfg(test)]
+pub(crate) fn draw_here() {
+    DRAWN.set(true);
+}
+
 /// Whether the app is drawn so.
 pub(crate) fn is_drawn() -> bool {
+    #[cfg(test)]
+    if DRAWN.get() {
+        return true;
+    }
     static IS: OnceLock<bool> = OnceLock::new();
     *IS.get_or_init(|| {
         let asked = std::env::var(LAYOUT).is_ok_and(|layout| layout == "phone");
         asked || Side::of_this_app() == Side::Phone
     })
+}
+
+/// A size of what both draw.
+pub(crate) fn size(at_desk: f32, on_phone: f32) -> f32 {
+    if is_drawn() { on_phone } else { at_desk }
 }
 
 /// The app on a phone: all of the screen or, tried on a computer, a window as
@@ -64,7 +85,7 @@ pub(crate) fn app(_store: Store) -> impl IntoElement {
     let app = app_window()
         .id("phone")
         .title(crate::TITLE)
-        .default_size(size(px(SCREEN.0), px(SCREEN.1)))
+        .default_size(nsh_core::prelude::size(px(SCREEN.0), px(SCREEN.1)))
         .content(|| screen(WindowId::MAIN));
     app
 }

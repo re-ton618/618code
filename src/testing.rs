@@ -40,7 +40,7 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
-use crate::storage;
+use crate::{shell, storage};
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
 
@@ -899,7 +899,16 @@ impl Drop for Folder {
 
 /// What each app of the tests runs on, by its number: an app is made on a
 /// thread of its own, of plain data.
-static BENCHES: Mutex<Vec<(Arc<Fake>, bool)>> = Mutex::new(Vec::new());
+static BENCHES: Mutex<Vec<Bench>> = Mutex::new(Vec::new());
+
+#[derive(Clone)]
+struct Bench {
+    fake: Arc<Fake>,
+    /// It begins with what is kept, not with the test world.
+    empty: bool,
+    /// It is laid out for a phone, and begins with its model changed so.
+    phone: Option<fn(&mut Model)>,
+}
 
 #[derive(Debug, Clone, PartialEq, Props)]
 pub(crate) struct TestAppProps {
@@ -909,9 +918,27 @@ pub(crate) struct TestAppProps {
 /// The root of an app on the test world or, `empty`, on what is kept, with
 /// `fake` in OMP's place.
 pub(crate) fn root(fake: Arc<Fake>, empty: bool) -> nsh_engine::Root {
+    on(Bench {
+        fake,
+        empty,
+        phone: None,
+    })
+}
+
+/// The same laid out for a phone, with `change` made to the model it begins
+/// with.
+pub(crate) fn phone_root(fake: Arc<Fake>, empty: bool, change: fn(&mut Model)) -> nsh_engine::Root {
+    on(Bench {
+        fake,
+        empty,
+        phone: Some(change),
+    })
+}
+
+fn on(what: Bench) -> nsh_engine::Root {
     let mut benches = BENCHES.lock().unwrap();
     let bench = benches.len() as u32;
-    benches.push((fake, empty));
+    benches.push(what);
     nsh_engine::Root::new::<TestApp>(move || TestAppProps {
         bench: bench.into(),
     })
@@ -920,7 +947,7 @@ pub(crate) fn root(fake: Arc<Fake>, empty: bool) -> nsh_engine::Root {
 #[component]
 pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let bench = props.bench.get_untracked() as usize;
-    let (fake, empty) = BENCHES.lock().unwrap()[bench].clone();
+    let Bench { fake, empty, phone } = BENCHES.lock().unwrap()[bench].clone();
     let layout = storage::load_layout();
     let settings = storage::load_settings();
     let epoch = Store::epoch();
@@ -950,7 +977,13 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         awake: fake,
         places,
     };
-    crate::root(model, epoch, reached, computer, calls)
+    let Some(change) = phone else {
+        return crate::root(model, epoch, reached, computer, calls).into_element();
+    };
+    shell::phone::draw_here();
+    change(&mut model);
+    let store = crate::provided(model, epoch, reached, computer, calls);
+    shell::phone::app(store).into_element()
 }
 
 /// The words for a decision, as OMP offers them.

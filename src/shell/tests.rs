@@ -22,6 +22,7 @@ mod keyboard;
 mod links;
 mod message;
 mod news;
+mod phone;
 mod pi;
 mod run;
 mod skills_page;
@@ -78,7 +79,15 @@ fn config(
     empty: bool,
     files: Option<PathBuf>,
 ) -> EngineConfig {
-    let mut config = EngineConfig::new(testing::root(fake, empty));
+    config_of(testing::root(fake, empty), storage, files)
+}
+
+fn config_of(
+    root: nsh_engine::Root,
+    storage: Arc<MemoryStorage>,
+    files: Option<PathBuf>,
+) -> EngineConfig {
+    let mut config = EngineConfig::new(root);
     config.data_dir = files;
     config.viewport = WINDOW;
     config.environment.os = nsh_core::platform::Os::Linux;
