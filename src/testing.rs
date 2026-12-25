@@ -40,6 +40,7 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
+use crate::remote::link::{self, Carrier};
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
 use crate::{shell, storage};
@@ -368,6 +369,8 @@ pub(crate) struct Fake {
     pub(crate) calls: Mutex<Option<Calls>>,
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
+    /// The other ends of the lines to phones or to a computer.
+    lines: Mutex<Vec<Box<dyn Any + Send>>>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -514,6 +517,17 @@ impl Programs for Fake {
     }
 }
 
+/// Nobody is at the other end, and nothing goes on a network.
+impl Carrier for Fake {
+    fn computer(&self, _: PathBuf) -> link::Line<link::computer::Order, link::computer::Event> {
+        self.line()
+    }
+
+    fn phone(&self, _: PathBuf) -> link::Line<link::phone::Order, link::phone::Event> {
+        self.line()
+    }
+}
+
 impl Editors for Fake {
     fn find(&self) -> Vec<Editor> {
         let there = [("zed", "Zed"), ("vscode", "VS Code")];
@@ -638,6 +652,13 @@ impl FakeShell {
 }
 
 impl Fake {
+    fn line<Order: Send + 'static, Event: Send + 'static>(&self) -> link::Line<Order, Event> {
+        let (orders, told) = unbounded_channel::<Order>();
+        let (tells, events) = unbounded_channel::<Event>();
+        self.lines.lock().unwrap().push(Box::new((told, tells)));
+        link::Line { orders, events }
+    }
+
     /// OMP, with `pi` in Pi's place beside it.
     pub(crate) fn beside(pi: Arc<Self>) -> Self {
         Self {
@@ -974,9 +995,9 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let computer = Computer {
         editors: fake.clone(),
         shells: fake.clone(),
+        carrier: fake.clone(),
         awake: fake,
         places,
-        carrier: Arc::new(crate::remote::link::Iroh),
     };
     let Some(change) = phone else {
         return crate::root(model, epoch, reached, computer, calls).into_element();

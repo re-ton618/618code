@@ -3,6 +3,7 @@
 //! any other page has the cell that leads back, then the page's name.
 
 use nsh_base::{ButtonElement, button, input, theme};
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::{BAR_HEIGHT, BAR_TEXT_MOST, NAME_SIZE, PADDING, SMALL_SIZE, TEXT_SIZE, to_list};
@@ -19,6 +20,7 @@ use crate::ui::{Icon, Tone, chrome_button, pressable, selection};
 const ICON_SIZE: f32 = 18.0;
 /// Between "2 running" and "1 waiting".
 const STATE_GAP: f32 = 8.0;
+const LINE_HEIGHT: f32 = 1.3;
 
 /// A bar with nothing in it yet.
 pub(in crate::shell) fn bar() -> View {
@@ -93,7 +95,7 @@ pub(super) fn everything() -> View {
                 .min_w(px(0.0))
                 .h_full()
                 .flex_row()
-                .child(computer())
+                .child(computer_cell())
                 .child(icon_cell(Icon::Search, "Search threads", move || {
                     pressed.set(true);
                     searching.set(true);
@@ -135,7 +137,7 @@ pub(super) fn computers_name(model: &Model) -> SharedString {
 
 /// The computer's name over how it is. A press shows the next thread that
 /// waits, or how the two are in touch.
-fn computer() -> ButtonElement {
+fn computer_cell() -> ButtonElement {
     let here = here();
     let Here { store, window } = here;
     let name = store.select(computers_name);
@@ -148,6 +150,7 @@ fn computer() -> ButtonElement {
         text(says)
             .text_size(px(SMALL_SIZE))
             .max_font_size_multiplier(BAR_TEXT_MOST)
+            .line_height(LineHeight::Multiple(LINE_HEIGHT))
             .number_of_lines(1)
     };
     let says = dynamic(move || {
@@ -208,6 +211,7 @@ fn computer() -> ButtonElement {
                 .text_size(px(TEXT_SIZE))
                 .max_font_size_multiplier(BAR_TEXT_MOST)
                 .font_weight(FontWeight::SEMIBOLD)
+                .line_height(LineHeight::Multiple(LINE_HEIGHT))
                 .number_of_lines(1),
         )
         .child(says)

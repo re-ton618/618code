@@ -174,6 +174,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
             drop(request_notification_permission());
         }
     });
+    stay_in_touch(here);
     view()
         .flex_1()
         .bg(move || theme().background)
@@ -203,6 +204,24 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
                 })),
         )
         .child(sheet.view())
+}
+
+/// Has the phone go on in the background, and the line with it, for as long as
+/// Settings has it so.
+fn stay_in_touch(Here { store, .. }: Here) {
+    let at_work = store.select(select::stays_in_touch);
+    let name = store.select(bar::computers_name);
+    effect(move || {
+        let stays = at_work.get().map(|count| device::Stays {
+            title: match count {
+                0 => "Nothing running".to_owned(),
+                count => format!("{count} working"),
+            },
+            text: format!("In touch with {}", name.get()),
+        });
+        store.keeps_in_touch(stays.is_some());
+        device::stay(stays.as_ref());
+    });
 }
 
 /// What the system has at the bottom of the screen: its own bar, or the

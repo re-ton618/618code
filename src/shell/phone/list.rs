@@ -14,7 +14,7 @@ use super::rows::{note, warning, wide};
 use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, SMALL_SIZE, bar};
 use crate::model::aside::{self, Shelf};
 use crate::model::chrome::{self, Group, Message as ChromeMessage, Section};
-use crate::model::computer::{Line, Message as ComputerMessage};
+use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, WindowId, unkept};
 use crate::shell::{Here, here};
@@ -131,10 +131,13 @@ fn whats_wrong(model: &Model) -> Option<Trouble> {
         )),
         Some(Line::Away { why, .. }) => {
             let why = why.trim_end_matches('.');
-            let says = format!(
-                "{name} is not there: {why}. Is it on, and does 618code run there? What you do \
-                 here is told once it is back."
-            );
+            let told = match computer::on_its_way(model) {
+                0 => "What you do here is told once it is back.".to_owned(),
+                1 => "It is told what you did once it is back.".to_owned(),
+                count => format!("It is told the {count} things you did once it is back."),
+            };
+            let says =
+                format!("{name} is not there: {why}. Is it on, and does 618code run there? {told}");
             Some(Trouble::Says(says.into()))
         }
         _ => unkept::told(model).map(Trouble::Says),
