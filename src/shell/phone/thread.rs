@@ -14,7 +14,7 @@ use nsh_base::theme;
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::bar::{back_cell, bar, icon_cell};
+use super::bar::{State, back_cell, bar, icon_cell, state};
 use super::menu::{self, row};
 use super::rows::tells;
 use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, setup};
@@ -47,7 +47,17 @@ fn the_bar(thread: ThreadId) -> View {
     let line = store.select(move |model| select::line(model, thread));
     let time = store.time_of(thread);
     let status = computed(move || line.with(|line| line.status));
+    // Without the computer nobody knows how it goes on.
+    let away = store.select(|model| match state(model) {
+        State::Threads(_) => None,
+        State::Looking => Some("Looking for the computer\u{2026}"),
+        State::Away(_) => Some("Offline"),
+        State::Refused => Some("Not paired"),
+    });
     let does = move || {
+        if let Some(away) = away.get() {
+            return away.into();
+        }
         let state = line.with(|line| line.state());
         let gap = if status.get() == Status::Running {
             " "
@@ -57,6 +67,7 @@ fn the_bar(thread: ThreadId) -> View {
         SharedString::from(format!("{state}{gap}{}", time.get()))
     };
     let color = move || match status.get() {
+        _ if away.get().is_some() => theme().muted_foreground,
         Status::Failed { .. } => theme().destructive,
         status => quiet_color(status),
     };
