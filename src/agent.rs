@@ -15,6 +15,8 @@ use std::rc::Rc;
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use crate::speed::Speed;
+
 /// Milliseconds since the app started; negative for what came before.
 pub(crate) type Millis = i64;
 
@@ -418,6 +420,8 @@ pub(crate) struct Spent {
     pub(crate) written: u64,
     /// In dollars; 0 where nobody says.
     pub(crate) cost: f64,
+    /// Of those whose agent tells their time, and that were not cut off.
+    pub(crate) speed: Speed,
 }
 
 impl AddAssign for Spent {
@@ -426,6 +430,7 @@ impl AddAssign for Spent {
         self.cached += more.cached;
         self.written += more.written;
         self.cost += more.cost;
+        self.speed += more.speed;
     }
 }
 

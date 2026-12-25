@@ -161,6 +161,85 @@ impl Sending {
     }
 }
 
+/// A figure under an answer, or a few that go together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Figure {
+    /// When the turn ended.
+    Time,
+    /// Those the model was given, wrote and had in its cache.
+    Tokens,
+    Cost,
+    /// The tokens it wrote in a second ([`crate::speed`]).
+    Speed,
+    /// How long its first token took.
+    First,
+}
+
+impl Figure {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Time,
+        Self::Tokens,
+        Self::Cost,
+        Self::Speed,
+        Self::First,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Time => "Time",
+            Self::Tokens => "Tokens",
+            Self::Cost => "Cost",
+            Self::Speed => "Speed",
+            Self::First => "First token",
+        }
+    }
+}
+
+/// Which of them show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Figures {
+    time: bool,
+    tokens: bool,
+    cost: bool,
+    speed: bool,
+    first: bool,
+}
+
+impl Default for Figures {
+    fn default() -> Self {
+        Self {
+            time: true,
+            tokens: true,
+            cost: true,
+            speed: true,
+            first: false,
+        }
+    }
+}
+
+impl Figures {
+    pub(crate) const fn show(self, figure: Figure) -> bool {
+        match figure {
+            Figure::Time => self.time,
+            Figure::Tokens => self.tokens,
+            Figure::Cost => self.cost,
+            Figure::Speed => self.speed,
+            Figure::First => self.first,
+        }
+    }
+
+    const fn set(&mut self, figure: Figure, shown: bool) {
+        *match figure {
+            Figure::Time => &mut self.time,
+            Figure::Tokens => &mut self.tokens,
+            Figure::Cost => &mut self.cost,
+            Figure::Speed => &mut self.speed,
+            Figure::First => &mut self.first,
+        } = shown;
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -279,6 +358,8 @@ pub(crate) struct Settings {
     pub(crate) stay_awake: bool,
     pub(crate) alerts: Alerts,
     pub(crate) sending: Sending,
+    /// What is told under an answer.
+    pub(crate) figures: Figures,
 }
 
 impl Default for Settings {
@@ -306,6 +387,7 @@ impl Default for Settings {
             stay_awake: true,
             alerts: Alerts::default(),
             sending: Sending::default(),
+            figures: Figures::default(),
         }
     }
 }
@@ -349,6 +431,8 @@ pub(crate) enum Message {
     StayAwakeChosen(bool),
     AlertsChosen(Alerts),
     SendingChosen(Sending),
+    /// This is to show under an answer, or not.
+    FigureTurned(Figure, bool),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -460,6 +544,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::SendingChosen(sending) => {
             settings.sending = sending;
+            vec![Effect::SaveSettings]
+        }
+        Message::FigureTurned(figure, shown) => {
+            settings.figures.set(figure, shown);
             vec![Effect::SaveSettings]
         }
     };

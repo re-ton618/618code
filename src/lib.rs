@@ -22,6 +22,7 @@ mod plain;
 mod programs;
 mod search;
 mod shell;
+mod speed;
 mod storage;
 mod store;
 mod terminals;

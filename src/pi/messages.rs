@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::tools;
 use crate::agent::{Event, MadeRoom, Spent, TurnOutcome};
+use crate::speed::Speed;
 
 /// How Pi begins what it writes under a message about the images in it.
 const NOTES: [&str; 3] = [
@@ -47,16 +48,26 @@ pub(super) fn spent(usage: &Value) -> Option<Spent> {
         cached,
         written: tokens("output"),
         cost: usage["cost"]["total"].as_f64().unwrap_or_default(),
+        speed: Speed::default(),
     };
     (spent != Spent::default()).then_some(spent)
 }
 
 /// What the request took that an agent's `message` answers. Of one that was
 /// cut off Pi has only what it began with, and nothing is told of it as that
-/// happens: it is left out.
+/// happens: it is left out. The `durationMs` it keeps is from when the request
+/// was sent until the answer was whole. It does not keep when the first token
+/// came.
 pub(super) fn spent_on(message: &Value) -> Option<Spent> {
-    let whole = message["stopReason"] != "aborted";
-    whole.then(|| spent(&message["usage"]))?
+    if message["stopReason"] == "aborted" {
+        return None;
+    }
+    let spent = spent(&message["usage"])?;
+    let took = message["durationMs"].as_u64().unwrap_or_default() as u32;
+    Some(Spent {
+        speed: Speed::of(spent.written, took, 0),
+        ..spent
+    })
 }
 
 /// That the conversation was summed up. How much room there is since is only

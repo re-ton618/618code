@@ -13,6 +13,7 @@ use super::prices::Prices;
 use super::work::{Marks, Work};
 use super::{Agent, Names};
 use crate::format;
+use crate::speed::Speed;
 
 /// How long ago something may be to count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -125,10 +126,7 @@ pub(crate) struct Report {
     pub(crate) agents: Vec<Entry>,
     /// How often each tool was used.
     pub(crate) tools: Vec<(SharedString, u32)>,
-    /// Tokens written a second, and milliseconds until the first, of a call
-    /// of the average.
-    pub(crate) speed: Option<u32>,
-    pub(crate) first: Option<u32>,
+    pub(crate) speed: Speed,
 }
 
 /// Who made a call.
@@ -414,7 +412,7 @@ impl Book<'_> {
         let mut parts: HashMap<Part, Sum> = HashMap::new();
         let mut agents: HashMap<Agent, Sum> = HashMap::new();
         let mut tools: HashMap<String, u32> = HashMap::new();
-        let (mut speeds, mut firsts) = ((0.0, 0), (0.0, 0));
+        let mut speed = Speed::default();
         for item in items() {
             sum.add(item);
             let (provider, id) = &self.names.models[usize::from(item.model)];
@@ -435,16 +433,8 @@ impl Book<'_> {
                 let name = name.map(|name| name.to_lowercase()).unwrap_or_default();
                 *tools.entry(name).or_default() += 1;
             }
-            if item.took > 0 {
-                let speed = item.tokens.output as f64 * 1e3 / f64::from(item.took);
-                speeds = (speeds.0 + speed, speeds.1 + 1);
-            }
-            if item.first > 0 {
-                firsts = (firsts.0 + f64::from(item.first), firsts.1 + 1);
-            }
+            speed += Speed::of(item.tokens.output, item.took, item.first);
         }
-        let average =
-            |(sum, count): (f64, u32)| (count > 0).then(|| (sum / f64::from(count)) as u32);
 
         let days = today.signed_duration_since(from).num_days() + 1;
         let active = self.calendar.range(from..=today).map(|(day, _)| *day);
@@ -508,8 +498,7 @@ impl Book<'_> {
                     .map(|(agent, sum)| entry(agent.label(), "", sum)),
             ),
             tools,
-            speed: average(speeds),
-            first: average(firsts),
+            speed,
         }
     }
 

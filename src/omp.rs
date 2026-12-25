@@ -53,6 +53,7 @@ use crate::agent::{
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::instance;
+use crate::speed::Speed;
 
 pub(crate) const FACTS: Facts = Facts {
     name: "OMP",
@@ -527,16 +528,24 @@ fn outcome(message: &Value) -> TurnOutcome {
 
 /// What the request took that an agent's `message` answers, where it says.
 /// OMP's `input` is only what was neither read from the cache nor written to
-/// it: what the model was given is the three together.
+/// it: what the model was given is the three together. Its `duration` is from
+/// when the request was sent until the answer was whole, and `ttft` until the
+/// first token of any kind. Of one that was cut off no time is told, as nothing
+/// is of the one that a stop ends.
 fn spent(message: &Value) -> Option<Spent> {
     let usage = &message["usage"];
     let tokens = |of: &str| usage[of].as_u64().unwrap_or_default();
     let cached = tokens("cacheRead");
+    let written = tokens("output");
+    let whole = message["stopReason"] != "aborted";
+    let time = |of: &str| message[of].as_f64().unwrap_or_default() as u32;
+    let speed = whole.then(|| Speed::of(written, time("duration"), time("ttft")));
     let spent = Spent {
         given: tokens("input") + cached + tokens("cacheWrite"),
         cached,
-        written: tokens("output"),
+        written,
         cost: usage["cost"]["total"].as_f64().unwrap_or_default(),
+        speed: speed.unwrap_or_default(),
     };
     (spent != Spent::default()).then_some(spent)
 }

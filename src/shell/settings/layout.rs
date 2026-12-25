@@ -1,11 +1,14 @@
 //! Layout: which sidebars this window has, how a composer is while its
 //! thread works and which way what it sends goes then, and how tool calls
-//! show.
+//! show and which figures an answer has under it.
 
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::model::keybinds::Action;
-use crate::model::settings::{Message as SettingsMessage, Sending, ToolDensity, WhileWorking};
+use crate::model::settings::{
+    Figure, Message as SettingsMessage, Sending, ToolDensity, WhileWorking,
+};
 use crate::model::windows::Region;
 use crate::model::{Message, select};
 use crate::shell::parts::keys;
@@ -75,5 +78,32 @@ pub(super) fn page() -> View {
                  for the end of it (queue). {other} sends one the other way. Commands, and \
                  messages after you changed the model, effort or permission, always wait."
             ))
-        }))
+        }).border_b_1().border_color(move || theme().border))
+        .child(section_title("Under an answer"))
+        .children(Figure::ALL.map(figure))
+        .child(strip(
+            "Speed counts all tokens a request wrote, its thoughts too, over the time from when it \
+             was sent to the end of its answer. First token is how long it waited for that. Both \
+             are averages over the turn's requests, as in the Usage tab, and leave out the time \
+             that tools take. What an agent does not tell is not shown. In a narrow tab the last \
+             figures go first.",
+        ))
+}
+
+/// Whether a figure shows.
+fn figure(of: Figure) -> View {
+    let Here { store, .. } = here();
+    let shows = store.select(move |model| model.settings.figures.show(of));
+    label_column_row(of.label()).children([("Shown", true), ("Hidden", false)].map(
+        |(label, shown)| {
+            choice(
+                label,
+                move || shows.get() == shown,
+                move || {
+                    let turned = SettingsMessage::FigureTurned(of, shown);
+                    store.dispatch(Message::Settings(turned));
+                },
+            )
+        },
+    ))
 }

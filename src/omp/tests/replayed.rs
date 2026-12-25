@@ -20,3 +20,19 @@ fn what_steers_a_turn_stands_where_omp_took_it_after_a_restart_too() {
     }
     assert_eq!(session.typed, "Say melon.\n\nSay lemon.");
 }
+
+#[test]
+fn a_turn_was_as_fast_after_a_restart_and_a_request_that_was_stopped_tells_nothing() {
+    let session = replay(Agent::Omp, include_str!("figures.jsonl"));
+    session.is_kept();
+    // One with two calls of tools, one that was stopped in its second request,
+    // and one that is an answer alone.
+    let requests = [("Finished", 3), ("Stopped", 1), ("Finished", 1)];
+    let ends = session.live.iter().map(|(says, _)| says);
+    let ends: Vec<_> = ends.filter(|says| says.contains("Spent {")).collect();
+    assert_eq!(ends.len(), requests.len());
+    for (says, (outcome, requests)) in ends.into_iter().zip(requests) {
+        let told = says.matches(&format!("count: {requests} }}")).count();
+        assert!(says.starts_with(outcome) && told == 2, "{says}");
+    }
+}

@@ -10,6 +10,7 @@ mod capri;
 mod chat;
 mod chrome;
 mod clock;
+mod figures;
 mod find;
 mod folder;
 mod hints;

@@ -20,6 +20,7 @@ use crate::agent::{
     StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 use crate::agents::Heard;
+use crate::speed::Speed;
 use crate::testing::{Fake, words};
 
 const THREAD: ThreadId = ThreadId(1);
@@ -190,7 +191,7 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
         json!({ "type": "message_end", "message": { "role": "assistant", "usage": {
             "input": 191, "output": 52, "cacheRead": 12500, "cacheWrite": 100,
             "totalTokens": 12843, "reasoningTokens": 7, "cost": { "total": 0.25 },
-        } } }),
+        }, "duration": 934.9782550000001, "ttft": 887.8142180000001 } }),
         // Neither ends it.
         json!({ "type": "agent_end", "yielded": true, "messages": [] }),
         result("another", "completed"),
@@ -207,6 +208,7 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
                 cached: 12500,
                 written: 52,
                 cost: 0.25,
+                speed: Speed::of(52, 934, 887),
             }),
         ]
     );

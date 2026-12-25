@@ -161,6 +161,7 @@ mod tests {
     use super::super::{Message, update};
     use super::*;
     use crate::agent::{CallId, Event, Spent, Tool, TurnOutcome};
+    use crate::speed::Speed;
     use crate::testing::world;
 
     const THREAD: ThreadId = ThreadId(1);
@@ -320,6 +321,7 @@ mod tests {
             cached: 80,
             written: 10,
             cost: 0.5,
+            speed: Speed::of(10, 100, 40),
         });
         let mut spent = |requests: usize| {
             prompt(&mut model);
@@ -327,11 +329,14 @@ mod tests {
             tell(&mut model, [Event::TurnEnded(TurnOutcome::Stopped)]);
             let (_, end) = model.threads[&THREAD].conversation.last().unwrap();
             match end.kind {
-                EntryKind::TurnEnd { spent, .. } => (spent.given, spent.cached, spent.written),
+                EntryKind::TurnEnd { spent, .. } => {
+                    let requests = spent.speed.requests();
+                    (spent.given, spent.cached, spent.written, requests)
+                }
                 _ => panic!("the turn ended"),
             }
         };
-        assert_eq!(spent(3), (300, 240, 30));
-        assert_eq!(spent(1), (100, 80, 10));
+        assert_eq!(spent(3), (300, 240, 30, 3));
+        assert_eq!(spent(1), (100, 80, 10, 1));
     }
 }

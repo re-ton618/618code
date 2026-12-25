@@ -86,6 +86,17 @@ fn what_a_fork_repeats_counts_once() {
 }
 
 #[test]
+fn a_call_of_the_average_is_as_fast_as_under_an_answer() {
+    let speed = |path, contents| {
+        let speed = read(&Folder::new("ledger-speed", &[(path, contents)])).speed;
+        (speed.a_second(), speed.to_first())
+    };
+    // Four calls: 136, 26, 90 and 5 tokens a second.
+    assert_eq!(speed(FIRST, OMP), (Some(64), Some("0.7s".into())));
+    assert_eq!(speed(PI_FIRST, PI), (Some(86), None));
+}
+
+#[test]
 fn a_conversation_that_goes_on_in_another_file_is_one_thread() {
     // As OMP writes it where another process has the first one's file.
     let goes_on = OMP_FORKED

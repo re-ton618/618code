@@ -13,11 +13,13 @@ use super::row::{
 use crate::agent::{Spent, TurnOutcome};
 use crate::model::chat::{self, Message as ChatMessage};
 use crate::model::conversation::EntryKind;
+use crate::model::settings::{Figure, Figures};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::turns::{self, ChangedFile, Work};
 use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::{Here, here};
+use crate::speed::Speed;
 use crate::ui::{Icon, accent_button, hint, pressable};
 use crate::{format, theme as tokens};
 
@@ -120,9 +122,9 @@ pub(super) fn end(thread: ThreadId, id: EntryId) -> View {
     end.child(figures(thread, id))
 }
 
-/// When the turn ended and what it took, the first figure the one that is
-/// missed most: those a narrow pane has no room for are left out from the
-/// end. With what it changed it unfolds the files. At its end the answer can
+/// When the turn ended and what it took, as far as Settings has it shown, the
+/// first figure the one that is missed most: those a narrow pane has no room
+/// for are left out from the end. With what it changed it unfolds the files. At its end the answer can
 /// be copied.
 fn figures(thread: ThreadId, id: EntryId) -> View {
     let Here { store, .. } = here();
@@ -151,6 +153,7 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     let files = changes.then(|| counted(changed.len(), "file", "files"));
     let at = store.entry(thread, id, |entry| entry.at);
     let moment = store.moment(move || at.get());
+    let shown = store.select(|model| model.settings.figures);
     // It changes as a day ends, and the time is no longer today's.
     let says = computed(move || {
         let mut says: Vec<SharedString> = Vec::new();
@@ -160,14 +163,21 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
         if !timed {
             says.push(took(time));
         }
-        says.push(moment.get());
-        says.extend(told(spent));
+        let shown = shown.get();
+        if shown.show(Figure::Time) {
+            says.push(moment.get());
+        }
+        says.extend(told(spent, shown));
         says.extend(files.clone());
         says
     });
 
     let label = move || says.with(|says| SharedString::from(format!("Turn: {}", says.join(", "))));
-    let ended = hint(move || SharedString::from(format!("Ended {}", store.date(at.get()))));
+    let ended = hint(move || {
+        let ended = format!("Ended {}", store.date(at.get()));
+        let speed = how_fast(spent.speed).map(|speed| format!("\n{speed}"));
+        SharedString::from(ended + &speed.unwrap_or_default())
+    });
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let mark = view()
         .w(px(MARK_COLUMN))
@@ -233,26 +243,53 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     ))
 }
 
-/// What is told of `spent`: nothing where nothing is known.
-fn told(spent: Spent) -> Vec<SharedString> {
+/// What is told of `spent`, of what is to be `shown`: nothing where nothing is
+/// known.
+fn told(spent: Spent, shown: Figures) -> Vec<SharedString> {
     let Spent {
         given,
         cached,
         written,
         cost,
+        speed,
     } = spent;
     let mut says = Vec::new();
-    if given + written > 0 {
+    let tokens = shown.show(Figure::Tokens);
+    if tokens && given + written > 0 {
         says.push(format!("{} in", format::count(given)).into());
         says.push(format!("{} out", format::count(written)).into());
     }
-    if cost > 0.0 {
+    if shown.show(Figure::Cost) && cost > 0.0 {
         says.push(format::dollars(cost));
     }
-    if cached > 0 {
+    if shown.show(Figure::Speed) {
+        says.extend(speed.a_second().map(|of| format!("{of} tokens/s").into()));
+    }
+    if shown.show(Figure::First) {
+        says.extend(
+            speed
+                .to_first()
+                .map(|of| format!("{of} to first token").into()),
+        );
+    }
+    if tokens && cached > 0 {
         says.push(format!("{}% cached", cached * 100 / given).into());
     }
     says
+}
+
+/// How fast the requests of a turn were answered, and of how many that is the
+/// average: none where it is not known.
+fn how_fast(speed: Speed) -> Option<String> {
+    let rate = speed.a_second().map(|of| format!("{of} tokens a second"));
+    let first = speed.to_first().map(|of| format!("{of} to the first"));
+    let mut says: Vec<_> = rate.into_iter().chain(first).collect();
+    match speed.requests() {
+        0 => return None,
+        1 => {}
+        requests => says.push(format!("the average of its {requests} requests")),
+    }
+    Some(says.join(", "))
 }
 
 /// A figure, after a dot but for the first: it goes with its dot.

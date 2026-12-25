@@ -12,8 +12,8 @@ use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Alerts, Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Sending, Server, Settings,
-    ToolDensity, Voice, WhenClosed, WhileWorking,
+    Alerts, Capri, FIRST_VOLUME, Figures, Profile, ProfileId, RunningSubagents, Sending, Server,
+    Settings, ToolDensity, Voice, WhenClosed, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
 use crate::theme;
@@ -49,6 +49,7 @@ struct SavedSettings {
     stay_awake: bool,
     alerts: Alerts,
     sending: Sending,
+    figures: Figures,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -168,6 +169,7 @@ pub(crate) fn load_settings() -> Settings {
         stay_awake: saved.stay_awake,
         alerts: saved.alerts,
         sending: saved.sending,
+        figures: saved.figures,
     }
 }
 
@@ -217,6 +219,7 @@ pub(crate) fn save_settings(settings: &Settings) {
             stay_awake: settings.stay_awake,
             alerts: settings.alerts,
             sending: settings.sending,
+            figures: settings.figures,
         },
     );
 }
@@ -269,6 +272,7 @@ fn save<T: Serialize>(key: &str, value: &T) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::settings::Figure;
 
     #[test]
     fn a_save_from_before_the_voice_begins_with_its_defaults() {
@@ -299,6 +303,15 @@ mod tests {
             let saved: SavedSettings = serde_json::from_str(saved).unwrap();
             assert_eq!(saved.volume, volume);
         }
+    }
+
+    #[test]
+    fn a_save_from_before_the_figures_shows_what_a_new_one_does() {
+        let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
+        assert_eq!(saved.figures, Figures::default());
+        let one = r#"{"figures":{"cost":false}}"#;
+        let saved: SavedSettings = serde_json::from_str(one).unwrap();
+        assert!(!saved.figures.show(Figure::Cost) && saved.figures.show(Figure::Speed));
     }
 
     #[test]

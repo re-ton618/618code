@@ -173,11 +173,9 @@ fn figures(report: &Report) -> View {
     });
     let written = format!("{} written", format::count(tokens.output));
     let from_cache = tokens.cached * 100 / tokens.read().max(1);
-    let speed = report.speed.map(|speed| {
-        let first = report.first.map(|first| {
-            let seconds = f64::from(first) / 1e3;
-            format!("{seconds:.1}s to the first")
-        });
+    let speed = report.speed.a_second().map(|speed| {
+        let first = report.speed.to_first();
+        let first = first.map(|first| format!("{first} to the first"));
         ("Tokens a second", speed.to_string(), first)
     });
     let saved = saved(&report.sum).map(|saved| {

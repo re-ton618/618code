@@ -1,6 +1,7 @@
 //! What Pi 1.10 says as its extensions do more than to ask.
 
 use super::*;
+use crate::speed::Speed;
 
 /// The answer to what is asked once the command `id` is handled.
 fn looked(id: &str, data: Value) -> Value {
@@ -90,6 +91,7 @@ fn what_is_not_spent_on_an_answer_counts_too() {
             cached: 0,
             written: 1000,
             cost: 1.0,
+            speed: Speed::default(),
         })
     };
     let mut bench = Bench::working();
