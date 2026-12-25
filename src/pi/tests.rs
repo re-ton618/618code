@@ -165,9 +165,11 @@ fn asked(events: Vec<Event>) -> Question {
 fn a_process_begins_with_the_model_and_goes_on_with_the_session() {
     let mut bench = Bench::new();
     bench.prompt("Go", setup());
-    assert_eq!(
-        bench.fake.args(),
-        "--mode rpc --model acme/one --thinking high"
+    assert!(
+        bench
+            .fake
+            .args()
+            .starts_with("--mode rpc --model acme/one --thinking high --append-system-prompt ")
     );
     // It is told what to do once it is there.
     assert_eq!(bench.told(), ["get_state", "get_commands"]);
@@ -178,7 +180,12 @@ fn a_process_begins_with_the_model_and_goes_on_with_the_session() {
         model: "".into(),
         ..setup()
     }));
-    assert_eq!(bench.fake.args(), "--mode rpc --session-id s-1");
+    assert!(
+        bench
+            .fake
+            .args()
+            .starts_with("--mode rpc --session-id s-1 --append-system-prompt ")
+    );
     bench.fake.is_ready("acme/one");
     let told = bench.events();
     assert!(told.contains(&Event::SessionNamed("s-1".into())));
@@ -440,7 +447,12 @@ fn the_effort_is_set_once_the_model_is_known() {
             ..setup()
         },
     );
-    assert_eq!(bench.fake.args(), "--mode rpc");
+    assert!(
+        bench
+            .fake
+            .args()
+            .starts_with("--mode rpc --append-system-prompt ")
+    );
     bench.fake.is_ready("acme/one");
     bench.events();
     bench.settles();
