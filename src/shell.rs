@@ -28,6 +28,7 @@
 
 mod add_tab_menu;
 mod agents;
+mod beat;
 mod bottom_bar;
 mod capri;
 mod chat;
@@ -57,6 +58,7 @@ mod usage;
 mod window_frame;
 mod workspace;
 
+pub(crate) use beat::Beat;
 pub(crate) use stuck::stuck;
 pub(crate) use tray::tray;
 

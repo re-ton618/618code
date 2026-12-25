@@ -243,7 +243,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
             }
         })
         .on_mouse_leave(move |_: &MouseEvent| point(false))
-        .child(when(compacts, move || compact(thread, width.read_only())))
+        .child(when(compacts, move || compact(thread)))
         .child(whole)
         // One cell for both forms, always in the same place: it is where
         // the pointer finds it, whether the composer has opened yet or not.

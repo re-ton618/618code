@@ -140,6 +140,7 @@ fn root(
     ui::use_app_scrollbars();
     let store = store::Store::new(model, epoch, reached, computer, calls);
     provide_context(store);
+    provide_context(shell::Beat::begin());
     shell::tray(store);
     let windows = store.select(model::background::windows);
     each(

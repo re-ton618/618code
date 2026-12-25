@@ -3,6 +3,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::beat::beat;
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::{Model, Status};
 use crate::theme as tokens;
@@ -63,9 +64,18 @@ pub(super) fn status_mark(status: impl Fn() -> Status + 'static) -> View {
         }))
 }
 
-/// The mark of anything that goes on.
-pub(super) fn live_square() -> View {
-    square().bg(move || theme().primary).animate_pulse()
+/// The mark of anything that goes on. It fades and comes back, or stands
+/// still where the system is asked for less motion.
+pub(super) fn live_square() -> impl IntoElement {
+    let beat = beat();
+    dynamic(move || {
+        let mark = square().bg(move || theme().primary);
+        if reduce_motion() {
+            mark
+        } else {
+            mark.bind_opacity(&beat.mark())
+        }
+    })
 }
 
 pub(super) fn square() -> View {

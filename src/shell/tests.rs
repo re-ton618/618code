@@ -6,6 +6,7 @@ mod agents;
 mod aside;
 mod background;
 mod bar;
+mod beat;
 mod calls;
 mod capri;
 mod chat;
@@ -66,6 +67,17 @@ fn start_with(
     empty: bool,
     files: Option<PathBuf>,
 ) -> Headless {
+    let mut app = Headless::start(config(storage, fake, empty, files)).unwrap();
+    app.wait_for("label:File").unwrap();
+    app
+}
+
+fn config(
+    storage: Arc<MemoryStorage>,
+    fake: Arc<Fake>,
+    empty: bool,
+    files: Option<PathBuf>,
+) -> EngineConfig {
     let mut config = EngineConfig::new(testing::root(fake, empty));
     config.data_dir = files;
     config.viewport = WINDOW;
@@ -73,9 +85,7 @@ fn start_with(
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.storage = Some(storage);
     config.clock = Clock::manual(UNIX_EPOCH + Duration::from_secs(1_800_000_000));
-    let mut app = Headless::start(config).unwrap();
-    app.wait_for("label:File").unwrap();
-    app
+    config
 }
 
 fn fresh() -> Headless {
