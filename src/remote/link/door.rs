@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, VarInt};
+use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, Watcher};
-use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender, channel};
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep_until, timeout};
 
@@ -28,9 +28,14 @@ use super::{MOST_FILE, MOST_STREAMS, answer};
 use crate::remote::pairing::{self, Code, Computer, Key, Place, Secret};
 use crate::remote::wire::{ToComputer, ToPhone, Want};
 
-/// How long whoever connects has to say who they are; and how many may be at it.
-const SHOW_TIME: Duration = Duration::from_secs(10);
+/// How long whoever connects has to prove their key, and how many may be at it;
+/// and how long they have to say what they want, and how many may be at that
+/// whom nobody knows, while a code is shown. Else those are closed on at once, or
+/// they would keep the user's own phone out by saying nothing.
+const PROVE_TIME: Duration = Duration::from_secs(3);
 const MOST_AT_THE_DOOR: usize = 8;
+const SHOW_TIME: Duration = Duration::from_secs(10);
+const MOST_STRANGERS: usize = 8;
 /// How long the relay is waited for before the user hears that it is not
 /// reached, and before a code is shown without it.
 const RELAY_TIME: Duration = Duration::from_secs(8);
@@ -51,6 +56,14 @@ const FROM_PHONES: &str = "from-phones";
 
 const NO_RELAY: &str =
     "The relay cannot be reached. Until it is, only phones in the same network can connect.";
+
+/// Who is heard at the door.
+#[derive(Default)]
+struct Guests {
+    phones: BTreeSet<Key>,
+    /// A code is shown, so anyone may have it.
+    strangers: bool,
+}
 
 enum Met {
     /// Someone wants the line, and has said this.
@@ -80,7 +93,13 @@ pub(super) fn run(
             Order::Open { phones, relay } => {
                 let door = open(&data, net, phones, relay, &mut secret, &mut orders, &events);
                 match super::in_a_runtime(door) {
-                    Ok(order) => next = order,
+                    Ok(order) => {
+                        // A code is worth nothing once phones were turned off.
+                        if order.is_none() {
+                            secret = None;
+                        }
+                        next = order;
+                    }
                     Err(why) => {
                         let _ = events.send(Event::Open(Err(why)));
                     }
@@ -128,7 +147,8 @@ async fn open(
         }
     };
     let (met, mut meets) = channel(64);
-    let lets_in = tokio::spawn(lets_in(endpoint.clone(), met.clone()));
+    let (guests, seen) = watch::channel(Guests::default());
+    let lets_in = tokio::spawn(lets_in(endpoint.clone(), seen, met.clone()));
     let has_relay = net == Net::World;
     let mut door = Door {
         data,
@@ -136,6 +156,7 @@ async fn open(
         endpoint,
         relay,
         phones: phones.into_iter().collect(),
+        guests,
         fresh: BTreeMap::new(),
         secret,
         shown: None,
@@ -149,6 +170,7 @@ async fn open(
         told_open: None,
         settles_at: None,
     };
+    door.names_guests();
     if !has_relay {
         door.opened(Ok(()));
     }
@@ -164,6 +186,8 @@ struct Door<'a> {
     relay: String,
     place: Place,
     phones: BTreeSet<Key>,
+    /// The same for the task that takes in who connects.
+    guests: watch::Sender<Guests>,
     /// Those that were paired and are not yet among those the app names.
     fresh: BTreeMap<Key, Instant>,
     /// Of the code that is shown, and the code as it was told.
@@ -231,6 +255,7 @@ impl Door<'_> {
             Order::Show(secret) => {
                 *self.secret = secret;
                 self.shown = None;
+                self.names_guests();
                 self.shows();
             }
             Order::Tell(key, what) => {
@@ -248,12 +273,20 @@ impl Door<'_> {
         }
     }
 
+    fn names_guests(&self) {
+        self.guests.send_replace(Guests {
+            phones: self.phones.clone(),
+            strangers: self.secret.is_some(),
+        });
+    }
+
     fn may_come(&mut self, phones: Vec<Key>) {
         let now = Instant::now();
         self.phones = phones.into_iter().collect();
         self.fresh
             .retain(|key, since| !self.phones.contains(key) && now.duration_since(*since) < FRESH);
         self.phones.extend(self.fresh.keys());
+        self.names_guests();
         let there = self.lines.keys().copied();
         let out: Vec<Key> = there.filter(|key| !self.phones.contains(key)).collect();
         for key in out {
@@ -396,6 +429,7 @@ impl Door<'_> {
             self.shown = None;
             self.phones.insert(key);
             self.fresh.insert(key, Instant::now());
+            self.names_guests();
             let name = pairing::called(name);
             let name = if name.is_empty() {
                 "Phone".to_owned()
@@ -439,26 +473,43 @@ impl Door<'_> {
     }
 }
 
-/// Takes in whoever connects, and hears what they say first.
-async fn lets_in(endpoint: Endpoint, met: Sender<Met>) {
-    let room = Arc::new(Semaphore::new(MOST_AT_THE_DOOR));
+/// Takes in whoever connects and may be heard, and hears what they say first.
+async fn lets_in(endpoint: Endpoint, guests: watch::Receiver<Guests>, met: Sender<Met>) {
+    let door = Arc::new(Semaphore::new(MOST_AT_THE_DOOR));
+    let strangers = Arc::new(Semaphore::new(MOST_STRANGERS));
     while let Some(incoming) = endpoint.accept().await {
-        let Ok(place) = Arc::clone(&room).try_acquire_owned() else {
+        let Ok(place) = Arc::clone(&door).try_acquire_owned() else {
             incoming.refuse();
             continue;
         };
+        let (guests, strangers) = (guests.clone(), Arc::clone(&strangers));
         let met = met.clone();
         tokio::spawn(async move {
-            if let Ok(Some(asks)) = timeout(SHOW_TIME, asks(incoming)).await {
+            let Ok(accepting) = incoming.accept() else {
+                return;
+            };
+            let Ok(Ok(connection)) = timeout(PROVE_TIME, accepting).await else {
+                return;
+            };
+            drop(place);
+            let key = Key(*connection.remote_id().as_bytes());
+            let (known, open) = {
+                let guests = guests.borrow();
+                (guests.phones.contains(&key), guests.strangers)
+            };
+            let place = strangers.try_acquire().ok().filter(|_| open && !known);
+            if !known && place.is_none() {
+                connection.close(VarInt::from_u32(REFUSED), b"");
+                return;
+            }
+            if let Ok(Some(asks)) = timeout(SHOW_TIME, asks(connection)).await {
                 let _ = met.send(asks).await;
             }
-            drop(place);
         });
     }
 }
 
-async fn asks(incoming: Incoming) -> Option<Met> {
-    let connection = incoming.accept().ok()?.await.ok()?;
+async fn asks(connection: Connection) -> Option<Met> {
     let (send, mut recv) = connection.accept_bi().await.ok()?;
     let Ok(Frame::<()>::Own(Own::Line { secret, name })) =
         frames::read(&mut recv, MOST_FIRST).await

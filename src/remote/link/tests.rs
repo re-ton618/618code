@@ -272,6 +272,18 @@ fn a_phone_is_back_once_the_computer_is_and_takes_its_own_place() {
     assert!(came, "it did not leave in between");
 }
 
+/// Connects as the device with its key in this folder, by hand.
+async fn connects(from: &Folder, to: &Computer) -> (iroh::Endpoint, iroh::endpoint::Connection) {
+    let key = super::net::key(&from.0).unwrap();
+    let phone = super::net::phone(Net::Here(0), key, None).await;
+    let endpoint = phone.unwrap().endpoint;
+    let id = iroh::EndpointId::from_bytes(&to.key.0).unwrap();
+    let ips = to.place.addresses.iter();
+    let at = iroh::EndpointAddr::from_parts(id, ips.map(|at| iroh::TransportAddr::Ip(*at)));
+    let connection = endpoint.connect(at, super::net::ALPN).await.unwrap();
+    (endpoint, connection)
+}
+
 #[test]
 fn a_frame_out_of_bounds_ends_the_connection() {
     let mut both = both();
@@ -279,13 +291,7 @@ fn a_frame_out_of_bounds_ends_the_connection() {
     hears!(both.desk, Hears::Left(_));
     let runs = tokio::runtime::Runtime::new().unwrap();
     runs.block_on(async {
-        let key = super::net::key(&both.there.0).unwrap();
-        let phone = super::net::phone(Net::Here(0), key, None).await;
-        let endpoint = phone.unwrap().endpoint;
-        let id = iroh::EndpointId::from_bytes(&both.computer.key.0).unwrap();
-        let ips = both.computer.place.addresses.iter();
-        let at = iroh::EndpointAddr::from_parts(id, ips.map(|at| iroh::TransportAddr::Ip(*at)));
-        let connection = endpoint.connect(at, super::net::ALPN).await.unwrap();
+        let (endpoint, connection) = connects(&both.there, &both.computer).await;
         let (mut send, _recv) = connection.open_bi().await.unwrap();
         let line = super::frames::Own::Line {
             secret: None,
@@ -298,4 +304,18 @@ fn a_frame_out_of_bounds_ends_the_connection() {
         endpoint.close().await;
     });
     hears!(both.desk, Hears::Left(_));
+}
+
+#[test]
+fn a_stranger_who_says_nothing_is_closed_on_while_no_code_is_shown() {
+    let both = both();
+    let elsewhere = Folder::new();
+    let runs = tokio::runtime::Runtime::new().unwrap();
+    runs.block_on(async {
+        let (endpoint, connection) = connects(&elsewhere, &both.computer).await;
+        connection.closed().await;
+        let why = super::line::why_closed(&connection);
+        assert_eq!(why, Some(super::line::REFUSED));
+        endpoint.close().await;
+    });
 }
