@@ -424,6 +424,7 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                         | Event::QuestionAsked(_)
                 );
                 if answers && model.settings.titles && of.wants_title() {
+                    effects.push(Effect::SaveWork);
                     effects.push(if of.desk.setup.agent.can(Ability::Titles) {
                         order(thread, Command::Title)
                     } else {

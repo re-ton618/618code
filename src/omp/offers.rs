@@ -50,11 +50,13 @@ impl Answers {
             Some((known.selector.clone(), effort.unwrap_or_default()))
         };
         let default = role("default");
-        // Without the first OMP takes the second.
-        let small = role("tiny").or_else(|| role("smol"));
+        // In this order OMP looks for the one that writes a title.
+        let small = ["tiny", "commit", "smol"]
+            .into_iter()
+            .find_map(|of| Some((role(of)?.0, of)));
         Ok(Catalog {
             default,
-            small: small.map(|(selector, _)| selector),
+            small,
             models,
             version: self
                 .version
@@ -188,7 +190,7 @@ mod tests {
                  "name":"DeepSeek","contextWindow":1048576,"thinking":["low","high","max"]},
                 {"provider":"openai","kind":"image","id":"i","selector":"openai/i","name":"Image"}]}"#
                 .to_owned(),
-            roles: r#"{"value":{"default":"fireworks-ultra/a/b:high","smol":"fireworks-ultra/a/b"}}"#.to_owned(),
+            roles: r#"{"value":{"default":"fireworks-ultra/a/b:high","tiny":"gone/a","commit":"fireworks-ultra/a/b","smol":"fireworks-ultra/a/b"}}"#.to_owned(),
             version: "omp/19.8.11\n".to_owned(),
         };
         let catalog = answers.read().unwrap();
@@ -199,6 +201,7 @@ mod tests {
         use Effort::{High, Low, Max, Off};
         assert_eq!(model.efforts, [Off, Low, High, Max]);
         assert_eq!(catalog.default, Some((model.selector.clone(), High)));
+        assert_eq!(catalog.small, Some((model.selector.clone(), "commit")));
         assert_eq!(catalog.version.as_str(), "19.8.11");
     }
 

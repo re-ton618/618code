@@ -83,6 +83,42 @@ fn where_no_title_came_the_next_turn_asks_once_more() {
 }
 
 #[test]
+fn a_title_that_never_comes_is_asked_for_three_times_in_all() {
+    for agent in Agent::ALL {
+        let mut model = model();
+        let id = begun(&mut model, "hi");
+        model.threads.get_mut(&id).unwrap().desk.setup.agent = agent;
+        let mut asked = 0;
+        for turn in 0..6 {
+            if turn > 0 {
+                say(&mut model, id, "thanks");
+            }
+            let effects = answers(&mut model, id).effects;
+            let of_title = |of: &&Effect| match of {
+                Effect::WriteTitle(_) => true,
+                Effect::Order(order) => order.command == Command::Title,
+                _ => false,
+            };
+            asked += effects.iter().filter(of_title).count();
+            ends(&mut model, id);
+            // The count goes on in the next run.
+            model = next(&model);
+        }
+        assert_eq!(asked, 3, "{agent:?}");
+    }
+}
+
+#[test]
+fn a_title_may_be_the_words_for_a_thread_without_one() {
+    let mut model = model();
+    let id = begun(&mut model, "What is a new thread?");
+    titled(&mut model, id, UNTITLED);
+    ends(&mut model, id);
+    say(&mut model, id, "ok go on please");
+    assert_eq!(title(&model, id), UNTITLED);
+}
+
+#[test]
 fn none_is_asked_for_where_the_setting_is_off_but_one_that_is_there_shows() {
     let mut model = model();
     let off = Message::Settings(SettingsMessage::TitlesTurned(false));

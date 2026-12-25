@@ -14,8 +14,9 @@ pub(crate) struct Catalog {
     pub(crate) models: Vec<Offered>,
     /// The one the agent begins with by itself, and its effort.
     pub(crate) default: Option<(SharedString, Effort)>,
-    /// The one the user gave it for small things, as titles.
-    pub(crate) small: Option<SharedString>,
+    /// The one that writes titles, and what the agent calls the role the user
+    /// gave it for that; none where they gave none.
+    pub(crate) small: Option<(SharedString, &'static str)>,
     /// The agent's own version.
     pub(crate) version: SharedString,
     /// Where the program is that runs.

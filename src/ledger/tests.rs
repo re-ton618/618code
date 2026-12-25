@@ -102,6 +102,14 @@ fn a_title_that_omp_wrote_for_another_agents_thread_is_of_that() {
     assert_eq!(report.projects.len(), 1);
     let asides = ("Side calls", 1);
     assert!(lines(&report.work).contains(&asides), "{:?}", report.work);
+
+    // It is counted, so the note goes, and it stays counted.
+    assert!(!home.join(title).exists());
+    let mut again = ledger(&home);
+    for _ in 0..2 {
+        again.read();
+        assert_eq!(all(&again, THEN).sum, report.sum);
+    }
 }
 
 #[test]

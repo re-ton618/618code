@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use pages::Page;
 use prices::Prices;
-use readers::{OF_TITLES, READERS};
+use readers::{OF_TITLES, READERS, Reader};
 pub(crate) use report::{Bar, Entry, Period, Report, Sum};
 
 use crate::omp::titles;
@@ -177,28 +177,42 @@ impl Ledger {
         for page in self.pages.values_mut() {
             page.gone = true;
         }
-        let agents = READERS.map(|reader| (reader, reader.folder(&home)));
-        // OMP was asked there for the titles of others' conversations.
-        let titles = self
+        for reader in READERS {
+            self.read_in(reader, &reader.folder(&home));
+        }
+        // What titles of others' conversations cost. The app notes it only to be
+        // read here.
+        let costs = self
             .places
             .data
             .as_ref()
-            .map(|data| data.join(titles::FOLDER));
-        let titles = titles.map(|folder| (OF_TITLES, folder));
-        for (reader, folder) in agents.into_iter().chain(titles) {
-            for file in pages::find(&folder) {
-                let place = (reader.agent(), file.path.clone());
-                let page = self.pages.entry(place).or_default();
-                page.gone = false;
-                self.unkept += page.read_on(&folder, &file, reader, &mut self.names);
-            }
-        }
+            .map(|data| data.join(titles::COSTS));
+        let costs = costs.map_or_else(Vec::new, |folder| self.read_in(OF_TITLES, &folder));
         self.prices.read_pi(&home);
         let mut pages = self.pages.values();
         let lost = pages.any(|page| page.gone && page.unkept);
-        if self.unkept >= WORTH_KEEPING || lost || (self.behind && self.unkept > 0) {
-            self.keep();
+        let is_worth_it = self.unkept >= WORTH_KEEPING || lost;
+        if is_worth_it || !costs.is_empty() || (self.behind && self.unkept > 0) {
+            let is_kept = self.keep();
+            for note in costs.iter().filter(|_| is_kept) {
+                let _ = fs::remove_file(note);
+            }
         }
+    }
+
+    /// Reads what is new in this folder, and tells which files are read whole.
+    fn read_in(&mut self, reader: &dyn Reader, folder: &Path) -> Vec<PathBuf> {
+        let mut whole = Vec::new();
+        for file in pages::find(folder) {
+            let place = (reader.agent(), file.path.clone());
+            let page = self.pages.entry(place).or_default();
+            page.gone = false;
+            self.unkept += page.read_on(folder, &file, reader, &mut self.names);
+            if page.has(&file) {
+                whole.push(folder.join(&file.path));
+            }
+        }
+        whole
     }
 
     /// The app closes: what was read may be gone the next time.
@@ -243,9 +257,10 @@ impl Ledger {
         }
     }
 
-    fn keep(&mut self) {
+    /// Whether it could be kept.
+    fn keep(&mut self) -> bool {
         let Some(at) = self.kept_in() else {
-            return;
+            return false;
         };
         self.unkept = 0;
         let keeps = Keeps {
@@ -256,12 +271,13 @@ impl Ledger {
         };
         if let Err(error) = write(&at, &keeps) {
             log::warn!("618code: what was read of the usage is not kept: {error}");
-            return;
+            return false;
         }
         self.behind = false;
         for page in self.pages.values_mut() {
             page.unkept = false;
         }
+        true
     }
 }
 

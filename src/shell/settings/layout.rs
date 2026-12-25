@@ -1,7 +1,7 @@
 //! Layout: which sidebars this window has, how a composer is while its
 //! thread works and which way what it sends goes then, and how tool calls
-//! show, who writes the threads' titles, which figures an answer has under it, and what the bar under the
-//! workspace has.
+//! show, who writes the threads' titles, which figures an answer has under it,
+//! and what the bar under the workspace has.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -26,8 +26,8 @@ pub(super) fn page() -> View {
     let titles = store.select(|model| model.settings.titles);
     let small = store.select(|model| {
         let small = &model.offers.of(Agent::OF_THE_APP).catalog.small;
-        let small = small.as_ref()?;
-        Some(catalog::name(model, Agent::OF_THE_APP, small))
+        let (small, role) = small.as_ref()?;
+        Some((catalog::name(model, Agent::OF_THE_APP, small), *role))
     });
     let other = store.select(|model| keys(model, Action::SendOther));
     let shown = move |name, region, action| {
@@ -102,14 +102,17 @@ pub(super) fn page() -> View {
             ),
         )
         .child(strip(move || {
-            let model = small.get().map_or_else(
-                || "OMP's model for small tasks".to_owned(),
-                |name| format!("{name}, OMP's model for small tasks,"),
-            );
-            SharedString::from(format!(
-                "{model} writes it once a new thread answers, for a fraction of a cent. You choose \
-                 that model in OMP: it is the tiny role."
-            ))
+            SharedString::from(match small.get() {
+                Some((name, role)) => format!(
+                    "{name} writes it once a new thread answers, for a fraction of a cent. OMP \
+                     asks the first of its roles tiny, commit and smol that you gave a model: \
+                     here that is {role}."
+                ),
+                None => "The thread's own model writes it once a new thread answers, or OMP's \
+                         default model for a thread of Pi's. Give OMP's role tiny a model for \
+                         less."
+                    .to_owned(),
+            })
         }).border_b_1().border_color(move || theme().border))
         .child(section_title("Under an answer"))
         .children(Figure::ALL.map(figure))

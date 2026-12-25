@@ -29,6 +29,8 @@ pub(crate) const UNTITLED: &str = "New thread";
 /// OMP's own are no longer.
 const TITLE_LENGTH: usize = 48;
 const WRITTEN_TITLE_LENGTH: usize = 80;
+/// How often a model is asked for one: where none came by then, none will.
+const TITLES_ASKED: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Status {
@@ -184,8 +186,9 @@ pub(crate) struct Thread {
     titled: bool,
     /// It was written for it, and stays until its agent tells of another.
     pub(crate) title_written: bool,
-    /// One was asked for in the turn under way.
+    /// One was asked for in the turn under way, and how often in all.
     title_asked: bool,
+    pub(super) titles_asked: u8,
     /// What the agent knows the conversation by, once it has one.
     pub(crate) session: Option<SharedString>,
     pub(crate) known: Known,
@@ -270,6 +273,7 @@ impl Thread {
             titled: false,
             title_written: false,
             title_asked: false,
+            titles_asked: 0,
             session: None,
             known: Known::Whole,
             status: Status::Idle,
@@ -433,7 +437,7 @@ impl Thread {
 
     /// The user's message begins a turn.
     pub(crate) fn prompted(&mut self, at: Millis, text: SharedString, files: Vec<SharedString>) {
-        if self.title == UNTITLED {
+        if self.title == UNTITLED && !self.title_written {
             self.title = title_of(&text, TITLE_LENGTH);
             self.titled = true;
         }
@@ -832,11 +836,17 @@ impl Thread {
     }
 
     /// Whether one is to be asked for now that its agent answers: once in a
-    /// turn, until there is one.
+    /// turn and a few times in all, until there is one.
     pub(super) fn wants_title(&mut self) -> bool {
-        self.parent.is_none()
+        let wants = self.parent.is_none()
             && !self.title_written
-            && !std::mem::replace(&mut self.title_asked, true)
+            && !self.title_asked
+            && self.titles_asked < TITLES_ASKED;
+        if wants {
+            self.title_asked = true;
+            self.titles_asked += 1;
+        }
+        wants
     }
 
     /// What the user said that tells what it is about: how it began, and the

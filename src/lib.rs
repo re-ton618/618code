@@ -96,6 +96,7 @@ pub fn App() -> impl IntoElement {
 fn begin(ours: instance::Ours) -> impl IntoElement {
     if let Some(data) = data_dir() {
         omp::power::keep_in(&data, awake::CAN);
+        omp::titles::tidy(&data);
     }
     let layout = storage::load_layout();
     let epoch = store::Store::epoch();

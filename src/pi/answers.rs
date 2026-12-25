@@ -36,6 +36,10 @@ impl Link {
                         tell(Event::SessionNamed(self.session.clone()));
                     }
                 }
+                // The user named it in a terminal.
+                if let Some(name) = data["sessionName"].as_str().filter(|of| !of.is_empty()) {
+                    tell(Event::Titled(name.to_owned().into()));
+                }
                 if let Some((selector, _)) = offers::runs(data) {
                     if self.model.is_empty() {
                         tell(Event::ModelNamed(selector.clone()));

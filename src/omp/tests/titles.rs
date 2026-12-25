@@ -1,5 +1,9 @@
 //! The titles OMP writes, as 19.8.14 tells of them.
 
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::{Bench, result, setup};
@@ -50,6 +54,9 @@ fn that_there_is_no_title_is_not_said_in_the_thread() {
         bench.order(Command::Title);
         bench.says(done("title"));
         assert_eq!(bench.says(output(why)), [], "{why}");
+        // One that was asked for before may be told of only now.
+        let late = output("Session renamed to Fix login.");
+        assert_eq!(bench.says(late), [], "{why}");
     }
 }
 
@@ -97,49 +104,87 @@ fn a_title_comes_after_a_stop_too_and_a_process_tells_of_the_one_there_is() {
 }
 
 /// What comes of asking for the title of another agent's conversation, where
-/// OMP says these; and what it was given to read.
-fn asks(name: &str, says: &[Value]) -> (Result<String, String>, Vec<Value>) {
-    let folder = Folder::new(name, &[("a", "")]);
+/// OMP says these and has written that; what it was given to read, and what is
+/// noted of the cost.
+fn asks(
+    name: &str,
+    says: &[Value],
+    writes: &str,
+) -> (Result<String, String>, Vec<Value>, Vec<Value>) {
+    let data = Folder::new(name, &[("a", "")]);
     let fake = Fake::default();
     let wanted = Wanted {
         name: "title-7-0".to_owned(),
         session: Some("p-1".into()),
+        folder: "/home/me/app".into(),
         said: vec!["hi".into(), "The build\nis red".into()],
         at: 0,
     };
-    let title = std::thread::scope(|scope| {
-        let asks = scope.spawn(|| titles::ask(&fake, &folder, &wanted));
+    let at = data.join("title/session.jsonl");
+    let read = |at: &Path| -> Vec<Value> {
+        let lines = fs::read_to_string(at).unwrap_or_default();
+        let lines = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap());
+        lines.collect()
+    };
+    let (title, session) = std::thread::scope(|scope| {
+        let asks = scope.spawn(|| titles::ask(&fake, &data, &wanted));
         while fake.started() == 0 {
             std::thread::yield_now();
         }
+        let session = read(&at);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |at: &Path| fs::metadata(at).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode(&at), mode(at.parent().unwrap())), (0o600, 0o700));
+        }
+        let mut file = fs::OpenOptions::new().append(true).open(&at).unwrap();
+        file.write_all(writes.as_bytes()).unwrap();
         for said in says {
             fake.says(said.clone());
         }
-        asks.join().unwrap()
+        while !fake.ended(0) {
+            std::thread::yield_now();
+        }
+        fake.is_gone(0, "");
+        (asks.join().unwrap(), session)
     });
-    assert!(fake.ended(0));
     assert_eq!(fake.told(), [asked()]);
-    let at = folder.join("title-7-0.jsonl");
     assert!(fake.args().contains(&format!("--resume {}", at.display())));
-    let lines = std::fs::read_to_string(at).unwrap();
-    let lines = lines
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap());
-    (title.map(|title| title.to_string()), lines.collect())
+    assert!(!at.parent().unwrap().exists(), "nobody needs it any more");
+    let noted = read(&data.join("titles/title-7-0.jsonl"));
+    (title.map(|title| title.to_string()), session, noted)
 }
 
 #[test]
-fn another_agents_conversation_gets_a_title_from_a_session_with_what_was_said() {
-    let (title, session) = asks("title-told", &[done("title"), renamed("Mend the build")]);
+fn another_agents_conversation_gets_a_title_and_only_the_cost_is_noted() {
+    let used = json!({
+        "type": "model_usage", "id": "e32dee5c", "purpose": "title", "usage": { "input": 513 },
+        "completion": { "prompt": "The build is red" },
+    });
+    let told = [done("title"), renamed("Mend the build")];
+    let (title, session, noted) = asks("title-told", &told, &format!("{used}\n"));
     assert_eq!(title.as_deref(), Ok("Mend the build"));
-    let [header, first, last] = &session[..] else {
+    let [_, first, last] = &session[..] else {
         panic!("{session:?}");
     };
-    assert_eq!(header["continuationOf"], "p-1");
     assert_eq!(first["message"]["content"][0]["text"], "hi");
     assert_eq!(last["message"]["content"][0]["text"], "The build\nis red");
     assert_eq!(last["parentId"], first["id"]);
+    let [header, cost] = &noted[..] else {
+        panic!("{noted:?}");
+    };
+    assert_eq!(header["continuationOf"], "p-1");
+    assert_eq!(cost["usage"]["input"], 513);
+    assert!(cost["completion"].is_null());
 
-    let (none, _) = asks("title-none", &[done("title"), output(NONE)]);
-    assert_eq!(none.unwrap_err(), NONE);
+    // Nothing is left where no model was asked.
+    let (none, _, noted) = asks("title-none", &[done("title"), output(NONE)], "");
+    assert_eq!((none.unwrap_err().as_str(), noted.len()), (NONE, 0));
+    // It costs without a title too.
+    let told = [done("title"), output(NONE)];
+    let (_, _, noted) = asks("title-paid", &told, &format!("{used}\n"));
+    assert_eq!(noted.len(), 2);
 }

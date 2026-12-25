@@ -294,7 +294,7 @@ impl Page {
         if self.old {
             *self = Self::default();
         }
-        if (self.length, self.changed) == (file.length, file.changed) {
+        if self.has(file) {
             return 0;
         }
         self.agent = reader.agent();
@@ -317,6 +317,11 @@ impl Page {
                 0
             }
         }
+    }
+
+    /// Whether it is read as far as `file` went.
+    pub(super) fn has(&self, file: &Found) -> bool {
+        (self.length, self.changed) == (file.length, file.changed)
     }
 
     fn read_lines(

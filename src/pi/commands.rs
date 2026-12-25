@@ -26,7 +26,10 @@ pub(super) const REFUSED: Refused = &[
         &["resume", "session", "tree", "fork", "clone", "import"],
         "The app keeps the thread's session itself.",
     ),
-    (&["name"], "A thread gets its title by itself."),
+    (
+        &["name"],
+        "The app names its threads: Settings, Layout, has how.",
+    ),
     (&["btw"], "Pi cannot answer a question beside the thread."),
     (
         &["thinking", "scoped-models"],

@@ -123,7 +123,7 @@ fn catalog() -> Catalog {
             offered("google/flash", "Gemini Flash", "Google"),
         ],
         default: Some(("anthropic/opus".into(), Medium)),
-        small: Some("google/flash".into()),
+        small: Some(("google/flash".into(), "commit")),
         version: "1.0.0".into(),
         program: "/usr/bin/omp".into(),
     }

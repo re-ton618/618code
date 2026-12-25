@@ -185,6 +185,19 @@ fn a_process_begins_with_the_model_and_goes_on_with_the_session() {
 }
 
 #[test]
+fn a_name_the_session_was_given_in_a_terminal_is_the_threads_title() {
+    for (name, told) in [("Named in a terminal", true), ("", false)] {
+        let mut bench = Bench::new();
+        bench.order(Command::Remember(setup()));
+        let events = bench.says(json!({
+            "type": "response", "id": "state", "command": "get_state", "success": true,
+            "data": { "sessionId": "s-1", "sessionName": name },
+        }));
+        assert_eq!(events.contains(&Event::Titled(name.into())), told);
+    }
+}
+
+#[test]
 fn another_model_and_effort_are_set_one_after_the_other_before_the_message() {
     let mut bench = Bench::working();
     bench.settles();

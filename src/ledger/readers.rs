@@ -15,7 +15,7 @@ use super::work;
 use super::{Agent, Names};
 
 pub(super) const READERS: [&dyn Reader; 3] = [&omp::Omp, &pi::Pi, &claude_code::ClaudeCode];
-/// The one for the sessions that the app has OMP make for a title.
+/// The one for what the app notes of the titles that OMP wrote for others.
 pub(super) const OF_TITLES: &dyn Reader = &omp::Omp;
 
 pub(super) trait Reader {
