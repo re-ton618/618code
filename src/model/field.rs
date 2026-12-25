@@ -105,7 +105,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             update(model, now, Message::Changed(thread, field))
         }
         Message::Unseen(thread, written) => {
-            model.write_unseen(thread, written);
+            model.write_unseen(now, thread, written);
             let mut effects = vec![Effect::SaveWork];
             effects.extend(model.draft_changed(now, thread));
             effects.into()
@@ -139,7 +139,7 @@ impl State {
 
 impl Model {
     /// Changes the draft of a thread whose field is not on screen.
-    pub(super) fn write_unseen(&mut self, thread: ThreadId, written: Written) {
+    pub(super) fn write_unseen(&mut self, now: Millis, thread: ThreadId, written: Written) {
         let mut field = self.field.of(thread);
         let Some(desk) = self.desk(thread) else {
             return;
@@ -158,7 +158,7 @@ impl Model {
         let after = units(&draft[..from + text.len()]);
         let caret = caret.unwrap_or(after);
         field.selected = Some((caret, caret));
-        self.type_in(thread, draft);
+        self.type_in(now, thread, draft);
         self.field.fields.insert(thread, field);
     }
 }

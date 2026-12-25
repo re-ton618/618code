@@ -186,6 +186,7 @@ fn open_strip(thread: ThreadId, told: Memo<Told>) -> View {
                 close();
             }
         })
+        .on_selection_change(move |to: &Selection| typing.selects(to))
         .on_focus(move || {
             typing.begins();
             focused.set(true);

@@ -3,24 +3,52 @@
 
 use super::voice::{ended, hear, listen};
 use super::*;
-use crate::agent::SteerId;
+use crate::agent::{Slash, Slashes, SteerId};
 use crate::model::{aim, commands, steering};
 
 const FIRST: &str = "Which metal for the lamp?";
 const SECOND: &str = "Delete the old branch too?";
 
-fn asks(model: &mut Model, request: u32, text: &'static str) {
-    let asked = Question {
+/// The thread is told this at that time.
+fn tells(model: &mut Model, at: Millis, event: Event) {
+    let thread = LOGIN;
+    update(
+        model,
+        at,
+        Message::Agents(vec![Report { thread, at, event }]),
+    );
+}
+
+fn question(request: u32, text: &str) -> Event {
+    Event::QuestionAsked(Question {
         request: RequestId(request),
-        text: text.into(),
+        text: text.to_owned().into(),
         choices: vec!["Yes".into()],
         many: false,
-    };
-    report(model, LOGIN, [Event::QuestionAsked(asked)]);
+    })
+}
+
+/// It is asked long before anything else happens.
+fn asks(model: &mut Model, request: u32, text: &str) {
+    tells(model, 0, question(request, text));
 }
 
 fn withdrawn(model: &mut Model, request: u32) {
-    report(model, LOGIN, [Event::Withdrawn(RequestId(request))]);
+    tells(model, 0, Event::Withdrawn(RequestId(request)));
+}
+
+fn replies(model: &mut Model, request: u32) {
+    let replied = ThreadMessage::Replied {
+        thread: LOGIN,
+        request: RequestId(request),
+        text: "Yes".into(),
+    };
+    threads(model, replied);
+}
+
+fn types_at(model: &mut Model, at: Millis, text: &str) {
+    let changed = ThreadMessage::DraftChanged(LOGIN, text.into());
+    update(model, at, Message::Threads(changed));
 }
 
 fn types(model: &mut Model, text: &str) {
@@ -78,12 +106,7 @@ fn an_answer_is_no_message_as_its_question_is_gone() {
         asks(&mut model, 1, FIRST);
         types(&mut model, "sea green");
         if by_cell {
-            let replied = ThreadMessage::Replied {
-                thread: LOGIN,
-                request: RequestId(1),
-                text: "Yes".into(),
-            };
-            threads(&mut model, replied);
+            replies(&mut model, 1);
         } else {
             withdrawn(&mut model, 1);
         }
@@ -187,48 +210,183 @@ fn an_answer_that_a_message_comes_back_to_is_none_yet() {
     assert_eq!(enters(&mut model, 10), NOTHING);
 }
 
+#[test]
+fn what_is_begun_as_a_question_comes_is_not_its_answer() {
+    let mut model = model();
+    tells(&mut model, 5_000, question(1, FIRST));
+    types_at(&mut model, 5_050, "also rename the file");
+    assert_eq!(enters(&mut model, 10), NOTHING);
+    assert_eq!(enters(&mut model, 12), ["answers 1: also rename the file"]);
+
+    // It is for the one that was there.
+    let mut model = self::model();
+    tells(&mut model, 5_000, question(1, FIRST));
+    tells(&mut model, 9_000, question(2, SECOND));
+    types_at(&mut model, 9_050, "polished copper");
+    assert_eq!(enters(&mut model, 10), ["answers 1: polished copper"]);
+
+    // Two at once: neither was read.
+    let mut model = self::model();
+    tells(&mut model, 5_000, question(1, FIRST));
+    tells(&mut model, 5_300, question(2, SECOND));
+    types_at(&mut model, 5_600, "also rename the file");
+    assert_eq!(enters(&mut model, 10), NOTHING);
+
+    // One that just went is no reason to steer with its answer.
+    let mut model = self::model();
+    tells(&mut model, 5_000, question(1, FIRST));
+    tells(&mut model, 9_000, Event::Withdrawn(RequestId(1)));
+    types_at(&mut model, 9_050, "polished copper");
+    assert_eq!(enters(&mut model, 10), NOTHING);
+
+    // There was time to read it.
+    let mut model = self::model();
+    tells(&mut model, 5_000, question(1, FIRST));
+    types_at(&mut model, 5_400, "polished copper");
+    assert_eq!(enters(&mut model, 6), ["answers 1: polished copper"]);
+}
+
+#[test]
+fn a_message_that_was_held_back_goes_as_one_once_the_question_is_answered() {
+    let mut model = model();
+    types(&mut model, "also rename the file");
+    asks(&mut model, 1, FIRST);
+    assert_eq!(enters(&mut model, 10), NOTHING);
+    replies(&mut model, 1);
+    assert_eq!(aim::line(&model, LOGIN), None);
+    // Another one that comes is told of again.
+    asks(&mut model, 2, SECOND);
+    assert_eq!(enters(&mut model, 12), NOTHING);
+    replies(&mut model, 2);
+    assert_eq!(enters(&mut model, 14), ["steers: also rename the file"]);
+}
+
+#[test]
+fn what_is_spoken_on_in_a_new_thread_is_a_message_there() {
+    let mut model = model();
+    let there: Vec<_> = model.threads.keys().copied().collect();
+    asks(&mut model, 1, FIRST);
+    listen(&mut model, LOGIN, 1);
+    say_to(&mut model, LOGIN, "/new");
+    let new = model.threads.keys().find(|id| !there.contains(id));
+    let new = *new.unwrap();
+    hear(&mut model, 9_000, 1, ended("fix the lamp", None));
+    assert_eq!(model.threads[&new].desk.draft.text, "fix the lamp");
+    assert_eq!(aim::line(&model, new), None);
+    let sent = threads(&mut model, ThreadMessage::Sent(new));
+    assert!(
+        matches!(orders(&sent)[..], [Command::Prompt { .. }]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_command_of_the_agents_is_an_answer_only_once_that_was_told() {
+    let slash = |name: &'static str| Slash {
+        name: name.into(),
+        about: "Does it".into(),
+        takes: SharedString::default(),
+        skill: name.starts_with("skill:"),
+    };
+    // OMP has the last one, which is not used here.
+    for name in ["compact", "skill:tidy", "move"] {
+        let mut model = model();
+        let offered = ["compact", "skill:tidy"].map(slash).into();
+        report(&mut model, LOGIN, [Event::Slashes(Slashes { offered })]);
+        asks(&mut model, 1, FIRST);
+        let text = format!("/{name} it");
+        types(&mut model, &text);
+        let says = format!("/{name} would be the answer to \u{201c}{FIRST}\u{201d}, not a command");
+        let line = |model: &Model| aim::line(model, LOGIN).unwrap().says.to_string();
+        assert_eq!(line(&model), says);
+        assert_eq!(enters(&mut model, 10), NOTHING);
+        assert_eq!(line(&model), format!("Not sent yet: {says}"));
+        assert_eq!(enters(&mut model, 12), [format!("answers 1: {text}")]);
+    }
+
+    // Of two questions it is for the one it was typed for.
+    let mut model = self::model();
+    asks(&mut model, 1, FIRST);
+    types(&mut model, "/move it");
+    asks(&mut model, 2, SECOND);
+    assert_eq!(enters(&mut model, 10), NOTHING);
+    assert_eq!(enters(&mut model, 12), ["answers 1: /move it"]);
+
+    // That another text is an answer was told, and not that this is.
+    let mut model = self::model();
+    let offered = [slash("compact")].into();
+    report(&mut model, LOGIN, [Event::Slashes(Slashes { offered })]);
+    types(&mut model, "also rename the file");
+    asks(&mut model, 1, FIRST);
+    assert_eq!(enters(&mut model, 10), NOTHING);
+    types(&mut model, "/compact");
+    assert_eq!(enters(&mut model, 12), NOTHING);
+    assert_eq!(enters(&mut model, 14), ["answers 1: /compact"]);
+}
+
 /// What a thread waits for, and what is typed in it, as this is to be.
 #[derive(Clone, Default)]
 struct Expected {
     questions: Vec<u32>,
     approvals: Vec<u32>,
     typed: String,
-    /// The question that was open as the first letter was typed, or that the
-    /// user was told of since; none for a message.
+    /// The question that was open as the first letter was typed; none for a
+    /// message.
     meant: Option<u32>,
-    /// They were told, and what is typed is the same since.
-    told: bool,
+    /// What the user was told that it is for now.
+    told: Option<Option<u32>>,
+    /// What was open before the agent changed that, and in which second.
+    before: Option<(Option<u32>, u32)>,
 }
 
 impl Expected {
-    /// It can go where it is meant to.
-    fn fits(&self) -> bool {
-        match self.meant {
-            Some(meant) => self.questions.contains(&meant),
-            None => self.questions.is_empty(),
+    fn open(&self) -> Option<u32> {
+        self.questions.last().copied()
+    }
+
+    /// The agent does something in this second, which nobody read at once.
+    fn agent(&mut self, second: u32, does: impl FnOnce(&mut Self)) {
+        let was = self.open();
+        does(self);
+        if self.open() != was {
+            self.before = Some((was, second));
         }
+    }
+
+    /// Where it goes, and whether that was told; none where nowhere.
+    fn goes(&self) -> Option<(Option<u32>, bool)> {
+        let can = |of: &Option<u32>| match of {
+            Some(of) => self.questions.contains(of),
+            None => self.questions.is_empty(),
+        };
+        let as_meant = Some(self.meant).filter(can).map(|of| (of, false));
+        as_meant.or_else(|| self.told.filter(can).map(|of| (of, true)))
     }
 
     /// What the line over the box is to say.
     fn line(&self) -> Option<String> {
-        let last = self.questions.last();
+        if self.typed.is_empty() {
+            return None;
+        }
         let named = |of: u32| format!("\u{201c}Which {of}?\u{201d}");
         let gone = "Written for a question that is gone";
-        Some(match (self.meant, last) {
-            _ if self.typed.is_empty() => return None,
-            (Some(of), _) if self.fits() && self.told => {
-                format!("Not sent yet: Enter now answers {}", named(of))
-            }
-            (Some(of), _) if self.fits() => format!("Answers {}", named(of)),
-            (Some(_), Some(&last)) => format!("{gone}, not for {}", named(last)),
-            (Some(_), None) => gone.to_owned(),
-            (None, Some(&last)) => {
-                format!("Written as a message, not to answer {}", named(last))
-            }
-            (None, None) if self.told => {
+        Some(match (self.goes(), self.meant, self.open()) {
+            (Some((None, false)), ..) => return None,
+            (Some((Some(of), false)), ..) => format!("Answers {}", named(of)),
+            (Some((None, true)), ..) => {
                 "Not sent yet: Enter now sends it to Claude as a message".to_owned()
             }
-            (None, None) => return None,
+            (Some((Some(of), true)), ..) => {
+                format!("Not sent yet: Enter now answers {}", named(of))
+            }
+            (None, None, open) => {
+                format!(
+                    "Written as a message, not to answer {}",
+                    named(open.unwrap())
+                )
+            }
+            (None, Some(_), Some(open)) => format!("{gone}, not for {}", named(open)),
+            (None, Some(_), None) => gone.to_owned(),
         })
     }
 }
@@ -249,30 +407,28 @@ enum Step {
         question: bool,
     },
     Typed,
+    /// Begun right after the step before, too soon to have read it.
+    TypedAtOnce,
     Emptied,
     Sent,
 }
 
-/// Does it, if it can be done, and checks what came of it.
+/// Does it, if it can be done, and checks what came of it. Each step is a
+/// second after the last one.
 fn does(model: &mut Model, is: &mut Expected, step: Step, id: u32) -> bool {
     let one = |of: &mut Vec<u32>, first: bool| {
         // The last of one is the first.
         let at = if first { 0 } else { 1 };
         (at < of.len()).then(|| RequestId(of.remove(at)))
     };
+    let now = Millis::from(id) * 1_000;
     match step {
         Step::Question if is.questions.len() < 2 => {
-            let asked = Question {
-                request: RequestId(id),
-                text: format!("Which {id}?").into(),
-                choices: vec!["This".into()],
-                many: false,
-            };
-            report(model, LOGIN, [Event::QuestionAsked(asked)]);
-            is.questions.push(id);
+            tells(model, now, question(id, &format!("Which {id}?")));
+            is.agent(id, |is| is.questions.push(id));
         }
         Step::Approval if is.approvals.len() < 2 => {
-            report(model, LOGIN, [approval(id)]);
+            tells(model, now, approval(id));
             is.approvals.push(id);
         }
         Step::Question | Step::Approval => return false,
@@ -299,41 +455,43 @@ fn does(model: &mut Model, is: &mut Expected, step: Step, id: u32) -> bool {
             threads(model, decided);
         }
         Step::Withdrawn { question } => {
-            let of = if question {
-                &mut is.questions
-            } else {
-                &mut is.approvals
-            };
-            let Some(request) = one(of, true) else {
+            let mut request = None;
+            is.agent(id, |is| {
+                let of = if question {
+                    &mut is.questions
+                } else {
+                    &mut is.approvals
+                };
+                request = one(of, true);
+            });
+            let Some(request) = request else {
                 return false;
             };
-            report(model, LOGIN, [Event::Withdrawn(request)]);
+            tells(model, now, Event::Withdrawn(request));
         }
-        Step::Typed => {
+        Step::TypedAtOnce if !is.typed.is_empty() => return false,
+        Step::Typed | Step::TypedAtOnce => {
+            let at_once = step == Step::TypedAtOnce;
             if is.typed.is_empty() {
-                is.meant = is.questions.last().copied();
+                let unread = is.before.filter(|(_, second)| at_once && second + 1 == id);
+                is.meant = unread.map_or(is.open(), |(was, _)| was);
             }
             is.typed.push('a');
-            threads(model, ThreadMessage::DraftChanged(LOGIN, is.typed.clone()));
+            let at = if at_once { now - 900 } else { now };
+            types_at(model, at, &is.typed);
         }
         Step::Emptied | Step::Sent if is.typed.is_empty() => return false,
         Step::Emptied => {
-            *is = Expected {
-                typed: String::new(),
-                meant: None,
-                told: false,
-                ..is.clone()
-            };
-            threads(model, ThreadMessage::DraftChanged(LOGIN, String::new()));
+            is.typed.clear();
+            (is.meant, is.told) = (None, None);
+            types_at(model, now, "");
         }
         Step::Sent => {
             let steered = model.threads[&LOGIN].steered.len();
-            // Each step is a second after the last one.
-            let now = Millis::from(id) * 1_000;
             let sent = update(model, now, Message::Threads(ThreadMessage::Sent(LOGIN)));
             let sent = &orders(&sent)[..];
-            if is.fits() {
-                match (is.meant, sent) {
+            if let Some((goes, _)) = is.goes() {
+                match (goes, sent) {
                     (Some(asked), [Command::Reply { request, text }]) => {
                         assert_eq!((request.0, text.as_str()), (asked, is.typed.as_str()));
                         assert_eq!(model.threads[&LOGIN].steered.len(), steered);
@@ -344,10 +502,10 @@ fn does(model: &mut Model, is: &mut Expected, step: Step, id: u32) -> bool {
                 }
                 assert_eq!(model.threads[&LOGIN].desk.draft, Draft::default());
                 is.typed.clear();
-                (is.meant, is.told) = (None, false);
+                (is.meant, is.told) = (None, None);
             } else {
                 assert!(sent.is_empty(), "{sent:?}");
-                (is.meant, is.told) = (is.questions.last().copied(), true);
+                is.told = Some(is.open());
             }
         }
     }
@@ -355,7 +513,7 @@ fn does(model: &mut Model, is: &mut Expected, step: Step, id: u32) -> bool {
     let line = aim::line(model, LOGIN);
     assert_eq!(line.as_ref().map(|line| line.says.to_string()), is.line());
     let held_back = line.is_some_and(|line| line.held_back);
-    assert_eq!(held_back, is.told && is.fits());
+    assert_eq!(held_back, is.goes().is_some_and(|(_, told)| told));
     let thread = &model.threads[&LOGIN];
     let asks = thread.asks().map(|asked| asked.request.0);
     assert_eq!(asks, is.questions.last().copied());
@@ -380,10 +538,11 @@ fn does(model: &mut Model, is: &mut Expected, step: Step, id: u32) -> bool {
 
 #[test]
 fn it_goes_where_it_was_meant_or_the_user_is_told_first_in_whatever_order_things_come() {
-    const STEPS: [Step; 11] = [
+    const STEPS: [Step; 12] = [
         Step::Question,
         Step::Approval,
         Step::Typed,
+        Step::TypedAtOnce,
         Step::Emptied,
         Step::Sent,
         Step::Chosen { first: true },

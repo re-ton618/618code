@@ -242,7 +242,7 @@ fn name_field(name: SharedString, rename: impl Fn(SharedString) + 'static) -> Vi
     let typed = signal(name.to_string());
     let kept = stored(name);
     let reach = element_ref();
-    let typing = Typing::new(reach);
+    let typing = Typing::of(reach, typed);
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -256,6 +256,7 @@ fn name_field(name: SharedString, rename: impl Fn(SharedString) + 'static) -> Vi
         .child(
             input()
                 .element_ref(&reach)
+                .on_selection_change(move |to: &Selection| typing.selects(to))
                 .on_focus(move || typing.begins())
                 .label("Profile name")
                 .value(typed)

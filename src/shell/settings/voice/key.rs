@@ -99,6 +99,7 @@ pub(in crate::shell::settings) fn field(
         .child(
             input()
                 .element_ref(&reach)
+                .on_selection_change(move |to: &Selection| typing.selects(to))
                 .on_focus(move || typing.begins())
                 .on_blur(move || typing.ends())
                 .label(label)

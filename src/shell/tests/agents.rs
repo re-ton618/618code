@@ -223,6 +223,8 @@ fn a_form_is_answered_question_by_question() {
     app.press("label:Send answer").unwrap();
     app.wait_for("label:Answered Lint").unwrap();
     app.wait_for("label:Skip").unwrap();
+    // It is read first.
+    seconds(&mut app, 1);
     app.type_text("label:Message", "Night build").unwrap();
     app.press("label:Send").unwrap();
     app.wait_for("label:Answered Night build").unwrap();

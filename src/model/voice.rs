@@ -176,7 +176,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     match message {
         Message::Engines(message) => engines::update(model, message),
         Message::Pressed(thread) => {
-            let mut effects = model.speak(thread);
+            let mut effects = model.speak(now, thread);
             // To type on, send it or give it up from the keyboard.
             effects.push(Effect::FocusComposer(thread));
             effects.into()
@@ -246,7 +246,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
         Some((of.thread, written))
     });
     if let Some((thread, written)) = late {
-        model.write_unseen(thread, written);
+        model.write_unseen(now, thread, written);
         effects.push(Effect::SaveWork);
         effects.extend(model.settle(now, thread));
         changed = true;
@@ -335,7 +335,7 @@ impl Model {
             return Vec::new();
         };
         self.voice.key = None;
-        let mut effects = self.speak(thread);
+        let mut effects = self.speak(now, thread);
         if self.voice.listens() == Some(thread) {
             self.voice.key = Some(Key {
                 at: now,
@@ -367,7 +367,7 @@ impl Model {
     }
 
     /// Listens for the thread or, if it does, no longer.
-    fn speak(&mut self, thread: ThreadId) -> Vec<Effect> {
+    fn speak(&mut self, now: Millis, thread: ThreadId) -> Vec<Effect> {
         let own = |of: &super::Thread| of.parent.is_none();
         if !self.settings.voice.on || !self.threads.get(&thread).is_some_and(own) {
             return Vec::new();
@@ -383,7 +383,7 @@ impl Model {
         let mut effects = self.end_dictation();
         effects.extend(self.capri.give_way());
         let number = self.voice.number();
-        let aim = self.aim_of_words(thread);
+        let aim = self.aim_of_words(now, thread);
         self.voice.captures.push(Capture {
             number,
             thread,
@@ -579,6 +579,8 @@ impl Model {
         let moves = |of: &&mut Capture| of.thread == from && of.sends.is_none();
         if let Some(capture) = captures.find(moves) {
             capture.thread = to;
+            // Nothing is asked there.
+            capture.aim = Aimed::default();
             if let Some(key) = voice.key.as_mut().filter(|key| key.thread == from) {
                 key.thread = to;
             }

@@ -69,7 +69,7 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
     let typed = signal(written(of));
     let kept = stored(of);
     let reach = element_ref();
-    let typing = Typing::new(reach);
+    let typing = Typing::of(reach, typed);
     cell()
         .px(px(CELL_PADDING))
         .focus_within(|s| s.bg(move || theme().card))
@@ -84,6 +84,7 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
         .child(
             input()
                 .element_ref(&reach)
+                .on_selection_change(move |to: &Selection| typing.selects(to))
                 .on_focus(move || typing.begins())
                 .label(format!("{name}, in dollars"))
                 .value(typed)

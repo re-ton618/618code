@@ -83,6 +83,8 @@ fn a_question_is_answered_in_words_though_an_approval_came_after_it() {
     agents::send(&mut app, &fake, agents::AUDIO, "Ask me");
     fake.says(asks("q1", "Which database?", json!({})));
     app.wait_for("text:Which database?").unwrap();
+    // It is read first.
+    seconds(&mut app, 1);
     app.type_text("label:Message", "Neither").unwrap();
     // The box says what comes of what is in it, and has no other way for it.
     app.wait_for(ANSWERS).unwrap();

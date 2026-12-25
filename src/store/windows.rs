@@ -30,7 +30,7 @@ impl Store {
                     has_keyboard: stored(false),
                     typed: stored(None),
                     types: stored(false),
-                    searched: stored(false),
+                    searched: stored(None),
                 })
             })
         })
@@ -189,11 +189,11 @@ impl Store {
     /// does.
     pub(crate) fn types(&self, window: WindowId, typed: Option<Typed>) {
         let handles = self.handles(window);
-        let searches = typed.is_some_and(|typed| typed.tab.is_none());
+        let searched = typed.filter(|typed| typed.tab.is_none());
         handles.types.replace(typed.is_some());
-        handles.searched.replace(searches);
+        handles.searched.replace(searched);
         // What was typed in before the search has it back after.
-        if !searches {
+        if searched.is_none() {
             handles.typed.replace(typed);
         }
     }
@@ -213,11 +213,7 @@ impl Store {
 
     fn last_typed(&self, window: WindowId) -> Option<Typed> {
         let handles = self.handles(window);
-        if handles.searched.get() {
-            let field = handles.search;
-            return Some(Typed { tab: None, field });
-        }
-        handles.typed.get()
+        handles.searched.get().or_else(|| handles.typed.get())
     }
 
     /// The field that has the window's keyboard or had it before a cell or
@@ -232,10 +228,15 @@ impl Store {
         (in_front && typed.field.node().is_some()).then_some(typed)
     }
 
-    /// Something that had the window's keyboard is over, the search or a
-    /// terminal: it goes back to where it was, a field or the pane.
-    pub(crate) fn give_back(&self, window: WindowId) {
-        self.handles(window).searched.replace(false);
+    /// The search is left: the keyboard goes back to where it was before.
+    pub(crate) fn leave_search(&self, window: WindowId) {
+        self.handles(window).searched.replace(None);
+        self.give_back(window);
+    }
+
+    /// Something that had the window's keyboard is over: it goes back to where
+    /// it was, a field or the pane.
+    pub(super) fn give_back(&self, window: WindowId) {
         if let Some(typed) = self.field_in_sight(window) {
             self.give_back_to(window, typed, || true);
             return;
@@ -259,7 +260,16 @@ impl Store {
         self.owner.run(|| {
             request_animation_frame(move |_| {
                 if is_free() && store.field_in_sight(window) == Some(typed) {
+                    let left = typed.left.replace(None);
+                    if let (Some(text), Some((was, _))) = (typed.text, &left) {
+                        text.set(was.clone());
+                    }
                     typed.field.focus();
+                    // Some select all that is in them, and the next letter
+                    // would take its place.
+                    if let Some((_, caret)) = left {
+                        typed.field.set_selection(caret, caret);
+                    }
                 }
             });
         });

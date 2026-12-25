@@ -186,7 +186,7 @@ fn what_names_no_command_is_a_message_and_what_harms_is_none() {
     // but the app's own.
     let is_own = |of: &Offer| of.kind == commands::Kind::App;
     assert!(commands::of(&model, LIMITS).iter().all(is_own));
-    let sent = say_to(&mut model, LIMITS, "/compact");
+    let sent = say_to(&mut model, LIMITS, "/etc/hosts");
     assert!(matches!(orders(&sent)[..], [Command::Reply { .. }]));
 }
 

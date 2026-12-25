@@ -435,6 +435,19 @@ pub(super) fn refusal_of(model: &Model, thread: ThreadId, draft: &Draft) -> Opti
     }
 }
 
+/// The command that is typed in the thread, where that is the agent's own or
+/// one it is known to refuse.
+pub(super) fn of_agent(model: &Model, thread: ThreadId) -> Option<String> {
+    let of = commanded(model, thread)?;
+    let whole = of.desk.draft.whole();
+    let (name, _) = command_in(whole.trim_start());
+    let mut refused = of.desk.setup.agent.refused().iter();
+    let is = !name.is_empty()
+        && !is_own(name)
+        && (find(model, thread, name).is_some() || refused.any(|(names, _)| names.contains(&name)));
+    is.then(|| name.to_owned())
+}
+
 /// What the agent knows as `name` in the thread's folder.
 pub(super) fn find<'a>(model: &'a Model, thread: ThreadId, name: &str) -> Option<&'a Slash> {
     let known = model.commands.known_in(model.desk(thread)?)?;

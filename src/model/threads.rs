@@ -101,7 +101,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
-            if let Some((was, recalled)) = model.type_in(target, text) {
+            if let Some((was, recalled)) = model.type_in(now, target, text) {
                 // A command that comes back is no reason to open the menu,
                 // which would keep the arrows.
                 if !recalled {
@@ -433,7 +433,7 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     });
                 }
                 let news = aside::News::of(&event);
-                reach = reach.max(of.apply(at, event));
+                reach = reach.max(of.may_ask(at, |of| of.apply(at, event)));
                 effects.extend(news.and_then(|news| of.hears(news)));
                 if ended {
                     effects.extend([Effect::SaveWork, Effect::ReadBranches]);

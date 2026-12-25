@@ -113,7 +113,10 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
             // It keeps the keyboard, and stays open for what is typed next.
         })
-        .on_selection_change(move |to: &Selection| selected.set(Some(*to)))
+        .on_selection_change(move |to: &Selection| {
+            typing.selects(to);
+            selected.set(Some(*to));
+        })
         .on_key_press(move |key: &str| {
             if key == "Escape" {
                 give_up(store, thread);

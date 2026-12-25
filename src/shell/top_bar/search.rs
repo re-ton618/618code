@@ -79,7 +79,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
             Found::Thread(thread) => {
                 here.show(Kind::Thread(thread));
                 change(String::new());
-                store.give_back(window);
+                store.leave_search(window);
             }
             // The strip in the thread has the keyboard then.
             Found::Said(hit) => {
@@ -90,7 +90,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
     };
     let give_up = move || {
         change(String::new());
-        store.give_back(window);
+        store.leave_search(window);
     };
     let step = move |by: isize| {
         let count = found.with_untracked(Vec::len);
@@ -130,6 +130,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
                 give_up();
             }
         })
+        .on_selection_change(move |to: &Selection| typing.selects(to))
         .on_focus(move || {
             typing.begins();
             focused.set(true);
@@ -145,7 +146,7 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
                 Some(found) => open(found),
                 // Nothing is called that: what is typed is to be changed.
                 None if searches.get_untracked() => {}
-                None => store.give_back(window),
+                None => store.leave_search(window),
             }
         })
         .placeholder("Search threads")

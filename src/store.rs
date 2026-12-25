@@ -168,8 +168,8 @@ struct Handles {
     typed: Stored<Option<Typed>>,
     /// It has it still, and not only had it.
     types: Stored<bool>,
-    /// The search has it, or had it after that field.
-    searched: Stored<bool>,
+    /// The search, where it has it or had it after that field.
+    searched: Stored<Option<Typed>>,
 }
 
 /// A field that one types in, and the tab it is in.
@@ -178,6 +178,12 @@ pub(crate) struct Typed {
     /// None for the search, which is over all tabs.
     pub(crate) tab: Option<Kind>,
     pub(crate) field: ElementRef,
+    /// What is in it, where it shows that otherwise once it is left.
+    pub(crate) text: Option<Signal<String>>,
+    /// Where the caret is, once that was told.
+    pub(crate) caret: Stored<Option<u32>>,
+    /// The text and the caret as it was left.
+    pub(crate) left: Stored<Option<(String, u32)>>,
 }
 
 impl PartialEq for Typed {

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
 
-use super::aim::Aimed;
+use super::aim::{Aim, Aimed};
 use super::aside::Aside;
 use super::context::Filled;
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
@@ -214,6 +214,9 @@ pub(crate) struct Thread {
     /// The user is not told what is new in it ([`super::news`]).
     pub(crate) muted: bool,
     pub(crate) desk: Desk,
+    /// What a text was meant for before the question that is open changed
+    /// last, and when that was ([`super::aim`]).
+    pub(super) aim_before: Option<(Aim, Millis)>,
     /// The permission and the limits its agent was last given, if it was told
     /// anything yet. Others take a new process.
     pub(super) runs_with: Option<(Permission, Limits)>,
@@ -290,6 +293,7 @@ impl Thread {
             archived: false,
             muted: false,
             desk,
+            aim_before: None,
             runs_with: None,
             allowed_always: false,
             runs_on: None,

@@ -139,6 +139,51 @@ fn it_goes_back_to_whichever_field_had_it_last() {
 }
 
 #[test]
+fn a_field_that_gets_it_back_goes_on_where_it_was() {
+    let mut app = open(&[8]);
+    app.set_viewport(size(px(1440.0), px(900.0))).unwrap();
+    app.press("label:Settings").unwrap();
+    app.press("label:Profiles").unwrap();
+    // They show it in another way once they are left, but not then.
+    for (field, before, letter) in [
+        ("label:Profile name >> nth=0", "Night ", "s"),
+        ("label:Warn at, in dollars >> nth=0", ".5", "2"),
+        ("label:Warn at, in dollars >> nth=0", "1", "2"),
+    ] {
+        app.clear(field).unwrap();
+        app.type_text(field, before).unwrap();
+        app.press("label:Usage limits").unwrap();
+        seconds(&mut app, 1);
+        app.press_key("escape").unwrap();
+        seconds(&mut app, 1);
+        app.press_char(letter).unwrap();
+        assert_eq!(all_typed(&app, [field]), [format!("{before}{letter}")]);
+    }
+}
+
+#[test]
+fn the_search_goes_on_after_a_terminal() {
+    let mut app = open(&[8]);
+    app.set_viewport(size(px(1440.0), px(900.0))).unwrap();
+    app.type_text(FIELD, "One").unwrap();
+    app.type_text("label:Search threads", "wi").unwrap();
+    app.press("label:Terminals").unwrap();
+    app.wait_for("label:Hide the terminal").unwrap();
+    seconds(&mut app, 1);
+    app.press_at("label:Hide the terminal", point(px(4.0), px(4.0)))
+        .unwrap();
+    seconds(&mut app, 1);
+    app.press_char("c").unwrap();
+    assert_eq!(
+        all_typed(&app, [FIELD, "label:Search threads"]),
+        ["One", "wic"]
+    );
+    // Left, it has it no more.
+    app.press_key("escape").unwrap();
+    is_written(&mut app, "the search");
+}
+
+#[test]
 fn nothing_under_an_open_terminal_gets_it() {
     let kept = json!({ "when_closed": "ask" }).to_string();
     let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), kept)]);

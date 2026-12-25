@@ -23,20 +23,42 @@ pub(crate) struct Typing {
 
 impl Typing {
     pub(crate) fn new(field: ElementRef) -> Self {
+        Self::of(field, None)
+    }
+
+    /// Of a field that shows its `text` in another way once it is left: it is
+    /// as it was typed when the field gets the keyboard back.
+    pub(crate) fn of(field: ElementRef, text: impl Into<Option<Signal<String>>>) -> Self {
         let tab = use_context::<Kind>();
         Self {
             here: here(),
-            typed: Typed { tab, field },
+            typed: Typed {
+                tab,
+                field,
+                text: text.into(),
+                caret: stored(None),
+                left: stored(None),
+            },
         }
     }
 
     pub(crate) fn begins(self) {
         let Here { store, window } = self.here;
+        self.typed.left.replace(None);
         store.types(window, Some(self.typed));
+    }
+
+    pub(crate) fn selects(self, to: &Selection) {
+        self.typed.caret.replace(Some(to.end));
     }
 
     pub(crate) fn ends(self) {
         let Here { store, window } = self.here;
+        let Typed {
+            text, caret, left, ..
+        } = self.typed;
+        let text = text.map(|text| text.get_untracked()).unwrap_or_default();
+        left.replace(caret.get().map(|caret| (text, caret)));
         store.typed(window, self.typed);
     }
 }
