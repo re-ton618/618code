@@ -213,9 +213,9 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
                         });
                         when(
                             move || marks.with(Marks::is_empty),
-                            move || markdown(thread, move || text.get()),
+                            move || markdown((thread, id), move || text.get()),
                         )
-                        .otherwise(move || marked(thread, text, marks))
+                        .otherwise(move || marked((thread, id), text, marks))
                         .into_element()
                     }
                 },
@@ -262,23 +262,28 @@ pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
         )
 }
 
-fn markdown(thread: ThreadId, text: impl Fn() -> SharedString + 'static) -> TextViewElement {
+/// `of` is the thread, and the entry the text is of.
+fn markdown(of: (ThreadId, EntryId), text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     let read = links::reader(markdown::options());
-    dressed(thread, text_view().document(move || read(text())))
+    dressed(of, text_view().document(move || read(text())))
 }
 
 /// The same with what is looked for marked.
-fn marked(thread: ThreadId, text: Memo<SharedString>, marks: Memo<Marks>) -> TextViewElement {
+fn marked(
+    of: (ThreadId, EntryId),
+    text: Memo<SharedString>,
+    marks: Memo<Marks>,
+) -> TextViewElement {
     let read = links::reader(markdown::options());
     let marked = text_view().document(move || {
         let document = read(text.get());
         marks.with(|marks| markdown::mark(document, marks))
     });
-    dressed(thread, marked)
+    dressed(of, marked)
 }
 
-fn dressed(thread: ThreadId, view: TextViewElement) -> TextViewElement {
-    let (pictures, place) = (Pictures::of(thread), use_context::<Place>());
+fn dressed((thread, entry): (ThreadId, EntryId), view: TextViewElement) -> TextViewElement {
+    let (pictures, place) = (Pictures::of(thread, entry), use_context::<Place>());
     view.options(markdown::options())
         .render_custom(move |node: &CustomNode| match node.name.as_str() {
             PICTURE => pictures.draw(node).into_element(),

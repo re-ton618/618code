@@ -13,7 +13,7 @@ use super::*;
 use crate::agents::Reached as Agents;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
-use crate::model::{Model, ThreadId, WindowId};
+use crate::model::{EntryId, Model, ThreadId, WindowId};
 use crate::remote::docs::Change;
 use crate::remote::link::{Carrier, Line, computer as desk};
 use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
@@ -92,17 +92,21 @@ fn Pocket(props: PocketProps) -> impl IntoElement {
     let waits = store.select(|model| format!("waits: {}", computer::on_its_way(model)));
     let says = store.last_line(id);
     let stays = store.stays_in_touch();
-    let picture = store.picture(id, "shot.png".into());
+    // The same address, in two texts.
+    let pictures = [0, 1].map(|entry| {
+        let picture = store.picture(id, EntryId(entry), "shot.png".into());
+        text(move || match picture.get() {
+            Picture::Looking => format!("picture {entry}: looks"),
+            Picture::Shown { width, height, .. } => format!("picture {entry}: {width} x {height}"),
+            Picture::Missing(why) => format!("picture {entry}: {why}"),
+        })
+    });
     view()
         .child(text(move || titles.get()))
         .child(text(move || waits.get()))
         .child(text(move || format!("says: {}", says.get())))
         .child(text(move || format!("stays: {:?}", stays.get())))
-        .child(text(move || match picture.get() {
-            Picture::Looking => "picture: looks".to_owned(),
-            Picture::Shown { width, height, .. } => format!("picture: {width} x {height}"),
-            Picture::Missing(why) => format!("picture: {why}"),
-        }))
+        .children(pictures)
         .child(press(
             "Scan",
             vec![Message::Computer(ComputerMessage::CodeGiven(
@@ -360,39 +364,85 @@ fn the_computer_is_looked_for_again_once_another_did_not_let_the_phone_in() {
     );
 }
 
+fn png(width: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let drawn = image::DynamicImage::new_rgb8(width, 3);
+    drawn.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+/// Texts of the thread that say these, of which the last may go on.
+fn says(texts: &[&str], goes_on: bool) -> Event {
+    let entry = |(at, text): (usize, &&str)| {
+        let streaming = goes_on && at + 1 == texts.len();
+        let kind = json!({ "assistant": { "text": text, "streaming": streaming } });
+        json!([at, { "at": 5, "kind": kind }])
+    };
+    let entries: Vec<_> = texts.iter().enumerate().map(entry).collect();
+    let said = json!({ "thread": 1, "length": texts.len(), "anew": true, "entries": entries });
+    Event::Told(ToPhone::Said(serde_json::from_value(said).unwrap()))
+}
+
+/// The picture that is asked for, by the entry it is in.
+fn asked(orders: Vec<LineOrder>) -> Option<(u64, u32)> {
+    orders.into_iter().find_map(|order| match order {
+        LineOrder::Ask(number, Want::Picture { entry, address, .. }) => {
+            assert_eq!(address, "shot.png");
+            Some((number, entry))
+        }
+        _ => None,
+    })
+}
+
 #[test]
 fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    let png = image::ImageFormat::Png;
-    let drawn = image::DynamicImage::new_rgb8(4, 3);
-    drawn.write_to(&mut bytes, png).unwrap();
     let folder = Folder::new("phone-pictures", &[("a", "")]);
     let storage = MemoryStorage::new(None);
     let mut phone = Phone::start_in(storage.clone(), Some(folder.to_path_buf()));
     phone.tells([Event::Paired(desk())]);
-    assert!(
-        !phone
-            .orders()
-            .iter()
-            .any(|of| matches!(of, LineOrder::Ask(..)))
-    );
-    phone.app.wait_for("text:picture: looks").unwrap();
+    assert_eq!(asked(phone.orders()), None);
+    phone.app.wait_for("text:picture 0: looks").unwrap();
     phone.tells([Event::Came]);
     phone.tells(all());
-    let asked = |orders: Vec<LineOrder>| {
-        orders.into_iter().find_map(|order| match order {
-            LineOrder::Ask(number, Want::Picture { address, .. }) => Some((number, address)),
-            _ => None,
-        })
-    };
-    let (number, address) = asked(phone.orders()).expect("it is asked for");
-    assert_eq!(address, "shot.png");
-    phone.tells([Event::Given(number, Ok(bytes.into_inner()))]);
-    phone.app.wait_for("text:picture: 4 x 3").unwrap();
+    phone.app.press("label:Open").unwrap();
+    phone.tells([says(&["One."], false)]);
+    let (number, _) = asked(phone.orders()).expect("it is asked for");
+    phone.tells([Event::Given(number, Ok(png(4)))]);
+    phone.app.wait_for("text:picture 0: 4 x 3").unwrap();
+
+    // Another text has another one at the same address, also as it is written.
+    phone.tells([says(&["One.", "Two"], true)]);
+    let (number, entry) = asked(phone.orders()).expect("it is asked for");
+    assert_eq!(entry, 1);
+    phone.tells([Event::Given(number, Ok(png(6)))]);
+    phone.app.wait_for("text:picture 1: 6 x 3").unwrap();
+    // The one it ends with may be another still, and is there until that is.
+    phone.tells([says(&["One.", "Two."], false)]);
+    let (number, entry) = asked(phone.orders()).expect("it is asked for");
+    assert_eq!(entry, 1);
+    assert_eq!(
+        phone
+            .app
+            .screen()
+            .texts()
+            .iter()
+            .filter(|of| **of == "picture 1: 6 x 3")
+            .count(),
+        1
+    );
+    phone.tells([Event::Given(number, Ok(png(8)))]);
+    phone.app.wait_for("text:picture 1: 8 x 3").unwrap();
+    phone.app.wait_for("text:picture 0: 4 x 3").unwrap();
     drop(phone);
 
     let mut phone = Phone::start_in(storage, Some(folder.to_path_buf()));
-    phone.app.wait_for("text:picture: 4 x 3").unwrap();
     phone.tells([Event::Came]);
+    phone.app.press("label:Open").unwrap();
+    phone.tells([says(&["One.", "Two."], false)]);
+    phone.app.wait_for("text:picture 0: 4 x 3").unwrap();
+    phone.app.wait_for("text:picture 1: 8 x 3").unwrap();
     assert_eq!(asked(phone.orders()), None);
+    // The computer started again and has another text under that number.
+    phone.tells([says(&["One.", "Else."], false)]);
+    assert_eq!(asked(phone.orders()).map(|(_, entry)| entry), Some(1));
 }

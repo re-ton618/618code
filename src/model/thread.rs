@@ -475,8 +475,9 @@ impl Thread {
         if self.limit == Some(CameTo::Limit) {
             self.waits_at_limit();
         }
-        // It is no news.
+        // It is no news, and its pictures are what they were by now.
         self.seen();
+        drop(self.conversation.take_pictured());
         self.changed_at = changed_at;
     }
 

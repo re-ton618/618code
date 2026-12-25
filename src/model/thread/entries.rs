@@ -81,6 +81,7 @@ impl Thread {
                 EntryKind::Assistant { streaming, .. } => *streaming = false,
                 _ => {}
             }
+            self.conversation.is_written();
         }
     }
 

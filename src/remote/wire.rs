@@ -315,10 +315,11 @@ impl From<Choice> for Decision {
 pub(crate) enum Want {
     /// All of an entry of which much was left out, as an [`Entry`] in JSON.
     Entry { thread: u32, entry: u32 },
-    /// The picture at this address in a text of the thread's, its longer side
-    /// no longer than `most`: the bytes of a file.
+    /// The picture at this address in a text of the thread's, as it was when that
+    /// was written, its longer side no longer than `most`: the bytes of a file.
     Picture {
         thread: u32,
+        entry: u32,
         address: String,
         most: u32,
     },

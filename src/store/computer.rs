@@ -9,14 +9,13 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nsh_core::element::desktop::on_app_quit;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
-use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
@@ -25,7 +24,7 @@ use super::{CLOCK_TICK, FRAME, Store};
 use crate::files::names::Names;
 use crate::model::computer::{self, Heard, Message as ComputerMessage, Order};
 use crate::model::hints::{self, Message as HintMessage, There};
-use crate::model::{Effect, Message, ProjectId, ThreadId, select};
+use crate::model::{Effect, EntryId, Message, ProjectId, ThreadId, select};
 use crate::pictures::{self, Found};
 use crate::remote::link::phone::{Event, Order as LineOrder};
 use crate::remote::wire::{SPEAKS, ToComputer, Want};
@@ -87,6 +86,7 @@ impl Store {
         self.reached_by.with(|of| of.orders = Some(line.orders));
         spawn(self.hear_computer(line.events));
         self.reach_computer();
+        self.tidy_pictures();
         spawn(async move {
             loop {
                 let link = device::next_link().await;
@@ -266,7 +266,7 @@ impl Store {
                 self.reached_by.with(|of| of.is_new = false);
                 storage::forget_computer();
                 close_all_notifications();
-                if let Some(folder) = pictures_in() {
+                if let Some(folder) = self.pictures_in() {
                     // There may be none.
                     drop(blocking(move || drop(fs::remove_dir_all(folder))));
                 }
@@ -340,47 +340,27 @@ impl Store {
         effects.into_iter().filter(does).collect()
     }
 
-    /// The picture at `address` in a text of the thread, from the computer, once:
-    /// it stays in the app's cache. None while the computer is not there, and it
-    /// is asked for again as it is.
+    /// The picture at `address` in this text of the thread, from the computer,
+    /// which goes into `keeps`. None while the computer is not there, and it is
+    /// asked for again as it is.
     pub(super) async fn picture_there(
         self,
         thread: ThreadId,
-        address: SharedString,
-        was_broken: bool,
+        entry: EntryId,
+        address: &SharedString,
+        keeps: PathBuf,
     ) -> Option<Result<Found, String>> {
-        let computer = self.peek(computer::reached)?;
-        let Some(folder) = pictures_in() else {
-            return Some(Err("This phone gives the app no folder.".to_owned()));
-        };
-        let name = format!("{} {} {address}", String::from(computer), thread.0);
-        let name = Sha256::digest(name.as_bytes());
-        let name: String = name.iter().map(|byte| format!("{byte:02x}")).collect();
-        let file = folder.join(name);
-        let kept = file.clone();
-        if !was_broken && let Ok(found) = looked(false, move || look_in(&kept)).await {
-            return Some(Ok(found));
-        }
         let wanted = self.ask_computer(Want::Picture {
             thread: thread.0,
+            entry: entry.0,
             address: address.to_string(),
             most: MOST_PIXELS,
         });
-        let bytes = match wanted.await {
-            Ok(bytes) => bytes,
-            Err(_) if !self.peek(computer::is_there) => return None,
-            Err(why) => return Some(Err(why)),
-        };
-        let keep = move || {
-            // Whole or not at all: the app may end meanwhile.
-            let part = file.with_extension("part");
-            let kept = fs::create_dir_all(&folder)
-                .and_then(|()| fs::write(&part, bytes))
-                .and_then(|()| fs::rename(&part, &file));
-            kept.map_err(|error| error.to_string())?;
-            look_in(&file)
-        };
-        Some(looked(was_broken, keep).await)
+        match wanted.await {
+            Ok(bytes) => Some(looked(move || pictures::put(&bytes, &keeps)).await),
+            Err(_) if !self.peek(computer::is_there) => None,
+            Err(why) => Some(Err(why)),
+        }
     }
 
     fn no_names(&self, project: ProjectId) {
@@ -424,15 +404,6 @@ impl Store {
             }
         });
     }
-}
-
-/// Where the pictures are that were on the computer.
-fn pictures_in() -> Option<PathBuf> {
-    Some(device::cache_dir()?.join("pictures"))
-}
-
-fn look_in(file: &Path) -> Result<Found, String> {
-    pictures::look(&file.to_string_lossy(), None, None)
 }
 
 #[cfg(test)]

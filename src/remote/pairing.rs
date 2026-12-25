@@ -25,6 +25,9 @@ const VERSION: u8 = 1;
 const SUM: usize = 4;
 /// The most addresses that are told of a place.
 pub(crate) const MOST_ADDRESSES: usize = 6;
+/// How many of them a code has, the likeliest: the others are told once the two
+/// are in touch. With those its picture has four pixels for each of its squares.
+const IN_A_CODE: usize = 3;
 /// The most letters of what a device is called.
 const MOST_NAME: usize = 60;
 
@@ -132,7 +135,7 @@ impl Display for Code {
             bytes.push(text.len() as u8);
             bytes.extend(text.as_bytes());
         }
-        for address in place.addresses.iter().take(MOST_ADDRESSES) {
+        for address in place.addresses.iter().take(IN_A_CODE) {
             match address.ip() {
                 IpAddr::V4(ip) => {
                     bytes.push(4);
