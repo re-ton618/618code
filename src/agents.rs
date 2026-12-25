@@ -25,6 +25,7 @@ use crate::agent::{
     TurnSetup,
 };
 use crate::model::catalog::Catalog;
+use crate::model::skills::{Ask, Told};
 use crate::omp::process::{Frame, Installed, Programs};
 use crate::omp::{self, Omp};
 use crate::pi::{self, Pi};
@@ -105,6 +106,21 @@ impl Reached {
         };
         catalog.program = program.path().unwrap_or_default().into();
         Ok(catalog)
+    }
+
+    /// Has `agent` do what is asked of its skills and MCP servers, in `folder`
+    /// or, without one, for all. It waits for the answer.
+    pub(crate) fn skills(
+        &self,
+        agent: Agent,
+        folder: Option<&str>,
+        ask: &Ask,
+    ) -> Result<Told, String> {
+        let program = &**self.of(agent);
+        match agent {
+            Agent::Omp => omp::skills::ask(program, folder, ask),
+            Agent::Pi => Err(format!("{} manages its skills itself.", agent.name())),
+        }
     }
 
     /// What can be typed after a slash to `agent` in `folder`. It waits for

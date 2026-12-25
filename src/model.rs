@@ -53,6 +53,7 @@ pub(crate) mod saved;
 pub(crate) mod search;
 pub(crate) mod select;
 pub(crate) mod settings;
+pub(crate) mod skills;
 pub(crate) mod steering;
 pub(crate) mod subagents;
 pub(crate) mod tabs;
@@ -107,6 +108,7 @@ pub(crate) struct Model {
     pub(crate) terminals: terminals::State,
     pub(crate) usage: usage::State,
     pub(crate) last_turns: last_turn::State,
+    pub(crate) skills: skills::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
     pub(crate) background: background::State,
@@ -138,6 +140,7 @@ pub(crate) enum Message {
     Usage(usage::Message),
     LastTurn(last_turn::Message),
     Background(background::Message),
+    Skills(skills::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -256,6 +259,8 @@ pub(crate) enum Effect {
     TypeRun(TerminalId),
     /// Tells the user what is new.
     News(news::Order),
+    /// Asks an agent for its skills and MCP servers, or changes them.
+    Skills(skills::Order),
 }
 
 /// Who is to hear of an update.
@@ -317,6 +322,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Usage(message) => usage::update(model, now, message),
         Message::LastTurn(message) => last_turn::update(model, message),
         Message::Background(message) => background::update(model, now, message),
+        Message::Skills(message) => skills::update(model, message),
         Message::Key {
             window,
             action,
@@ -402,6 +408,7 @@ impl Model {
             terminals: terminals::State::default(),
             usage: usage::State::default(),
             last_turns: work.last_turns(epoch),
+            skills: skills::State::default(),
             opening: None,
             background: background::State::default(),
             search: search::State::default(),

@@ -6,6 +6,7 @@ mod engine;
 mod key;
 mod server;
 
+pub(super) use key::field;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -144,7 +145,7 @@ fn language_row() -> View {
 }
 
 /// A cell of a row that only says something.
-fn says(said: impl Into<SharedString>) -> View {
+pub(super) fn says(said: impl Into<SharedString>) -> View {
     let said: SharedString = said.into();
     view()
         .flex_1()

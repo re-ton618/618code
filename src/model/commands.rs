@@ -87,6 +87,11 @@ impl State {
         true
     }
 
+    /// What the agent knows is to be asked for anew, in every folder.
+    pub(in crate::model) fn forget(&mut self, agent: Agent) {
+        self.known.retain(|(_, of), _| *of != agent);
+    }
+
     /// What the agent of the thread knows in its folder.
     fn known_in(&self, thread: &Desk) -> Option<&Slashes> {
         self.known.get(&(thread.project, thread.setup.agent))

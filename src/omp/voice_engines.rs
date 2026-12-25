@@ -190,6 +190,11 @@ pub(super) fn write(folder: &Path, name: &str, contents: &str) -> Result<String,
     Ok(at.to_string_lossy().into_owned())
 }
 
+/// Writes a file for OMP that has nothing to do with speech.
+pub(super) fn keep(name: &str, contents: &str) -> Result<String, String> {
+    write(&folder(), name, contents)
+}
+
 /// Where a file of this name goes that only the app is to read.
 pub(super) fn file(name: &str) -> Result<PathBuf, String> {
     let folder = folder();

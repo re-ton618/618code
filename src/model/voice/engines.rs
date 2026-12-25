@@ -88,6 +88,11 @@ impl Secret {
         whole.then(|| Self(key.to_owned()))
     }
 
+    /// Anything that is not to be told, though it is no key.
+    pub(crate) fn any(typed: &str) -> Self {
+        Self(typed.to_owned())
+    }
+
     /// In place of a key that is to be gone: OMP can be given another, not
     /// none.
     fn none() -> Self {

@@ -17,6 +17,7 @@ mod message;
 mod news;
 mod pi;
 mod run;
+mod skills_page;
 mod subagents;
 mod terminals;
 mod turns;

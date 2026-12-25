@@ -24,6 +24,7 @@ pub(crate) mod power;
 pub(crate) mod process;
 mod reading;
 pub(crate) mod sessions;
+pub(crate) mod skills;
 pub(crate) mod sound;
 mod steering;
 mod subagents;

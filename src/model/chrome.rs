@@ -10,7 +10,7 @@ use super::conversation::EntryKind;
 use super::pace::{self, Place};
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
-use super::{catalog, news, search, select};
+use super::{catalog, news, search, select, skills};
 use crate::agent::{Ability, RequestId, Usage, UsageWindow};
 
 /// From here on a limit is nearly used up.
@@ -40,15 +40,17 @@ pub(crate) enum Category {
     About,
     Background,
     Notifications,
+    Skills,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
         Self::Subagents,
+        Self::Skills,
         Self::Voice,
         Self::Capri,
         Self::Keybinds,
@@ -69,7 +71,13 @@ impl Category {
             Self::About => "About",
             Self::Background => "Background",
             Self::Notifications => "Notifications",
+            Self::Skills => "Skills & MCP",
         }
+    }
+
+    /// Whether there is anything to set on it.
+    fn is_there(self, model: &Model) -> bool {
+        self != Self::Skills || skills::agent(model).is_some()
     }
 }
 
@@ -112,6 +120,22 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
 }
 
 // Selects.
+
+/// The pages of Settings there are.
+pub(crate) fn categories(model: &Model) -> Vec<Category> {
+    let all = Category::ALL.into_iter();
+    all.filter(|of| of.is_there(model)).collect()
+}
+
+/// The one that shows.
+pub(crate) fn category(model: &Model) -> Category {
+    let chosen = model.chrome.category;
+    if chosen.is_there(model) {
+        chosen
+    } else {
+        Category::default()
+    }
+}
 
 /// What is typed in the search of `window`.
 pub(crate) fn search(model: &Model, window: WindowId) -> &str {

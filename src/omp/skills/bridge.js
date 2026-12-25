@@ -1,0 +1,459 @@
+// Lists and changes OMP's skills and MCP servers, from inside OMP.
+//
+// `omp models` loads this as an extension, without a session: it reads one
+// request, a JSON object on a line, answers with one and ends the process.
+// Which skills and servers there are, which of them a thread gets, the locks
+// and the rules for names are OMP's own code, so that the app tells what OMP
+// would do and not what it thinks OMP does.
+//
+// How the files are changed is in `splices.js`.
+//
+// No value of a server's environment or headers leaves this process.
+
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { initializeWithSettings, loadCapability, reset } from "@oh-my-pi/pi-coding-agent/discovery";
+import { all, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
+import { connectToServer, disconnectServer, listTools } from "@oh-my-pi/pi-coding-agent/mcp/client";
+import {
+  isBrowserMCPServer,
+  loadAllMCPConfigs,
+  mcpServerOverrideLists,
+  validateServerConfig,
+} from "@oh-my-pi/pi-coding-agent/mcp/config";
+import { validateServerName } from "@oh-my-pi/pi-coding-agent/mcp/config-writer";
+import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
+import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent";
+import { parseFrontmatter } from "@oh-my-pi/pi-utils/frontmatter";
+
+import { attempt, editServers, editSettings, read, same } from "./splices.js";
+
+const OFF = "disabledExtensions";
+const ON = "enabledExtensions";
+const HIDDEN = "\u2022\u2022\u2022";
+/** The most a skill may be: a folder chosen by mistake is not copied. */
+const MOST_FILES = 2000;
+const MOST_BYTES = 50 * 1024 * 1024;
+/** How long a server has to answer when it is tried. */
+const TRIES = 45_000;
+
+const exists = (at) => fs.lstat(at).then(() => true, () => false);
+
+// What there is.
+
+/** What OMP's settings say in `folder`, read anew. */
+async function look(folder) {
+  // OMP keeps what it read, and does not hear of what is written here.
+  reset();
+  const settings = await Settings.loadReadOnly({ cwd: folder });
+  initializeWithSettings(settings);
+  const agentDir = settings.getAgentDir();
+  const get = (id) => lookup(id)?.get(settings);
+  const listed = (of, key) => (Array.isArray(of?.[key]) ? of[key] : []);
+  const every = settings.getGlobalSettings();
+  const on = get(ON) ?? [];
+  let config = path.join(agentDir, "config.yml");
+  const other = path.join(agentDir, "config.yaml");
+  if (!(await exists(config)) && (await exists(other))) config = other;
+  return {
+    folder,
+    settings,
+    agentDir,
+    get,
+    config,
+    ownConfig: path.join(folder, ".omp", "config.yml"),
+    servers: path.join(agentDir, "mcp.json"),
+    ownServers: path.join(folder, ".omp", "mcp.json"),
+    // In each list for all folders, and what is off in this one.
+    all: { [OFF]: listed(every, OFF), [ON]: listed(every, ON) },
+    off: (get(OFF) ?? []).filter((id) => !on.includes(id)),
+    roots: {
+      explicit: [],
+      mode: "merge",
+      configured: get("extensions") ?? [],
+      configuredLevel: settings.extensionsSourceLevel(),
+    },
+  };
+}
+
+/** Whose tool something is of: none for OMP's own, and a file at the folder's root by its name. */
+const by = ({ provider, providerName, path: at }) => {
+  if (provider === "native") return "";
+  return provider === "mcp-json" ? path.basename(at) : (providerName ?? provider);
+};
+
+async function skillsIn(now) {
+  const chosen = {};
+  for (const setting of all()) {
+    if (setting.id.startsWith("skills.")) chosen[setting.id.slice(7)] = setting.get(now.settings);
+  }
+  const common = { cwd: now.folder, extensionRoots: now.roots };
+  const active = await loadSkills({ ...chosen, ...common, disabledExtensions: now.off });
+  const every = await loadSkills({
+    ...common,
+    customDirectories: chosen.customDirectories,
+    disabledExtensions: [],
+  });
+  const roots = [path.join(now.agentDir, "skills"), path.join(now.folder, ".omp", "skills")];
+  const skills = await Promise.all(
+    every.skills.map(async (skill) => {
+      const raw = await rawName(skill);
+      const ids = [...new Set([`skill:${skill.name}`, `skill:${raw}`])];
+      const everywhere = !ids.some((id) => now.all[OFF].includes(id) && !now.all[ON].includes(id));
+      const here = active.skills.some((of) => of.filePath === skill.filePath);
+      const listed = ids.some((id) => now.off.includes(id));
+      return {
+        kind: "skill",
+        name: skill.name,
+        about: skill.description.split(/\s+/).join(" ").trim(),
+        path: skill.filePath,
+        level: skill._source.level === "project" ? "folder" : "all",
+        by: by(skill._source),
+        all: skill._source.level === "project" && everywhere ? null : everywhere,
+        here,
+        why: here || listed ? "" : "OMP's other settings for skills leave it out.",
+        removable:
+          skill._source.provider === "native" && roots.includes(path.dirname(path.dirname(skill.filePath))),
+        ids,
+      };
+    }),
+  );
+  return { skills, problems: every.warnings.map((of) => of.message) };
+}
+
+async function rawName(skill) {
+  const { frontmatter } = parseFrontmatter(await read(skill.filePath), { level: "off" });
+  const name = frontmatter?.name;
+  return typeof name === "string" && name ? name : path.basename(skill.baseDir);
+}
+
+async function serversIn(now) {
+  const text = await read(now.servers);
+  const lists = mcpServerOverrideLists(attempt(() => JSON.parse(text)) ?? {});
+  const active = await loadAllMCPConfigs(now.folder, {
+    enableProjectConfig: now.get("mcp.enableProjectConfig"),
+    allowedServers: now.get("mcp.allowedServers"),
+    extensionRoots: now.roots,
+    settings: now.settings,
+    filterExa: false,
+    filterBrowser: false,
+  });
+  const found = await loadCapability("mcps", {
+    cwd: now.folder,
+    extensionRoots: now.roots,
+    includeDisabled: true,
+    disabledExtensions: [],
+  });
+  const own = [now.agentDir, path.join(now.folder, ".omp")];
+  const browses = now.get("browser.enabled") !== false;
+  const first = new Set();
+  const servers = found.all.map((of) => {
+    const id = `mcp:${of.name}`;
+    const { level, provider, path: at } = of._source;
+    const second = first.has(of.name);
+    first.add(of.name);
+    const native = provider === "native";
+    const inFolder = level === "project";
+    const refused = lists.disabledServers.has(of.name);
+    const itself = of.enabled !== false || lists.enabledServers.has(of.name);
+    const listed = now.all[OFF].includes(id) && !now.all[ON].includes(id);
+    const everywhere = !refused && !listed && (inFolder || itself);
+    const loaded = active.sources?.[of.name]?.path === at && Object.hasOwn(active.configs, of.name);
+    const replaced = loaded && browses && isBrowserMCPServer(of.name, active.configs[of.name]);
+    const here = loaded && !replaced;
+    let why = "";
+    if (replaced) why = "OMP uses its own browser in its place.";
+    else if (!here && second) why = "Another server of this name comes before it.";
+    else if (!here && refused) why = "all";
+    else if (!here && !inFolder && !itself) why = "all";
+    else if (!here && !native && !itself) why = "It is turned off in its own file.";
+    else if (!here && itself && !now.off.includes(id)) {
+      const other = of._shadowed
+        ? "It is the same as another one here, by another name."
+        : "OMP's other settings leave it out.";
+      why = active.drops?.[of.name]?.reason ?? other;
+    }
+    return {
+      kind: "server",
+      name: of.name,
+      about: "",
+      path: at,
+      level: inFolder ? "folder" : "all",
+      by: by(of._source),
+      all: inFolder && everywhere ? null : everywhere,
+      here,
+      why,
+      removable: native && own.includes(path.dirname(at)),
+      runs: of.command ? veiled([of.command, ...(of.args ?? []).map(String)]) : [],
+      address: of.url ? addressOf(of.url) : "",
+      env: Object.keys(of.env ?? {}),
+      headers: Object.keys(of.headers ?? {}),
+      ids: [id],
+      native,
+      inFolder,
+      itself,
+    };
+  });
+  return { servers, problems: found.warnings };
+}
+
+const SECRET = /key|token|secret|passw|auth|bearer|credential|header/i;
+const known = (word) =>
+  /^(sk|pk|rk|ghp|gho|ghs|github_pat|glpat|xox[a-z]|AKIA|Bearer)[-_ A-Za-z0-9]/.test(word) ||
+  (/^[\w-]{24,}$/.test(word) && /\d/.test(word) && /[A-Za-z]/.test(word));
+
+/** The words of a command, without what may be a key. */
+function veiled(words) {
+  return words.map((word, at) => {
+    const before = at > 1 ? words[at - 1] : "";
+    if (/^--?\w/.test(before) && !before.includes("=") && SECRET.test(before)) return HIDDEN;
+    const [, name] = /^([^=\s]+)=/.exec(word) ?? [];
+    if (name && (SECRET.test(name) || known(word.slice(name.length + 1)))) return `${name}=${HIDDEN}`;
+    if (/^[a-z][\w+.-]*:\/\//i.test(word)) return addressOf(word);
+    return known(word) ? HIDDEN : word;
+  });
+}
+
+/** An address without a password, a query or what looks like a key. */
+function addressOf(url) {
+  const of = attempt(() => new URL(url));
+  if (!of) return HIDDEN;
+  const parts = of.pathname.split("/").map((part) => (known(part) ? HIDDEN : part));
+  return `${of.protocol}//${of.host}${parts.join("/")}${of.search ? `?${HIDDEN}` : ""}`;
+}
+
+async function list(folder) {
+  const now = await look(folder);
+  const { skills, problems } = await skillsIn(now);
+  const { servers, problems: more } = await serversIn(now);
+  return { now, items: [...skills, ...servers], problems: [...new Set([...problems, ...more])] };
+}
+
+async function find(folder, { kind, name, path: at }) {
+  const { now, items } = await list(folder);
+  const item = items.find((of) => of.kind === kind && of.name === name && of.path === at);
+  if (!item) throw new Error(`${name} is not there any more.`);
+  return { now, item };
+}
+
+// Changes.
+
+async function turn(folder, request) {
+  const { now, item } = await find(folder, request);
+  const { on } = request;
+  const [ids, id] = [item.ids, item.ids[0]];
+  const lists = (key) => ids.map((of) => [key, of]);
+  if (request.scope === "all") {
+    if (item.kind === "server") {
+      const native = item.native && !item.inFolder;
+      if (native) await editServers(item.path, enabled(item, on));
+      // Lists of names, in the file for all: what is not OMP's to write is off
+      // by the first, and on by the second where its own file has it off.
+      const [refused, forced] = [!on && !native, on && !native && !item.itself];
+      await editServers(now.servers, (text) => {
+        const lists = [["disabledServers", refused, on], ["enabledServers", forced, !on]];
+        return lists.flatMap(([key, into, out]) => {
+          const list = names(text, key);
+          const has = list.includes(item.name);
+          if (into && !has) return [[[key], [...list, item.name]]];
+          if (!out || !has) return [];
+          const left = list.filter((of) => of !== item.name);
+          return [[[key], left.length ? left : undefined]];
+        });
+      });
+      if (on) await editSettings(now.config, lists(OFF), []);
+      return;
+    }
+    await editSettings(now.config, lists(on ? OFF : ON), on ? [] : [[OFF, id]]);
+    return;
+  }
+  if (!folder) throw new Error("There is no folder to change it for.");
+  if (on) {
+    if (item.native && item.inFolder) await editServers(item.path, enabled(item, true));
+    await editSettings(now.ownConfig, lists(OFF), []);
+    const left = (await look(folder)).off;
+    const still = ids.filter((of) => left.includes(of));
+    if (still.length) await editSettings(now.ownConfig, [], still.map((of) => [ON, of]), now.all);
+  } else if (item.native && item.inFolder) {
+    await editServers(item.path, enabled(item, false));
+  } else {
+    if (now.all[ON].includes(id)) {
+      throw new Error(`${now.config} keeps it on for every folder, under ${ON}. Take it out there first.`);
+    }
+    await editSettings(now.ownConfig, lists(ON), [[OFF, id]], now.all);
+  }
+}
+
+const names = (of, key) => (Array.isArray(of[key]) ? of[key] : []);
+
+/** What turns a server on or off in the file it is in. */
+const enabled = (item, on) => (text) => {
+  const server = text.mcpServers?.[item.name];
+  if (!server) throw new Error(`${item.name} is not in ${item.path} any more.`);
+  if (on ? server.enabled !== false : server.enabled === false) return [];
+  return [[["mcpServers", item.name, "enabled"], on ? undefined : false]];
+};
+
+async function remove(folder, request) {
+  const { item } = await find(folder, request);
+  if (!item.removable) throw new Error(`${item.name} was not added in OMP, so it is not removed here.`);
+  if (item.kind === "server") return editServers(item.path, [[["mcpServers", item.name], undefined]]);
+  const at = path.dirname(item.path);
+  // What a link leads to is not OMP's.
+  if ((await fs.lstat(at)).isSymbolicLink()) await fs.unlink(at);
+  else await fs.rm(at, { recursive: true });
+}
+
+async function addSkill(folder, { from, scope }) {
+  const now = await look(folder);
+  let source = from.trim().replace(/^~(?=\/|$)/, os.homedir());
+  if (!path.isAbsolute(source)) throw new Error("Give the whole path, from / or ~ on.");
+  source = path.resolve(source);
+  const of = await fs.stat(source).catch(() => null);
+  if (!of) throw new Error(`${from} is not there.`);
+  const file = of.isDirectory() ? path.join(source, "SKILL.md") : source;
+  if (of.isDirectory() && !(await exists(file))) throw new Error("There is no SKILL.md in this folder.");
+  if (!of.isDirectory() && !/\.md$/i.test(source)) {
+    throw new Error("A skill is a Markdown file, or a folder with a SKILL.md.");
+  }
+  if ((await fs.stat(file)).size > MOST_BYTES) throw new Error("This file is too large for a skill.");
+  const { frontmatter } = parseFrontmatter(await fs.readFile(file, "utf8"), { level: "off" });
+  if (typeof frontmatter?.description !== "string" || !frontmatter.description.trim()) {
+    throw new Error("It has no description at its top, between lines of ---, that says when to use it.");
+  }
+  if (frontmatter.enabled === false) {
+    throw new Error("It has \u201cenabled: false\u201d at its top, so OMP would pass it over.");
+  }
+  const own = path.basename(file).replace(/\.md$/i, "");
+  const base = own.toLowerCase() === "skill" ? path.basename(path.dirname(file)) : own;
+  const name = String(frontmatter.name || base);
+  if (!/^[\w][\w.-]*$/.test(name)) {
+    throw new Error(`\u201c${name}\u201d is no name for a skill: use letters, digits and dashes.`);
+  }
+  if (of.isDirectory()) await fits(source);
+  const root = path.join(scope === "all" ? now.agentDir : path.join(folder, ".omp"), "skills");
+  const at = path.join(root, name);
+  if (at === source || at.startsWith(source + path.sep)) throw new Error("It is there already.");
+  await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  await fs.mkdir(at).catch((error) => {
+    throw error?.code === "EEXIST" ? new Error(`There is a skill called ${name} there already.`) : error;
+  });
+  try {
+    if (of.isDirectory()) {
+      const filter = (each) => path.basename(each) !== ".git";
+      await fs.cp(source, at, { recursive: true, verbatimSymlinks: true, filter });
+    } else await fs.copyFile(source, path.join(at, "SKILL.md"));
+  } catch (error) {
+    await fs.rm(at, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Whether a folder is no more than a skill may be. */
+async function fits(folder) {
+  let [files, bytes] = [0, 0];
+  const walk = async (at) => {
+    for (const entry of await fs.readdir(at, { withFileTypes: true })) {
+      if (entry.name === ".git") continue;
+      const each = path.join(at, entry.name);
+      if (entry.isDirectory()) await walk(each);
+      else bytes += (await fs.lstat(each)).size;
+      if (++files > MOST_FILES || bytes > MOST_BYTES) throw new Error("This folder is too large for a skill.");
+    }
+  };
+  await walk(folder);
+}
+
+async function addServer(folder, { name, server: given, scope }) {
+  const now = await look(folder);
+  // In the order OMP writes them, and people read them.
+  const order = ["type", "command", "args", "url", "env", "headers"];
+  const server = Object.fromEntries(order.filter((key) => key in given).map((key) => [key, given[key]]));
+  const wrong = validateServerName(name) ?? validateServerConfig(name, server)[0];
+  if (wrong) throw new Error(wrong);
+  const at = scope === "all" ? now.servers : now.ownServers;
+  await editServers(at, (text) => {
+    if (text.mcpServers?.[name]) throw new Error(`There is a server called ${name} there already.`);
+    return [[["mcpServers", name], server]];
+  });
+}
+
+/** Starts a server that is on here, asks it for its tools and lets it go. */
+async function check(folder, { name }) {
+  const now = await look(folder);
+  const { configs } = await loadAllMCPConfigs(now.folder, {
+    enableProjectConfig: now.get("mcp.enableProjectConfig"),
+    allowedServers: now.get("mcp.allowedServers"),
+    extensionRoots: now.roots,
+    settings: now.settings,
+    filterExa: false,
+    filterBrowser: false,
+  });
+  const config = configs[name];
+  if (!config) throw new Error(`${name} is off in this folder.`);
+  let ready = config;
+  let connection;
+  try {
+    const manager = new MCPManager(now.folder);
+    manager.setAuthStorage(await discoverAuthStorage(now.agentDir));
+    ready = await manager.prepareConfig(config);
+    const signal = AbortSignal.timeout(TRIES);
+    connection = await connectToServer(name, ready, { live: true, cwd: now.folder, signal });
+    const tools = await listTools(connection, { signal });
+    return { tools: tools.length };
+  } catch (error) {
+    return { failed: withoutSecrets(String(error?.message ?? error), [config, ready]) };
+  } finally {
+    if (connection) await disconnectServer(connection);
+  }
+}
+
+/** `said` without any value of the environment, headers or arguments that may be a key. */
+function withoutSecrets(said, configs) {
+  const values = configs.flatMap((of) => {
+    const args = (of.args ?? []).filter((arg, at) => veiled([of.command, ...of.args])[at + 1] !== arg);
+    const given = [of.env, of.headers].flatMap((values) => Object.values(values ?? {}));
+    return [...given, ...args, of.url ?? ""].map(String).flatMap((value) => [value, ...value.split(/[\s=]+/)]);
+  });
+  const longest = [...new Set(values)].filter((value) => value.length > 5).sort((a, b) => b.length - a.length);
+  return longest.reduce((text, value) => text.replaceAll(value, HIDDEN), said).slice(0, 600);
+}
+
+const DO = { list: () => {}, turn, remove, addSkill, addServer, check };
+
+async function answer(request) {
+  // Without a folder it is only what holds for all: there is none in OMP's own.
+  const folder = request.folder || (await Settings.loadReadOnly({ cwd: os.tmpdir() })).getAgentDir();
+  if (!(await fs.stat(folder).catch(() => null))?.isDirectory()) throw new Error(`${folder} is not there.`);
+  const came = await DO[request.do](folder, request);
+  if (request.do === "check") return { checked: came };
+  const { items, problems } = await list(folder);
+  const told = items.map(({ ids, native, inFolder, itself, ...item }) => item);
+  return { items: told, problems };
+}
+
+async function firstLine() {
+  let text = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of Bun.stdin.stream()) {
+    text += decoder.decode(chunk, { stream: true });
+    if (text.includes("\n")) break;
+  }
+  return text;
+}
+
+export default async () => {
+  let said;
+  try {
+    said = await answer(JSON.parse(await firstLine()));
+  } catch (error) {
+    said = { error: String(error?.message ?? error) };
+  }
+  await Bun.write(Bun.stdout, `${JSON.stringify({ type: "skills", ...said })}\n`);
+  // What `omp models` prints is of no use, and may ask the network.
+  process.kill(process.pid, "SIGTERM");
+  await new Promise(() => {});
+};

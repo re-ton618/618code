@@ -31,6 +31,7 @@ mod last_turn;
 mod news;
 mod offers;
 mod search;
+mod skills;
 mod terminals;
 mod usage;
 mod voice;
@@ -524,6 +525,7 @@ impl Store {
                 Effect::StartRun(id, folder, command) => self.start_run(id, &folder, &command),
                 Effect::TypeRun(id) => self.type_run(id),
                 Effect::News(order) => self.order_news(order),
+                Effect::Skills(order) => self.order_skills(order),
             }
         }
     }

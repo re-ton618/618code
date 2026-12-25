@@ -77,7 +77,7 @@ pub(super) fn row(id: &'static str, name: &'static str) -> View {
 }
 
 /// A field that fills its row; what is typed in a `masked` one is not shown.
-pub(super) fn field(
+pub(in crate::shell::settings) fn field(
     label: &'static str,
     placeholder: &'static str,
     typed: Signal<String>,

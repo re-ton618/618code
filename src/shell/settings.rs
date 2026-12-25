@@ -11,6 +11,7 @@ mod layout;
 mod notifications;
 mod picker;
 mod profiles;
+mod skills;
 mod subagents;
 mod voice;
 
@@ -19,7 +20,7 @@ use nsh_core::prelude::*;
 
 use super::{Here, here};
 use crate::model::Message;
-use crate::model::chrome::{Category, Message as ChromeMessage};
+use crate::model::chrome::{self, Category, Message as ChromeMessage};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::pressable;
 
@@ -42,7 +43,7 @@ const TEXT_SIZE: f32 = 11.0;
 /// scrolls on its own. Every block of a page owns the line under it.
 pub(super) fn settings() -> impl IntoElement {
     let Here { store, .. } = here();
-    let category = store.select(|model| model.chrome.category);
+    let category = store.select(chrome::category);
     let width = signal(COLUMN_FROM);
     let beside = computed(move || width.get() >= COLUMN_FROM);
     let page = view()
@@ -62,6 +63,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::About => about::page(),
                 Category::Background => background::page(),
                 Category::Notifications => notifications::page(),
+                Category::Skills => skills::page(),
             });
             scroll().flex_1().min_h(px(0.0)).child(page).into_element()
         }));
@@ -83,28 +85,39 @@ fn column() -> View {
         .border_r_1()
         .border_color(move || theme().border)
         .child(
-            scroll().flex_1().min_h(px(0.0)).child(
-                view()
-                    .w_full()
-                    .children(Category::ALL.map(|of| category(of).w_full())),
-            ),
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(view().w_full().child(each(
+                    here().store.select(chrome::categories),
+                    |of| of.label(),
+                    |of, _| category(of.get_untracked()).w_full(),
+                ))),
         )
 }
 
 /// The categories a few to a line, where a column would take the page's
 /// room.
 fn lying() -> View {
-    categories()
-        .w_full()
-        .children(Category::ALL.chunks(LYING).map(|line| {
+    let all = here().store.select(chrome::categories);
+    let line = |line: &[Category]| {
+        view()
+            .w_full()
+            .flex_row()
+            .children(line.iter().enumerate().map(|(at, of)| {
+                let edge = if at == 0 { 0.0 } else { CHROME_BORDER_WIDTH };
+                category(*of).flex_1().min_w(px(0.0)).border_l(px(edge))
+            }))
+    };
+    categories().w_full().child(dynamic(move || {
+        let all = all.get();
+        untracked(|| {
             view()
                 .w_full()
-                .flex_row()
-                .children(line.iter().enumerate().map(|(at, of)| {
-                    let edge = if at == 0 { 0.0 } else { CHROME_BORDER_WIDTH };
-                    category(*of).flex_1().min_w(px(0.0)).border_l(px(edge))
-                }))
-        }))
+                .children(all.chunks(LYING).map(line))
+                .into_element()
+        })
+    }))
 }
 
 fn categories() -> View {
@@ -119,7 +132,7 @@ fn categories() -> View {
 /// accent on a tint of it.
 fn category(of: Category) -> ButtonElement {
     let Here { store, .. } = here();
-    let chosen = store.select(move |model| model.chrome.category == of);
+    let chosen = store.select(move |model| chrome::category(model) == of);
     let cell = button()
         .group()
         .h(px(CATEGORY_ROW_HEIGHT))
