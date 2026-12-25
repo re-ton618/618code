@@ -72,6 +72,12 @@ pub(crate) enum Ability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct RequestId(pub(crate) u32);
 
+impl RequestId {
+    /// Of what is asked about the folder of a thread ([`Event::Brings`]), and
+    /// not by its agent: there is one at most.
+    pub(crate) const FOLDER: Self = Self(u32::MAX);
+}
+
 /// A call of a tool. The agent names it, once in a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CallId(pub(crate) u32);
@@ -244,6 +250,9 @@ pub(crate) enum Command {
     /// else. Less than that binds at once: nothing begins with more any more, and
     /// what works with it is told of ([`Event::RunsWith`]).
     Permit(TurnSetup),
+    /// The user said whether code of its folder may run, which it asked
+    /// ([`Event::Brings`]).
+    Trust(Trust),
     /// The user is done with the thread.
     Leave,
     /// It is to tell what fills the model's context, of an agent that can
@@ -299,6 +308,8 @@ pub(crate) struct TurnSetup {
     pub(crate) permission: Permission,
     /// None where the agent knows no such thing ([`Ability::SpendingLimit`]).
     pub(crate) limits: Limits,
+    /// What the user said of the code that the folder brings, if anything.
+    pub(crate) trust: Option<Trust>,
 }
 
 /// What a thread may cost, with all that works for it, in dollars. Each is
@@ -338,6 +349,10 @@ pub(crate) enum Event {
     /// What can be typed after a slash in the thread's folder, each time
     /// that may be something else.
     Slashes(Slashes),
+    /// The folder brings code that would run as the agent starts there, and the
+    /// user said nothing to that yet: it does not start before
+    /// [`Command::Trust`]. Told anew with all that waits for it.
+    Brings(Brought),
     /// It began a turn by itself: something it left running ended.
     Woke,
     /// It took the message, which is a part of the turn from here on. After a
@@ -612,13 +627,15 @@ pub(crate) enum Tool {
         name: SharedString,
         about: SharedString,
     },
+    /// The code that the folder brings, as the agent starts there.
+    Brought(Brought),
 }
 
 impl Tool {
     /// What it does, as the row of a finished call begins.
     pub(crate) const fn verb(&self) -> &'static str {
         match self {
-            Self::Command { .. } => "Ran",
+            Self::Command { .. } | Self::Brought(_) => "Ran",
             Self::Read { .. } => "Read",
             Self::Search { .. } => "Searched",
             Self::Edit(_) => "Edited",
@@ -630,7 +647,7 @@ impl Tool {
     /// The same while it runs.
     pub(crate) const fn doing(&self) -> &'static str {
         match self {
-            Self::Command { .. } => "Running",
+            Self::Command { .. } | Self::Brought(_) => "Running",
             Self::Read { .. } => "Reading",
             Self::Search { .. } => "Searching",
             Self::Edit(_) => "Editing",
@@ -651,6 +668,7 @@ impl Tool {
                 [file, more @ ..] => format!("{} and {} more", file.path, more.len()).into(),
             },
             Self::Other { name, .. } => name.clone(),
+            Self::Brought(_) => "the folder's own code".into(),
         }
     }
 
@@ -666,6 +684,46 @@ impl Tool {
             _ => &[],
         }
     }
+}
+
+/// Why an agent did not tell what it was asked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Untold {
+    /// The user has to say first whether code of the folder may run.
+    Brings(Brought),
+    Failed(String),
+}
+
+/// Code in a folder that an agent would run by itself as it starts there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Brought {
+    /// What it is, each file or folder in a line.
+    pub(crate) files: SharedString,
+    /// Tells it from what is there once any of it changed.
+    pub(crate) mark: SharedString,
+    /// What comes of an answer.
+    pub(crate) why: SharedString,
+}
+
+impl Brought {
+    /// As the user is asked about it.
+    pub(crate) fn asked(self) -> ApprovalRequest {
+        ApprovalRequest {
+            request: RequestId::FOLDER,
+            call: None,
+            reason: self.why.clone(),
+            tool: Tool::Brought(self),
+            always: false,
+        }
+    }
+}
+
+/// What the user said to that: it holds for nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Trust {
+    /// It may run.
+    pub(crate) runs: bool,
+    pub(crate) mark: String,
 }
 
 /// What an edit changed in a file.

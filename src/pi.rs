@@ -67,6 +67,9 @@ pub(crate) static PROGRAM: Program = Program {
     named_by: "PI_BIN",
     homes: &[".local/bin/pi", ".pi/agent/bin/pi", ".bun/bin/pi"],
     sessions: sessions::folder,
+    // Over RPC it passes over all that a project brings, unless the user said
+    // otherwise in Pi itself (1.10.0).
+    loads_code: false,
     found: OnceLock::new(),
 };
 
@@ -272,6 +275,8 @@ impl Pi {
             | Command::Title
             // It has one permission.
             | Command::Permit(_)
+            // What a folder brings is asked of OMP only.
+            | Command::Trust(_)
             | Command::Side(_) => {}
             Command::Leave => {
                 if let Some(mut link) = self.links.remove(&thread) {

@@ -19,8 +19,13 @@ const MAIN_RS: &str = "fn main() {\n    println!(\"one\");\n}\n";
 
 /// An app with one thread, which works in the folder.
 pub(super) fn app_in(folder: &Folder) -> (Headless, Arc<MemoryStorage>) {
+    app_on(folder, Arc::default())
+}
+
+/// The same with `fake` in OMP's place.
+pub(super) fn app_on(folder: &Folder, fake: Arc<Fake>) -> (Headless, Arc<MemoryStorage>) {
     let storage = one_thread_in(folder);
-    (start_on(storage.clone(), Arc::default(), true), storage)
+    (start_on(storage.clone(), fake, true), storage)
 }
 
 /// What such an app was left with.
@@ -46,7 +51,7 @@ fn one_thread_in(folder: &Folder) -> Arc<MemoryStorage> {
 /// real one. The waits of [`Headless`] move it to their end at once and hold
 /// it there: were `git` slower than that, what the app does some time after
 /// it, as to look once more or to save, would never come.
-fn wait_for_git(app: &mut Headless, what: &str, done: impl Fn(&Headless) -> bool) {
+pub(super) fn wait_for_git(app: &mut Headless, what: &str, done: impl Fn(&Headless) -> bool) {
     const STEP: Duration = Duration::from_millis(10);
     let began = Instant::now();
     while !done(app) {

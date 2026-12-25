@@ -270,6 +270,13 @@ impl Conversation {
         self.touched.retain(|id| id.0 < left);
     }
 
+    /// The same where it is something asked that waits for an answer.
+    pub(super) fn take_back_question(&mut self) {
+        self.entries.pop_if(|entry| entry.kind.awaits_user());
+        let left = self.entries.len() as u32;
+        self.touched.retain(|id| id.0 < left);
+    }
+
     /// The last entry `finds` takes, to be changed.
     pub(super) fn edit(&mut self, finds: impl Fn(&EntryKind) -> bool) -> Option<&mut Entry> {
         let at = self.entries.iter().rposition(|entry| finds(&entry.kind))?;

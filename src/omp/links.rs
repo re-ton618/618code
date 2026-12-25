@@ -4,14 +4,37 @@
 //! its start on.
 
 use nsh_core::prelude::SharedString;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::context::Asking;
+use super::guard::Way;
 use super::process::{Ends, Frame, Line};
-use super::{HEARD, Link, Omp, STATE, approvals, power, spending};
-use crate::agent::{Agent, Event, Limits, Millis, ThreadId, TurnOutcome, TurnSetup};
+use super::{HEARD, Link, Omp, STATE, approvals, guard, power, spending};
+use crate::agent::{Agent, Event, Limits, Millis, ThreadId, Trust, TurnOutcome, TurnSetup};
 use crate::agents::Heard;
 use crate::instance;
+
+/// What was found out for a process that is to begin, as if it said so: it
+/// comes the way that takes.
+const FOUND: &str = "618code_found";
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Found {
+    /// By the subagents of its session, before.
+    pub(super) spent: f64,
+    pub(super) way: Result<Way, String>,
+}
+
+/// Says so.
+pub(super) fn tells(found: &Found) -> Value {
+    json!({ "type": FOUND, "found": found })
+}
+
+pub(super) fn found(said: &Value) -> Option<Found> {
+    let is = said["type"] == FOUND;
+    is.then(|| Found::deserialize(&said["found"]).ok())?
+}
 
 impl Omp {
     /// The process of the thread, to run with `setup`: the one it has or,
@@ -27,8 +50,16 @@ impl Omp {
             of.permission == setup.permission
                 && of.folder == setup.folder
                 && of.limits == setup.limits
+                && still_so(of.trust.as_ref(), setup.trust.as_ref())
         };
         match self.links.get_mut(&thread) {
+            // It did not begin, and is to elsewhere.
+            Some(link) if !fits(link) && link.held.is_some() => {
+                let next = self.start(now, thread, setup.clone())?;
+                if let Some(link) = self.links.remove(&thread) {
+                    self.links.insert(thread, link.leaves_to(next));
+                }
+            }
             Some(link) if !fits(link) => link.gives_way(setup.clone()),
             Some(_) => {}
             None => {
@@ -96,8 +127,30 @@ impl Omp {
         }
     }
 
+    /// The user said whether what the folder brings may run, which was asked.
+    pub(super) fn trust(
+        &mut self,
+        now: Millis,
+        thread: ThreadId,
+        trust: Trust,
+        tell: &mut impl FnMut(Event),
+    ) {
+        let is_held = |link: &Link| link.held.is_some();
+        if !self.links.get(&thread).is_some_and(is_held) {
+            return;
+        }
+        let mut link = self.links.remove(&thread).expect("it is there");
+        link.setup.trust = Some(trust);
+        // What it was for may have been stopped.
+        if link.has_work() {
+            // It looks once more: the folder may have changed since.
+            let begun = self.start(now, thread, link.setup.clone());
+            self.follow(thread, link, begun, tell);
+        }
+    }
+
     /// A process of the thread, or the link of one that begins once it is known
-    /// what the thread cost so far.
+    /// what the thread cost so far and what its folder brings.
     pub(super) fn start(
         &mut self,
         now: Millis,
@@ -105,19 +158,29 @@ impl Omp {
         setup: TurnSetup,
     ) -> Result<Link, String> {
         let limited = setup.limits != Limits::default();
-        let Some(session) = setup.session.clone().filter(|_| limited) else {
-            return self.begin(now, thread, setup, 0.0);
-        };
+        let session = setup.session.clone().filter(|_| limited);
+        let looks = self.programs.loads_code();
+        if session.is_none() && !looks {
+            let within = setup.folder.clone();
+            return self.begin(now, thread, setup, 0.0, &within, Vec::new());
+        }
         let run = self.numbers.next();
-        let (heard, sessions) = (self.heard.clone(), self.programs.sessions());
-        // They may be long.
+        let (heard, programs) = (self.heard.clone(), self.programs.clone());
+        let of = setup.clone();
+        let (folder, trust) = (of.folder.to_string(), of.trust);
+        // The sessions may be long, and the folder on another computer.
         std::thread::spawn(move || {
-            let spent = spending::of_subagents(&sessions, &session);
+            let spent = session.map(|of| spending::of_subagents(&programs.sessions(), &of));
+            let way = match looks {
+                true => guard::way(&*programs, &folder, trust.as_ref(), of.permission),
+                false => Ok(Way::plain(&folder)),
+            };
+            let spent = spent.unwrap_or_default();
             let _ = heard.send(Heard {
                 agent: Agent::Omp,
                 thread,
                 run,
-                frame: Frame::Said(spending::found(spent)),
+                frame: Frame::Said(tells(&Found { spent, way })),
             });
         });
         self.subagents.entry(thread).or_default();
@@ -130,13 +193,16 @@ impl Omp {
         thread: ThreadId,
         setup: TurnSetup,
         spent: f64,
+        within: &str,
+        guarded: Vec<String>,
     ) -> Result<Link, String> {
         let run = self.numbers.next();
         let heard = self.heard.clone();
         let pipe = self.programs.start(
-            &setup.folder,
+            within,
             &[
                 launch(&setup)?,
+                guarded,
                 spending::args(setup.limits, spent),
                 power::args(),
             ]
@@ -182,19 +248,7 @@ impl Omp {
         let wants_past = ended.wants_past || ended.past.is_some();
         match begun {
             Ok(link) => {
-                let asks = ended.asking != Asking::No;
-                let link = Link {
-                    waiting: ended.waiting,
-                    turn: ended.turn,
-                    steering: ended.steering,
-                    side: ended.side,
-                    local: ended.local,
-                    resumes: ended.resumes,
-                    wants_past,
-                    asking: if asks { Asking::Soon } else { Asking::No },
-                    ..link
-                };
-                self.links.insert(thread, link);
+                self.links.insert(thread, ended.leaves_to(link));
             }
             Err(why) => {
                 let why = SharedString::from(why);
@@ -217,7 +271,43 @@ impl Omp {
     }
 }
 
+/// Whether a process that began by what `was` said of the folder may go on: the
+/// user may have taken that back.
+fn still_so(was: Option<&Trust>, is: Option<&Trust>) -> bool {
+    match (was, is) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(was), Some(is)) => !was.runs || is.runs,
+    }
+}
+
 impl Link {
+    /// The `next` one is to do what this was still to.
+    fn leaves_to(self, next: Link) -> Link {
+        let asks = self.asking != Asking::No;
+        Link {
+            waiting: self.waiting,
+            turn: self.turn,
+            steering: self.steering,
+            side: self.side,
+            local: self.local,
+            resumes: self.resumes,
+            wants_past: self.wants_past || self.past.is_some(),
+            asking: if asks { Asking::Soon } else { Asking::No },
+            ..next
+        }
+    }
+
+    /// Something waits for the process that did not begin yet.
+    fn has_work(&self) -> bool {
+        self.turn.is_some()
+            || self.wants_past
+            || self.past.is_some()
+            || self.resumes
+            || self.asking != Asking::No
+            || !self.side_rest()
+    }
+
     /// Another process is to take its place, with `setup`: that begins as this
     /// one is gone.
     fn gives_way(&mut self, setup: TurnSetup) {

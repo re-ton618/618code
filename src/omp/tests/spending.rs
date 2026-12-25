@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::agent::SideOrder;
+use crate::omp::guard::Way;
+use crate::omp::links::{Found, found, tells};
 use crate::omp::process::Frame;
-use crate::omp::spending::{found, spent};
 
 const CAP: &str = "Cost cap reached: this session spent $0.0048 of its $0.0002 cap \
                    (--max-cost / session.maxCost), so the next model request was not sent.";
@@ -114,9 +115,11 @@ fn a_process_that_goes_on_is_given_what_the_subagents_left_of_the_limit() {
     bench.prompt(limited(Some("kept")));
     assert_eq!(bench.fake.started(), 0, "it is added up first");
     let heard = bench.hears.blocking_recv().expect("nothing was taken");
+    let spent = |said: &Value| found(said).map(|found| found.spent);
     assert!(matches!(&heard.frame, Frame::Said(said) if spent(said) == Some(0.0)));
+    let way = Ok(Way::plain(FOLDER));
     let told = Heard {
-        frame: Frame::Said(found(1.5)),
+        frame: Frame::Said(tells(&Found { spent: 1.5, way })),
         ..heard
     };
     bench.omp.take(bench.now, told, &mut Vec::new());

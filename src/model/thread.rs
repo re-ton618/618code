@@ -20,8 +20,9 @@ use super::steering::{Steered, TypedAgain, is_command};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
-    Ability, Agent, CallId, Decision, Effort, Event, Limits, Millis, Past, Permission, PlanStep,
-    Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
+    Ability, Agent, ApprovalRequest, CallId, Decision, Effort, Event, Limits, Millis, Past,
+    Permission, PlanStep, Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
+    TurnSetup,
 };
 
 /// The title of a thread nothing was said in.
@@ -243,6 +244,8 @@ pub(crate) struct Thread {
     /// it: one that ends in its first answer may have written nothing. And when,
     /// by the system's clock as that was then.
     pub(super) began_with: Option<(Millis, Draft)>,
+    /// What is asked of its folder while it has no turn ([`super::trust`]).
+    pub(crate) of_folder: Option<ApprovalRequest>,
     /// The messages that came through Capri, by when each was said: the agent
     /// does not know.
     pub(super) passed_on: Vec<(Millis, SharedString)>,
@@ -307,6 +310,7 @@ impl Thread {
             next_queued: 0,
             typed: BTreeMap::new(),
             began_with: None,
+            of_folder: None,
             passed_on: Vec::new(),
             not_taken: None,
             limit: None,
@@ -463,6 +467,8 @@ impl Thread {
             self.titled = true;
         }
         self.not_taken = None;
+        // It is asked again, for the turn.
+        self.of_folder = None;
         self.conversation.push(at, EntryKind::said(text, files));
         self.status = Status::Running;
         self.doing = "Starting".into();
@@ -610,6 +616,65 @@ impl Thread {
         }
         self.go_on("Working");
         true
+    }
+
+    /// Its folder brings what `asked` is about: its turn waits for that, or
+    /// what the user looks at in it.
+    pub(super) fn asks_of_folder(&mut self, at: Millis, asked: &ApprovalRequest) {
+        self.lets_go_of_folder();
+        if self.status.in_turn() {
+            self.withdrawn(asked.request);
+            self.apply(at, Event::ApprovalAsked(asked.clone()));
+        } else {
+            self.of_folder = Some(asked.clone());
+        }
+    }
+
+    /// What it asks of its folder, if it does.
+    pub(super) fn asked_of_folder(&self) -> Option<&ApprovalRequest> {
+        let awaited = || match &self.conversation.get(self.awaited()?)?.kind {
+            EntryKind::Approval { asked, .. } => Some(asked),
+            _ => None,
+        };
+        let is = |asked: &&ApprovalRequest| asked.request == RequestId::FOLDER;
+        self.of_folder.as_ref().or_else(|| awaited().filter(is))
+    }
+
+    /// The user answered that; whether it was asked here.
+    pub(super) fn answered_of_folder(&mut self, decision: Decision) -> bool {
+        self.lets_go_of_folder() || self.decided(RequestId::FOLDER, decision)
+    }
+
+    /// A message waits for that answer, behind what was said before: it needs
+    /// the user as a turn does, though there is none yet.
+    pub(super) fn is_kept_by_folder(&self) -> bool {
+        self.of_folder.is_some() && self.status == Status::AwaitsApproval
+    }
+
+    /// Whether that began or ended just now.
+    pub(super) fn is_kept_or_not(&mut self, now: Millis) -> bool {
+        let keeps = !self.queue.is_empty() && self.known == Known::Reading;
+        if self.is_kept_by_folder() == (keeps && self.of_folder.is_some()) {
+            return false;
+        }
+        if keeps && let Some(asked) = self.of_folder.clone() {
+            self.apply(now, Event::ApprovalAsked(asked));
+        } else {
+            let asked = self.of_folder.clone();
+            self.lets_go_of_folder();
+            self.of_folder = asked;
+        }
+        true
+    }
+
+    /// Nothing waits any more for what is asked outside of a turn; whether that
+    /// was so.
+    pub(super) fn lets_go_of_folder(&mut self) -> bool {
+        if self.is_kept_by_folder() {
+            self.conversation.take_back_question();
+            (self.status, self.doing) = (Status::Idle, "Idle".into());
+        }
+        self.of_folder.take().is_some()
     }
 
     /// The agent no longer waits for this.
@@ -772,6 +837,7 @@ impl Thread {
             | Event::LimitReached { .. }
             | Event::Subagent { .. }
             | Event::RunsWith(_)
+            | Event::Brings(_)
             | Event::ContextTold(_) => {
                 return Reach::Nothing;
             }
@@ -924,7 +990,7 @@ impl Thread {
 /// What an agent that asks for `tool` wants to do.
 pub(super) fn wish(tool: &Tool) -> String {
     let verb = match tool {
-        Tool::Command { .. } => "run",
+        Tool::Command { .. } | Tool::Brought(_) => "run",
         Tool::Read { .. } => "read",
         Tool::Search { .. } => "search for",
         Tool::Edit(_) => "edit",

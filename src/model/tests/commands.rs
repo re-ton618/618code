@@ -229,9 +229,9 @@ fn a_folder_is_asked_for_its_commands_once_and_again_where_that_failed() {
     let asks = [Effect::AskCommands(project, Agent::Omp)];
     assert_eq!(tell(CommandMessage::Wanted(other)), asks);
     assert!(tell(CommandMessage::Wanted(other)).is_empty());
-    tell(CommandMessage::Told(project, Agent::Omp, None));
+    tell(CommandMessage::Told(project, Agent::Omp, Err(None)));
     assert_eq!(tell(CommandMessage::Wanted(other)), asks);
-    let told = Some(Slashes::default());
+    let told = Ok(Slashes::default());
     tell(CommandMessage::Told(project, Agent::Omp, told));
     assert!(tell(CommandMessage::Wanted(other)).is_empty());
 }

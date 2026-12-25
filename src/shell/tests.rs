@@ -26,6 +26,7 @@ mod run;
 mod skills_page;
 mod subagents;
 mod terminals;
+mod trust;
 mod turns;
 mod usage;
 mod voice;

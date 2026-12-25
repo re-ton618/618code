@@ -10,6 +10,7 @@ mod spending;
 mod steering;
 mod subagents;
 mod titles;
+mod trust;
 
 use std::sync::Arc;
 
@@ -46,6 +47,7 @@ fn setup() -> TurnSetup {
         effort: Effort::High,
         permission: Permission::Ask,
         limits: Limits::default(),
+        trust: None,
     }
 }
 

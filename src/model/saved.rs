@@ -21,7 +21,7 @@ use super::spending::CameTo;
 use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
-use crate::agent::{Agent, Effort, Limits, Permission};
+use crate::agent::{Agent, Effort, Limits, Permission, Trust};
 use crate::readable::{self, List, Readable, number};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +42,9 @@ struct SavedProject {
     /// What its run button starts.
     #[serde(default)]
     command: String,
+    /// What the user said of the code in it.
+    #[serde(default)]
+    trust: Option<Trust>,
 }
 
 impl Readable for SavedProject {
@@ -231,6 +234,7 @@ impl Work {
         projects
             .map(|of| Project {
                 command: of.command.clone().into(),
+                trust: of.trust.clone(),
                 ..Project::new(ProjectId(of.id), of.folder.clone())
             })
             .collect()
@@ -369,7 +373,7 @@ impl Model {
                 agent: setup.agent,
                 aside: thread.aside,
                 aside_at: Some(thread.aside_at + epoch),
-                in_turn: thread.status.in_turn(),
+                in_turn: thread.status.in_turn() && !thread.is_kept_by_folder(),
                 muted: thread.muted,
                 typed_again: thread
                     .on_its_way()
@@ -387,6 +391,7 @@ impl Model {
             id: project.id.0,
             folder: project.folder.to_string(),
             command: project.command.to_string(),
+            trust: project.trust.clone(),
         });
         let unread = self.unread.clone();
         Work {

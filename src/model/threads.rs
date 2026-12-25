@@ -155,6 +155,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             request,
             decision,
         } => {
+            if request == RequestId::FOLDER {
+                return model.trust(id, decision != Decision::Deny).into();
+            }
             let Some(thread) = model.threads.get_mut(&id) else {
                 return Reach::Nothing.into();
             };
@@ -304,6 +307,11 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     reach = Reach::Model;
                     effects.push(Effect::SaveWork);
                 }
+                continue;
+            }
+            Event::Brings(asked) => {
+                effects.extend(model.asks_of_folder(at, thread, asked));
+                reach = Reach::Model;
                 continue;
             }
             Event::Slashes(slashes) => {
@@ -652,9 +660,11 @@ impl Model {
     fn setup(&self, id: ThreadId) -> Option<TurnSetup> {
         let thread = self.threads.get(&id)?;
         let chosen = &thread.desk.setup;
+        let project = self.project(thread.desk.project)?;
         Some(TurnSetup {
             agent: chosen.agent,
-            folder: self.project(thread.desk.project)?.folder.clone(),
+            folder: project.folder.clone(),
+            trust: project.trust.clone(),
             session: thread.session.clone(),
             model: chosen.model.clone(),
             effort: chosen.effort,
@@ -738,6 +748,11 @@ impl Model {
         };
         if !thread.status.in_turn() {
             return Vec::new();
+        }
+        if thread.is_kept_by_folder() {
+            // There is no turn, and nothing left that would begin one.
+            thread.unqueue_all();
+            return vec![Effect::SaveWork];
         }
         if !thread.stopping && !thread.steered.is_empty() {
             thread.stopping = true;

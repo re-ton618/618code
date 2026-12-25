@@ -360,6 +360,8 @@ pub(crate) struct Fake {
     awake: Arc<()>,
     /// What is to answer within a time does not.
     pub(crate) hangs: AtomicBool,
+    /// It runs code of the folder it is started in.
+    pub(crate) loads_code: AtomicBool,
     /// Where its conversations are kept.
     pub(crate) sessions: Mutex<PathBuf>,
     /// What its app is asked from outside.
@@ -436,6 +438,10 @@ impl Drop for Kept {
 impl Programs for Fake {
     fn path(&self) -> Option<String> {
         (!self.missing).then(|| "/usr/bin/agent".to_owned())
+    }
+
+    fn loads_code(&self) -> bool {
+        self.loads_code.load(Ordering::Relaxed)
     }
 
     fn start(

@@ -193,6 +193,17 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
         let rows = rows
             .child(menu_row("Run command\u{2026}", move || popup.open()))
             .child(menu_row("Add a folder\u{2026}", move || add_folder(store)));
+        let trust = store.peek(|model| model.project(id)?.trust.clone());
+        let rows = rows.when_some(trust, |rows, trust| {
+            // As the folder is now, there is a question only if it brings some.
+            let label = match trust.runs {
+                true => "Stop trusting its own code",
+                false => "Ask about its own code again",
+            };
+            rows.child(menu_row(label, move || {
+                store.dispatch(Message::Projects(ProjectMessage::AskAgain(id)));
+            }))
+        });
         // Its threads would have nowhere to work.
         if store.peek(|model| projects::can_remove(model, id)) {
             let label = match store.peek(|model| projects::archived(model, id)) {

@@ -13,11 +13,13 @@
 
 mod approvals;
 mod asking;
+mod brought;
 mod calls;
 pub(crate) mod capri;
 pub(crate) mod commands;
 mod context;
 mod form;
+mod guard;
 pub(crate) mod history;
 mod home;
 mod links;
@@ -51,6 +53,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use self::asking::{Asked, Awaited};
 use self::calls::{Called, called};
 use self::context::{Asking, PARTS};
+use self::guard::Way;
 use self::local::{Local, Room};
 use self::process::{Frame, Line, Pipe, Programs};
 use self::side_questions::SideQuestions;
@@ -58,8 +61,8 @@ use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
 use self::titles::TITLE;
 use crate::agent::{
-    Ability, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
-    TurnOutcome, TurnSetup,
+    Ability, Brought, Command, Event, Millis, Order, Permission, Report, RequestId, SideOrder,
+    Spent, ThreadId, TurnOutcome, TurnSetup,
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::speed::Speed;
@@ -179,6 +182,8 @@ struct Link {
     busy: bool,
     /// Since when it has nothing to do.
     rests_since: Millis,
+    /// The user is to say first whether code of the folder may run.
+    held: Option<Brought>,
     /// The last thing it said went wrong.
     complaint: Option<String>,
     /// It said in this turn that no more is sent, as the limit is reached.
@@ -233,6 +238,13 @@ impl Omp {
     /// that at once is added to `reports`.
     pub(crate) fn order(&mut self, now: Millis, order: Order, reports: &mut Vec<Report>) {
         let Order { thread, command } = order;
+        let starts = matches!(
+            command,
+            Command::Remember(_)
+                | Command::Prompt { .. }
+                | Command::TellContext(_)
+                | Command::Side(SideOrder::Remember(_) | SideOrder::Ask { .. })
+        );
         let mut tell = |event| {
             reports.push(Report {
                 thread,
@@ -337,6 +349,7 @@ impl Omp {
             }
             Command::Side(order) => self.side(now, thread, order, &mut tell),
             Command::Permit(setup) => self.permit(now, thread, setup, &mut tell),
+            Command::Trust(trust) => self.trust(now, thread, trust, &mut tell),
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
                     link.stop(now, &mut tell);
@@ -344,6 +357,13 @@ impl Omp {
                 self.links.remove(&thread);
                 self.subagents.remove(&thread);
             }
+        }
+        // It waits with the others for what was asked already.
+        if starts
+            && let Some(link) = self.links.get(&thread)
+            && let Some(asked) = &link.held
+        {
+            tell(Event::Brings(asked.clone()));
         }
     }
 
@@ -368,10 +388,27 @@ impl Omp {
         let subagents = subagents.expect("they are known as it starts");
         match frame {
             // The process can begin.
-            Frame::Said(said) if link.pipe.is_none() && spending::spent(&said).is_some() => {
-                let spent = spending::spent(&said).unwrap_or_default();
-                let link = self.links.remove(&thread).expect("it was there");
-                let begun = self.begin(now, thread, link.setup.clone(), spent);
+            Frame::Said(said) if link.pipe.is_none() && links::found(&said).is_some() => {
+                let found = links::found(&said).expect("it is");
+                let mut link = self.links.remove(&thread).expect("it was there");
+                let begun = match found.way {
+                    Ok(Way::Asks {
+                        files,
+                        mark,
+                        without_own,
+                    }) => {
+                        let asked = guard::question(files, mark, without_own);
+                        tell(Event::Brings(asked.clone()));
+                        link.held = Some(asked);
+                        self.links.insert(thread, link);
+                        return;
+                    }
+                    Ok(Way::Goes { within, args }) => {
+                        let setup = link.setup.clone();
+                        self.begin(now, thread, setup, found.spent, &within, args)
+                    }
+                    Err(why) => Err(why),
+                };
                 self.follow(thread, link, begun, &mut tell);
             }
             // It gave way to the next one, which is told all there is to do: of
@@ -532,6 +569,7 @@ impl Link {
             asked: HashMap::new(),
             busy: false,
             rests_since: now,
+            held: None,
             complaint: None,
             capped: None,
             spent_before: 0.0,

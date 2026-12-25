@@ -22,7 +22,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent::{
     Ability, Agent, Command, Event, Millis, Order, Permission, Refused, Report, SideOrder, Slashes,
-    ThreadId, TurnSetup,
+    ThreadId, Trust, TurnSetup, Untold,
 };
 use crate::model::catalog::Catalog;
 use crate::model::skills::{Ask, Told};
@@ -133,11 +133,16 @@ impl Reached {
 
     /// What can be typed after a slash to `agent` in `folder`. It waits for
     /// the answer.
-    pub(crate) fn commands(&self, agent: Agent, folder: &str) -> Result<Slashes, String> {
+    pub(crate) fn commands(
+        &self,
+        agent: Agent,
+        folder: &str,
+        trust: Option<&Trust>,
+    ) -> Result<Slashes, Untold> {
         let program = &**self.of(agent);
         match agent {
-            Agent::Omp => omp::commands::ask(program, folder),
-            Agent::Pi => pi::commands::ask(program, folder),
+            Agent::Omp => omp::commands::ask(program, folder, trust),
+            Agent::Pi => pi::commands::ask(program, folder).map_err(Untold::Failed),
         }
     }
 }
@@ -281,6 +286,7 @@ mod tests {
                 effort: Effort::High,
                 permission: Permission::Full,
                 limits: Limits::default(),
+                trust: None,
             },
         };
         order(Command::Stop);

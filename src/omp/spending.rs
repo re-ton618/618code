@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use nsh_core::prelude::SharedString;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::Link;
 use crate::agent::{Event, Limits, News, TurnOutcome};
@@ -25,18 +25,6 @@ const SOURCE: &str = "cost-gate";
 const REACHED: &str = "Cost cap reached";
 /// The least that is a limit to OMP, for one that is used up.
 const NOTHING: f64 = 0.000_001;
-
-/// What was found out for a process that is to begin, as if it said so: it
-/// comes the way that takes.
-const FOUND: &str = "618code_spent";
-
-pub(super) fn found(spent: f64) -> Value {
-    json!({ "type": FOUND, "spent": spent })
-}
-
-pub(super) fn spent(said: &Value) -> Option<f64> {
-    (said["type"] == FOUND).then(|| said["spent"].as_f64().unwrap_or_default())
-}
 
 /// What a process is started with, where its session's subagents took `spent`
 /// before.

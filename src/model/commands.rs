@@ -20,7 +20,7 @@ use super::thread::{Desk, Draft, Thread};
 use super::threads::{self, Message as ThreadMessage};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, ThreadId};
 use crate::agent::{
-    Ability, Agent, Effort, Offered, Permission, SKILLS, Slash, Slashes, command_in,
+    Ability, Agent, Brought, Effort, Offered, Permission, SKILLS, Slash, Slashes, command_in,
 };
 
 /// Whose a command is.
@@ -61,6 +61,8 @@ const PERMISSION: &str = "permission";
 const SKILL: [&str; 2] = ["skill", "skills"];
 const ATTACH: &str = "attach";
 const STOP: &str = "stop";
+/// Leads to what is asked of the folder: it is there only then.
+const CODE: &str = "code";
 /// OMP's word for it.
 const ASIDE: &str = "btw";
 /// The most words after one that names nothing which are still taken for a
@@ -73,6 +75,8 @@ pub(crate) struct State {
     known: BTreeMap<(ProjectId, Agent), Slashes>,
     /// Those that are being asked for.
     asked: BTreeSet<(ProjectId, Agent)>,
+    /// What the user has to answer before they can be known.
+    held: BTreeMap<(ProjectId, Agent), Brought>,
 }
 
 impl State {
@@ -84,6 +88,7 @@ impl State {
         slashes: Slashes,
     ) -> bool {
         let of = (project, agent);
+        self.held.remove(&of);
         if self.known.get(&of) == Some(&slashes) {
             return false;
         }
@@ -96,6 +101,17 @@ impl State {
         self.known.retain(|(_, of), _| *of != agent);
     }
 
+    /// The same in this folder, of every agent.
+    pub(in crate::model) fn forget_in(&mut self, project: ProjectId) {
+        self.known.retain(|(of, _), _| *of != project);
+        self.held.retain(|(of, _), _| *of != project);
+    }
+
+    /// What is asked of the thread's folder first.
+    fn held_in(&self, thread: &Desk) -> Option<&Brought> {
+        self.held.get(&(thread.project, thread.setup.agent))
+    }
+
     /// What the agent of the thread knows in its folder.
     fn known_in(&self, thread: &Desk) -> Option<&Slashes> {
         self.known.get(&(thread.project, thread.setup.agent))
@@ -106,8 +122,9 @@ impl State {
 pub(crate) enum Message {
     /// The menu opened for the thread: the list is to be there.
     Wanted(ThreadId),
-    /// What an agent told of the folder; none where it could not.
-    Told(ProjectId, Agent, Option<Slashes>),
+    /// What an agent told of the folder or, where it could not, what the user
+    /// has to answer first.
+    Told(ProjectId, Agent, Result<Slashes, Option<Brought>>),
     /// One of the app's own, by its name, and what was typed after it.
     Run(ThreadId, SharedString, SharedString),
 }
@@ -133,8 +150,13 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::Told(project, agent, slashes) => {
             let commands = &mut model.commands;
-            commands.asked.remove(&(project, agent));
-            let news = slashes.is_some_and(|slashes| commands.know(project, agent, slashes));
+            let of = (project, agent);
+            commands.asked.remove(&of);
+            let news = match slashes {
+                Ok(slashes) => commands.know(project, agent, slashes),
+                Err(Some(asked)) => commands.held.insert(of, asked.clone()) != Some(asked),
+                Err(None) => false,
+            };
             if news { Reach::Model } else { Reach::Nothing }.into()
         }
         Message::Run(thread, name, rest) => model.run(now, thread, &name, &rest).into(),
@@ -152,6 +174,11 @@ impl Model {
                 let mut effects = self.stop(now, id);
                 effects.push(Effect::SaveWork);
                 return effects;
+            }
+            CODE => {
+                let asked = self.desk(id).and_then(|desk| self.commands.held_in(desk));
+                let asked = asked.cloned();
+                return asked.map_or_else(Vec::new, |asked| self.asks_of_folder(now, id, asked));
             }
             ATTACH => return vec![Effect::ChooseFiles(id), Effect::SaveWork],
             ASIDE => {
@@ -330,6 +357,10 @@ pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
     let is = match name {
         NEW | CLEAR => true,
         STOP | ATTACH => rest.is_empty(),
+        CODE => {
+            let held = model.desk(thread).and_then(|of| model.commands.held_in(of));
+            rest.is_empty() && held.is_some()
+        }
         ASIDE => side_questions::can_ask(model, thread),
         _ if SKILL.contains(&name) => {
             let skill = rest.split_whitespace().next().unwrap_or_default();
@@ -490,6 +521,10 @@ pub(crate) fn of(model: &Model, thread: ThreadId) -> Vec<Command> {
     all.push(Command::own(ATTACH, "Attach files", ""));
     if of.status.in_turn() {
         all.push(Command::own(STOP, "Stop the turn", ""));
+    }
+    if model.commands.held_in(&of.desk).is_some() {
+        let about = "Decide on this folder's own code to see the rest";
+        all.push(Command::own(CODE, about, ""));
     }
     if side_questions::can_ask(model, thread) {
         let about = "Ask about this thread on the side, without telling it";

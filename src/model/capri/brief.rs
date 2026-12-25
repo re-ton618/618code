@@ -478,6 +478,15 @@ fn under_way(to: &mut String, entries: &[Entry]) {
                 asked,
                 answer: Answer::Awaited,
             } => {
+                if let Tool::Brought(brought) = &asked.tool {
+                    // Not the agent's word: it did not start.
+                    let files = cut(&brought.files, ASKED);
+                    let _ = writeln!(
+                        to,
+                        "It did not start: its folder brings code that would run by itself, and only he can say in the app whether it may:\n{files}"
+                    );
+                    continue;
+                }
                 let _ = writeln!(
                     to,
                     "It asks to be allowed one step now ({}). What that would do is exactly this:",

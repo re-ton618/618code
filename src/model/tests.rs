@@ -14,6 +14,7 @@ mod news;
 mod outside;
 mod subagents;
 mod titles;
+mod trust;
 mod voice;
 
 use nsh_core::element::Placement;

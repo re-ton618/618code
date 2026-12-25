@@ -546,6 +546,7 @@ impl Model {
             Some(EntryKind::Approval { asked, .. }) => {
                 let about = match &asked.tool {
                     Tool::Other { about, .. } => about.as_str(),
+                    Tool::Brought(brought) => brought.files.as_str(),
                     _ => "",
                 };
                 [wish(&asked.tool).as_str(), about, asked.reason.as_str()].map(cut)

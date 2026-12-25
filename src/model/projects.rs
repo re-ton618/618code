@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 use super::settings::ProfileId;
 use super::tabs::Kind;
 use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, WindowId, select};
+use crate::agent::Trust;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ProjectId(pub(crate) u32);
@@ -22,6 +23,9 @@ pub(crate) struct Project {
     /// What the run button starts, as it is typed into a shell; empty where
     /// the user gave none.
     pub(crate) command: SharedString,
+    /// Whether the code that comes with it may run; none where the user was
+    /// not asked ([`super::trust`]).
+    pub(crate) trust: Option<Trust>,
 }
 
 impl Project {
@@ -33,6 +37,7 @@ impl Project {
             folder: folder.into(),
             branch: SharedString::default(),
             command: SharedString::default(),
+            trust: None,
         }
     }
 }
@@ -60,6 +65,8 @@ pub(crate) enum Message {
     BranchesRead(Vec<(ProjectId, SharedString)>),
     /// The run button is to start this, or nothing. It starts nothing now.
     CommandGiven(ProjectId, String),
+    /// What was said of its code holds no more: the user is asked again.
+    AskAgain(ProjectId),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -118,6 +125,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             }
             reach.into()
         }
+        Message::AskAgain(id) => model.ask_again(id).into(),
         Message::CommandGiven(id, command) => {
             let Some(command) = command_line(&command) else {
                 return Reach::Nothing.into();
@@ -173,6 +181,7 @@ impl Model {
             && !thread.begun()
         {
             thread.desk.project = project;
+            thread.lets_go_of_folder();
         }
     }
 }

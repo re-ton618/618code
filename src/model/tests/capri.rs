@@ -454,6 +454,22 @@ fn told_of<'a>(prompt: &'a str, title: &str) -> &'a str {
 }
 
 #[test]
+fn she_tells_of_a_folder_that_brings_code_and_that_only_he_can_answer() {
+    let mut model = with_capri();
+    let brought = crate::agent::Brought {
+        files: ".omp/extensions/a.ts (extension)".into(),
+        mark: "a".into(),
+        why: "It runs.".into(),
+    };
+    report(&mut model, LOGIN, [Event::Brings(brought)]);
+    let prompt = ask(&mut model, 0, 1, "What's up?");
+    let login = told_of(&prompt, "Fix login");
+    assert!(login.contains("It waits for him to allow something"));
+    assert!(login.contains("only he can say in the app"), "{login}");
+    assert!(login.contains("\n.omp/extensions/a.ts (extension)\n"));
+}
+
+#[test]
 fn she_is_told_what_each_thread_does_and_waits_for() {
     let mut model = with_capri();
     let prompt = ask(&mut model, 0, 1, "What's up?");

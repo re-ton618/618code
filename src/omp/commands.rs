@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::SharedString;
 use serde_json::Value;
 
+use super::guard::{self, Way};
 use super::process::{Ends, Frame, Programs};
-use crate::agent::{Refused, Slash, Slashes, command_in};
+use crate::agent::{Permission, Refused, Slash, Slashes, Trust, Untold, command_in};
 
 /// What a process says of them, as it starts and when they change.
 pub(super) const TOLD: &str = "available_commands_update";
@@ -125,12 +126,33 @@ fn takes(hint: &str) -> SharedString {
 }
 
 /// Asks a process of its own for them, which has no session and is gone
-/// after that. It waits for the answer.
-pub(crate) fn ask(omp: &dyn Programs, folder: &str) -> Result<Slashes, String> {
+/// after that. It waits for the answer. `trust` is what the user said of the
+/// code in the folder.
+pub(crate) fn ask(
+    omp: &dyn Programs,
+    folder: &str,
+    trust: Option<&Trust>,
+) -> Result<Slashes, Untold> {
+    let way = match omp.loads_code() {
+        true => guard::way(omp, folder, trust, Permission::Ask),
+        false => Ok(Way::plain(folder)),
+    };
+    match way.map_err(Untold::Failed)? {
+        Way::Goes { within, args } => told(omp, &within, args).map_err(Untold::Failed),
+        Way::Asks {
+            files,
+            mark,
+            without_own,
+        } => Err(Untold::Brings(guard::question(files, mark, without_own))),
+    }
+}
+
+fn told(omp: &dyn Programs, within: &str, more: Vec<String>) -> Result<Slashes, String> {
     let (says, heard) = channel();
     let args = ["--mode", "rpc-ui", "--no-session"].map(str::to_owned);
+    let args: Vec<_> = args.into_iter().chain(more).collect();
     let _process = omp.start(
-        folder,
+        within,
         &args,
         &[],
         Ends::ByItself,

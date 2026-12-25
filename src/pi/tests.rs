@@ -42,6 +42,7 @@ fn setup() -> TurnSetup {
         effort: Effort::High,
         permission: Permission::Full,
         limits: Limits::default(),
+        trust: None,
     }
 }
 

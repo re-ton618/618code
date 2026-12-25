@@ -107,6 +107,7 @@ pub(super) fn chat(thread: ThreadId) -> impl IntoElement {
                 Body::Lost(why) => lost(thread, why, !handed).into_element(),
             })
         }))
+        .child(approval::of_folder(thread))
         .children(under)
 }
 

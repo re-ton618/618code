@@ -51,6 +51,7 @@ impl Home {
             named_by: "",
             homes: &[],
             sessions: PathBuf::new,
+            loads_code: false,
             found: OnceLock::from(program),
         };
         Self {

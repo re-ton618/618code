@@ -39,7 +39,7 @@ pub(super) fn approval(thread: ThreadId, id: EntryId) -> impl IntoElement {
     view().w_full().child(dynamic(move || {
         let awaited = awaited.get();
         untracked(|| match awaited {
-            Some(asked) => wish(thread, id, &asked),
+            Some(asked) => wish(thread, Some(asked_ago(thread, id)), &asked),
             None => row::plain(line),
         })
     }))
@@ -50,7 +50,12 @@ fn decided(entry: &Entry) -> Line {
     let EntryKind::Approval { asked, answer } = &entry.kind else {
         return Line::default();
     };
+    let of_folder = asked.request == RequestId::FOLDER;
     let (icon, loudness, verb, how) = match answer {
+        Answer::Given(Decision::Deny) if of_folder => {
+            (Icon::Close, Loudness::Quiet, "Left out", "")
+        }
+        Answer::Given(_) if of_folder => (Icon::Check, Loudness::Quiet, "Allowed", ""),
         Answer::Awaited => return Line::default(),
         Answer::Given(Decision::AllowOnce) => (Icon::Check, Loudness::Quiet, "Allowed", "Once"),
         Answer::Given(Decision::AllowAlways) => (Icon::Check, Loudness::Quiet, "Allowed", "Always"),
@@ -61,14 +66,14 @@ fn decided(entry: &Entry) -> Line {
         mark: Mark::Of(icon, loudness),
         verb: verb.into(),
         target: asked.tool.target(),
-        code: true,
+        code: !of_folder,
         outcome: Outcome::Said(how.into(), Loudness::Faint),
         ..Line::default()
     }
 }
 
 /// What the agent asks to do, why, and the cells that decide it.
-fn wish(thread: ThreadId, id: EntryId, asked: &ApprovalRequest) -> View {
+fn wish(thread: ThreadId, ago: Option<Memo<SharedString>>, asked: &ApprovalRequest) -> View {
     let wants = match &asked.tool {
         Tool::Command { .. } => "Wants to run a command",
         Tool::Read { .. } => "Wants to read a file",
@@ -77,13 +82,15 @@ fn wish(thread: ThreadId, id: EntryId, asked: &ApprovalRequest) -> View {
         Tool::Edit(_) => "Wants to edit a file",
         Tool::Write(_) => "Wants to write a file",
         Tool::Other { .. } => "Wants to use a tool",
+        Tool::Brought(_) => "This folder brings code of its own",
     };
     let target = match &asked.tool {
         Tool::Other { name, about } if !about.is_empty() => format!("{name}\n{about}").into(),
+        Tool::Brought(brought) => brought.files.clone(),
         tool => tool.target(),
     };
     let reason = Some(asked.reason.clone()).filter(|reason| !reason.is_empty());
-    let strip = waiting(thread, id, wants.into(), reason).child(
+    let strip = waiting(ago, wants.into(), reason).child(
         prose::printed(move || target.clone())
             .pl(px(MARK_COLUMN))
             .pr(px(END_PADDING))
@@ -108,9 +115,23 @@ fn wish(thread: ThreadId, id: EntryId, asked: &ApprovalRequest) -> View {
         .child(answers(thread, asked.request, asked.always).bg(move || theme().card))
 }
 
-/// A strip for what waits for the user: what it is, more of it, and for
-/// how long. The caller puts what it is about under it.
-fn waiting(thread: ThreadId, id: EntryId, what: SharedString, more: Option<SharedString>) -> View {
+/// What is asked of the folder of a thread that has no turn: over its message
+/// box, whatever the thread shows.
+pub(super) fn of_folder(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let asked = store.select(move |model| model.threads.get(&thread)?.of_folder.clone());
+    dynamic(move || {
+        let asked = asked.get()?;
+        let strip = untracked(|| wish(thread, None, &asked));
+        let border = move || theme().border;
+        // The message box has a line of its own over it.
+        let strip = strip.mb(px(-CHROME_BORDER_WIDTH)).flex_shrink_0();
+        Some(strip.border_t_1().border_color(border))
+    })
+}
+
+/// How long the entry waits.
+fn asked_ago(thread: ThreadId, id: EntryId) -> Memo<SharedString> {
     let Here { store, .. } = here();
     let at = store.peek(|model| {
         model
@@ -119,7 +140,16 @@ fn waiting(thread: ThreadId, id: EntryId, what: SharedString, more: Option<Share
             .and_then(|of| of.conversation.get(id))
             .map_or(0, |entry| entry.at)
     });
-    let ago = store.ago(move || at);
+    store.ago(move || at)
+}
+
+/// A strip for what waits for the user: what it is, more of it, and for
+/// how long. The caller puts what it is about under it.
+fn waiting(
+    ago: Option<Memo<SharedString>>,
+    what: SharedString,
+    more: Option<SharedString>,
+) -> View {
     let line = |says: SharedString, size: f32| {
         text(says)
             .text_size(px(size))
@@ -152,7 +182,7 @@ fn waiting(thread: ThreadId, id: EntryId, what: SharedString, more: Option<Share
                                 .child(line(more, TEXT_SIZE).text_color(move || theme().foreground))
                         }),
                 )
-                .child(
+                .children(ago.map(|ago| {
                     view()
                         .h(px(row::ROW_HEIGHT))
                         .flex_shrink_0()
@@ -162,15 +192,20 @@ fn waiting(thread: ThreadId, id: EntryId, what: SharedString, more: Option<Share
                             caption(move || ago.get(), AGO_SIZE)
                                 .tabular_nums()
                                 .text_color(tokens::warning),
-                        ),
-                ),
+                        )
+                })),
         )
 }
 
-/// Allow once, Always allow where it can `always` be, Deny.
+/// Allow once, Always allow where it can `always` be, Deny; in words of its own
+/// for the code of a folder.
 pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId, always: bool) -> View {
     let Here { store, .. } = here();
     let border = move || theme().border;
+    let [allow, deny] = match request {
+        RequestId::FOLDER => ["Let it run", "Go on without it"],
+        _ => ["Allow once", "Deny"],
+    };
     let decide = move |decision| {
         store.dispatch(Message::Threads(ThreadMessage::Decided {
             thread,
@@ -185,7 +220,7 @@ pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId, always: bo
         .border_b_1()
         .border_color(border)
         .child(
-            accent_button("Allow once", move || decide(Decision::AllowOnce))
+            accent_button(allow, move || decide(Decision::AllowOnce))
                 .border_r_1()
                 .border_color(border),
         )
@@ -197,7 +232,7 @@ pub(in crate::shell) fn answers(thread: ThreadId, request: RequestId, always: bo
             )
         })
         .child(
-            button("Deny", move || decide(Decision::Deny))
+            button(deny, move || decide(Decision::Deny))
                 .border_r_1()
                 .border_color(border),
         )
@@ -239,7 +274,7 @@ pub(super) fn question(thread: ThreadId, id: EntryId) -> impl IntoElement {
                 };
                 view()
                     .w_full()
-                    .child(waiting(thread, id, asks, Some(more)).border_b_1())
+                    .child(waiting(Some(asked_ago(thread, id)), asks, Some(more)).border_b_1())
                     .child(choices(thread, request, offered, many).bg(move || theme().card))
             }
             None => row::plain(line),

@@ -129,7 +129,7 @@ pub(super) fn known(tool: &Tool, details: &Value, folder: &str) -> Option<Tool> 
             };
             (!files.is_empty()).then_some(Tool::Edit(files))
         }
-        Tool::Command { .. } | Tool::Write(_) | Tool::Other { .. } => None,
+        Tool::Command { .. } | Tool::Write(_) | Tool::Other { .. } | Tool::Brought(_) => None,
     }
 }
 

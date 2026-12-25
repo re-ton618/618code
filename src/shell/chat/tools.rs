@@ -37,7 +37,7 @@ fn call(entry: &Entry) -> Option<&ToolCall> {
 
 pub(super) fn icon(tool: &Tool) -> Icon {
     match tool {
-        Tool::Command { .. } => Icon::Terminal,
+        Tool::Command { .. } | Tool::Brought(_) => Icon::Terminal,
         Tool::Read { .. } => Icon::File,
         Tool::Search { .. } => Icon::Search,
         Tool::Edit(_) | Tool::Write(_) => Icon::Edit,

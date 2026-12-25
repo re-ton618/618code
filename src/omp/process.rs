@@ -40,6 +40,9 @@ pub(crate) struct Program {
     pub(crate) homes: &'static [&'static str],
     /// Where it keeps its conversations on this computer.
     pub(crate) sessions: fn() -> PathBuf,
+    /// It runs code that it finds in the folder it is started in, without a
+    /// question ([`super::brought`]).
+    pub(crate) loads_code: bool,
     /// Where it was found, which is looked up once.
     pub(crate) found: OnceLock<PathBuf>,
 }
@@ -55,6 +58,7 @@ pub(crate) static PROGRAM: Program = Program {
         ".omp/bin/omp",
     ],
     sessions: sessions::folder,
+    loads_code: true,
     found: OnceLock::new(),
 };
 
@@ -99,6 +103,9 @@ const IMAGES: [(&str, &str); 5] = [
 pub(crate) trait Programs: Send + Sync {
     /// Where the program is, where there is one.
     fn path(&self) -> Option<String>;
+
+    /// Whether it runs code that it finds in the folder it is started in.
+    fn loads_code(&self) -> bool;
 
     /// Starts a process with `args` in `folder`, and `env` over the app's own
     /// environment. `heard` is told what it says, from another thread, and
@@ -214,6 +221,10 @@ impl Installed {
 impl Programs for Installed {
     fn path(&self) -> Option<String> {
         Some(self.0.at().ok()?.to_string_lossy().into_owned())
+    }
+
+    fn loads_code(&self) -> bool {
+        self.0.loads_code
     }
 
     fn start(
@@ -735,6 +746,7 @@ mod tests {
             named_by: "",
             homes: &[],
             sessions: PathBuf::new,
+            loads_code: false,
             found: OnceLock::from(PathBuf::from("/usr/bin/env")),
         };
         let pwd = Installed(Box::leak(Box::new(pwd)));
