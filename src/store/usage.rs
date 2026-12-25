@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use super::Store;
 use crate::agent::Agent;
-use crate::ledger::{Ledger, Places};
+use crate::ledger::{Closing, Ledger, Places};
 use crate::model::Message;
 use crate::model::usage::{self, Message as UsageMessage};
 
@@ -16,14 +16,18 @@ use crate::model::usage::{self, Message as UsageMessage};
 const PRICES_KEEP: Duration = Duration::from_secs(60 * 60);
 
 pub(super) struct Books {
+    /// Locked for as long as it reads, so never waited for on the UI's thread.
     ledger: Arc<Mutex<Ledger>>,
+    closing: Closing,
     prices_asked: Option<Instant>,
 }
 
 impl Books {
     pub(super) fn new(places: Places) -> Self {
+        let ledger = Ledger::new(places);
         Self {
-            ledger: Arc::new(Mutex::new(Ledger::new(places))),
+            closing: ledger.closing(),
+            ledger: Arc::new(Mutex::new(ledger)),
             prices_asked: None,
         }
     }
@@ -50,11 +54,14 @@ impl Store {
                 let ledger = ledger.clone();
                 move || {
                     let mut ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
-                    ledger.read();
-                    ledger.reports(clock)
+                    ledger.read().then(|| ledger.reports(clock))
                 }
             };
-            store.tell_usage(blocking(read).await);
+            // The app closes, and nothing is to be asked any more.
+            let Some(read) = blocking(read).await.transpose() else {
+                return;
+            };
+            store.tell_usage(read);
             if !ask {
                 return;
             }
@@ -81,11 +88,22 @@ impl Store {
         self.dispatch(Message::Usage(UsageMessage::Read(reports)));
     }
 
-    /// Keeps what was read and is not kept yet, as the app closes.
-    pub(super) fn close_usage(&self) {
-        let ledger = self.books.with(|books| books.ledger.clone());
-        let mut ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
-        ledger.close();
+    /// Keeps what was read and is not kept yet, as the app closes. A read
+    /// that goes on ends first; what is told here is when both are done.
+    pub(super) fn close_usage(&self) -> impl Future<Output = ()> + use<> {
+        let ledger = self.books.with(|books| {
+            books.closing.begin();
+            books.ledger.clone()
+        });
+        let kept = blocking(move || {
+            let mut ledger = ledger.lock().unwrap_or_else(PoisonError::into_inner);
+            ledger.close();
+        });
+        async move {
+            if let Err(error) = kept.await {
+                log::error!("618code: the usage is not kept: {error}");
+            }
+        }
     }
 
     /// Reads it again while it is in sight.

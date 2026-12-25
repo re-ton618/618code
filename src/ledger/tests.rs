@@ -2,6 +2,7 @@
 //! files are of the real programs: OMP's and Pi's were made for this. Claude
 //! Code's has other words, ids, times and numbers in it than it had.
 
+use std::cell::Cell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 
@@ -378,6 +379,123 @@ fn a_save_that_was_cut_leaves_nothing_behind() {
     read(&home);
     assert!(home.join("data").join(KEPT_IN).exists());
     assert!(!cut.exists());
+}
+
+/// OMP's files, until the app closes: as it reads the last of so many lines.
+struct Until {
+    lines: Cell<usize>,
+    closing: Closing,
+}
+
+impl Reader for Until {
+    fn agent(&self) -> Agent {
+        OF_TITLES.agent()
+    }
+
+    fn folder(&self, home: &Path) -> PathBuf {
+        OF_TITLES.folder(home)
+    }
+
+    fn rewrites_first_line(&self) -> bool {
+        OF_TITLES.rewrites_first_line()
+    }
+
+    fn passes_over(&self, line: &[u8]) -> bool {
+        self.lines.set(self.lines.get() - 1);
+        if self.lines.get() == 0 {
+            self.closing.begin();
+        }
+        OF_TITLES.passes_over(line)
+    }
+
+    fn read(&self, line: &[u8], page: &mut pages::Page, names: &mut Names) {
+        OF_TITLES.read(line, page, names);
+    }
+}
+
+/// A run that ends after so many lines of the files in `folder`, or of all of
+/// OMP's. It tells how much it read.
+fn runs_until(home: &Folder, folder: Option<&str>, lines: usize) -> u64 {
+    let mut ledger = ledger(home);
+    let until = Until {
+        lines: Cell::new(lines),
+        closing: ledger.closing(),
+    };
+    ledger.opened = true;
+    ledger.open();
+    let folder = folder.map_or_else(|| until.folder(home), |folder| home.join(folder));
+    ledger.read_in(&until, &folder);
+    assert_eq!(until.lines.get(), 0);
+    assert!(!ledger.read(), "it does not go on");
+    let read = ledger.unkept;
+    ledger.close();
+    read
+}
+
+#[test]
+fn a_read_that_ends_as_the_app_closes_goes_on_from_there() {
+    let files = [(FIRST, OMP), (SECOND, OMP_FORKED), (PI_FIRST, PI)];
+    let whole = read(&Folder::new("ledger-closes", &files));
+    let length: usize = files.iter().map(|(_, contents)| contents.len()).sum();
+    for lines in 1..=OMP.lines().count() + OMP_FORKED.lines().count() {
+        let home = Folder::new("ledger-closes", &files);
+        let read = runs_until(&home, None, lines);
+        let mut next = ledger(&home);
+        next.read();
+        assert_eq!(all(&next, THEN), whole, "after {lines} lines");
+        assert_eq!(read + next.unkept, length as u64, "after {lines} lines");
+    }
+}
+
+#[test]
+fn a_file_that_was_written_anew_is_whole_again_after_the_app_closed_on_it() {
+    let files = [(FIRST, OMP), (SECOND, "")];
+    let begin = |name| {
+        let home = Folder::new(name, &files);
+        ledger(&home).read();
+        fs::write(home.join(FIRST), OMP_FORKED).unwrap();
+        home
+    };
+    let whole = read(&begin("ledger-closes-anew"));
+    assert_eq!(whole.sum.calls, 5);
+    for lines in 1..=OMP_FORKED.lines().count() {
+        let home = begin("ledger-closes-anew");
+        runs_until(&home, None, lines);
+        assert_eq!(read(&home), whole, "after {lines} lines");
+    }
+}
+
+#[test]
+fn what_another_version_read_is_read_anew_after_the_app_closed_on_that() {
+    let files = [(FIRST, OMP), (SECOND, OMP_FORKED), (CLAUDE_FIRST, CLAUDE)];
+    let home = Folder::new("ledger-closes-other", &files);
+    let whole = read(&home);
+    // It made something else of the files, one of which is gone.
+    let at = home.join("data").join(KEPT_IN);
+    let kept = fs::read_to_string(&at).unwrap();
+    let other = kept.replacen(&format!("\"version\":{VERSION}"), "\"version\":0", 1);
+    let other = other.replace("Read notes.txt", "Something else");
+    assert_eq!(other.matches("Something else").count(), 2);
+    fs::remove_dir_all(home.join(".claude")).unwrap();
+    for lines in 1..=OMP.lines().count() + OMP_FORKED.lines().count() {
+        fs::write(&at, &other).unwrap();
+        runs_until(&home, None, lines);
+        assert_eq!(read(&home), whole, "after {lines} lines");
+    }
+}
+
+#[test]
+fn the_note_of_a_title_stays_until_all_of_it_is_kept() {
+    let title = "data/titles/title-7-1798155743300.jsonl";
+    let files = [(PI_FIRST, PI), (title, TITLE_FOR_PI)];
+    let whole = read(&Folder::new("ledger-closes-title", &files));
+    for lines in 1..=TITLE_FOR_PI.lines().count() {
+        let home = Folder::new("ledger-closes-title", &files);
+        runs_until(&home, Some("data/titles"), lines);
+        assert!(home.join(title).exists(), "after {lines} lines");
+        assert_eq!(read(&home), whole, "after {lines} lines");
+        assert!(!home.join(title).exists());
+    }
 }
 
 /// The lines of Claude Code's conversation, as it would go on a day later

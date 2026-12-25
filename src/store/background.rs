@@ -41,11 +41,9 @@ impl Store {
     pub(super) fn run_background(&self) {
         let store = *self;
         set_quit_mode(QuitMode::Explicit);
-        // The system ends it too, as the user logs out.
-        on_app_quit(move || {
-            store.keep_all();
-            std::future::ready(())
-        });
+        // The system ends it too, as the user logs out. NSH waits a moment
+        // for what is still being kept (`QUIT_TIMEOUT`), and not longer.
+        on_app_quit(move || store.keep_all());
         // The Dock of a Mac.
         on_reopen(move || store.dispatch(Message::Background(BackgroundMessage::Opening)));
         let works = self.select(background::keeps_awake);
@@ -90,19 +88,21 @@ impl Store {
     /// give their tabs up.
     pub(super) fn quit(&self) {
         if !self.closing.get() {
-            self.keep_all();
+            // It goes on by itself, and is waited for as the app quits.
+            drop(self.keep_all());
             self.quit_without_notices();
         }
     }
 
     /// The app ends, and nothing that is told from now on is to be kept.
-    fn keep_all(&self) {
+    /// Done once the usage is kept too, which takes more than a moment.
+    fn keep_all(&self) -> impl Future<Output = ()> + use<> {
         if !self.closing.replace(true) {
             // Whatever did not say that it changed them.
             self.unsaved.with(|unsaved| unsaved.work = true);
         }
         self.save();
         self.agents.with(|agents| agents.quits());
-        self.close_usage();
+        self.close_usage()
     }
 }

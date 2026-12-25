@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::readers::Reader;
 use super::work::Marks;
-use super::{Agent, Names};
+use super::{Agent, Closing, Names};
 use crate::git;
 
 /// What the files of conversations end with.
@@ -204,8 +204,9 @@ pub(super) struct Page {
     /// It has something that was not kept.
     #[serde(skip)]
     pub(super) unkept: bool,
-    /// It was read by another version, so its file is read anew.
-    #[serde(skip)]
+    /// It was read by another version, so its file is read anew. The app may
+    /// have closed before that.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) old: bool,
 }
 
@@ -284,12 +285,14 @@ impl Page {
     }
 
     /// Reads what is new in `file` of `folder`, and tells how much that was.
+    /// As the app closes, the rest is left for the next time.
     pub(super) fn read_on(
         &mut self,
         folder: &Path,
         file: &Found,
         reader: &dyn Reader,
         names: &mut Names,
+        closing: &Closing,
     ) -> u64 {
         if self.old {
             *self = Self::default();
@@ -300,9 +303,12 @@ impl Page {
         self.agent = reader.agent();
         self.path.clone_from(&file.path);
         // One that cannot be read now is tried again the next time.
-        match self.read_lines(&folder.join(&file.path), file.length, reader, names) {
+        let at = folder.join(&file.path);
+        match self.read_lines(&at, file.length, reader, names, closing) {
             Ok(read) => {
-                (self.length, self.changed) = (file.length, file.changed);
+                if !closing.has_begun() {
+                    (self.length, self.changed) = (file.length, file.changed);
+                }
                 if self.repository.is_empty()
                     && !self.folder.is_empty()
                     && let Some(of) = git::repository(Path::new(&self.folder))
@@ -330,21 +336,34 @@ impl Page {
         length: u64,
         reader: &dyn Reader,
         names: &mut Names,
+        closing: &Closing,
     ) -> io::Result<u64> {
         let mut file = File::open(at)?;
         if self.read == 0 || (length >= self.read && seam(&mut file, self.read)? == self.seam) {
-            return self.take_in(file, reader, names);
+            return self.take_in(file, reader, names, closing);
         }
         let before = std::mem::take(self);
         self.agent = before.agent;
         self.path.clone_from(&before.path);
-        let read = self.take_in(file, reader, names);
+        let read = self.take_in(file, reader, names, closing);
+        // What was lost is known only once all of it is read.
+        if closing.has_begun() {
+            *self = before;
+            return Ok(0);
+        }
         self.keep_lost(before);
         read
     }
 
-    /// Reads from where it was read to, to the last whole line.
-    fn take_in(&mut self, file: File, reader: &dyn Reader, names: &mut Names) -> io::Result<u64> {
+    /// Reads from where it was read to, to the last whole line, or to the
+    /// one it is at as the app closes.
+    fn take_in(
+        &mut self,
+        file: File,
+        reader: &dyn Reader,
+        names: &mut Names,
+        closing: &Closing,
+    ) -> io::Result<u64> {
         let mut lines = BufReader::with_capacity(256 * 1024, file);
         let mut line = Vec::new();
         if self.read > 0 && reader.rewrites_first_line() {
@@ -354,7 +373,7 @@ impl Page {
         }
         lines.seek(SeekFrom::Start(self.read))?;
         let from = self.read;
-        loop {
+        while !closing.has_begun() {
             line.clear();
             let read = lines.read_until(b'\n', &mut line)?;
             // The last one is still being written, or there is none.
@@ -434,16 +453,20 @@ pub(super) struct Found {
     changed: i64,
 }
 
-/// The files of conversations in `folder` and in the folders in it.
-pub(super) fn find(folder: &Path) -> Vec<Found> {
+/// The files of conversations in `folder` and in the folders in it, or some
+/// of them as the app closes.
+pub(super) fn find(folder: &Path, closing: &Closing) -> Vec<Found> {
     let mut found = Vec::new();
-    look_in(folder, "", &mut found);
+    look_in(folder, "", closing, &mut found);
     found
 }
 
-fn look_in(folder: &Path, path: &str, found: &mut Vec<Found>) {
+fn look_in(folder: &Path, path: &str, closing: &Closing, found: &mut Vec<Found>) {
     // One that is not there has nothing.
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if closing.has_begun() {
+            return;
+        }
         let name = entry.file_name();
         let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else {
             continue;
@@ -454,7 +477,7 @@ fn look_in(folder: &Path, path: &str, found: &mut Vec<Found>) {
             format!("{path}/{name}")
         };
         if kind.is_dir() {
-            look_in(&entry.path(), &path, found);
+            look_in(&entry.path(), &path, closing, found);
         } else if kind.is_file()
             && Path::new(name)
                 .extension()

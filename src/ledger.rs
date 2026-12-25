@@ -23,7 +23,9 @@
 //!
 //! Only what was added to a file since the last time is read, and all of it
 //! again where it was written anew. What was read is kept in a file of the
-//! app's own, so that a new run goes on from there.
+//! app's own, so that a new run goes on from there. The first read is of a
+//! gigabyte and more: as the app closes it ends at the line it is at
+//! ([`Closing`]), and the next run goes on with it.
 
 mod pages;
 mod prices;
@@ -36,6 +38,8 @@ mod work;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -89,6 +93,21 @@ pub(crate) struct Places {
     pub(crate) home: Option<PathBuf>,
     /// The app's own folder; none to keep nothing.
     pub(crate) data: Option<PathBuf>,
+}
+
+/// Whether the app closes. It is said while another thread reads, and never
+/// taken back.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Closing(Arc<AtomicBool>);
+
+impl Closing {
+    pub(crate) fn begin(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn has_begun(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// The names that calls have by number: each is said thousands of times.
@@ -150,6 +169,7 @@ pub(crate) struct Ledger {
     behind: bool,
     /// How much was read since it was last kept.
     unkept: u64,
+    closing: Closing,
 }
 
 impl Ledger {
@@ -162,17 +182,24 @@ impl Ledger {
             opened: false,
             behind: true,
             unkept: 0,
+            closing: Closing::default(),
         }
     }
 
+    /// What ends a read that goes on, for [`Self::close`] to keep it.
+    pub(crate) fn closing(&self) -> Closing {
+        self.closing.clone()
+    }
+
     /// Reads what is new in the agents' files. It waits for the disk, the
-    /// first time for a second or more.
-    pub(crate) fn read(&mut self) {
+    /// first time for a second or more. Whether it came to the end: not
+    /// where the app closes.
+    pub(crate) fn read(&mut self) -> bool {
         if !std::mem::replace(&mut self.opened, true) {
             self.open();
         }
         let Some(home) = self.places.home.clone() else {
-            return;
+            return true;
         };
         for page in self.pages.values_mut() {
             page.gone = true;
@@ -188,6 +215,9 @@ impl Ledger {
             .as_ref()
             .map(|data| data.join(titles::COSTS));
         let costs = costs.map_or_else(Vec::new, |folder| self.read_in(OF_TITLES, &folder));
+        if self.closing.has_begun() {
+            return false;
+        }
         self.prices.read_pi(&home);
         let mut pages = self.pages.values();
         let lost = pages.any(|page| page.gone && page.unkept);
@@ -198,16 +228,20 @@ impl Ledger {
                 let _ = fs::remove_file(note);
             }
         }
+        true
     }
 
     /// Reads what is new in this folder, and tells which files are read whole.
     fn read_in(&mut self, reader: &dyn Reader, folder: &Path) -> Vec<PathBuf> {
         let mut whole = Vec::new();
-        for file in pages::find(folder) {
+        for file in pages::find(folder, &self.closing) {
+            if self.closing.has_begun() {
+                break;
+            }
             let place = (reader.agent(), file.path.clone());
             let page = self.pages.entry(place).or_default();
             page.gone = false;
-            self.unkept += page.read_on(folder, &file, reader, &mut self.names);
+            self.unkept += page.read_on(folder, &file, reader, &mut self.names, &self.closing);
             if page.has(&file) {
                 whole.push(folder.join(&file.path));
             }
@@ -249,7 +283,7 @@ impl Ledger {
                 self.names = kept.names;
                 self.prices = kept.prices;
                 for mut page in kept.pages {
-                    page.old = self.behind;
+                    page.old |= self.behind;
                     self.pages.insert(page.place(), page);
                 }
             }

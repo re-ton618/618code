@@ -815,10 +815,18 @@ impl Folder {
     /// where it looks how they are to be read there is a pipe.
     #[cfg(unix)]
     pub(crate) fn gate(&self, within: &str) -> Gate {
-        let gate = Gate::new(self.join(within).join(".git/gate"));
+        let gate = self.gate_at(&format!("{within}/.git/gate"));
         let set = ["config", "core.attributesFile", gate.at.to_str().unwrap()];
         self.git(&[&["-C", within], &set[..]].concat());
         gate
+    }
+
+    /// Has whoever reads the file at `path` wait.
+    #[cfg(unix)]
+    pub(crate) fn gate_at(&self, path: &str) -> Gate {
+        let at = self.join(path);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        Gate::new(at)
     }
 
     /// Has the app itself wait that looks which branch it is on, as on a
@@ -829,7 +837,7 @@ impl Folder {
     }
 }
 
-/// What a `git` waits at ([`Folder::gate`]).
+/// What a `git`, or a read of the app's, waits at ([`Folder::gate`]).
 #[cfg(unix)]
 pub(crate) struct Gate {
     at: PathBuf,
