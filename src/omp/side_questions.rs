@@ -15,7 +15,7 @@ use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
 use super::process::name_files;
-use super::{Link, Omp};
+use super::{Link, Omp, spending};
 use crate::agent::{Event, Millis, Past, SideOrder, ThreadId, TurnOutcome};
 
 /// The command whose answer has all that was asked, and what the id of a
@@ -134,7 +134,7 @@ fn past(records: &Value, epoch: Millis) -> Vec<Past> {
         }
         // One that still runs here is of a process that is gone.
         let outcome = outcome(turn).unwrap_or(TurnOutcome::Stopped);
-        event(Event::TurnEnded(outcome));
+        event(spending::plainly(Event::TurnEnded(outcome)));
     }
     past
 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::Fake;
-use crate::agent::{Agent, Effort, Millis, Permission, ThreadId};
+use crate::agent::{Agent, Effort, Limits, Millis, Permission, ThreadId};
 use crate::agents::{Agents, Heard, Reached};
 use crate::model::conversation::{CallState, EntryKind, ToolCall};
 use crate::model::projects::{Project, ProjectId};
@@ -51,6 +51,7 @@ fn settings(agent: Agent) -> Settings {
             model: model.into(),
             effort: Effort::Low,
             permission: Permission::Full,
+            limits: Limits::default(),
         }],
         ..Settings::default()
     }

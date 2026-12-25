@@ -239,6 +239,14 @@ impl Conversation {
         self.turns.push(turn);
     }
 
+    /// The last entry goes, where it is a message of the user's that nothing
+    /// came after.
+    pub(super) fn take_back_message(&mut self) {
+        self.entries.pop_if(|entry| entry.kind.is_users());
+        let left = self.entries.len() as u32;
+        self.touched.retain(|id| id.0 < left);
+    }
+
     /// The last entry `finds` takes, to be changed.
     pub(super) fn edit(&mut self, finds: impl Fn(&EntryKind) -> bool) -> Option<&mut Entry> {
         let at = self.entries.iter().rposition(|entry| finds(&entry.kind))?;

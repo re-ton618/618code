@@ -20,6 +20,12 @@ impl Model {
             thread.conversation.clock_set(by);
             let typed = std::mem::take(&mut thread.typed);
             thread.typed = typed.into_iter().map(|(at, of)| (at - by, of)).collect();
+            for sent in &mut thread.typed_again {
+                *sent = sent.moved(-by);
+            }
+            for ended in &mut thread.limited {
+                *ended -= by;
+            }
         }
         self.capri.talk.clock_set(by);
         self.last_turns.clock_set(by);

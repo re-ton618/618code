@@ -2,6 +2,7 @@
 //! said in a thread is its agent's to keep: here is what names it there.
 
 use nsh_core::prelude::SharedString;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::aside::Aside;
@@ -10,10 +11,11 @@ use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
 use super::side_questions;
+use super::spending::CameTo;
 use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
-use crate::agent::{Agent, Effort, Permission};
+use crate::agent::{Agent, Effort, Limits, Permission};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -86,9 +88,17 @@ struct SavedThread {
     /// The number of the questions about it, and what is typed there.
     #[serde(default)]
     side_questions: Option<(u32, String)>,
+    #[serde(default)]
+    limits: Limits,
+    /// What it was told to have come to of them.
+    #[serde(default, deserialize_with = "known")]
+    limit: Option<CameTo>,
+    /// When turns ended because of them, by the system's clock.
+    #[serde(default)]
+    limited: Vec<i64>,
 }
 
-fn known<'de, D: Deserializer<'de>>(saved: D) -> Result<Option<Aside>, D::Error> {
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(saved: D) -> Result<Option<T>, D::Error> {
     let saved = serde_json::Value::deserialize(saved)?;
     Ok(serde_json::from_value(saved).unwrap_or_default())
 }
@@ -140,6 +150,7 @@ impl Work {
                     model: text(&saved.model),
                     effort: saved.effort,
                     permission: saved.permission,
+                    limits: saved.limits,
                 },
                 project: ProjectId(saved.project),
             };
@@ -153,6 +164,8 @@ impl Work {
             thread.aside = saved.aside.filter(stays);
             thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
             thread.muted = saved.muted;
+            thread.limit = saved.limit;
+            thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
             let typed_again = saved.typed_again.iter();
@@ -161,6 +174,10 @@ impl Work {
             if thread.session.is_some() {
                 thread.known = Known::Unread;
                 thread.doing = "Idle".into();
+            }
+            if thread.limit == Some(CameTo::Limit) {
+                thread.waits_at_limit();
+                thread.seen();
             }
             let side = saved.side_questions.as_ref().map(|(number, typed)| {
                 let mut side = Thread::side_questions(ThreadId(*number), &thread);
@@ -201,6 +218,9 @@ impl Model {
                 model: setup.model.to_string(),
                 effort: setup.effort,
                 permission: setup.permission,
+                limits: setup.limits,
+                limit: thread.limit,
+                limited: thread.limited.iter().map(|at| at + epoch).collect(),
                 session: thread.session.as_ref().map(ToString::to_string),
                 changed_at: thread.changed_at + epoch,
                 context_used: thread.context_used,

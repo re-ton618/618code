@@ -19,6 +19,7 @@
 
 mod field;
 mod hints;
+mod limit;
 mod pastes;
 mod strips;
 mod voice;
@@ -30,6 +31,7 @@ use nsh_core::prelude::*;
 
 use self::field::{LINE_HEIGHT, PADDING_Y, field};
 use self::hints::hints;
+use self::limit::limit;
 use self::strips::{attached, queue};
 use super::compact::{self, compact};
 use super::menus;
@@ -37,6 +39,7 @@ use crate::model::hints as offered;
 use crate::model::keybinds::Action;
 use crate::model::select;
 use crate::model::settings::{Sending, WhileWorking};
+use crate::model::spending;
 use crate::model::steering;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, Status, ThreadId, commands, subagents, voice as speech};
@@ -92,8 +95,10 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let compacts = computed(move || makes_room(status.get(), setting.get()) && !hinted.get());
     let pointed = signal(false);
     let speaks = store.select(move |model| speech::strip(model, thread).is_some());
+    let costs = store.select(move |model| spending::told(model, thread).is_some());
     let small = computed(move || {
-        let used = pointed.get() || written.get() || setup.is_open() || speaks.get();
+        let tells = speaks.get() || costs.get();
+        let used = pointed.get() || written.get() || setup.is_open() || tells;
         compacts.get() && !used
     });
 
@@ -143,7 +148,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .ease_out()
         .children(hints(thread, begins))
         .child(when(waits, move || {
-            strip("Sent once the subagents are done, as the permission changed.")
+            strip("Sent once the subagents are done, as the permission or the limit changed.")
                 .border_b_1()
                 .border_color(border)
         }))
@@ -152,6 +157,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                 .get()
                 .map(|why| strip(why).border_b_1().border_color(border))
         }))
+        .child(limit(thread))
         .child(queue(thread))
         .child(attached(thread))
         .child(voice::strip(thread))

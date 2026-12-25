@@ -21,8 +21,9 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::Computer;
 use crate::agent::{
-    Agent, ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis,
-    Offered, Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
+    Agent, ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Limits,
+    Millis, Offered, Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage,
+    UsageWindow,
 };
 use crate::agents::Reached;
 use crate::awake::Awake;
@@ -69,6 +70,7 @@ fn model(mut settings: Settings, layout: Option<&SavedLayout>) -> Model {
         model: model.into(),
         effort: Effort::Medium,
         permission: Permission::Ask,
+        limits: Limits::default(),
     };
     let names = [("Claude", "anthropic/opus"), ("Google", "google/flash")];
     settings.profiles = (0..).zip(names).map(profile).collect();

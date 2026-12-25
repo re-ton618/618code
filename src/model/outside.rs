@@ -203,7 +203,10 @@ pub(crate) fn refusal(model: &Model, id: ThreadId, letter: &Letter) -> Option<Re
             let error = "An agent cannot write to its own thread: that is for the user.";
             return Some(refused(Why::OwnThread, error));
         }
-        let may = |thread: &Thread| thread.runs_with.unwrap_or(thread.desk.setup.permission);
+        let may = |thread: &Thread| {
+            let given = thread.runs_with.map(|(permission, _)| permission);
+            given.unwrap_or(thread.desk.setup.permission)
+        };
         // One that is gone may do nothing any more.
         let its_own = model.threads.get(&from).map(may);
         // What waits goes out with the permission that is chosen by then.

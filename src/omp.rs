@@ -19,6 +19,7 @@ mod context;
 mod form;
 pub(crate) mod history;
 mod home;
+mod links;
 mod local;
 pub(crate) mod offers;
 pub(crate) mod power;
@@ -28,6 +29,7 @@ pub(crate) mod sessions;
 mod side_questions;
 pub(crate) mod skills;
 pub(crate) mod sound;
+mod spending;
 mod steering;
 mod subagents;
 #[cfg(test)]
@@ -47,16 +49,15 @@ use self::asking::{Asked, Awaited};
 use self::calls::{Called, called};
 use self::context::{Asking, PARTS};
 use self::local::{Local, Room};
-use self::process::{Ends, Frame, Line, Pipe, Programs};
+use self::process::{Frame, Line, Pipe, Programs};
 use self::side_questions::SideQuestions;
 use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
-    Ability, Agent, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
+    Ability, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
     TurnOutcome, TurnSetup,
 };
 use crate::agents::{Facts, Heard, Numbers};
-use crate::instance;
 use crate::speed::Speed;
 
 pub(crate) const FACTS: Facts = Facts {
@@ -146,6 +147,8 @@ struct Link {
     /// What was sent for that turn while it runs.
     steering: Steering,
     side: SideQuestions,
+    /// The last message was sent to the model, as far as is known.
+    taken: bool,
     /// The command that turn is of, where it is one.
     local: Option<Local>,
     /// It made room, and is asked how much.
@@ -320,16 +323,25 @@ impl Omp {
         let Some(link) = self.links.get_mut(&thread).filter(|link| link.run == run) else {
             return;
         };
-        let mut tell = |event| {
+        let mut report = |event| {
             reports.push(Report {
                 thread,
                 at: now,
                 event,
             });
         };
+        let (limits, taken) = (link.setup.limits, link.taken);
+        let mut tell = |event| spending::told(event, limits, taken, &mut report);
         let subagents = self.subagents.get_mut(&thread);
         let subagents = subagents.expect("they are known as it starts");
         match frame {
+            // The process can begin.
+            Frame::Said(said) if link.pipe.is_none() && spending::spent(&said).is_some() => {
+                let spent = spending::spent(&said).unwrap_or_default();
+                let link = self.links.remove(&thread).expect("it was there");
+                let begun = self.begin(now, thread, link.setup.clone(), spent);
+                self.follow(thread, link, begun, &mut tell);
+            }
             Frame::Said(said) => {
                 let mut moment = Moment {
                     now,
@@ -347,10 +359,11 @@ impl Omp {
                 let mut link = self.links.remove(&thread).expect("it was there");
                 if link.pipe.is_none() {
                     // It was to end, for one with another setup to begin.
-                    let why = "The thread's permission changed, which ended it.";
+                    let why = "What the thread may do or cost changed, which ended it.";
                     subagents.gone(&TurnOutcome::Failed(why.into()), &mut tell);
                     link.side.goes_on(why, &mut tell);
-                    self.follow(now, thread, link, &mut tell);
+                    let begun = self.start(now, thread, link.setup.clone());
+                    self.follow(thread, link, begun, &mut tell);
                     return;
                 }
                 let why = SharedString::from(link.complaint.take().unwrap_or(complaint));
@@ -404,145 +417,6 @@ impl Omp {
             works || !link.rests() || now - link.rests_since < RESTS
         });
     }
-
-    /// The process of the thread, to run with `setup`: the one it has or,
-    /// where that cannot, another in its place.
-    fn link(
-        &mut self,
-        now: Millis,
-        thread: ThreadId,
-        setup: &TurnSetup,
-    ) -> Result<&mut Link, String> {
-        let fits = |link: &Link| {
-            link.setup.permission == setup.permission && link.setup.folder == setup.folder
-        };
-        match self.links.get_mut(&thread) {
-            Some(link) if !fits(link) => {
-                // The one after it begins as it is gone.
-                link.pipe = None;
-                link.ready = false;
-                link.wants_past |= link.past.take().is_some();
-                let session = link.setup.session.take();
-                link.setup = setup.clone();
-                link.setup.session = link.setup.session.take().or(session);
-            }
-            Some(_) => {}
-            None => {
-                let link = self.start(now, thread, setup.clone())?;
-                self.links.insert(thread, link);
-            }
-        }
-        Ok(self.links.get_mut(&thread).expect("it has one now"))
-    }
-
-    fn start(&mut self, now: Millis, thread: ThreadId, setup: TurnSetup) -> Result<Link, String> {
-        let run = self.numbers.next();
-        let heard = self.heard.clone();
-        let pipe = self.programs.start(
-            &setup.folder,
-            &[launch(&setup), power::args()].concat(),
-            &instance::mark(thread),
-            Ends::ByItself,
-            Box::new(move |frame| {
-                // Nobody listens any more as the app closes.
-                let _ = heard.send(Heard {
-                    agent: Agent::Omp,
-                    thread,
-                    run,
-                    frame,
-                });
-            }),
-        )?;
-        for line in [
-            json!({ "type": "negotiate_protocol", "protocolVersion": 2 }),
-            json!({ "type": "set_event_filter", "events": HEARD, "messageUpdates": "delta" }),
-            json!({ "type": "set_subagent_subscription", "level": "progress" }),
-            json!({ "id": STATE, "type": "get_state" }),
-        ] {
-            pipe.send(Line::Json(line));
-        }
-        let subagents = self.subagents.entry(thread).or_default();
-        subagents.start(&setup.folder);
-        Ok(Link {
-            run,
-            pipe: Some(pipe),
-            setup,
-            ready: false,
-            setting: false,
-            muted: false,
-            waiting: None,
-            turn: None,
-            steering: Steering::default(),
-            side: SideQuestions::default(),
-            local: None,
-            room: None,
-            wants_past: false,
-            past: None,
-            calls: HashMap::new(),
-            asked: HashMap::new(),
-            busy: false,
-            rests_since: now,
-            complaint: None,
-            asking: Asking::No,
-            unread: None,
-        })
-    }
-
-    /// Begins the process that `ended` gave way to, with what that was still
-    /// to do.
-    fn follow(
-        &mut self,
-        now: Millis,
-        thread: ThreadId,
-        mut ended: Link,
-        tell: &mut impl FnMut(Event),
-    ) {
-        match self.start(now, thread, ended.setup.clone()) {
-            Ok(link) => {
-                let asks = ended.asking != Asking::No;
-                let link = Link {
-                    waiting: ended.waiting,
-                    turn: ended.turn,
-                    steering: ended.steering,
-                    side: ended.side,
-                    local: ended.local,
-                    wants_past: ended.wants_past,
-                    asking: if asks { Asking::Soon } else { Asking::No },
-                    ..link
-                };
-                self.links.insert(thread, link);
-            }
-            Err(why) => {
-                let why = SharedString::from(why);
-                ended.parts_lost(&why, tell);
-                ended.side.gone(&why, tell);
-                if ended.wants_past {
-                    tell(Event::Remembered(Err(why.clone())));
-                }
-                if ended.turn.is_some() {
-                    ended.gives_up(tell);
-                    tell(Event::TurnEnded(TurnOutcome::Failed(why)));
-                }
-            }
-        }
-    }
-}
-
-/// What a process is started with.
-fn launch(setup: &TurnSetup) -> Vec<String> {
-    let permission = match setup.permission {
-        Permission::Ask => "always-ask",
-        Permission::Edit => "write",
-        Permission::Full => "yolo",
-    };
-    let mut args = vec!["--mode", "rpc-ui", "--approval-mode", permission];
-    if !setup.model.is_empty() {
-        args.extend(["--model", &setup.model, "--thinking", setup.effort.slug()]);
-    }
-    if let Some(session) = &setup.session {
-        args.extend(["--session-id", session]);
-    }
-    args.into_iter().map(str::to_owned).collect()
 }
 
 /// How the turn that ends with an agent's `message` ended.
@@ -583,6 +457,33 @@ fn spent(message: &Value) -> Option<Spent> {
 }
 
 impl Link {
+    fn new(run: u32, pipe: Option<Box<dyn Pipe>>, setup: TurnSetup, now: Millis) -> Self {
+        Self {
+            run,
+            pipe,
+            setup,
+            ready: false,
+            setting: false,
+            muted: false,
+            waiting: None,
+            turn: None,
+            steering: Steering::default(),
+            side: SideQuestions::default(),
+            taken: false,
+            local: None,
+            room: None,
+            wants_past: false,
+            past: None,
+            calls: HashMap::new(),
+            asked: HashMap::new(),
+            busy: false,
+            rests_since: now,
+            complaint: None,
+            asking: Asking::No,
+            unread: None,
+        }
+    }
+
     fn send(&self, line: Value) {
         if let Some(pipe) = &self.pipe {
             pipe.send(Line::Json(line));
@@ -632,6 +533,7 @@ impl Link {
             self.setup.effort = effort;
             self.setting = true;
         } else if let (Some(pipe), Some(message)) = (&self.pipe, self.waiting.take()) {
+            self.taken = false;
             pipe.send(Line::Prompt {
                 id: message.id,
                 text: message.text,
@@ -696,6 +598,12 @@ impl Link {
                 self.rests_since = now;
                 return;
             }
+            "notice" if spending::warns(said) => {
+                if self.setup.limits.warn.is_some() {
+                    tell(Event::LimitNear);
+                }
+                return;
+            }
             "notice" => {
                 let says = said["message"].as_str().unwrap_or_default();
                 if said["level"] == "error" && said["source"] != side_questions::SOURCE {
@@ -707,7 +615,7 @@ impl Link {
             _ if self.muted => return,
             "agent_start" => {
                 self.begins(now, tell);
-                self.busy = true;
+                (self.busy, self.taken) = (true, true);
                 if self.turn.is_none() {
                     self.calls.clear();
                     self.turn = Some(Turn::Own);

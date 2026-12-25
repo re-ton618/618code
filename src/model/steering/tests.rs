@@ -2,7 +2,7 @@ use nsh_core::prelude::{SharedString, Size, px};
 
 use super::*;
 use crate::agent::{
-    CallId, Effort, Event, Permission, Question, Report, RequestId, Tool, TurnOutcome,
+    CallId, Effort, Event, Limits, Permission, Question, Report, RequestId, Tool, TurnOutcome,
 };
 use crate::model::conversation::EntryKind;
 use crate::model::field::{Field, Message as FieldMessage};
@@ -290,7 +290,7 @@ fn what_the_turn_cannot_take_waits_for_its_end() {
     // It goes on with what it has.
     let runs = |model: &mut Model| {
         let thread = model.threads.get_mut(&BUSY).unwrap();
-        thread.runs_with = Some(Permission::Ask);
+        thread.runs_with = Some((Permission::Ask, Limits::default()));
         thread.runs_on = Some(("anthropic/opus".into(), Effort::Medium));
     };
     for message in [

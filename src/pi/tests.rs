@@ -16,7 +16,7 @@ use super::commands::REFUSED;
 use super::messages::plain;
 use super::{Pi, RESTS, offers};
 use crate::agent::{
-    Agent, Command, Effort, Event, Order, Permission, Question, Report, Spent, ThreadId,
+    Agent, Command, Effort, Event, Limits, Order, Permission, Question, Report, Spent, ThreadId,
     TurnOutcome, TurnSetup,
 };
 use crate::agents::Heard;
@@ -41,6 +41,7 @@ fn setup() -> TurnSetup {
         model: "acme/one".into(),
         effort: Effort::High,
         permission: Permission::Full,
+        limits: Limits::default(),
     }
 }
 

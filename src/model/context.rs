@@ -38,7 +38,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         return Reach::Nothing.into();
     };
     if let Some(thread) = model.threads.get_mut(&id) {
-        thread.runs_with = Some(setup.permission);
+        thread.runs_with = Some((setup.permission, setup.limits));
         thread.filled = Filled::Asked;
     }
     vec![order(id, Command::TellContext(setup))].into()
@@ -147,7 +147,7 @@ mod tests {
     fn it_is_asked_with_what_the_thread_runs_with_and_changes_nothing_of_it() {
         let (mut model, room) = using(20_000);
         let thread = model.threads.get_mut(&THREAD).unwrap();
-        thread.runs_with = Some(Permission::Ask);
+        thread.runs_with = Some((Permission::Ask, crate::agent::Limits::default()));
         thread.desk.setup.permission = Permission::Full;
         let changed_at = thread.changed_at;
         let effects = open(&mut model);

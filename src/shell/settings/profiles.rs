@@ -5,10 +5,11 @@ use nsh_base::{input, theme};
 use nsh_core::prelude::*;
 
 use super::{CELL_PADDING, TEXT_SIZE};
-use crate::agent::{Agent, Effort, Permission};
+use crate::agent::{Agent, Effort, Limits, Permission};
 use crate::model::catalog::Asked;
 use crate::model::settings::{Message as SettingsMessage, Profile, ProfileId};
 use crate::model::{Message, catalog, select};
+use crate::shell::limits::limits_row;
 use crate::shell::model_list::model_list;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
@@ -210,6 +211,16 @@ fn profile(id: ProfileId) -> View {
             let efforts = efforts.get();
             untracked(|| cells(efforts.into_iter().map(effort)))
         })))
+        .child(dynamic(move || {
+            let agent = agent.get();
+            untracked(|| {
+                let limits = profile.with(|of| of.as_ref().map(|of| of.limits));
+                let change = move |change: &dyn Fn(&mut Limits)| {
+                    set(&|profile| change(&mut profile.limits));
+                };
+                limits_row(agent, limits.unwrap_or_default(), change).into_element()
+            })
+        }))
         .child(dynamic(move || {
             let agent = agent.get();
             untracked(|| {

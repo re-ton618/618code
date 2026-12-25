@@ -13,12 +13,13 @@ use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, Entry
 use super::pasted::Paste;
 use super::recall::Recalled;
 use super::settings::{Profile, ProfileId, Settings};
+use super::spending::CameTo;
 use super::steering::{Steered, TypedAgain};
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
-    Agent, CallId, Decision, Effort, Event, Millis, Past, Permission, PlanStep, Question,
-    RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
+    Ability, Agent, CallId, Decision, Effort, Event, Limits, Millis, Past, Permission, PlanStep,
+    Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
 };
 
 /// The title of a thread nothing was said in.
@@ -116,6 +117,7 @@ pub(crate) struct Setup {
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
+    pub(crate) limits: Limits,
 }
 
 impl Setup {
@@ -127,7 +129,20 @@ impl Setup {
             model: profile.model.clone(),
             effort: profile.effort,
             permission: profile.permission,
+            limits: profile.limits,
         }
+    }
+
+    /// What its agent keeps to for as long as its process runs: others take a
+    /// new one.
+    pub(super) fn kept_to(&self) -> (Permission, Limits) {
+        let limited = self.agent.can(Ability::SpendingLimit);
+        let limits = if limited {
+            self.limits
+        } else {
+            Limits::default()
+        };
+        (self.permission, limits)
     }
 }
 
@@ -184,9 +199,9 @@ pub(crate) struct Thread {
     /// The user is not told what is new in it ([`super::news`]).
     pub(crate) muted: bool,
     pub(crate) desk: Desk,
-    /// The permission its agent was last given, if it was told anything yet.
-    /// Another takes a new process.
-    pub(super) runs_with: Option<Permission>,
+    /// The permission and the limits its agent was last given, if it was told
+    /// anything yet. Others take a new process.
+    pub(super) runs_with: Option<(Permission, Limits)>,
     /// The user allowed something for as long as its process lives: more than
     /// the permission says goes unasked.
     pub(super) allowed_always: bool,
@@ -207,6 +222,11 @@ pub(crate) struct Thread {
     /// The last message, where the agent did not take it: only the app has
     /// it then.
     pub(super) not_taken: Option<Draft>,
+    /// What it was told to have come to of what it may cost.
+    pub(super) limit: Option<CameTo>,
+    /// When turns ended because of that. The agent does not keep it, and has
+    /// them go on until the thread is used again.
+    pub(super) limited: Vec<Millis>,
     pub(crate) conversation: Conversation,
     /// How its tab is looked at: kept here, it goes with the thread to
     /// another pane or window, and stays while no tab shows it.
@@ -248,6 +268,8 @@ impl Thread {
             next_queued: 0,
             typed: BTreeMap::new(),
             not_taken: None,
+            limit: None,
+            limited: Vec::new(),
             conversation: Conversation::default(),
             view: chat::View::default(),
             aside: None,
@@ -274,6 +296,7 @@ impl Thread {
     /// Nothing of its own keeps what waits to be sent.
     pub(crate) fn can_go_on(&self) -> bool {
         !self.status.in_turn()
+            && self.limit != Some(CameTo::Limit)
             && self.known != Known::Reading
             && self.steered.is_empty()
             && !self.stopping
@@ -323,11 +346,18 @@ impl Thread {
                     event: Event::Woke,
                 } => self.woke(at),
                 Past::Event { at, event } => {
+                    let at = match event {
+                        Event::TurnEnded(TurnOutcome::Stopped) => self.limited_at(at),
+                        _ => at,
+                    };
                     self.apply(at, event);
                 }
             }
         }
         self.recall_from(known);
+        if self.limit == Some(CameTo::Limit) {
+            self.waits_at_limit();
+        }
         // It is no news.
         self.seen();
         self.changed_at = changed_at;
@@ -635,6 +665,8 @@ impl Thread {
             | Event::Steered(_)
             | Event::NotSteered(_)
             | Event::Side(_)
+            | Event::LimitNear
+            | Event::LimitReached
             | Event::Subagent { .. }
             | Event::ContextTold(_) => {
                 return Reach::Nothing;
@@ -664,11 +696,17 @@ impl Thread {
     }
 
     fn end(&mut self, at: Millis, outcome: TurnOutcome) {
+        if self.is_refused() {
+            return self.never_began();
+        }
         (self.status, self.doing) = match &outcome {
             TurnOutcome::Finished => (Status::Done, "Finished".into()),
             TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
             TurnOutcome::Failed(why) => (Status::Failed { seen: false }, why.clone()),
         };
+        if outcome == TurnOutcome::Stopped && self.limit == Some(CameTo::Limit) {
+            self.waits_at_limit();
+        }
         let took = at - self.turn_began.take().unwrap_or(at);
         let spent = std::mem::take(&mut self.spent);
         // One that works for another is told of though nobody reads it: what

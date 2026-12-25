@@ -68,6 +68,12 @@ impl Agent {
         Some(self.facts().no_others).filter(|why| !why.is_empty())
     }
 
+    /// Why nothing keeps what it costs, for the user; none where a limit does.
+    pub(crate) fn why_no_limit(self) -> Option<String> {
+        let can = self.can(Ability::SpendingLimit);
+        (!can).then(|| format!("{} has no limit for what a thread may cost.", self.name()))
+    }
+
     /// The commands of its own that are never to be sent to it.
     pub(crate) const fn refused(self) -> Refused {
         self.facts().refused
@@ -246,7 +252,7 @@ mod tests {
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
-    use crate::agent::Effort;
+    use crate::agent::{Effort, Limits};
     use crate::testing::Fake;
 
     #[test]
@@ -272,6 +278,7 @@ mod tests {
                 model: "acme/one".into(),
                 effort: Effort::High,
                 permission: Permission::Full,
+                limits: Limits::default(),
             },
         };
         order(Command::Stop);

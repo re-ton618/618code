@@ -258,7 +258,7 @@ fn can_steer(model: &Model, id: ThreadId) -> bool {
     // app started, as nothing was chosen for it.
     let same = thread
         .runs_with
-        .is_none_or(|given| given == setup.permission)
+        .is_none_or(|given| given == setup.kept_to())
         && thread
             .runs_on
             .as_ref()

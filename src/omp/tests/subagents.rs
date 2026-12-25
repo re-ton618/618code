@@ -312,7 +312,7 @@ fn another_permission_says_that_it_ended_one() {
     bench.fake.is_gone(0, "");
     let told = news(bench.events());
     assert!(matches!(&told[..], [News::Did(event)]
-        if matches!(&**event, Event::TurnEnded(TurnOutcome::Failed(why)) if why.contains("permission"))));
+        if matches!(&**event, Event::TurnEnded(TurnOutcome::Failed(why)) if why.contains("changed"))));
 }
 
 /// Two calls at once, of which nothing is written down yet.

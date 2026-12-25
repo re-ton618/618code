@@ -286,6 +286,19 @@ pub(crate) struct TurnSetup {
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
+    /// None where the agent knows no such thing ([`Ability::SpendingLimit`]).
+    pub(crate) limits: Limits,
+}
+
+/// What a thread may cost, with all that works for it, in dollars. Each is
+/// none where nothing comes of it.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Limits {
+    /// The user is told once it cost so much.
+    pub(crate) warn: Option<f64>,
+    /// Nothing more is asked of a model from here on.
+    pub(crate) stop: Option<f64>,
 }
 
 /// A command and the thread it is for.
@@ -374,6 +387,12 @@ pub(crate) enum Event {
     /// What is told of the questions beside the thread: what was asked before,
     /// or how the last one is answered and ends.
     Side(Box<Self>),
+    /// The thread cost as much as the user wants to be told of.
+    LimitNear,
+    /// It cost as much as it may: its turn ends for that, and none begins until
+    /// it may cost more. After [`Event::NotTaken`], the message was not even
+    /// taken in.
+    LimitReached,
     /// What one more request of the turn to its model took.
     Spent(Spent),
     TurnEnded(TurnOutcome),

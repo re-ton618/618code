@@ -28,11 +28,15 @@ pub(crate) fn button(
 }
 
 /// A [`button`] in the accent, semibold: the action a row is for.
-pub(crate) fn accent_button(label: &'static str, on_press: impl Fn() + 'static) -> ButtonElement {
-    let says = said(label)
+pub(crate) fn accent_button(
+    label: impl Into<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
+    let label: SharedString = label.into();
+    let says = said(label.clone())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(move || theme().primary);
-    cell(label.into(), says, on_press)
+    cell(label, says, on_press)
 }
 
 /// One of a row of equal cells that choose one of a few, with its left

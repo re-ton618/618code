@@ -7,7 +7,7 @@ use nsh_core::storage::Storage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Agent, Effort, Millis, Permission};
+use crate::agent::{Agent, Effort, Limits, Millis, Permission};
 use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
@@ -110,6 +110,8 @@ struct SavedProfile {
     permission: Permission,
     #[serde(default)]
     agent: Agent,
+    #[serde(default)]
+    limits: Limits,
 }
 
 pub(crate) fn load_settings() -> Settings {
@@ -127,6 +129,7 @@ pub(crate) fn load_settings() -> Settings {
             model: of.model.into(),
             effort: of.effort,
             permission: of.permission,
+            limits: of.limits,
         })
         .collect();
     if profiles.is_empty() {
@@ -205,6 +208,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                     model: of.model.to_string(),
                     effort: of.effort,
                     permission: of.permission,
+                    limits: of.limits,
                     agent: of.agent,
                 })
                 .collect(),

@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
+use super::spending::CameTo;
 use super::steering::Way;
 use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
@@ -12,8 +13,8 @@ use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
 use super::{aside, catalog, chat, commands, select};
 use crate::agent::{
-    Ability, Agent, Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId,
-    SideOrder, SubagentOrder, TurnOutcome, TurnSetup,
+    Ability, Agent, Command, Decision, Effort, Event, Limits, News, Order, Permission, Report,
+    RequestId, SideOrder, SubagentOrder, TurnOutcome, TurnSetup,
 };
 
 #[derive(Debug, Clone)]
@@ -67,6 +68,10 @@ pub(crate) enum Message {
     ModelChosen(ThreadId, SharedString),
     EffortChosen(ThreadId, Effort),
     PermissionChosen(ThreadId, Permission),
+    /// What the thread may cost from now on.
+    LimitsChosen(ThreadId, Limits),
+    /// The user read what was told of what it cost.
+    LimitPutAway(ThreadId),
     /// The questions about the thread are to show, for one more.
     AskOnSide(ThreadId),
     /// What waits to be sent may go out now.
@@ -173,15 +178,16 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 return Reach::Nothing.into();
             }
             let setup = model.settings.profile(id).map(Setup::of);
-            let (Some(desk), Some(setup)) = (model.desk_mut(target), setup) else {
+            let (Some(thread), Some(setup)) = (model.threads.get_mut(&target), setup) else {
                 return Reach::Nothing.into();
             };
             let mut effects = Vec::new();
             // What the one before still says is not to be taken for this one's.
-            if desk.setup.agent != setup.agent {
+            if thread.desk.setup.agent != setup.agent {
                 effects.push(order(target, Command::Leave));
             }
-            desk.setup = setup;
+            thread.limits_are(setup.limits);
+            thread.desk.setup = setup;
             effects.extend(model.go_on(now, target));
             effects.push(Effect::SaveWork);
             effects
@@ -213,6 +219,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 .collect()
         }
         Message::AskOnSide(id) => model.ask_on_side(now, id, Draft::default()),
+        Message::LimitsChosen(id, limits) => model.limit(now, id, limits),
+        Message::LimitPutAway(id) => model.put_limit_away(id),
         Message::GoOn(id) => match model.go_on(now, id) {
             Some(effect) => vec![effect],
             None => return Reach::Nothing.into(),
@@ -298,6 +306,24 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
+            Event::LimitNear | Event::LimitReached => {
+                of.came_to(match event {
+                    Event::LimitNear => CameTo::Warning,
+                    _ => CameTo::Limit,
+                });
+                if of.limit == Some(CameTo::Limit) {
+                    if of.status.in_turn() {
+                        of.limited.push(at);
+                    } else {
+                        of.waits_at_limit();
+                    }
+                    // It waits for the user from now on.
+                    effects.extend(of.hears(aside::News::Needs));
+                }
+                reach = Reach::Model;
+                effects.push(Effect::SaveWork);
+                continue;
+            }
             Event::Woke => {
                 if !of.status.in_turn() {
                     of.woke(at);
@@ -372,7 +398,8 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 let stopped = ended && of.stopped();
                 if finished || stopped {
                     effects.extend(model.go_on(at, thread));
-                } else if ended && !of.stopping {
+                } else if ended && !of.stopping && of.limit != Some(CameTo::Limit) {
+                    // At its limit they wait until it may cost more.
                     of.unqueue_all();
                 }
                 if changes {
@@ -535,9 +562,10 @@ impl Model {
         let files = draft.files;
         let thread = self.threads.get_mut(&id)?;
         thread.prompted(now, text.clone(), files.clone());
+        let runs_with = Some((setup.permission, setup.limits));
         // Another takes another process.
-        thread.allowed_always &= thread.runs_with == Some(setup.permission);
-        thread.runs_with = Some(setup.permission);
+        thread.allowed_always &= thread.runs_with == runs_with;
+        thread.runs_with = runs_with;
         thread.runs_on = Some((setup.model.clone(), setup.effort));
         Some(order(id, Command::Prompt { text, files, setup }))
     }
@@ -553,14 +581,16 @@ impl Model {
             model: chosen.model.clone(),
             effort: chosen.effort,
             permission: chosen.permission,
+            limits: chosen.kept_to().1,
         })
     }
 
     /// The same for what is no reason for a new process.
     pub(super) fn runs_as(&self, id: ThreadId) -> Option<TurnSetup> {
         let mut setup = self.setup(id)?;
-        let given = self.threads.get(&id)?.runs_with;
-        setup.permission = given.unwrap_or(setup.permission);
+        if let Some(given) = self.threads.get(&id)?.runs_with {
+            (setup.permission, setup.limits) = given;
+        }
         Some(setup)
     }
 
@@ -571,9 +601,8 @@ impl Model {
         // One that reads what was asked on the side is given that permission too.
         let setup = self.runs_as(about.unwrap_or(id))?;
         let runs = self.threads.get_mut(&about.unwrap_or(id))?;
-        runs.runs_with = Some(setup.permission);
+        runs.runs_with = Some((setup.permission, setup.limits));
         let thread = self.threads.get_mut(&id)?;
-        thread.runs_with = Some(setup.permission);
         thread.known = Known::Reading;
         if let Some(about) = about {
             return Some(order(about, Command::Side(SideOrder::Remember(setup))));
@@ -591,7 +620,7 @@ impl Model {
         if thread.archived || thread.queue.is_empty() || !thread.can_go_on() {
             return None;
         }
-        let chosen = thread.desk.setup.permission;
+        let chosen = thread.desk.setup.kept_to();
         let ends_them = thread.runs_with.is_some_and(|given| given != chosen);
         if ends_them && self.settings.subagents == RunningSubagents::Finish {
             match subagents::busy(self, id, now) {

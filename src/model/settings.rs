@@ -8,7 +8,7 @@ use super::keybinds::{self, Keybinds};
 use super::news::Kind as News;
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
-use crate::agent::{Agent, Effort, Permission};
+use crate::agent::{Agent, Effort, Limits, Permission};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,6 +25,7 @@ pub(crate) struct Profile {
     pub(crate) model: SharedString,
     pub(crate) effort: Effort,
     pub(crate) permission: Permission,
+    pub(crate) limits: Limits,
 }
 
 impl Profile {
@@ -378,6 +379,7 @@ impl Default for Settings {
                 model: SharedString::default(),
                 effort: Effort::default(),
                 permission: Permission::default(),
+                limits: Limits::default(),
             }],
             default_profile: ProfileId(0),
             editor: None,

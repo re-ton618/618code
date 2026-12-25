@@ -141,6 +141,21 @@ pub(crate) fn dollars(amount: f64) -> SharedString {
     }
 }
 
+/// An amount as it was chosen, to its last figure: "$5.00", "$0.0025".
+pub(crate) fn amount(amount: f64) -> String {
+    let cents = format!("{amount:.2}");
+    let whole = format!("{amount:.6}");
+    let whole = whole.trim_end_matches('0');
+    format!(
+        "${}",
+        if whole.len() > cents.len() {
+            whole
+        } else {
+            &cents
+        }
+    )
+}
+
 /// Where something is, from the user's own folder on: `~/Work/harbor`.
 pub(crate) fn path(path: &str) -> SharedString {
     let home = std::env::home_dir();

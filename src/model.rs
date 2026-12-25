@@ -57,6 +57,7 @@ pub(crate) mod select;
 pub(crate) mod settings;
 pub(crate) mod side_questions;
 pub(crate) mod skills;
+pub(crate) mod spending;
 pub(crate) mod steering;
 pub(crate) mod subagents;
 pub(crate) mod tabs;

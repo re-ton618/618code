@@ -5,11 +5,13 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::row::{Loudness, Mark, mark_cell};
+use crate::agent::Limits;
 use crate::format;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, catalog, select};
+use crate::shell::limits::limits_row;
 use crate::shell::{Here, here};
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::{Icon, ROW_HEIGHT, cells, choice, label_column_row, pressable, section_title};
@@ -100,6 +102,21 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
             })
         })))
         .child(label_column_row("Model").child(quiet(runs)))
+        // Another profile has limits of its own.
+        .child(dynamic(move || {
+            profile.get();
+            untracked(|| {
+                let setup = store.peek(|model| Some(model.desk(thread)?.setup.clone()))?;
+                let set = move |change: &dyn Fn(&mut Limits)| {
+                    let now = store.peek(|model| Some(model.desk(thread)?.setup.limits));
+                    if let Some(mut limits) = now {
+                        change(&mut limits);
+                        send(ThreadMessage::LimitsChosen(thread, limits));
+                    }
+                };
+                Some(limits_row(setup.agent, setup.limits, set).into_element())
+            })
+        }))
         .child(label_column_row("Folder").child(dynamic(move || {
             let projects = projects.get().into_iter();
             untracked(|| {

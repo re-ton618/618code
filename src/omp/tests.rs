@@ -5,6 +5,7 @@ mod context;
 mod local;
 mod replayed;
 mod sessions;
+mod spending;
 mod steering;
 mod subagents;
 
@@ -17,8 +18,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use super::process::Line;
 use super::{HELD, Omp, RESTS, history};
 use crate::agent::{
-    Agent, Command, Decision, Effort, Event, Order, Past, Permission, Report, RequestId, Spent,
-    StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
+    Agent, Command, Decision, Effort, Event, Limits, Order, Past, Permission, Report, RequestId,
+    Spent, StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 use crate::agents::Heard;
 use crate::speed::Speed;
@@ -42,6 +43,7 @@ fn setup() -> TurnSetup {
         model: "acme/one".into(),
         effort: Effort::High,
         permission: Permission::Ask,
+        limits: Limits::default(),
     }
 }
 
