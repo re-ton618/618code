@@ -81,6 +81,8 @@ pub(super) struct Piece {
 
 /// What it `says`, with its marks.
 pub(super) fn marked(says: Memo<SharedString>, marks: Memo<Marks>) -> Text {
+    // A thought grows, and may be further than what was found in it.
+    let marks = computed(move || says.with(|says| marks.with(|marks| marks.right_in(says))));
     let whole = computed(move || Piece {
         text: says.get(),
         ..Piece::default()
@@ -88,7 +90,8 @@ pub(super) fn marked(says: Memo<SharedString>, marks: Memo<Marks>) -> Text {
     marked_piece(whole, marks)
 }
 
-/// The same for a piece, with `marks` of the whole.
+/// The same for a piece of a text that does not change, with `marks` of the
+/// whole.
 pub(super) fn marked_piece(piece: Memo<Piece>, marks: Memo<Marks>) -> Text {
     let place = use_context::<Place>();
     let none = computed(move || {

@@ -45,6 +45,11 @@ impl Words {
         self.typed == words
     }
 
+    /// Whether `text` is these words and nothing more.
+    fn are(&self, text: &str) -> bool {
+        self.next(&fold(text), 0) == Some(0..text.len())
+    }
+
     /// Everywhere they are in a text, which is `folded`.
     pub(crate) fn all(&self, folded: &str) -> impl Iterator<Item = Range<usize>> {
         let mut from = 0;
@@ -102,6 +107,8 @@ pub(crate) struct Marks {
     /// In their order, none within another.
     pub(crate) ranges: Vec<Range<usize>>,
     pub(crate) now: Option<usize>,
+    /// What was found there; none without any.
+    pub(crate) words: Option<Words>,
 }
 
 /// A piece of a text that has marks: within one, or between two.
@@ -122,6 +129,26 @@ pub(crate) struct Mark {
 impl Marks {
     pub(crate) fn is_empty(&self) -> bool {
         self.ranges.is_empty()
+    }
+
+    /// Those of them that are right in `text`: it may have changed since they
+    /// were found in it, and then the words are elsewhere, or no longer there.
+    pub(crate) fn right_in(&self, text: &str) -> Self {
+        let mut right = Self {
+            words: self.words.clone(),
+            ..Self::default()
+        };
+        for (number, range) in self.ranges.iter().enumerate() {
+            let is = text.get(range.clone());
+            let words = self.words.as_ref();
+            if is.zip(words).is_some_and(|(is, words)| words.are(is)) {
+                if self.now == Some(number) {
+                    right.now = Some(right.ranges.len());
+                }
+                right.ranges.push(range.clone());
+            }
+        }
+        right
     }
 
     /// Whether there is any in the `length` bytes from `at` on.
@@ -203,10 +230,36 @@ mod tests {
     }
 
     #[test]
+    fn marks_of_a_text_that_changed_are_only_where_the_words_still_are() {
+        let words = Words::of("the \u{e9}t\u{e9}").unwrap();
+        let text = "In the \u{e9}t\u{e9}, or the \u{c9}t\u{e9}.";
+        let marks = Marks {
+            ranges: words.all(&fold(text)).collect(),
+            now: Some(1),
+            words: Some(words),
+        };
+        assert_eq!(marks.right_in(text), marks);
+        assert_eq!(marks.right_in(&format!("{text} And on")), marks);
+        // The first is still there, and the other past the end.
+        let cut = marks.right_in("In the \u{e9}t\u{e9}, or the \u{c9}");
+        assert_eq!((cut.ranges, cut.now), (marks.ranges[..1].to_vec(), None));
+        let one = marks.right_in("It: the \u{e9}t\u{e9}, the \u{c9}t\u{e9}.");
+        assert_eq!((one.ranges, one.now), (Vec::new(), None));
+        // Each begins and ends within a letter.
+        for moved in [
+            "\u{1f3d6}\u{1f3d6}\u{1f3d6}\u{1f3d6}\u{1f3d6}\u{1f3d6}\u{1f3d6}",
+            "",
+        ] {
+            assert!(marks.right_in(moved).is_empty());
+        }
+    }
+
+    #[test]
     fn a_mark_is_cut_where_the_text_is() {
         let marks = Marks {
             ranges: vec![2..6, 8..9],
             now: Some(0),
+            words: None,
         };
         let cut = |at, text| {
             let pieces = marks.cut(at, text).into_iter();

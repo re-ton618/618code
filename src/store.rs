@@ -529,6 +529,7 @@ impl Store {
                 Effect::Quit => self.quit(),
                 Effect::LookForWords(window) => self.look_for_words(window),
                 Effect::FocusFind(thread) => self.focus_find(thread),
+                Effect::RestFind(thread) => self.rest_find(thread),
                 Effect::StartRun(id, folder, command) => self.start_run(id, &folder, &command),
                 Effect::TypeRun(id) => self.type_run(id),
                 Effect::News(order) => self.order_news(order),

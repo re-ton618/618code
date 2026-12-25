@@ -18,6 +18,9 @@ use crate::{omp, pi};
 /// How long nothing more is to be typed before it is looked for: the letters
 /// of a word come faster than that.
 const TYPED: Duration = Duration::from_millis(120);
+/// How long the strip in a thread rests between two looks through an entry
+/// that text streams into.
+const RESTS: Duration = Duration::from_millis(250);
 
 /// The conversations of all agents.
 pub(super) fn library(reached: &Reached) -> Arc<Library> {
@@ -86,6 +89,14 @@ impl Store {
                 .entry(thread)
                 .or_insert_with(|| owner.run(element_ref))
         })
+    }
+
+    pub(super) fn rest_find(&self, thread: ThreadId) {
+        let store = *self;
+        spawn(async move {
+            timer(RESTS).await;
+            store.dispatch(Message::Find(find::Message::Rested(thread)));
+        });
     }
 
     /// Gives that field the keyboard, all of what is in it selected. Its tab

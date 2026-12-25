@@ -259,6 +259,9 @@ pub(crate) enum Effect {
     LookForWords(WindowId),
     /// Gives the keyboard to the strip that finds words in the thread.
     FocusFind(ThreadId),
+    /// Has the strip of the thread rest for a moment, and dispatches
+    /// [`find::Message::Rested`] then.
+    RestFind(ThreadId),
     /// Starts the user's shell in this folder and types the project's command
     /// into it.
     StartRun(TerminalId, SharedString, SharedString),
@@ -355,7 +358,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         model.come_back();
         outcome.reach = Reach::Model;
     }
-    if find::follow(model) {
+    if find::follow(model, &mut outcome.effects) {
         outcome.reach = Reach::Model;
     }
     // Before the thread in front is looked at, which has no news any more.

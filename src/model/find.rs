@@ -8,10 +8,15 @@
 //! unfolds as it is gone to; it folds again as the user goes on elsewhere.
 //!
 //! While text streams in, only the entry it is in is looked through again
-//! ([`follow`]), and the views hear of it only where that finds more or less.
-//! With no strip open nothing is done at all.
+//! ([`follow`]), a few times a second and once more as it is whole: that goes
+//! over all of the entry, and is not to be done with every chunk. The views
+//! hear of it only where it finds more or less; what they draw meanwhile is
+//! newer than what was found, which they see to ([`Marks::right_in`]). A
+//! thread that shows nowhere is looked through as it comes in front. With no
+//! strip open nothing is done at all.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -72,6 +77,11 @@ pub(crate) struct Find {
     read: Vec<Vec<(Part, String)>>,
     /// How many entries there were then.
     known: usize,
+    /// Those of them that changed since they were read.
+    stale: BTreeSet<EntryId>,
+    /// One that text streams into was just looked through: until
+    /// [`Message::Rested`] comes, none is again.
+    rests: bool,
     /// How many times the view was sent somewhere, and whether it is still
     /// on its way.
     sent: u32,
@@ -105,6 +115,8 @@ pub(crate) enum Message {
     /// The view is where it was sent this many times.
     Arrived(ThreadId, u32),
     Closed(ThreadId),
+    /// [`Effect::RestFind`] is over.
+    Rested(ThreadId),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
@@ -112,7 +124,8 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
     let (Message::Changed(id, _)
     | Message::Stepped(id, _)
     | Message::Arrived(id, _)
-    | Message::Closed(id)) = message;
+    | Message::Closed(id)
+    | Message::Rested(id)) = message;
     let Some(thread) = model.threads.get_mut(&id) else {
         return Reach::Nothing.into();
     };
@@ -130,10 +143,14 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             Reach::Model.into()
         }
         Message::Stepped(_, by) => {
-            if !find.step(by) {
+            // To the one that is next by now.
+            let words = Words::of(&find.query);
+            let more = words.is_some_and(|words| find.catch_up(&thread.conversation, &words));
+            if find.step(by) {
+                thread.go(tools);
+            } else if !more {
                 return Reach::Nothing.into();
             }
-            thread.go(tools);
             Reach::Model.into()
         }
         Message::Arrived(_, sent) => {
@@ -151,17 +168,35 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             };
             back.into_iter().collect::<Vec<_>>().into()
         }
+        // What came meanwhile is looked through as this update ends.
+        Message::Rested(_) => {
+            find.rests = false;
+            Reach::Entries.into()
+        }
     }
 }
 
-/// Looks through what changed in the threads that have the strip open;
-/// whether that found more or less.
-pub(super) fn follow(model: &mut Model) -> bool {
+/// Looks through what changed in the threads that have the strip open and are
+/// in sight; whether that found more or less. The effects are those that have
+/// it go on.
+pub(super) fn follow(model: &mut Model, effects: &mut Vec<Effect>) -> bool {
     let tools = model.settings.tools;
     let mut found = false;
-    for thread in model.threads.values_mut() {
-        if thread.view.find.is_some() {
-            found |= thread.follow_find(tools);
+    for (&id, thread) in &mut model.threads {
+        let Some(find) = &mut thread.view.find else {
+            continue;
+        };
+        let tab = Kind::Thread(id);
+        let window = model.windows.window_of(tab);
+        let window = window.and_then(|window| model.windows.get(window));
+        if model.background.away || !window.is_some_and(|window| window.tabs.shows(tab)) {
+            find.stale.extend(thread.conversation.touched());
+            continue;
+        }
+        let rested = find.rests;
+        found |= thread.follow_find(tools);
+        if !rested && thread.view.find.as_ref().is_some_and(|find| find.rests) {
+            effects.push(Effect::RestFind(id));
         }
     }
     found
@@ -213,6 +248,27 @@ impl Find {
         }
     }
 
+    /// Looks through all that changed since it was read; whether that finds
+    /// anything else.
+    fn catch_up(&mut self, conversation: &Conversation, words: &Words) -> bool {
+        let mut found = false;
+        for id in std::mem::take(&mut self.stale) {
+            found |= self.read_again(conversation, id, words);
+        }
+        found
+    }
+
+    /// Reads the entry again and looks through it, if it was read before;
+    /// whether that finds anything else.
+    fn read_again(&mut self, conversation: &Conversation, id: EntryId, words: &Words) -> bool {
+        let read = self.read.get_mut(id.0 as usize);
+        let Some((read, entry)) = read.zip(conversation.get(id)) else {
+            return false;
+        };
+        *read = texts(entry);
+        self.look_at(id, words)
+    }
+
     /// Looks through the entry anew; whether that finds anything else.
     fn look_at(&mut self, id: EntryId, words: &Words) -> bool {
         let hits: Vec<Hit> = hits(id, &self.read[id.0 as usize], words).collect();
@@ -236,6 +292,7 @@ impl Thread {
             find.hits.clear();
             return;
         };
+        find.catch_up(&self.conversation, &words);
         find.read_on(&self.conversation);
         find.look(&words);
         let from = find.now.or(match self.view.scroll {
@@ -315,27 +372,35 @@ impl Thread {
         };
         let known = find.known;
         find.known = self.conversation.len();
-        let touched = self.conversation.touched().iter().copied();
+        find.stale.extend(self.conversation.touched());
         let mut found = false;
         match Words::of(&find.query) {
             Some(words) => {
-                let read = find.read.len();
-                for id in touched.filter(|id| (id.0 as usize) < read) {
-                    if let Some(entry) = self.conversation.get(id) {
-                        find.read[id.0 as usize] = texts(entry);
-                        found |= find.look_at(id, &words);
-                    }
+                let grows = |id: &EntryId| {
+                    let entry = self.conversation.get(*id);
+                    entry.is_some_and(|entry| entry.kind.grows())
+                };
+                let rests = find.rests;
+                let due = find.stale.extract_if(.., |id| !rests || !grows(id));
+                let due: Vec<EntryId> = due.collect();
+                find.rests |= due.iter().any(grows);
+                for id in due {
+                    found |= find.read_again(&self.conversation, id, &words);
                 }
+                let read = find.read.len();
                 find.read_on(&self.conversation);
                 for at in read..find.read.len() {
-                    found |= find.look_at(EntryId(at as u32), &words);
+                    let id = EntryId(at as u32);
+                    find.rests |= grows(&id);
+                    found |= find.look_at(id, &words);
                 }
             }
             // They are read again once something is looked for.
             None => {
-                if let Some(first) = touched.min() {
+                if let Some(first) = find.stale.first() {
                     find.read.truncate(first.0 as usize);
                 }
+                find.stale.clear();
             }
         }
         if find.known == known {
@@ -431,6 +496,12 @@ impl Model {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times an entry was read here, all of it each time.
+    pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The turn that hides the entry while it is folded, by its first entry.
 fn folds_in(conversation: &Conversation, id: EntryId) -> Option<EntryId> {
     let turn = conversation.turn_of(id)?;
@@ -448,6 +519,8 @@ fn hits(entry: EntryId, texts: &[(Part, String)], words: &Words) -> impl Iterato
 
 /// What there is to look through of an entry, as words are compared with it.
 fn texts(entry: &Entry) -> Vec<(Part, String)> {
+    #[cfg(test)]
+    READ.with(|read| read.set(read.get() + 1));
     let parts = parts(&entry.kind).into_iter();
     parts.map(|(part, text)| (part, fold(&text))).collect()
 }
@@ -547,7 +620,10 @@ pub(crate) fn marks(model: &Model, thread: ThreadId, id: EntryId, part: Part) ->
         return Marks::default();
     };
     let hits = find.hits[find.of(id)].iter().filter(|hit| hit.part == part);
-    let mut marks = Marks::default();
+    let mut marks = Marks {
+        words: Words::of(&find.query),
+        ..Marks::default()
+    };
     for hit in hits {
         if find.now == Some(hit.spot()) {
             marks.now = Some(marks.ranges.len());

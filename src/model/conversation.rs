@@ -64,6 +64,18 @@ impl EntryKind {
         matches!(self, Self::User { .. })
     }
 
+    /// Whether text still streams into it.
+    pub(super) fn grows(&self) -> bool {
+        matches!(
+            self,
+            Self::Thinking { took: None, .. }
+                | Self::Assistant {
+                    streaming: true,
+                    ..
+                }
+        )
+    }
+
     /// Whether it is what a turn came to, where nothing else follows it.
     fn answers(&self) -> bool {
         matches!(

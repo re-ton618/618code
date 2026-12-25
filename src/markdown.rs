@@ -141,8 +141,12 @@ pub(crate) fn plain(stretch: &Stretch) -> String {
         Stretch::Code(code) => return code.code.to_string(),
         Stretch::Prose(text) => text,
     };
-    let mut plain = String::with_capacity(text.len());
-    walk(&mut read(text), &mut |leaf| match leaf {
+    says(&mut read(text))
+}
+
+fn says(document: &mut Document) -> String {
+    let mut plain = String::new();
+    walk(document, &mut |leaf| match leaf {
         Leaf::Gap => plain.push('\n'),
         Leaf::Words(inlines) => write(inlines, &mut plain),
         Leaf::Code { code, .. } => plain.push_str(code),
@@ -160,8 +164,10 @@ pub(crate) fn plain_all(text: &str) -> String {
     all.join(BORDER.encode_utf8(&mut [0; 4]))
 }
 
-/// The `document` of a prose, with `marks` of its plain text in it.
+/// The `document` of a prose, with those of the `marks` in it that are right
+/// in its plain text.
 pub(crate) fn mark(mut document: Document, marks: &Marks) -> Document {
+    let marks = &marks.right_in(&says(&mut document));
     let mut at = 0;
     walk(&mut document, &mut |leaf| match leaf {
         Leaf::Gap => at += 1,
@@ -176,8 +182,9 @@ pub(crate) fn mark(mut document: Document, marks: &Marks) -> Document {
     document
 }
 
-/// The code of a block, with `marks` in it.
+/// The code of a block, with those of the `marks` in it that are right.
 pub(crate) fn mark_code(code: &str, marks: &Marks) -> Vec<Inline> {
+    let marks = &marks.right_in(code);
     let mut content = Vec::new();
     if !marks.is_empty() {
         mark_text(code, 0, marks, words, &mut content);
@@ -372,9 +379,11 @@ mod tests {
             }
         }
         let plain = plain(&Stretch::Prose(text.to_owned().into()));
+        let words = Words::of(words).unwrap();
         let marks = Marks {
-            ranges: Words::of(words).unwrap().all(&fold(&plain)).collect(),
+            ranges: words.all(&fold(&plain)).collect(),
             now: None,
+            words: Some(words),
         };
         let mut out = String::new();
         walk(&mut mark(read(text), &marks), &mut |leaf| match leaf {

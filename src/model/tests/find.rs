@@ -183,8 +183,10 @@ fn text_that_streams_in_is_news_only_where_it_is_looked_for() {
     typed(&mut model, "two");
     model.take_touched();
     let mut chunk = |text: &str| {
-        let reach = report(&mut model, LOGIN, [Event::TextChunk(text.into())]).reach;
+        let came = report(&mut model, LOGIN, [Event::TextChunk(text.into())]).reach;
         model.take_touched();
+        let rested = find(&mut model, FindMessage::Rested(LOGIN)).reach;
+        let reach = if came == Reach::Model { came } else { rested };
         (reach, told(&model, LOGIN).unwrap().count)
     };
     assert_eq!(chunk("and "), (Reach::Entries, 0));
@@ -204,6 +206,85 @@ fn text_that_streams_in_is_news_only_where_it_is_looked_for() {
     ];
     report(&mut model, LOGIN, end);
     assert!(unfolded(&model, LOGIN, entry(1)));
+}
+
+/// How many entries were read since this was last asked.
+fn read() -> usize {
+    crate::model::find::READ.with(|read| read.replace(0))
+}
+
+/// A thread that streams, with "sink" looked for in it.
+fn streaming() -> Model {
+    let mut model = finding();
+    say(&mut model, LOGIN, "Go on");
+    typed(&mut model, "sink");
+    model.take_touched();
+    read();
+    model
+}
+
+fn chunk(model: &mut Model, text: &str) -> Vec<Effect> {
+    let effects = report(model, LOGIN, [Event::TextChunk(text.into())]).effects;
+    model.take_touched();
+    effects
+}
+
+#[test]
+fn text_that_streams_in_is_read_again_only_after_a_rest_and_once_it_is_whole() {
+    let mut model = streaming();
+    let rests = [Effect::RestFind(LOGIN)];
+    let mut asked = 0;
+    for _ in 0..10 {
+        for _ in 0..15 {
+            let effects = chunk(&mut model, "Into the sink. ");
+            assert!(effects.is_empty() || effects == rests);
+            asked += effects.len();
+        }
+        let rested = find(&mut model, FindMessage::Rested(LOGIN));
+        assert_eq!(rested.reach, Reach::Model, "it found more");
+        assert_eq!(rested.effects, rests, "and rests again");
+    }
+    assert_eq!(asked, 1, "one rest at a time");
+    // As it began, and after each rest: not 150 times.
+    assert_eq!(read(), 11);
+    assert_eq!(counted(&model), (0, 150));
+
+    // Gone to the next one, there are all that came by now.
+    chunk(&mut model, "The sink.");
+    step(&mut model, -1);
+    assert_eq!((counted(&model), read()), ((151, 151), 1));
+
+    // As it ends, without waiting.
+    chunk(&mut model, " A sink");
+    assert_eq!(counted(&model).1, 151);
+    report(&mut model, LOGIN, [Event::TextEnded]);
+    model.take_touched();
+    assert_eq!((counted(&model).1, read()), (152, 1));
+    let rested = find(&mut model, FindMessage::Rested(LOGIN));
+    assert_eq!((rested.effects, read()), (Vec::new(), 0), "it is over");
+}
+
+#[test]
+fn a_thread_out_of_sight_is_looked_through_as_it_comes_in_front() {
+    let mut model = streaming();
+    chunk(&mut model, "A sink. ");
+    assert_eq!(read(), 1);
+    windows(&mut model, WindowMessage::Show(MAIN, Kind::Agents));
+    model.take_touched();
+    let rested = find(&mut model, FindMessage::Rested(LOGIN));
+    assert_eq!(rested.effects, []);
+    for _ in 0..20 {
+        assert_eq!(chunk(&mut model, "A sink. "), []);
+    }
+    let ended = Event::TurnEnded(TurnOutcome::Finished);
+    report(&mut model, LOGIN, [Event::TextEnded, ended]);
+    model.take_touched();
+    assert_eq!((counted(&model).1, read()), (1, 0));
+
+    windows(&mut model, WindowMessage::Show(MAIN, tab(LOGIN)));
+    assert_eq!(counted(&model).1, 21);
+    // The answer and the end of the turn, once each.
+    assert_eq!(read(), 2);
 }
 
 #[test]
