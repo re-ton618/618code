@@ -61,8 +61,14 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
     let Work {
         took: time,
         steps,
+        said,
         changed,
     } = work;
+    // It only answered, and was told more before its turn was over.
+    let done = match steps {
+        0 => counted(said, "answer", "answers"),
+        _ => counted(steps, "step", "steps"),
+    };
     let unfolded = store.select(move |model| turns::unfolded(model, thread, first));
     let says = SharedString::from(format!("Worked for {}", took(time)));
     let quiet = |says: SharedString| {
@@ -91,12 +97,7 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),
             )
-            .child(
-                quiet(counted(steps, "step", "steps"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .ml(px(COLUMN_GAP)),
-            )
+            .child(quiet(done).flex_1().min_w(px(0.0)).ml(px(COLUMN_GAP)))
             .when(!changed.is_empty(), |row| {
                 row.child(quiet(counted(changed.len(), "file", "files")).ml(px(COLUMN_GAP)))
                     // In the column the other rows have theirs in.
