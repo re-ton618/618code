@@ -14,9 +14,9 @@
 //! │   sidebar   │ │                                  │ │  folder   │
 //! └─────────────┘ └──────────────────────────────────┘ └───────────┘
 //!   8
-//! ┌───────┬───────────┬────────┬────┬───┬────┬─────────────┬────────┐
-//! │ 3 run │ Fix login │ harbor │ <> │ ⌄ │ >_ │ Editing 12s │ 23% 7d │  40  bottom_bar
-//! └───────┴───────────┴────────┴────┴───┴────┴─────────────┴────────┘
+//! ┌───────┬───────────┬────────┬────┬───┬────┬───┬─────────┬────────┐
+//! │ 3 run │ Fix login │ harbor │ <> │ ⌄ │ >_ │ ▶ │ Editing │ 23% 7d │  40  bottom_bar
+//! └───────┴───────────┴────────┴────┴───┴────┴───┴─────────┴────────┘
 //! ```
 //!
 //! A terminal shows in a panel over all of it, while it is asked for
@@ -37,6 +37,7 @@ mod leaving;
 mod model_list;
 mod open_tab;
 mod parts;
+mod run_command;
 mod settings;
 mod sidebar;
 mod stuck;

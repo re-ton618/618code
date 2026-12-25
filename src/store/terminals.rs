@@ -5,6 +5,8 @@
 //! together and for no longer than a part of it: what is left waits, and the
 //! program that wrote it does too ([`crate::terminals::Output`]).
 
+mod run;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -61,6 +63,8 @@ struct Held {
     runs: bool,
     /// The user typed into it.
     typed: bool,
+    /// It is there for a project's command.
+    run: Option<run::Typing>,
 }
 
 impl Held {
@@ -165,6 +169,7 @@ impl Store {
                     }
                     titles.extend(told.title.map(|title| (id, title)));
                     ended.extend(told.ended.map(|code| (id, code)));
+                    held.type_command(false);
                     if let Some(code) = taken.gone.filter(|_| !taken.more) {
                         gone.push(held.farewell(id, code));
                     }
@@ -190,13 +195,23 @@ impl Store {
             tell(*self, TerminalMessage::Titled(id, title.into()));
         }
         for (id, message) in gone {
-            self.forget_terminal(id);
+            if self.is_run(id) {
+                // The button says that it is over, so that has to be so.
+                self.owner.run(|| self.end_terminal(id));
+            } else {
+                self.forget_terminal(id);
+            }
             tell(*self, message);
         }
         waiting
     }
 
     pub(super) fn start_terminal(&self, id: TerminalId, folder: &str) {
+        self.open_terminal(id, folder, None);
+    }
+
+    /// Starts a shell, and tells so; whether it is there.
+    fn open_terminal(&self, id: TerminalId, folder: &str, run: Option<run::Typing>) -> bool {
         let started = self.terminals.with(|terminals| {
             let heard = terminals.heard.clone();
             let output = Output::new(move || {
@@ -214,10 +229,12 @@ impl Store {
                 unsettled: false,
                 runs: false,
                 typed: false,
+                run,
             };
             terminals.held.insert(id, held);
             Ok::<_, String>(name)
         });
+        let is_there = started.is_ok();
         tell(
             *self,
             match started {
@@ -225,6 +242,7 @@ impl Store {
                 Err(why) => TerminalMessage::Failed(id, why.into()),
             },
         );
+        is_there
     }
 
     /// Ends all that runs in the terminal, which is not there any more.
@@ -241,6 +259,7 @@ impl Store {
             store.terminals.with(|terminals| {
                 terminals.ending.retain(|of| !Arc::ptr_eq(of, &shell));
             });
+            tell(store, TerminalMessage::Over(id));
         });
     }
 
@@ -299,7 +318,9 @@ impl Store {
                     .collect()
             };
             if let Ok(looked) = blocking(look).await {
-                for (id, foreground) in &looked {
+                let mut looked = looked;
+                for (id, foreground) in &mut looked {
+                    store.see_command(*id, foreground);
                     store.runs_now(*id, foreground);
                 }
                 tell(store, TerminalMessage::Looked(looked));
@@ -329,7 +350,8 @@ impl Store {
         let store = *self;
         spawn(async move {
             let looked = blocking(move || shell.foreground(true)).await;
-            let foreground = looked.ok().flatten().unwrap_or_default();
+            let mut foreground = looked.ok().flatten().unwrap_or_default();
+            store.see_command(id, &mut foreground);
             store.runs_now(id, &foreground);
             tell(store, TerminalMessage::LookedToEnd(id, foreground));
         });

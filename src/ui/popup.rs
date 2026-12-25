@@ -43,6 +43,27 @@ pub(crate) fn bar_popup(
     trigger: impl IntoElement,
     content: impl Fn() -> AnyElement + 'static,
 ) -> PopoverElement {
+    panel(popup, width, Placement::Top, content).trigger(trigger)
+}
+
+/// The same at the `placement` side of `anchor`, for a cell whose press does
+/// something else: what opens it is [`Popup::open`].
+pub(crate) fn anchored_popup(
+    popup: Popup,
+    width: f32,
+    placement: Placement,
+    anchor: ElementRef,
+    content: impl Fn() -> AnyElement + 'static,
+) -> PopoverElement {
+    panel(popup, width, placement, content).anchor(anchor)
+}
+
+fn panel(
+    popup: Popup,
+    width: f32,
+    placement: Placement,
+    content: impl Fn() -> AnyElement + 'static,
+) -> PopoverElement {
     popover()
         .open(move || Some(popup.0.get()))
         .on_open_change(move |event: &PopoverEvent| {
@@ -50,7 +71,7 @@ pub(crate) fn bar_popup(
                 popup.0.set(*open);
             }
         })
-        .placement(Placement::Top)
+        .placement(placement)
         .align(Align::Start)
         .offset(px(OFFSET))
         .margin(px(MARGIN))
@@ -60,6 +81,5 @@ pub(crate) fn bar_popup(
                 .border_1()
                 .border_color(move || theme().border)
         })
-        .trigger(trigger)
         .child(dynamic(move || untracked(&content)))
 }

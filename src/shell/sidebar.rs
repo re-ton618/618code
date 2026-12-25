@@ -8,6 +8,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, quiet_color, status_mark};
+use super::run_command::{self, run_command};
 use super::{Here, here};
 use crate::model::chrome::{self, Message as ChromeMessage, Section};
 use crate::model::keybinds::Action;
@@ -20,8 +21,8 @@ use crate::model::{Message, ProjectId, Status, ThreadId};
 use crate::store::Store;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{
-    Icon, Tone, accent_button, caption, chrome_button, hint, menu_divider, menu_row, pressable,
-    strip, subject_menu, tag,
+    Icon, Popup, Tone, accent_button, anchored_popup, caption, chrome_button, hint, menu_divider,
+    menu_row, pressable, strip, subject_menu, tag,
 };
 
 const PADDING: f32 = 10.0;
@@ -162,8 +163,11 @@ fn header() -> View {
 fn project(section: ReadSignal<Section>) -> impl IntoElement {
     let id = section.with_untracked(|section| section.project);
     let Here { store, .. } = here();
+    let (popup, anchor) = (Popup::new(), element_ref());
     let header = subject_menu(project_header(id, section), move |rows| {
-        let rows = rows.child(menu_row("Add a folder\u{2026}", move || add_folder(store)));
+        let rows = rows
+            .child(menu_row("Run command\u{2026}", move || popup.open()))
+            .child(menu_row("Add a folder\u{2026}", move || add_folder(store)));
         // Its threads would have nowhere to work.
         if store.peek(|model| projects::can_remove(model, id)) {
             rows.child(menu_row("Remove this folder", move || {
@@ -173,6 +177,17 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
             rows
         }
     });
+    let header = view()
+        .element_ref(&anchor)
+        .w_full()
+        .child(header)
+        .child(anchored_popup(
+            popup,
+            run_command::WIDTH,
+            Placement::Bottom,
+            anchor,
+            move || run_command(popup, id).into_element(),
+        ));
     view().w_full().child(header).child(each(
         move || section.with(|section| section.threads.clone()),
         |thread| *thread,

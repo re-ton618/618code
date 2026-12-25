@@ -243,6 +243,9 @@ pub(crate) enum Effect {
     LookForWords(WindowId),
     /// Gives the keyboard to the strip that finds words in the thread.
     FocusFind(ThreadId),
+    /// Starts the user's shell in this folder and types the project's command
+    /// into it.
+    StartRun(TerminalId, SharedString, SharedString),
 }
 
 /// Who is to hear of an update.

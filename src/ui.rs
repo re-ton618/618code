@@ -21,7 +21,7 @@ pub(crate) use menus::{
     MenuRows, bar_menu, menu_choice, menu_divider, menu_row, menu_title, subject_menu,
 };
 pub(crate) use panel::window_panel;
-pub(crate) use popup::{Popup, bar_popup};
+pub(crate) use popup::{Popup, anchored_popup, bar_popup};
 pub(crate) use rows::{
     ROW_HEIGHT, accent_button, button, cells, choice, edged, label_column_row, section_title,
 };
@@ -100,6 +100,7 @@ macro_rules! bar_cell {
         )
     };
 }
+pub(crate) use bar_cell;
 
 /// A square, borderless cell of a bar or a header, showing `icon`. The
 /// caller sets its width and its edge.

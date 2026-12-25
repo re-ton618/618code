@@ -25,6 +25,9 @@ pub(crate) struct Work {
 struct SavedProject {
     id: u32,
     folder: String,
+    /// What its run button starts.
+    #[serde(default)]
+    command: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,7 +69,10 @@ impl Work {
     pub(super) fn projects(&self) -> Vec<Project> {
         let projects = self.projects.iter();
         projects
-            .map(|of| Project::new(ProjectId(of.id), of.folder.clone()))
+            .map(|of| Project {
+                command: of.command.clone().into(),
+                ..Project::new(ProjectId(of.id), of.folder.clone())
+            })
             .collect()
     }
 
@@ -175,6 +181,7 @@ impl Model {
                 .map(|project| SavedProject {
                     id: project.id.0,
                     folder: project.folder.to_string(),
+                    command: project.command.to_string(),
                 })
                 .collect(),
             next_thread: self.next_thread,

@@ -3,6 +3,8 @@
 //! not. What is on its screen changes too often to be here: the store has it
 //! ([`crate::store::Store::screen`]).
 
+pub(crate) mod run;
+
 use std::collections::BTreeMap;
 
 use nsh_core::keymap::{Key, Keystroke, Modifiers};
@@ -30,6 +32,8 @@ struct Terminal {
     foreground: Foreground,
     /// What failed in it while nobody looked.
     failed: Option<SharedString>,
+    /// The project's command, where it is there for that ([`run`]).
+    command: Option<SharedString>,
 }
 
 #[derive(Default)]
@@ -47,6 +51,8 @@ pub(crate) struct State {
     /// Why the last one did not start, until the user does something else
     /// here.
     trouble: Option<SharedString>,
+    /// The last run of each project's command.
+    runs: BTreeMap<ProjectId, run::Run>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +83,10 @@ pub(crate) enum Message {
     Settled(TerminalId),
     /// Its shell is gone.
     Gone(TerminalId),
+    /// The run button of the project was pressed.
+    RunPressed(ProjectId),
+    /// All that ran in it is gone, after it was to end.
+    Over(TerminalId),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
@@ -89,6 +99,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::Hidden(window) => model.hide_terminal(window).into(),
         Message::Ends(id) => model.end_terminal(id, asked).into(),
         Message::Kept => Reach::Model.into(),
+        Message::RunPressed(project) => model.press_run(project).into(),
         // The rest is not the user's: what was asked or told is yet.
         message => {
             model.terminals.asked = asked;
@@ -112,20 +123,22 @@ fn told(model: &mut Model, message: Message) -> Outcome {
             let mut news = false;
             for (id, foreground) in all {
                 news |= state.change(id, |of| replace(&mut of.foreground, foreground));
+                news |= state.run_looked_at(id);
             }
             news
         }
         Message::CommandEnded(id, code) => {
             let seen = state.shown.values().any(|&shown| shown == id);
             let failed = !seen && !matches!(code, 0 | INTERRUPTED);
-            failed
+            let failed = failed
                 && state.change(id, |of| {
-                    let what = match of.foreground {
-                        Foreground::Program(_) => of.name(),
+                    let what = match (&of.command, &of.foreground) {
+                        (Some(_), _) | (None, Foreground::Program(_)) => of.name(),
                         _ => "A command".into(),
                     };
                     replace(&mut of.failed, Some(what))
-                })
+                });
+            state.run_told(id, code) || failed
         }
         Message::LookedToEnd(id, foreground) => {
             if state.get(id).is_none() {
@@ -141,17 +154,23 @@ fn told(model: &mut Model, message: Message) -> Outcome {
         }
         Message::Settled(id) => {
             let project = state.get(id).map(|of| of.project);
+            let over = state.run_settled(id);
             let look = project.and_then(|project| model.look_at(project));
             return Outcome {
-                reach: Reach::Nothing,
+                reach: if over { Reach::Model } else { Reach::Nothing },
                 effects: look.into_iter().chain([Effect::ReadBranches]).collect(),
             };
         }
         Message::Failed(id, why) => {
+            state.run_gone(id, Some(&why));
             state.trouble = Some(why);
             return model.lose_terminal(id).into();
         }
-        Message::Gone(id) => return model.lose_terminal(id).into(),
+        Message::Gone(id) => {
+            state.run_gone(id, None);
+            return model.lose_terminal(id).into();
+        }
+        Message::Over(id) => return model.run_is_over(id),
         _ => false,
     };
     if news { Reach::Model } else { Reach::Nothing }.into()
@@ -165,14 +184,29 @@ fn replace<T: PartialEq>(old: &mut T, new: T) -> bool {
 }
 
 impl Terminal {
+    fn new(id: TerminalId, project: ProjectId) -> Self {
+        Self {
+            id,
+            project,
+            shell: SharedString::default(),
+            title: SharedString::default(),
+            foreground: Foreground::Shell,
+            failed: None,
+            command: None,
+        }
+    }
+
     /// What runs in it; none while its shell waits.
     fn runs(&self) -> Option<&Foreground> {
         Some(&self.foreground).filter(|of| **of != Foreground::Shell)
     }
 
-    /// What it is called: by what runs in it or, where that is not known,
-    /// as that calls it.
+    /// What it is called: by the project's command that it is there for, by
+    /// what runs in it or, where that is not known, as that calls it.
     fn name(&self) -> SharedString {
+        if let Some(command) = &self.command {
+            return command.clone();
+        }
         let shell = match self.shell.as_str() {
             "" => "Terminal".into(),
             _ => self.shell.clone(),
@@ -252,14 +286,7 @@ impl Model {
         let (project, folder) = (project.id, project.folder.clone());
         let id = TerminalId(self.terminals.next);
         self.terminals.next += 1;
-        self.terminals.all.push(Terminal {
-            id,
-            project,
-            shell: SharedString::default(),
-            title: SharedString::default(),
-            foreground: Foreground::Shell,
-            failed: None,
-        });
+        self.terminals.all.push(Terminal::new(id, project));
         // It may fail at once, and be left again.
         let mut effects = self.show_terminal(window, id);
         effects.push(Effect::StartTerminal(id, folder));
@@ -274,6 +301,7 @@ impl Model {
         }) {
             return Vec::new();
         }
+        state.run_seen(id);
         let began = !state.shown.contains_key(&window);
         let elsewhere = state.shown.iter().find(|(_, shown)| **shown == id);
         let elsewhere = elsewhere.map(|(&other, _)| other);
@@ -311,6 +339,7 @@ impl Model {
     }
 
     fn end_now(&mut self, id: TerminalId) -> Vec<Effect> {
+        self.terminals.run_stopped(id);
         let mut effects = vec![Effect::EndTerminal(id)];
         effects.extend(self.lose_terminal(id));
         effects
@@ -324,6 +353,7 @@ impl Model {
             return Vec::new();
         };
         let of_folder = state.all.remove(at).project;
+        state.run_leaves(id);
         state.looked_at.retain(|&other| other != id);
         state.asked = state.asked.filter(|&asked| asked != id);
         let window = state.shown.iter().find(|(_, shown)| **shown == id);
@@ -345,9 +375,12 @@ impl Model {
         let all = self.terminals.all.iter();
         let of_it: Vec<_> = all.filter(|of| of.project == project).collect();
         let ids: Vec<_> = of_it.into_iter().map(|of| of.id).collect();
-        ids.into_iter()
-            .flat_map(|id| self.end_terminal(id, Some(id)))
-            .collect()
+        let ends = ids.into_iter();
+        let effects = ends.flat_map(|id| self.end_terminal(id, Some(id)));
+        let effects = effects.collect();
+        // The next folder may get its number.
+        self.terminals.runs.remove(&project);
+        effects
     }
 
     /// What a key does in a window that shows a terminal: those of the tabs
@@ -414,8 +447,14 @@ pub(crate) enum Mark {
 }
 
 /// What the bar's cell tells: the mark, and in words what it is of. None
-/// where there is neither a terminal nor a folder for one.
-pub(crate) fn overview(model: &Model, window: WindowId) -> Option<(Mark, SharedString)> {
+/// where there is neither a terminal nor a folder for one. How the command of
+/// the current thread's folder goes is not in it where that is `told_beside`,
+/// by the run button.
+pub(crate) fn overview(
+    model: &Model,
+    window: WindowId,
+    told_beside: bool,
+) -> Option<(Mark, SharedString)> {
     let State { all, trouble, .. } = &model.terminals;
     let here = folders::project(model, window).and_then(|project| model.project(project));
     if all.is_empty() {
@@ -429,13 +468,17 @@ pub(crate) fn overview(model: &Model, window: WindowId) -> Option<(Mark, SharedS
         let folder = model.project(of.project).map(|project| &project.name);
         format!("{says} \u{b7} {}", folder.map_or("", |name| name))
     };
-    let failed = all.iter().filter_map(|of| {
+    let of_button = |of: &&Terminal| {
+        told_beside && of.command.is_some() && here.is_some_and(|here| here.id == of.project)
+    };
+    let others: Vec<_> = all.iter().filter(|of| !of_button(of)).collect();
+    let failed = others.iter().filter_map(|of| {
         let what = of.failed.as_ref()?;
         Some(named(of, &format!("{what} failed")))
     });
     let trouble = trouble.iter().map(|why| why.to_string());
     let failed: Vec<_> = trouble.chain(failed).collect();
-    let runs = all.iter().filter(|of| of.runs().is_some());
+    let runs = others.iter().filter(|of| of.runs().is_some());
     let runs: Vec<_> = runs.map(|of| named(of, &of.name())).collect();
     let mark = match (failed.is_empty(), runs.is_empty()) {
         (false, _) => Mark::Failed,
@@ -443,7 +486,8 @@ pub(crate) fn overview(model: &Model, window: WindowId) -> Option<(Mark, SharedS
         _ => Mark::Rest,
     };
     let says = match mark {
-        Mark::Rest => match all.len() {
+        Mark::Rest => match others.len() {
+            0 => format!("Show the terminal of {}", all[0].name()),
             1 => "1 terminal, at rest".to_owned(),
             count => format!("{count} terminals, at rest"),
         },

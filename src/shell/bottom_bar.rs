@@ -1,10 +1,10 @@
 //! The bar under the workspace, for a glance at all that goes on: how many
 //! threads run, then of the one used last in this window what it is, where
-//! it works, with the way to an editor and to the terminals, and whom it
-//! handed work to, then what every thread at work does, whether the
-//! microphone is open out of sight or what Capri does, what the one used
-//! last took so far, and at the end the usage limits. What a message is
-//! written with is in the thread's own tab.
+//! it works, with the way to an editor and to the terminals and what runs the
+//! project's command, and whom it handed work to, then what every thread at
+//! work does, whether the microphone is open out of sight or what Capri does,
+//! what the one used last took so far, and at the end the usage limits. What
+//! a message is written with is in the thread's own tab.
 
 mod at_work;
 mod capri;
@@ -12,6 +12,7 @@ mod current_thread;
 mod editor;
 mod figures;
 mod overview;
+mod run;
 mod subagents;
 mod terminals;
 mod usage;
@@ -53,6 +54,7 @@ struct Cells {
     thread: f32,
     /// The editor's two.
     editor: bool,
+    run: bool,
     /// Whether there is room for the subagents' cell in words; else it is
     /// an icon and a number.
     spoken: bool,
@@ -65,6 +67,8 @@ struct Cells {
 struct There {
     editor: bool,
     terminal: bool,
+    /// Whether the folder has a command to run; none without a folder.
+    run: Option<bool>,
     subagents: bool,
     /// The microphone is open out of sight, or Capri does something.
     microphone: bool,
@@ -76,8 +80,9 @@ impl Cells {
     /// what `there` says to tell of. As the bar gets narrow, first the usage
     /// loses its words, then the subagents do, then the folder and the
     /// current thread's cell get smaller, and at its least the folder goes,
-    /// which that cell's tooltip has too, and last the editor. The way to
-    /// the terminals stays: nothing else tells of one. So does the
+    /// which that cell's tooltip has too, and last the editor and, in the
+    /// least window of all, the run button. The way to the terminals stays:
+    /// nothing else tells of one, and what runs is among them. So does the
     /// microphone's, for which the narrowest bar takes from the threads at
     /// work: it is there for a moment.
     fn of(width: f32, sidebar: Option<f32>, there: There) -> Self {
@@ -100,6 +105,11 @@ impl Cells {
         if there.microphone {
             left -= BAR_CELL_WIDTH;
         }
+        let needs = run::width(true);
+        let mut run = there.run == Some(true) && left - needs - handed(false) >= LEAST_THREAD;
+        if run {
+            left -= needs;
+        }
         let editor = there.editor && left - editor::WIDTH - handed(false) >= LEAST_THREAD;
         if editor {
             left -= editor::WIDTH;
@@ -116,10 +126,16 @@ impl Cells {
         left -= folder.unwrap_or_default();
         let thread = wanted.min(left).max(LEAST_THREAD);
         left -= thread;
+        // One that only asks for a command takes what is to spare.
+        if there.run == Some(false) && left >= run::width(false) {
+            run = true;
+            left -= run::width(false);
+        }
         Self {
             folder,
             thread,
             editor,
+            run,
             spoken,
             // What the folder leaves as it goes is the threads'.
             usage: folder == Some(INFO_WIDTH) && left >= usage::WIDTH - BAR_CELL_WIDTH,
@@ -144,8 +160,9 @@ pub(super) fn bottom_bar() -> impl IntoElement {
     let width = signal(DEFAULT_SIZE.0 as f32 - 2.0 * INSET);
     let handed = store.select(move |model| handed(model, current.get()));
     let hands_on = computed(move || handed.get().0 > 0);
-    let running = store.select(move |model| open::overview(model, window));
-    let offered = computed(move || running.with(Option::is_some));
+    let offered = store.select(move |model| open::overview(model, window, false).is_some());
+    let runs = store.select(move |model| open::run::button(model, window));
+    let has_command = computed(move || runs.with(|run| run.as_ref().map(|run| run.says.is_some())));
     let listens = voice::unseen();
     // In the same place: a thread's open microphone comes first.
     let phase = store.select(model::capri::phase);
@@ -160,12 +177,15 @@ pub(super) fn bottom_bar() -> impl IntoElement {
         let there = There {
             editor: can_edit.get(),
             terminal: offered.get(),
+            run: has_command.get(),
             subagents: hands_on.get(),
             microphone: listens.get().is_some() || capri.get().is_some(),
         };
         Cells::of(width, sidebar, there)
     });
     let spoken = computed(move || cells.get().spoken);
+    let run_shown = computed(move || cells.get().run);
+    let running = store.select(move |model| open::overview(model, window, run_shown.get()));
     let editor_shown = computed(move || cells.get().editor);
     let folder_shown = computed(move || cells.get().folder.is_some() && current.get().is_some());
     let changes_fit = computed(move || width.get() >= CHANGES_FROM);
@@ -192,6 +212,7 @@ pub(super) fn bottom_bar() -> impl IntoElement {
                 }))
                 .child(when(editor_shown, move || editor::editor(current)))
                 .child(when(offered, move || terminals::terminals(running)))
+                .child(when(run_shown, move || run::run(runs)))
                 .child(when(hands_on, move || {
                     subagents::subagents(current, handed, spoken)
                 }))
@@ -238,14 +259,16 @@ fn folder(current: Memo<Option<ThreadId>>, width: impl Fn() -> f32 + 'static) ->
 mod tests {
     use super::*;
 
-    /// With an editor or not, terminals or not, subagents or not, and the
-    /// microphone or not.
+    /// With an editor or not, terminals or not, subagents or not, the
+    /// microphone or not, and no folder, one without a command and one with.
     fn all() -> impl Iterator<Item = There> {
-        (0..16).map(|of| There {
+        let runs = [None, Some(false), Some(true)];
+        (0..48).map(move |of| There {
             editor: of & 1 != 0,
             terminal: of & 2 != 0,
             subagents: of & 4 != 0,
             microphone: of & 8 != 0,
+            run: runs[of / 16],
         })
     }
 
@@ -263,6 +286,7 @@ mod tests {
                         + cells.folder.unwrap_or_default()
                         + part(cells.editor, editor::WIDTH)
                         + part(there.terminal, terminals::WIDTH)
+                        + part(cells.run, run::width(there.run == Some(true)))
                         + part(there.subagents, subagents::width(cells.spoken))
                         + part(there.microphone, BAR_CELL_WIDTH);
                     let usage = if cells.usage {
@@ -290,8 +314,11 @@ mod tests {
     fn the_leading_cells_end_where_the_sidebar_does() {
         // A whole window, and half a one with the sidebar at its least.
         for (width, sidebar) in [(1422.0, 250.0), (682.0, 191.0), (702.0, 191.0)] {
-            // An open microphone may take a few points of half a one.
-            for there in all().filter(|there| !there.microphone) {
+            // An open microphone may take a few points of half a one, and the
+            // run button beside the subagents.
+            let takes =
+                |there: &There| there.microphone || (there.run == Some(true) && there.subagents);
+            for there in all().filter(|there| !takes(there)) {
                 let thread = Cells::of(width, Some(sidebar), there).thread;
                 assert_eq!(thread, sidebar - overview::WIDTH, "{width} {there:?}");
             }
@@ -304,6 +331,7 @@ mod tests {
             let there = There {
                 editor: true,
                 terminal: true,
+                run: None,
                 subagents,
                 microphone: false,
             };
@@ -322,5 +350,35 @@ mod tests {
         assert_eq!(without(682.0), (Some(NARROW_FOLDER), true));
         assert_eq!(without(600.0), (None, true));
         assert_eq!(without(542.0), (None, false));
+    }
+
+    #[test]
+    fn a_command_has_its_cell_in_all_but_the_least_window_and_none_asks_only_where_there_is_room() {
+        let has = |width, run, subagents| {
+            let there = There {
+                editor: true,
+                terminal: true,
+                run: Some(run),
+                subagents,
+                microphone: false,
+            };
+            let cells = Cells::of(width, None, there);
+            // Without a command nothing else gives way to it.
+            if !run {
+                let without = Cells::of(width, None, There { run: None, ..there });
+                assert_eq!(
+                    (cells.folder, cells.thread),
+                    (without.folder, without.thread)
+                );
+                assert_eq!(
+                    (cells.editor, cells.spoken),
+                    (without.editor, without.spoken)
+                );
+            }
+            cells.run
+        };
+        assert!(has(1422.0, true, true) && has(682.0, true, true));
+        assert!(has(542.0, true, false) && !has(542.0, true, true));
+        assert!(has(1422.0, false, true) && !has(682.0, false, false));
     }
 }

@@ -271,6 +271,18 @@ impl Screen {
         }
     }
 
+    /// The shell is at a command, by what it told: one of its own, such as a
+    /// loop, has no process to be seen by.
+    pub(crate) fn is_in_command(&self) -> bool {
+        self.runs && self.tells_end
+    }
+
+    /// Something reads whole lines from the user: a shell's editor, once the
+    /// shell is ready for a command.
+    pub(crate) fn takes_lines(&self) -> bool {
+        self.emulator.modes().bracketed_paste
+    }
+
     /// The last line that says something.
     pub(crate) fn last_line(&self) -> String {
         let lines = (0..self.emulator.line_count()).rev();

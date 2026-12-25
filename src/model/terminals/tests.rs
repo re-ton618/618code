@@ -121,7 +121,7 @@ fn a_shell_that_exits_takes_its_terminal_and_the_last_one_the_panel() {
 #[test]
 fn a_failure_out_of_sight_is_told_until_it_is_looked_at() {
     let mut model = with(1);
-    let mark = |model: &Model| overview(model, HERE).unwrap();
+    let mark = |model: &Model| overview(model, HERE, false).unwrap();
     let ended = |code| Message::CommandEnded(TerminalId(0), code);
     // The user sees it, or did it.
     send(&mut model, ended(101));
@@ -148,9 +148,9 @@ fn one_that_does_not_start_is_told_of_and_is_not_there() {
     let why: SharedString = "It is not there.".into();
     send(&mut model, Message::Failed(TerminalId(0), why.clone()));
     assert_eq!(shows(&model), None);
-    assert_eq!(overview(&model, HERE), Some((Mark::Failed, why)));
+    assert_eq!(overview(&model, HERE, false), Some((Mark::Failed, why)));
     send(&mut model, Message::Toggled(HERE));
-    assert_eq!(overview(&model, HERE).unwrap().0, Mark::Rest);
+    assert_eq!(overview(&model, HERE, false).unwrap().0, Mark::Rest);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn a_failed_start_hides_nothing_of_the_others_and_passes() {
         &mut model,
         Message::Failed(TerminalId(1), "It is not there.".into()),
     );
-    let (mark, says) = overview(&model, HERE).unwrap();
+    let (mark, says) = overview(&model, HERE, false).unwrap();
     assert_eq!(mark, Mark::Failed);
     assert_eq!(says, "It is not there.\ncargo run \u{b7} harbor");
     assert_eq!(shows(&model), Some(0));
@@ -240,7 +240,7 @@ fn a_failed_start_hides_nothing_of_the_others_and_passes() {
     assert!(trouble(&model).is_some());
     send(&mut model, Message::Hidden(HERE));
     let runs = (Mark::Runs, "cargo test \u{b7} harbor".into());
-    assert_eq!(overview(&model, HERE), Some(runs));
+    assert_eq!(overview(&model, HERE, false), Some(runs));
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn what_runs_behind_the_shell_counts() {
     let behind = Foreground::Behind(Some("npm run dev".to_owned()));
     send(&mut model, Message::Looked(vec![(TerminalId(0), behind)]));
     let told = (Mark::Runs, "npm run dev & \u{b7} harbor".into());
-    assert_eq!(overview(&model, HERE), Some(told));
+    assert_eq!(overview(&model, HERE, false), Some(told));
     let ends = Message::Ends(TerminalId(0));
     assert_eq!(send(&mut model, ends.clone()), []);
     assert_eq!(

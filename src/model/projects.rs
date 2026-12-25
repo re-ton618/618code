@@ -19,6 +19,9 @@ pub(crate) struct Project {
     pub(crate) folder: SharedString,
     /// The branch that is checked out in it; empty where there is none.
     pub(crate) branch: SharedString,
+    /// What the run button starts, as it is typed into a shell; empty where
+    /// the user gave none.
+    pub(crate) command: SharedString,
 }
 
 impl Project {
@@ -29,6 +32,7 @@ impl Project {
             name: name.unwrap_or(&folder).to_owned().into(),
             folder: folder.into(),
             branch: SharedString::default(),
+            command: SharedString::default(),
         }
     }
 }
@@ -54,6 +58,8 @@ pub(crate) enum Message {
     Removed(ProjectId),
     /// What is checked out in each folder.
     BranchesRead(Vec<(ProjectId, SharedString)>),
+    /// The run button is to start this, or nothing. It starts nothing now.
+    CommandGiven(ProjectId, String),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -108,6 +114,18 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 }
             }
             reach.into()
+        }
+        Message::CommandGiven(id, command) => {
+            // A tab or an escape would be a key to the shell.
+            let command = command.replace(char::is_control, " ");
+            let command = SharedString::from(command.trim().to_owned());
+            let project = model.projects.iter_mut().find(|project| project.id == id);
+            let Some(project) = project.filter(|project| project.command != command) else {
+                return Reach::Nothing.into();
+            };
+            project.command = command;
+            model.run_changed(id);
+            vec![Effect::SaveWork].into()
         }
     }
 }

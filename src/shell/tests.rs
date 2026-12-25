@@ -14,6 +14,7 @@ mod hints;
 mod links;
 mod message;
 mod pi;
+mod run;
 mod subagents;
 mod terminals;
 mod turns;
