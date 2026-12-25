@@ -202,7 +202,13 @@ mod tests {
         std::fs::create_dir_all(left.join(FOLDER)).unwrap();
         let socket = left.join(FOLDER).join(super::super::SOCKET);
         drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
-        assert!(matches!(client(&left), Err(Failed::NotRunning)));
+        // Another test may start a process now, which has a copy of the
+        // socket for a moment.
+        let began = Instant::now();
+        while !matches!(client(&left), Err(Failed::NotRunning)) {
+            assert!(began.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let lock = File::create(left.join(FOLDER).join(LOCK)).unwrap();
         lock.lock().unwrap();
         assert!(matches!(client(&left), Err(Failed::Hangs)));
