@@ -246,7 +246,8 @@ impl Effect {
                 | Self::FocusSearch(_)
                 | Self::FocusComposer(_)
                 | Self::SendSoon(..)
-                | Self::OpenSetup(_)
+                | Self::OpenSetup(..)
+                | Self::OpenPermissions(_)
                 | Self::ChooseFiles(_)
                 | Self::SaveSettings
                 | Self::SaveWork

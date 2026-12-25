@@ -245,7 +245,7 @@ pub(crate) enum Effect {
     /// Tells what thinks and speaks for Capri.
     Capri(capri::Order),
     /// Opens the panel of the model in that composer.
-    OpenSetup(ThreadId),
+    OpenSetup(ThreadId, commands::Choice),
     /// Opens the menu of what its agent may do there.
     OpenPermissions(ThreadId),
     /// Lets the user choose files to go with the thread's next message.

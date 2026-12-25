@@ -97,7 +97,7 @@ impl Store {
                     field: element_ref(),
                     written: signal(false),
                     setup: Popup::new(),
-                    commanded: stored(false),
+                    commanded: stored(None),
                     permissions: signal(false),
                 })
             })

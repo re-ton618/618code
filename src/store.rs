@@ -229,8 +229,8 @@ pub(crate) struct Composer {
     pub(crate) written: Signal<bool>,
     /// The panel of the model, over its cell.
     pub(crate) setup: Popup,
-    /// A command opened that: it closes on a choice.
-    pub(crate) commanded: Stored<bool>,
+    /// A command opened that, for this: it closes on a choice.
+    pub(crate) commanded: Stored<Option<model::commands::Choice>>,
     /// The menu of what the agent may do, over its cell, is up.
     pub(crate) permissions: Signal<bool>,
 }
@@ -592,9 +592,9 @@ impl Store {
                 Effect::SendSoon(thread, way) => self.send_soon(thread, way),
                 Effect::Voice(order) => self.order_voice(order),
                 Effect::Capri(order) => self.order_capri(order),
-                Effect::OpenSetup(thread) => {
+                Effect::OpenSetup(thread, choice) => {
                     let composer = self.composer(thread);
-                    composer.commanded.replace(true);
+                    composer.commanded.replace(Some(choice));
                     composer.setup.open();
                 }
                 Effect::OpenPermissions(thread) => self.composer(thread).permissions.set(true),

@@ -81,7 +81,7 @@ fn panel(thread: ThreadId) -> impl IntoElement {
         move |read: &dyn Fn(&Setup) -> bool| chosen.with(|setup| setup.as_ref().is_some_and(read));
     let choose = move |message| {
         store.dispatch(Message::Threads(message));
-        if commanded.get() {
+        if commanded.get().is_some() {
             setup.close();
         }
     };

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent::{Agent, Effort, Permission, Slash, Slashes};
+use crate::model::commands::Choice;
 use crate::model::commands::{self, Command as Offer, Message as CommandMessage};
 
 /// The test world, with what an agent knows in the folder of the first.
@@ -116,7 +117,6 @@ fn the_apps_own_act_at_once_and_are_not_sent() {
         assert_eq!(typed(model, LOGIN), "", "{text}");
         outcome.effects
     };
-    let opens = Effect::OpenSetup(LOGIN);
     let setup = |model: &Model| model.threads[&LOGIN].desk.setup.clone();
 
     does(&mut model, "/effort high");
@@ -129,14 +129,13 @@ fn the_apps_own_act_at_once_and_are_not_sent() {
     does(&mut model, "/switch anthropic sonnet");
     assert_eq!(setup(&model).model.as_str(), "anthropic/sonnet");
     // What is not is chosen in the panel, or in the menu beside it.
-    let menu = Effect::OpenPermissions(LOGIN);
     for (text, opens) in [
-        ("/model", &opens),
-        ("/effort", &opens),
-        ("/permission", &menu),
+        ("/model", Effect::OpenSetup(LOGIN, Choice::Model)),
+        ("/effort", Effect::OpenSetup(LOGIN, Choice::Effort)),
+        ("/permission", Effect::OpenPermissions(LOGIN)),
     ] {
         let before = setup(&model);
-        assert!(does(&mut model, text).contains(opens), "{text}");
+        assert!(does(&mut model, text).contains(&opens), "{text}");
         assert_eq!(setup(&model), before, "{text}");
     }
     assert!(does(&mut model, "/attach").contains(&Effect::ChooseFiles(LOGIN)));
@@ -292,12 +291,14 @@ fn a_message_that_begins_like_a_command_is_not_lost() {
     assert_eq!(model.threads[&LOGIN].desk.setup, setup);
 
     // A few words are looked for in the panel, and stay to be sent.
-    let (panel, menu) = (Effect::OpenSetup(LOGIN), Effect::OpenPermissions(LOGIN));
+    let models = Effect::OpenSetup(LOGIN, Choice::Model);
+    let efforts = Effect::OpenSetup(LOGIN, Choice::Effort);
+    let menu = Effect::OpenPermissions(LOGIN);
     for (text, stays, opens) in [
-        ("/model none", "none", &panel),
+        ("/model none", "none", &models),
         // Several are of that provider.
-        ("/model anthropic", "anthropic", &panel),
-        ("/effort max", "max", &panel),
+        ("/model anthropic", "anthropic", &models),
+        ("/effort max", "max", &efforts),
         ("/permission denied here now", "denied here now", &menu),
     ] {
         let sent = say_to(&mut model, LOGIN, text);
