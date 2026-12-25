@@ -27,6 +27,7 @@
 //! reads what it shows through selects.
 
 mod add_tab_menu;
+mod agent_models;
 mod agents;
 mod beat;
 mod bottom_bar;

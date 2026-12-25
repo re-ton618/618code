@@ -143,6 +143,14 @@ pub(crate) fn usage_is_past(model: &Model, now: Millis) -> bool {
     windows.any(|window| window.resets_at.is_some_and(|at| at <= now))
 }
 
+/// The agents whose models can be looked at, for what is with `own`: that one,
+/// and those that told theirs.
+pub(crate) fn agents(model: &Model, own: Agent) -> Vec<Agent> {
+    let told = |of: &Agent| model.offers.of(*of).asked == Asked::Told;
+    let all = Agent::ALL.into_iter();
+    all.filter(|of| *of == own || told(of)).collect()
+}
+
 pub(crate) fn offered<'a>(model: &'a Model, agent: Agent, selector: &str) -> Option<&'a Offered> {
     let models = &model.offers.of(agent).catalog.models;
     models.iter().find(|of| of.selector == *selector)

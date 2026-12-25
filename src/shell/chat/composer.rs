@@ -68,7 +68,7 @@ const CLOSES_AFTER: Duration = Duration::from_millis(250);
 const OPENS_MS: f32 = 140.0;
 const RISE: f32 = 10.0;
 /// A tab narrower than this has an icon for its model.
-const NARROW: f32 = 420.0;
+const NARROW: f32 = 460.0;
 
 /// Whether the composer gives its room to the conversation. A thread that
 /// waits for an answer in words has the whole of it, whatever else it `asks`.
@@ -86,12 +86,14 @@ pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         written,
         setup,
         commanded,
+        permissions,
         ..
     } = store.composer(thread);
-    // A tab that comes back does so without its panel.
+    // A tab that comes back does so without its panel or menu.
     cleanup(move || {
         commanded.replace(false);
         setup.close();
+        permissions.set(false);
     });
     effect(move || {
         if !setup.is_open() {
@@ -118,7 +120,8 @@ pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
             || costs.get()
             || goes.with(Option::is_some)
             || outlived.with(Option::is_some);
-        let used = pointed.get() || written.get() || setup.is_open() || tells;
+        let hangs = setup.is_open() || permissions.get();
+        let used = pointed.get() || written.get() || hangs || tells;
         compacts.get() && !used
     });
     let asks = move || status.get() == Status::AwaitsApproval;
@@ -181,7 +184,8 @@ pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .h(px(CELLS_HEIGHT))
                         .flex_row()
                         .flex_shrink_0()
-                        .child(menus::model(thread, spoken, setup)),
+                        .child(menus::model(thread, spoken, setup))
+                        .child(menus::permission(thread, permissions)),
                 )
                 .child(field(thread, typed, begins))
                 .child(
