@@ -47,6 +47,7 @@ pub(crate) trait Keeper: Send + Sync {
 /// A message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Said {
+    /// In milliseconds of the system's clock.
     pub(crate) at: Millis,
     /// The user said it.
     pub(crate) users: bool,
@@ -148,10 +149,12 @@ impl Library {
     /// Looks through all that is asked for, and tells what it finds thread by
     /// thread. It ends in the middle once it is `given_up`. The threads it
     /// has no conversation of are given back: no file of theirs is there, or
-    /// it cannot be read.
+    /// it cannot be read. `epoch` is when the app started, by the system's
+    /// clock as it is set now: what is told is in the time of the app.
     pub(crate) fn look(
         &self,
         request: &Request,
+        epoch: Millis,
         given_up: &AtomicBool,
         mut tell: impl FnMut(Vec<Hit>),
     ) -> Vec<ThreadId> {
@@ -177,7 +180,7 @@ impl Library {
                     continue;
                 }
             };
-            let mut hits = found(&messages, place, &request.words);
+            let mut hits = found(&messages, place, epoch, &request.words);
             hits.truncate(left);
             left -= hits.len();
             if !hits.is_empty() {
@@ -212,9 +215,10 @@ impl Library {
 
 /// The last messages that have the words, the last one first; before all,
 /// those that have them next to one another.
-fn found(messages: &[Message], place: &Place, words: &Words) -> Vec<Hit> {
+fn found(messages: &[Message], place: &Place, epoch: Millis, words: &Words) -> Vec<Hit> {
     let hit = |(number, message): (usize, &Message)| {
-        let typed = place.typed.get(&message.at).filter(|_| message.users);
+        let its_time = message.at - epoch;
+        let typed = place.typed.get(&its_time).filter(|_| message.users);
         let typed = typed.map(|typed| Message::new(message.at, true, typed));
         let message = typed.as_ref().unwrap_or(message);
         let (at, found) = words.fit(&message.folded)?;
@@ -222,7 +226,7 @@ fn found(messages: &[Message], place: &Place, words: &Words) -> Vec<Hit> {
         Some(Hit {
             thread: place.thread,
             number,
-            at: message.at,
+            at: its_time,
             users: message.users,
             line,
             mark,

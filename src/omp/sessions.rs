@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use super::{history, home};
-use crate::agent::Millis;
 use crate::search::files::{Files, Kind};
 
 /// Where OMP on this computer keeps them.
@@ -12,14 +11,13 @@ pub(super) fn folder() -> PathBuf {
     home::folder("XDG_DATA_HOME").join("sessions")
 }
 
-/// The ones in `folder`, for an app that started at `epoch`, in milliseconds
-/// of the system's clock.
-pub(crate) fn within(folder: PathBuf, epoch: Millis) -> Files {
+/// The ones in `folder`.
+pub(crate) fn within(folder: PathBuf) -> Files {
     let kind = Kind {
         has_words,
-        past: |kept, epoch| history::past(history::branch(kept), "", epoch, || 0).past,
+        past: |kept| history::past(history::branch(kept), "", 0, || 0).past,
     };
-    Files::new(folder, kind, epoch)
+    Files::new(folder, kind)
 }
 
 fn has_words(kind: &str, role: Option<&str>, line: &str) -> bool {

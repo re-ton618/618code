@@ -9,7 +9,6 @@ use nsh_core::prelude::*;
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::{FRAME, Store};
-use crate::agent::Millis;
 use crate::agents::Reached;
 use crate::model::search::{self, Message as SearchMessage};
 use crate::model::{Message, ThreadId, WindowId, find};
@@ -21,9 +20,9 @@ use crate::{omp, pi};
 const TYPED: Duration = Duration::from_millis(120);
 
 /// The conversations of all agents.
-pub(super) fn library(reached: &Reached, epoch: Millis) -> Arc<Library> {
-    let omp = omp::sessions::within(reached.omp.sessions(), epoch);
-    let pi = pi::sessions::within(reached.pi.sessions(), epoch);
+pub(super) fn library(reached: &Reached) -> Arc<Library> {
+    let omp = omp::sessions::within(reached.omp.sessions());
+    let pi = pi::sessions::within(reached.pi.sessions());
     Arc::new(Library::new(vec![Box::new(omp), Box::new(pi)]))
 }
 
@@ -53,11 +52,12 @@ impl Store {
                 return;
             };
             let library = store.library.get();
+            let epoch = untracked(|| store.epoch.get());
             let (found, mut comes) = unbounded_channel();
             let given = given_up.clone();
             // It tells of its end by letting go of `found`.
             let looked = blocking(move || {
-                library.look(&request, &given, |hits| {
+                library.look(&request, epoch, &given, |hits| {
                     let _ = found.send(hits);
                 })
             });

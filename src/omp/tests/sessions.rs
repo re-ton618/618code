@@ -30,7 +30,7 @@ impl Bench {
     fn new(name: &str) -> Self {
         let file = format!("-app/2026-12-24T23-41-55-652Z_{ID}.jsonl");
         let folder = Folder::new(name, &[(&file, KEPT)]);
-        let sessions = sessions::within(folder.to_path_buf(), EPOCH);
+        let sessions = sessions::within(folder.to_path_buf());
         Self {
             library: Library::new(vec![Box::new(sessions)]),
             folder,
@@ -38,7 +38,7 @@ impl Bench {
     }
 
     fn file(&self) -> PathBuf {
-        sessions::within(self.folder.to_path_buf(), EPOCH).files()[ID].clone()
+        sessions::within(self.folder.to_path_buf()).files()[ID].clone()
     }
 
     fn add(&self, entry: Value) {
@@ -58,7 +58,7 @@ impl Bench {
         let mut found = Vec::new();
         let given_up = AtomicBool::new(false);
         self.library
-            .look(&request, &given_up, |hits| found.extend(hits));
+            .look(&request, EPOCH, &given_up, |hits| found.extend(hits));
         found
     }
 }
@@ -187,7 +187,7 @@ fn a_search_goes_on_past_what_is_not_there_and_ends_once_it_is_given_up() {
     };
     let given_up = AtomicBool::new(false);
     let mut found = Vec::new();
-    let missed = bench.library.look(&request, &given_up, |hits| {
+    let missed = bench.library.look(&request, EPOCH, &given_up, |hits| {
         assert_eq!(hits.len(), 3, "the last ones, and no more");
         found.push(hits[0].thread.0);
         given_up.store(found.len() == 2, Ordering::Relaxed);
@@ -223,4 +223,22 @@ fn words_are_found_only_where_the_thread_shows_them_together() {
     }
     assert_eq!(lines(&bench.look("make all")), ["[make all]"]);
     assert_eq!(lines(&bench.look("red, and")), ["> [Red, and] green"]);
+}
+
+#[test]
+fn a_clock_that_is_set_moves_what_was_read_before() {
+    let bench = Bench::new("sessions-clock");
+    let request = Request {
+        words: Words::of("the lantern room").unwrap(),
+        places: vec![place(1)],
+    };
+    let at = |epoch| {
+        let mut at = None;
+        let given_up = AtomicBool::new(false);
+        let tell = |hits: Vec<Hit>| at = Some(hits[0].at);
+        bench.library.look(&request, epoch, &given_up, tell);
+        at.expect("it is found")
+    };
+    let before = at(EPOCH);
+    assert_eq!(at(EPOCH + 60_000), before - 60_000);
 }

@@ -11,7 +11,6 @@ use crate::search::{Keeper, Said};
 use crate::testing::Folder;
 
 const ID: &str = "01a2aa70-9f31-7c55-b1c1-0c2f4d1a7e10";
-const EPOCH: i64 = 1_798_155_837_848;
 
 /// The file of the session, as Pi has it.
 fn file() -> String {
@@ -25,7 +24,7 @@ fn file() -> String {
 
 fn read(name: &str, path: &str) -> Vec<Said> {
     let folder = Folder::new(name, &[(path, &file())]);
-    let keeper = within(folder.to_path_buf(), EPOCH);
+    let keeper = within(folder.to_path_buf());
     let files = keeper.files();
     assert_eq!(files.len(), 1);
     keeper.read(&files[ID]).unwrap()
@@ -55,7 +54,7 @@ fn what_was_said_is_read_and_nothing_else_that_is_kept() {
             "blue",
         ]
     );
-    assert_eq!(said[0].at, 462, "in the time of the app");
+    assert_eq!(said[0].at, 1_798_155_838_310, "by the clock");
     // Told of a folder of its own, Pi has no folders in it.
     assert_eq!(read("pi-flat", &format!("2026_{ID}.jsonl")), said);
 }

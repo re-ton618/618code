@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Keeper, Said};
-use crate::agent::{Event, Millis, Past};
+use crate::agent::{Event, Past};
 use crate::markdown;
 use crate::model::find;
 
@@ -28,9 +28,8 @@ pub(crate) struct Kind {
     /// Whether something may be said in an entry of this type, with a message
     /// of this role, which is all of this line.
     pub(crate) has_words: fn(&str, Option<&str>, &str) -> bool,
-    /// What `{ entries, leafId }` tells of, in the time of an app that started
-    /// then.
-    pub(crate) past: fn(&Value, Millis) -> Vec<Past>,
+    /// What `{ entries, leafId }` tells of, by the system's clock.
+    pub(crate) past: fn(&Value) -> Vec<Past>,
 }
 
 pub(crate) struct Files {
@@ -38,17 +37,11 @@ pub(crate) struct Files {
     /// or the files themselves.
     folder: PathBuf,
     kind: Kind,
-    /// When the app started, in milliseconds of the system's clock.
-    epoch: Millis,
 }
 
 impl Files {
-    pub(crate) fn new(folder: PathBuf, kind: Kind, epoch: Millis) -> Self {
-        Self {
-            folder,
-            kind,
-            epoch,
-        }
+    pub(crate) fn new(folder: PathBuf, kind: Kind) -> Self {
+        Self { folder, kind }
     }
 
     /// The messages in all that is kept of a session, on the way to where its
@@ -58,7 +51,7 @@ impl Files {
         let entries: Vec<Value> = entries.collect();
         let leaf = entries.last().map(|entry| entry["id"].clone());
         let kept = json!({ "leafId": leaf, "entries": entries });
-        let past = (self.kind.past)(&kept, self.epoch);
+        let past = (self.kind.past)(&kept);
         past.into_iter().filter_map(message).collect()
     }
 

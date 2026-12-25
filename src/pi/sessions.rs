@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::history;
-use crate::agent::Millis;
 use crate::search::files::{Files, Kind};
 
 /// Where Pi on this computer keeps them.
@@ -43,12 +42,11 @@ pub(super) fn folder_in(home: &Path, set: impl Fn(&str) -> Option<String>) -> Pa
         .unwrap_or_else(|| agent.join("sessions"))
 }
 
-/// The ones in `folder`, for an app that started at `epoch`, in milliseconds
-/// of the system's clock.
-pub(crate) fn within(folder: PathBuf, epoch: Millis) -> Files {
+/// The ones in `folder`.
+pub(crate) fn within(folder: PathBuf) -> Files {
     let kind = Kind {
         has_words: |kind, role, _| kind == "message" && matches!(role, Some("user" | "assistant")),
-        past: |kept, epoch| history::past(kept, "", epoch, || 0),
+        past: |kept| history::past(kept, "", 0, || 0),
     };
-    Files::new(folder, kind, epoch)
+    Files::new(folder, kind)
 }

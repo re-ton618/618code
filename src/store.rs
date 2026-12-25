@@ -217,7 +217,7 @@ impl Store {
         let (voice, hears_voice) = voice::Voice::new(of_the_app.clone());
         let (capri, hears_capri) = capri::new(of_the_app.clone());
         let (terminals, wrote) = terminals::Terminals::new(shells);
-        let library = search::library(&reached, epoch);
+        let library = search::library(&reached);
         let store = Self {
             model: stored(Rc::new(RefCell::new(model))),
             changes: signal(0),
