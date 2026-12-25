@@ -319,6 +319,11 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 effects.extend(model.go_on(at, thread));
                 continue;
             }
+            Event::ContextTold(told) => {
+                of.context_told(told);
+                reach = Reach::Model;
+                continue;
+            }
             // They may work on while the thread's own agent rests.
             Event::Subagent { name, news } => {
                 if news == News::Used {
@@ -524,13 +529,21 @@ impl Model {
         })
     }
 
+    /// The same for what is no reason for a new process.
+    pub(super) fn runs_as(&self, id: ThreadId) -> Option<TurnSetup> {
+        let mut setup = self.setup(id)?;
+        if let Some(given) = self.threads.get(&id)?.runs_with {
+            setup.permission = given;
+        }
+        Some(setup)
+    }
+
     /// Asks the agent for what was said in the thread before.
     pub(super) fn read(&mut self, id: ThreadId) -> Option<Effect> {
-        let mut setup = self.setup(id)?;
+        let setup = self.runs_as(id)?;
         let thread = self.threads.get_mut(&id)?;
+        thread.runs_with = Some(setup.permission);
         thread.known = Known::Reading;
-        // To read is no reason for a new process.
-        setup.permission = *thread.runs_with.get_or_insert(setup.permission);
         Some(match &thread.parent {
             Some(parent) => parent.order(SubagentOrder::Follow),
             None => order(id, Command::Remember(setup)),

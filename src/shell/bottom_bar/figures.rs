@@ -1,15 +1,18 @@
 //! What the current thread took so far: the lines it changed, and how much
-//! of the model's context it fills. A thread nothing was said in has none.
+//! of the model's context it fills, which a press has told part by part where
+//! its agent can ([`super::context`]). A thread nothing was said in has none.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::context;
 use crate::model::chrome::{self, NEARLY_USED};
+use crate::model::context::can_tell;
 use crate::model::{ThreadId, select};
 use crate::shell::parts::changed_lines;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{hint, progress};
+use crate::ui::{chrome_cell, hint, progress};
 
 const PADDING: f32 = 10.0;
 const GAP: f32 = 6.0;
@@ -34,9 +37,9 @@ pub(super) fn figures(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> View
         (share.unwrap_or(0.0) * 100.0).round() / 100.0
     });
     let nearly = computed(move || context.get() >= NEARLY_USED);
-    let cell = |width: f32| {
-        view()
-            .w(px(width))
+    let can_open = store.select(move |model| current.get().is_some_and(|id| can_tell(model, id)));
+    let cell = |cell: View, width: f32| {
+        cell.w(px(width))
             .h_full()
             .flex_shrink_0()
             .justify_center()
@@ -57,7 +60,7 @@ pub(super) fn figures(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> View
         .child(when(
             move || room.get() && changes.get() != (0, 0),
             move || {
-                cell(CHANGES_WIDTH)
+                cell(view(), CHANGES_WIDTH)
                     .tooltip(hint("Lines this thread added and removed"))
                     .child(
                         changed_lines(move || Some(changes.get()), TEXT_SIZE)
@@ -73,16 +76,27 @@ pub(super) fn figures(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> View
                 let says = move || {
                     SharedString::from(format!("{}% context", (context.get() * 100.0).round()))
                 };
-                cell(CONTEXT_WIDTH)
-                    .gap(px(GAP))
-                    .child(line(text(says)).text_color(move || {
-                        if nearly.get() {
-                            tokens::warning()
-                        } else {
-                            theme().muted_foreground
-                        }
-                    }))
-                    .child(progress(context, nearly))
+                let filled = move |of: View| {
+                    cell(of, CONTEXT_WIDTH)
+                        .flex_col()
+                        .items_stretch()
+                        .gap(px(GAP))
+                        .child(line(text(says)).text_color(move || {
+                            if nearly.get() {
+                                tokens::warning()
+                            } else {
+                                theme().muted_foreground
+                            }
+                        }))
+                        .child(progress(context, nearly))
+                };
+                dynamic(move || {
+                    if !can_open.get() {
+                        return filled(view()).into_element();
+                    }
+                    let trigger = filled(chrome_cell("Context"));
+                    untracked(|| context::opens(current, trigger)).into_element()
+                })
             },
         ))
 }

@@ -34,6 +34,7 @@ pub(crate) mod chat;
 pub(crate) mod chrome;
 mod clock;
 pub(crate) mod commands;
+pub(crate) mod context;
 pub(crate) mod conversation;
 pub(crate) mod editors;
 pub(crate) mod field;
@@ -162,6 +163,7 @@ pub(crate) enum Message {
     Aside(aside::Message),
     News(news::Message),
     Outside(outside::Message),
+    Context(context::Message),
 }
 
 /// What an update asks the store to do.
@@ -337,6 +339,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Aside(message) => aside::update(model, now, message),
         Message::News(message) => news::update(model, message),
         Message::Outside(message) => outside::update(model, now, message),
+        Message::Context(message) => context::update(model, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {

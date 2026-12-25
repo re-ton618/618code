@@ -187,6 +187,7 @@ impl Agents {
     pub(crate) fn order(&mut self, now: Millis, order: Order, reports: &mut Vec<Report>) {
         let thread = order.thread;
         if let Command::Remember(TurnSetup { agent, .. })
+        | Command::TellContext(TurnSetup { agent, .. })
         | Command::Prompt {
             setup: TurnSetup { agent, .. },
             ..

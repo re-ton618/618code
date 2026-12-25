@@ -1,6 +1,7 @@
 //! What the adapter tells its processes and what it makes of what they say,
 //! which is as OMP 19.8 says it.
 
+mod context;
 mod local;
 mod replayed;
 mod sessions;

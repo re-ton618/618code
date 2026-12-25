@@ -8,6 +8,7 @@
 
 mod at_work;
 mod capri;
+mod context;
 mod current_thread;
 mod editor;
 mod figures;

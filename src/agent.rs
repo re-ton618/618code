@@ -235,6 +235,9 @@ pub(crate) enum Command {
     },
     /// The user is done with the thread.
     Leave,
+    /// It is to tell what fills the model's context, of an agent that can
+    /// ([`Ability::ContextParts`]). It is told once: [`Event::ContextTold`].
+    TellContext(TurnSetup),
 }
 
 /// What the app asks of an agent that another one handed work to.
@@ -351,6 +354,34 @@ pub(crate) enum Event {
     /// What one more request of the turn to its model took.
     Spent(Spent),
     TurnEnded(TurnOutcome),
+    /// The answer to [`Command::TellContext`], or why there is none.
+    ContextTold(Result<ContextParts, SharedString>),
+}
+
+/// What fills the model's context in a thread, as its agent counts it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct ContextParts {
+    /// The tokens the model's context has room for.
+    pub(crate) room: u32,
+    /// Those there are any tokens of, by name.
+    pub(crate) parts: Vec<(SharedString, u32)>,
+    /// The tokens that are to stay free: before they are used the agent sums
+    /// the conversation up.
+    pub(crate) kept_free: u32,
+    /// Why the sum may be another than what the last request took
+    /// ([`Event::ContextChanged`]), in a sentence.
+    pub(crate) counts: &'static str,
+}
+
+impl ContextParts {
+    pub(crate) fn used(&self) -> u32 {
+        self.parts.iter().map(|(_, tokens)| tokens).sum()
+    }
+
+    /// The tokens there are left before the agent sums up.
+    pub(crate) fn free(&self) -> u32 {
+        self.room.saturating_sub(self.used() + self.kept_free)
+    }
 }
 
 /// What an agent goes on with after its conversation was summed up.

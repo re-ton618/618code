@@ -285,7 +285,7 @@ fn dollars(billionths: u64) -> String {
 }
 
 /// "12,493".
-fn grouped(number: u64) -> String {
+pub(super) fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut said = String::new();
     for (index, digit) in digits.chars().enumerate() {

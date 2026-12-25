@@ -15,6 +15,7 @@ mod asking;
 mod calls;
 pub(crate) mod capri;
 pub(crate) mod commands;
+mod context;
 mod form;
 pub(crate) mod history;
 mod home;
@@ -43,6 +44,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use self::asking::{Asked, Awaited};
 use self::calls::{Called, called};
+use self::context::{Asking, PARTS};
 use self::local::{Local, Room};
 use self::process::{Ends, Frame, Line, Pipe, Programs};
 use self::steering::Steering;
@@ -158,6 +160,8 @@ struct Link {
     rests_since: Millis,
     /// The last thing it said went wrong.
     complaint: Option<String>,
+    /// What fills the model's context is asked.
+    asking: Asking,
 }
 
 struct Message {
@@ -281,6 +285,16 @@ impl Omp {
                     subagents.order(&name, order, &mut moment, &mut tell);
                 }
             }
+            Command::TellContext(setup) => match self.link(now, thread, &setup) {
+                Ok(link) => {
+                    // One question is enough, and has the one answer.
+                    if link.asking == Asking::No {
+                        link.asking = Asking::Soon;
+                    }
+                    link.go_on();
+                }
+                Err(why) => tell(Event::ContextTold(Err(why.into()))),
+            },
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
                     link.stop(now, &mut tell);
@@ -333,6 +347,7 @@ impl Omp {
                 }
                 let why = SharedString::from(link.complaint.take().unwrap_or(complaint));
                 subagents.gone(&TurnOutcome::Failed(why.clone()), &mut tell);
+                link.parts_lost(&why, &mut tell);
                 if link.wants_past || link.past.is_some() {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -458,6 +473,7 @@ impl Omp {
             busy: false,
             rests_since: now,
             complaint: None,
+            asking: Asking::No,
         })
     }
 
@@ -472,18 +488,21 @@ impl Omp {
     ) {
         match self.start(now, thread, ended.setup.clone()) {
             Ok(link) => {
+                let asks = ended.asking != Asking::No;
                 let link = Link {
                     waiting: ended.waiting,
                     turn: ended.turn,
                     steering: ended.steering,
                     local: ended.local,
                     wants_past: ended.wants_past,
+                    asking: if asks { Asking::Soon } else { Asking::No },
                     ..link
                 };
                 self.links.insert(thread, link);
             }
             Err(why) => {
                 let why = SharedString::from(why);
+                ended.parts_lost(&why, tell);
                 if ended.wants_past {
                     tell(Event::Remembered(Err(why.clone())));
                 }
@@ -564,10 +583,12 @@ impl Link {
             && !self.wants_past
             && self.past.is_none()
             && !self.busy
+            && self.asking == Asking::No
     }
 
     /// Does the next thing it is to do, if it can now.
     fn go_on(&mut self) {
+        self.ask_parts();
         if !self.ready || self.setting || self.muted {
             return;
         }
@@ -646,6 +667,11 @@ impl Link {
             "response" => return self.answered(now, said, epoch, numbers, tell),
             commands::TOLD => {
                 tell(Event::Slashes(commands::read(&said["commands"])));
+                return;
+            }
+            "command_output"
+                if self.parts_told(said["text"].as_str().unwrap_or_default(), tell) =>
+            {
                 return;
             }
             "session_settled" => {
@@ -812,6 +838,7 @@ impl Link {
                 }
             }
             STOP => self.stopped(now, tell),
+            PARTS => self.parts_answered(said, tell),
             ROOM => self.room_told(now, data, tell),
             PAST => {
                 if !self.past_told(now, failed.is_none(), data, epoch, numbers, tell) {

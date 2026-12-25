@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::SharedString;
 
 use super::aside::Aside;
+use super::context::Filled;
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
 use super::pasted::Paste;
 use super::recall::Recalled;
@@ -213,6 +214,8 @@ pub(crate) struct Thread {
     /// Why it is out of the way, and when it was put or archived there.
     pub(crate) aside: Option<Aside>,
     pub(super) aside_at: Millis,
+    /// What fills the model's context.
+    pub(super) filled: Filled,
 }
 
 impl Thread {
@@ -249,6 +252,7 @@ impl Thread {
             view: chat::View::default(),
             aside: None,
             aside_at: now,
+            filled: Filled::default(),
         }
     }
 
@@ -630,7 +634,8 @@ impl Thread {
             | Event::Woke
             | Event::Steered(_)
             | Event::NotSteered(_)
-            | Event::Subagent { .. } => {
+            | Event::Subagent { .. }
+            | Event::ContextTold(_) => {
                 return Reach::Nothing;
             }
             Event::TurnEnded(outcome) => self.end(at, outcome),

@@ -1,12 +1,13 @@
-//! What a turn took: the figures under an answer as Settings has them.
+//! What a turn and a thread took: the figures under an answer as Settings has
+//! them, and what fills the model's context.
 
 use std::sync::Arc;
 
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::{Value, json};
 
-use super::agents::{AUDIO, chunk, result, send};
-use super::{seconds, start_on};
+use super::agents::{AUDIO, app, chunk, result, send};
+use super::{gone, seconds, start_on};
 use crate::storage::SETTINGS_KEY;
 use crate::testing::Fake;
 
@@ -57,4 +58,42 @@ fn an_answer_has_the_figures_that_settings_shows_and_so_it_stays() {
     let figures =
         r#""figures":{"time":false,"tokens":false,"cost":true,"speed":true,"first":true}"#;
     assert!(kept.contains(figures), "{kept}");
+}
+
+#[test]
+fn a_press_on_the_context_asks_what_fills_it_each_time_it_opens() {
+    let (mut app, fake) = app(false);
+    turn(&mut app, &fake);
+    app.wait_for("text:5% context").unwrap();
+    fake.told();
+    app.press("label:Context").unwrap();
+    app.wait_for("text:/^Asking OMP/").unwrap();
+    let asked = |fake: &Fake| {
+        let told = format!("{:?}", fake.told());
+        told.matches("/context").count()
+    };
+    assert_eq!(asked(&fake), 1);
+    fake.says(json!({ "type": "command_output", "text": "\
+        Context window: 200000 tokens (7% used)\n  \
+          System prompt    [░░] 3%  6000 tokens\n  \
+          System tools     [░░] 4%  8000 tokens\n  \
+          Auto-compact buf [█░] 15%  30000 tokens\n  \
+          Free             [█░] 78%  156000 tokens" }));
+    for row in [
+        "Used: 14,000 tokens, 7.0%",
+        "System prompt: 6,000 tokens, 3.0%",
+        "Tools: 8,000 tokens, 4.0%",
+        "Free: 156,000 tokens, 78%",
+        "Kept free: 30,000 tokens, 15%",
+    ] {
+        app.wait_for(&format!("label:{row}")).unwrap();
+    }
+    // The last request took 10,600, and that is what the bar tells.
+    app.wait_for("text:/^The bar says 5%, by what the last request/")
+        .unwrap();
+    app.press("label:Context").unwrap();
+    gone(&mut app, "text:Kept free");
+    app.press("label:Context").unwrap();
+    app.wait_for("text:/^Asking OMP/").unwrap();
+    assert_eq!(asked(&fake), 1);
 }

@@ -51,6 +51,11 @@ impl Local {
         })
     }
 
+    /// Whether it is the command `name`.
+    pub(super) fn is(&self, name: &str) -> bool {
+        command_in(&self.text).0 == name
+    }
+
     /// Whether OMP carries it out itself, as far as is known: a skill, and
     /// what became a message, is for the agent.
     pub(super) fn is_own(&self) -> bool {
