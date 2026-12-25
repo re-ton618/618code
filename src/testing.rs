@@ -40,9 +40,9 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
-use crate::{shell, storage};
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
+use crate::{shell, storage};
 
 const MINUTE: Millis = 60_000;
 const HOUR: Millis = 60 * MINUTE;

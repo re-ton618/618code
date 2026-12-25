@@ -13,7 +13,7 @@ use nsh_base::{TooltipElement, theme, tooltip};
 use nsh_core::prelude::*;
 
 use super::cell;
-use super::strips::{PADDING_X, REMOVE_ICON_SIZE, STRIP_GAP, STRIP_HEIGHT, STRIP_TEXT_SIZE};
+use super::strips::{PADDING_X, STRIP_GAP, remove_icon_size, strip_height, strip_text_size};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::tabs::Kind;
@@ -141,7 +141,7 @@ pub(super) fn strip(thread: ThreadId) -> AnyElement {
 fn row() -> View {
     view()
         .w_full()
-        .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
+        .h(px(strip_height() + CHROME_BORDER_WIDTH))
         .flex_shrink_0()
         .flex_row()
         .items_center()
@@ -154,7 +154,7 @@ fn leave(thread: ThreadId, label: &'static str) -> impl IntoElement {
     let Here { store, .. } = here();
     edged(chrome_button(
         Icon::Close,
-        REMOVE_ICON_SIZE,
+        remove_icon_size(),
         label,
         Tone::Danger,
         move || store.dispatch(Message::Voice(VoiceMessage::Discarded(thread))),
@@ -170,7 +170,7 @@ fn says(what: impl Into<SharedString>) -> Text {
         .flex_1()
         .min_w(px(0.0))
         .px(px(PADDING_X))
-        .text_size(px(STRIP_TEXT_SIZE))
+        .text_size(px(strip_text_size()))
         .number_of_lines(1)
         .text_color(move || theme().muted_foreground)
         .tooltip(hint(what))
@@ -206,7 +206,7 @@ fn time(since: Option<Millis>) -> Text {
         .w(px(TIME_WIDTH))
         .flex_shrink_0()
         .ml(px(STRIP_GAP))
-        .text_size(px(STRIP_TEXT_SIZE))
+        .text_size(px(strip_text_size()))
         .number_of_lines(1)
         .tabular_nums()
         .text_color(move || theme().muted_foreground)
@@ -229,7 +229,7 @@ fn words(thread: ThreadId, none: &'static str) -> View {
             text(move || if some.get() { words.get() } else { none.into() })
                 .flex_shrink_0()
                 .min_w(relative(1.0))
-                .text_size(px(STRIP_TEXT_SIZE))
+                .text_size(px(strip_text_size()))
                 .number_of_lines(1)
                 .text_color(move || {
                     if some.get() {

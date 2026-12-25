@@ -2,27 +2,38 @@
 //! what was read, or what an edit changed.
 
 use nsh_base::theme;
+use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
 
 use super::find::marked;
-use super::prose::{self, CODE_LINE_HEIGHT, CODE_TEXT_SIZE};
-use super::row::{self, END_PADDING, Line, Loudness, MARK_COLUMN, MONO, Mark, Outcome, Time};
+use super::prose::{self, code_line_height, code_text_size};
+use super::row::{self, END_PADDING, Line, Loudness, MONO, Mark, Outcome, Time, mark_column};
 use crate::agent::{Change, FileDiff, Tool};
 use crate::model::conversation::{CallState, Entry, EntryKind, ToolCall};
 use crate::model::{EntryId, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::theme as tokens;
 use crate::ui::{Icon, caption};
 use crate::words::Marks;
 
 /// The most of an output that shows at once; the rest scrolls.
-pub(super) const MOST_HEIGHT: f32 = 240.0;
+pub(super) fn most_height() -> f32 {
+    phone::size(240.0, 320.0)
+}
+
 pub(super) const PADDING_Y: f32 = 8.0;
 /// The name of a file over what changed in it.
-const PATH_TEXT_SIZE: f32 = 10.0;
+fn path_text_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
+
 const PATH_PADDING_Y: f32 = 6.0;
-/// The numbers of lines, up to 9999, are in the column of the marks; the
-/// signs of a diff in the room before the code.
+/// The numbers of lines, up to 9999, are in the column of the marks, where that
+/// has the room; the signs of a diff in the room before the code.
+fn number_width() -> f32 {
+    phone::size(mark_column(), 36.0)
+}
+
 const NUMBER_PADDING: f32 = 4.0;
 const SIGN_WIDTH: f32 = 10.0;
 /// The tint of a line that was added or removed.
@@ -167,7 +178,9 @@ fn body(thread: ThreadId, id: EntryId) -> AnyElement {
         // Why it failed is what it printed.
         let tool = tool.get().filter(|_| !failed.get());
         untracked(|| match tool {
-            Some(Tool::Edit(files) | Tool::Write(files)) => diffs(&files).into_element(),
+            Some(Tool::Edit(files) | Tool::Write(files)) => {
+                diffs(&files, most_height()).into_element()
+            }
             Some(Tool::Read {
                 path,
                 lines: Some((from, _)),
@@ -184,11 +197,12 @@ fn body(thread: ThreadId, id: EntryId) -> AnyElement {
     view().w_full().child(dynamic(body)).into_element()
 }
 
-/// A box under a row, as tall as what is in it up to [`MOST_HEIGHT`].
-fn capped() -> Scroll {
+/// A box under a row, as tall as what is in it up to `most`.
+fn capped(most: f32) -> Scroll {
     scroll()
+        .keyboard_taps(KeyboardTaps::Handled)
         .w_full()
-        .max_h(px(MOST_HEIGHT))
+        .max_h(px(most))
         .flex_shrink_0()
         .bg(move || theme().card)
         .border_b_1()
@@ -216,10 +230,10 @@ pub(super) fn command(
             printed.scroll_to_end(false);
         }
     });
-    capped().element_ref(&printed).child(
+    capped(most_height()).element_ref(&printed).child(
         view()
             .w_full()
-            .pl(px(MARK_COLUMN))
+            .pl(px(prose::left()))
             .pr(px(END_PADDING))
             .py(px(PADDING_Y))
             .child(prose::as_printed(marked(says, marks))),
@@ -243,13 +257,13 @@ fn read(path: &str, from: u32, lines: Memo<SharedString>) -> impl IntoElement {
                 .join("\n"),
         )
     };
-    capped().child(
+    capped(most_height()).child(
         view()
             .w_full()
             .flex_row()
             .child(
                 prose::printed(numbers)
-                    .w(px(MARK_COLUMN))
+                    .w(px(number_width()))
                     .pr(px(NUMBER_PADDING))
                     .flex_shrink_0()
                     .py(px(PADDING_Y))
@@ -266,8 +280,8 @@ fn read(path: &str, from: u32, lines: Memo<SharedString>) -> impl IntoElement {
 }
 
 /// What an edit changed in each of its files, under their names where there
-/// are several.
-pub(super) fn diffs(files: &[FileDiff]) -> View {
+/// are several; each as tall as it is up to `most`.
+pub(super) fn diffs(files: &[FileDiff], most: f32) -> View {
     let named = files.len() > 1;
     view().w_full().children(
         files
@@ -277,15 +291,15 @@ pub(super) fn diffs(files: &[FileDiff]) -> View {
                     .w_full()
                     .when(named, |of| {
                         of.child(
-                            caption(file.path.clone(), PATH_TEXT_SIZE)
+                            caption(file.path.clone(), path_text_size())
                                 .w_full()
-                                .pl(px(MARK_COLUMN))
+                                .pl(px(mark_column()))
                                 .pr(px(END_PADDING))
                                 .py(px(PATH_PADDING_Y))
                                 .text_color(move || theme().muted_foreground),
                         )
                     })
-                    .child(diff(file))
+                    .child(diff(file, most))
             })
             .collect::<Vec<_>>(),
     )
@@ -318,18 +332,18 @@ pub(in crate::shell) fn sign_color(change: Change) -> impl Fn() -> AdaptiveColor
 /// What an edit changed: the numbers and the signs of its lines, which stay
 /// as the lines scroll sideways, and the lines. Their tints go up to the
 /// lines over and under it.
-fn diff(diff: &FileDiff) -> Scroll {
+fn diff(diff: &FileDiff, most: f32) -> Scroll {
     let cell = |says: SharedString| {
         text(says)
             .font_family(MONO)
-            .text_size(px(CODE_TEXT_SIZE))
-            .line_height(px(CODE_LINE_HEIGHT))
+            .text_size(px(code_text_size()))
+            .line_height(px(code_line_height()))
             .number_of_lines(1)
     };
     let heads = diff.lines.iter().map(|line| {
         let change = line.change;
         view()
-            .h(px(CODE_LINE_HEIGHT))
+            .h(px(code_line_height()))
             .flex_row()
             .bg(change_tint(change))
             .child(
@@ -337,7 +351,7 @@ fn diff(diff: &FileDiff) -> Scroll {
                     0 => SharedString::default(),
                     number => number.to_string().into(),
                 })
-                .w(px(MARK_COLUMN))
+                .w(px(number_width()))
                 .pr(px(NUMBER_PADDING))
                 .text_right()
                 .text_color(tokens::text_faint),
@@ -351,7 +365,7 @@ fn diff(diff: &FileDiff) -> Scroll {
     });
     let lines = diff.lines.iter().map(|line| {
         view()
-            .h(px(CODE_LINE_HEIGHT))
+            .h(px(code_line_height()))
             .flex_row()
             .pr(px(END_PADDING))
             .bg(change_tint(line.change))
@@ -362,7 +376,7 @@ fn diff(diff: &FileDiff) -> Scroll {
                     .text_color(move || theme().foreground),
             )
     });
-    capped().child(
+    capped(most).child(
         view()
             .w_full()
             .flex_row()
@@ -373,11 +387,16 @@ fn diff(diff: &FileDiff) -> Scroll {
                     .children(heads.collect::<Vec<_>>()),
             )
             .child(
-                scroll().horizontal().flex_1().min_w(px(0.0)).child(
-                    view()
-                        .min_w(relative(1.0))
-                        .children(lines.collect::<Vec<_>>()),
-                ),
+                scroll()
+                    .keyboard_taps(KeyboardTaps::Handled)
+                    .horizontal()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .min_w(relative(1.0))
+                            .children(lines.collect::<Vec<_>>()),
+                    ),
             ),
     )
 }

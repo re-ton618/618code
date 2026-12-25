@@ -64,6 +64,8 @@ pub(crate) enum Icon {
     ChevronLeft,
     /// A bell with a line through it.
     Muted,
+    /// Three squares in a row: what more there is to do.
+    More,
 }
 
 impl Icon {
@@ -116,6 +118,9 @@ impl Icon {
             Self::ChevronLeft => r#"<path d="m15 6-6 6 6 6"/>"#,
             Self::Muted => {
                 r#"<path d="M9 5a5 5 0 0 1 8 4v6l2 2M15 17H5l2-2V9M10 21h4M3 3l18 18"/>"#
+            }
+            Self::More => {
+                r#"<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" fill="currentColor" stroke="none"/>"#
             }
         }
     }

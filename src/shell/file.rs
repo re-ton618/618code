@@ -11,7 +11,7 @@ use nsh_base::editor::{EditorApi, EditorClasses, EditorEvent};
 use nsh_base::{Editor, editor, theme};
 use nsh_core::prelude::*;
 
-use super::chat::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, MONO};
+use super::chat::{MONO, code_line_height, code_text_size};
 use super::parts::{BAR_CELL_WIDTH, changed_lines};
 use super::{Here, here};
 use crate::files::Contents;
@@ -237,8 +237,8 @@ fn text_of(id: FileId, contents: Shown) -> impl IntoElement {
         .indent_guides(false)
         .scroll_beyond_last_line(false)
         .font_family(MONO)
-        .font_size(px(CODE_TEXT_SIZE))
-        .line_height(px(CODE_LINE_HEIGHT))
+        .font_size(px(code_text_size()))
+        .line_height(px(code_line_height()))
         .classes(classes)
         .accessibility_label("Contents")
         .on_scroll(move |event: &EditorEvent| {

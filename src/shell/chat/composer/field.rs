@@ -1,4 +1,5 @@
-//! The field of a composer, where the message is written.
+//! The field of a composer, where the message is written. On a phone Enter is a
+//! new line in it, and only the cell sends.
 
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
@@ -11,25 +12,39 @@ use crate::model::thread::Thread;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
 use crate::model::{Message, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::store::{Composer, Store};
 use crate::theme as tokens;
 use crate::ui::{Typing, selection};
 
 /// One line of text, and what is over and under the field's lines: a field
 /// of one line is as tall as a bar's cell.
-pub(super) const LINE_HEIGHT: f32 = 18.0;
+pub(in crate::shell) fn line_height() -> f32 {
+    phone::size(18.0, 22.0)
+}
+
 const PADDING_X: f32 = 10.0;
-pub(super) const PADDING_Y: f32 = 10.0;
+pub(in crate::shell) const PADDING_Y: f32 = 10.0;
+
 /// The most lines it grows to.
-const MOST_LINES: f32 = 8.0;
-const TEXT_SIZE: f32 = 12.0;
+fn most_lines() -> f32 {
+    phone::size(8.0, 6.0)
+}
+
+fn text_size() -> f32 {
+    phone::size(12.0, 16.0)
+}
+
 /// A field narrower than this does not say who it is for.
 const NARROW: f32 = 260.0;
 
 /// The field, between the cells of the composer's bar. It grows taller with
 /// its text; `left` is told where it begins.
-pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) -> impl IntoElement {
+pub(in crate::shell) fn field(
+    thread: ThreadId,
+    height: Signal<f32>,
+    left: Signal<f32>,
+) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer {
         field: reach,
@@ -86,7 +101,11 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         .element_ref(&reach)
         .label("Message")
         .multiline(true)
-        .submit_behavior(SubmitBehavior::Submit)
+        .submit_behavior(if phone::is_drawn() {
+            SubmitBehavior::Newline
+        } else {
+            SubmitBehavior::Submit
+        })
         .value(draft)
         .on_change(move |text: &str| {
             // Words that were spoken come in it in nobody's hands too.
@@ -134,7 +153,11 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             focused.set(false);
         })
         .on_content_size_change(move |size: &Size<Points>| {
-            height.set(size.height.0.clamp(LINE_HEIGHT, MOST_LINES * LINE_HEIGHT));
+            height.set(
+                size.height
+                    .0
+                    .clamp(line_height(), most_lines() * line_height()),
+            );
         })
         .placeholder(placeholder)
         .placeholder_color(|| color(tokens::text_faint()))
@@ -145,8 +168,8 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         .h(move || px(height.get() + 2.0 * PADDING_Y))
         .px(px(PADDING_X))
         .py(px(PADDING_Y))
-        .text_size(px(TEXT_SIZE))
-        .line_height(px(LINE_HEIGHT))
+        .text_size(px(text_size()))
+        .line_height(px(line_height()))
         .text_color(move || theme().foreground);
 
     view()

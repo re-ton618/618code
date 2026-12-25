@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 
 use super::find::{self, Piece, marked};
 use super::row::{
-    self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
+    self, END_PADDING, Line, Loudness, Mark, Time, height, mark_column, still_height, text_size,
 };
 use super::{approval, local, passed_on, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
@@ -21,29 +21,46 @@ use crate::model::find::Part;
 use crate::model::pasted::{self, Shortened};
 use crate::model::{EntryId, Millis, Model, ThreadId};
 use crate::shell::parts::{live_square, square};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::ui::{Icon, caption, hint, pressable, tag};
 use crate::words::Marks;
 use crate::{format, plain, theme as tokens};
 
 /// A message of the user's.
 const SAID_PADDING_Y: f32 = 10.0;
-const AGO_SIZE: f32 = 10.0;
+fn ago_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
+
 const FILE_GAP: f32 = 12.0;
-const FILE_ICON_SIZE: f32 = 10.0;
+fn file_icon_size() -> f32 {
+    phone::size(10.0, 13.0)
+}
+
 /// The row that shows the rest of a long one.
 const MORE_PADDING: f32 = 8.0;
 /// What the agent thought.
-const THOUGHT_SIZE: f32 = 12.0;
-const THOUGHT_LINE_HEIGHT: f32 = 18.0;
+fn thought_size() -> f32 {
+    phone::size(12.0, 14.0)
+}
+
+fn thought_line_height() -> f32 {
+    phone::size(18.0, 21.0)
+}
+
 const THOUGHT_PADDING_Y: f32 = 8.0;
 const THOUGHT_MEASURE: f32 = 700.0;
 /// The least time that is told of a thought, in milliseconds.
 const SHORTEST: Millis = 100;
 /// A step of a plan, and how many of them are done.
-const STEP_HEIGHT: f32 = 22.0;
+fn step_height() -> f32 {
+    phone::size(22.0, 30.0)
+}
+
 const STEPS_PADDING_Y: f32 = 5.0;
-const DONE_SIZE: f32 = 10.0;
+fn done_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
 
 /// The kinds of entry, as they are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,18 +192,18 @@ pub(in crate::shell) fn users_words(
             .gap(px(FILE_GAP / 2.0))
             .child(
                 Icon::Attach
-                    .view(FILE_ICON_SIZE)
+                    .view(file_icon_size())
                     .text_color(move || theme().muted_foreground),
             )
             .child(
                 text(format::file_name(&path))
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),
             )
     };
     // The first line of what was said is in the middle of the mark's cell.
-    let above = SAID_PADDING_Y - (ROW_HEIGHT - prose::LINE_HEIGHT) / 2.0;
+    let above = SAID_PADDING_Y - (still_height() - prose::line_height()) / 2.0;
     let in_line = move |cell: View| cell.mt(px(above));
     view()
         .group()
@@ -198,8 +215,8 @@ pub(in crate::shell) fn users_words(
         .pr(px(END_PADDING))
         .child(in_line(
             view()
-                .w(px(MARK_COLUMN))
-                .h(px(ROW_HEIGHT))
+                .w(px(mark_column()))
+                .h(px(still_height()))
                 .items_center()
                 .justify_center()
                 .child(
@@ -224,31 +241,37 @@ pub(in crate::shell) fn users_words(
                             .pt(px(FILE_GAP / 2.0))
                             .children(files.into_iter().map(file).collect::<Vec<_>>())
                     })
-                })),
+                }))
+                // It has no room beside them on a phone, nor a pointer.
+                .when(phone::is_drawn(), |column| {
+                    column.child(when_said(moment).pt(px(FILE_GAP / 2.0)))
+                }),
         )
-        .child(in_line(
-            view()
-                .h(px(ROW_HEIGHT))
-                .flex_shrink_0()
-                .justify_center()
-                .ml(px(END_PADDING))
-                // The longer of the two has its room at all times, so that
-                // nothing moves as one takes the other's place.
-                .child(
-                    when_said(moment)
-                        .opacity(0.0)
-                        .group_hover(|s| s.opacity(1.0)),
-                )
-                .child(
-                    view()
-                        .absolute()
-                        .right(px(0.0))
-                        .h(px(ROW_HEIGHT))
-                        .justify_center()
-                        .group_hover(|s| s.opacity(0.0))
-                        .child(when_said(ago)),
-                ),
-        ))
+        .children((!phone::is_drawn()).then(|| {
+            in_line(
+                view()
+                    .h(px(still_height()))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .ml(px(END_PADDING))
+                    // The longer of the two has its room at all times, so that
+                    // nothing moves as one takes the other's place.
+                    .child(
+                        when_said(moment)
+                            .opacity(0.0)
+                            .group_hover(|s| s.opacity(1.0)),
+                    )
+                    .child(
+                        view()
+                            .absolute()
+                            .right(px(0.0))
+                            .h(px(still_height()))
+                            .justify_center()
+                            .group_hover(|s| s.opacity(0.0))
+                            .child(when_said(ago)),
+                    ),
+            )
+        }))
 }
 
 pub(in crate::shell) fn spoken(words: impl IntoReactive<SharedString>) -> Text {
@@ -257,8 +280,8 @@ pub(in crate::shell) fn spoken(words: impl IntoReactive<SharedString>) -> Text {
 
 fn as_spoken(words: Text) -> Text {
     words
-        .text_size(px(prose::TEXT_SIZE))
-        .line_height(px(prose::LINE_HEIGHT))
+        .text_size(px(prose::text_size()))
+        .line_height(px(prose::line_height()))
         .select_text()
         .text_color(move || theme().foreground)
 }
@@ -280,7 +303,7 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
     let marks = find::marks(thread, id, Part::Text(0));
     let piece = move |piece: Memo<Piece>| as_spoken(find::marked_piece(piece, marks));
     let row = button()
-        .h(px(ROW_HEIGHT))
+        .h(px(height()))
         .flex_row()
         .items_center()
         .gap(px(FILE_GAP / 2.0))
@@ -296,12 +319,12 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
             } else {
                 Icon::ChevronRight
             }
-            .view(FILE_ICON_SIZE)
+            .view(file_icon_size())
             .text_color(move || theme().muted_foreground)
         }))
         .child(
             text(more)
-                .text_size(px(ROW_TEXT_SIZE))
+                .text_size(px(text_size()))
                 .number_of_lines(1)
                 .text_color(move || theme().muted_foreground),
         );
@@ -334,7 +357,7 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
 }
 
 fn when_said(says: Memo<SharedString>) -> Text {
-    caption(move || says.get(), AGO_SIZE)
+    caption(move || says.get(), ago_size())
         .tabular_nums()
         .text_color(tokens::text_faint)
 }
@@ -382,7 +405,7 @@ fn thought(thread: ThreadId, id: EntryId) -> View {
         });
         view()
             .w_full()
-            .pl(px(MARK_COLUMN))
+            .pl(px(mark_column()))
             .pr(px(END_PADDING))
             .py(px(THOUGHT_PADDING_Y))
             .bg(move || theme().card)
@@ -391,8 +414,8 @@ fn thought(thread: ThreadId, id: EntryId) -> View {
             .child(
                 marked(words, find::marks(thread, id, Part::Text(0)))
                     .max_w(px(THOUGHT_MEASURE))
-                    .text_size(px(THOUGHT_SIZE))
-                    .line_height(px(THOUGHT_LINE_HEIGHT))
+                    .text_size(px(thought_size()))
+                    .line_height(px(thought_line_height()))
                     .select_text()
                     .text_color(move || theme().muted_foreground),
             )
@@ -425,15 +448,15 @@ fn plan(thread: ThreadId, id: EntryId) -> View {
                 .w_full()
                 .flex_row()
                 .items_center()
-                .h(px(ROW_HEIGHT))
-                .pl(px(MARK_COLUMN))
+                .h(px(still_height()))
+                .pl(px(mark_column()))
                 .pr(px(END_PADDING))
                 .bg(move || theme().card)
                 .border_b_1()
                 .border_color(move || theme().border)
                 .child(tag("PLAN").flex_1())
                 .child(
-                    caption(done, DONE_SIZE)
+                    caption(done, done_size())
                         .tabular_nums()
                         .text_color(tokens::text_faint),
                 ),
@@ -452,15 +475,23 @@ fn plan(thread: ThreadId, id: EntryId) -> View {
 fn plan_step(step: Memo<PlanStep>, marks: Memo<Marks>) -> View {
     let says = computed(move || step.with(|step| step.text.clone()));
     let state = computed(move || step.with(|step| step.state));
-    view()
-        .w_full()
-        .h(px(STEP_HEIGHT))
-        .flex_row()
+    let line = view().w_full();
+    let words = marked(says, marks)
+        .flex_1()
+        .min_w(px(0.0))
+        .text_size(px(text_size()));
+    // One that is cut could be read nowhere on a phone.
+    let (line, words) = if phone::is_drawn() {
+        (line.min_h(px(step_height())), words)
+    } else {
+        (line.h(px(step_height())), words.number_of_lines(1))
+    };
+    line.flex_row()
         .items_center()
         .pr(px(END_PADDING))
         .child(
             view()
-                .w(px(MARK_COLUMN))
+                .w(px(mark_column()))
                 .flex_shrink_0()
                 .items_center()
                 .child(dynamic(move || match state.get() {
@@ -475,17 +506,10 @@ fn plan_step(step: Memo<PlanStep>, marks: Memo<Marks>) -> View {
                         .into_element(),
                 })),
         )
-        .child(
-            marked(says, marks)
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(px(ROW_TEXT_SIZE))
-                .number_of_lines(1)
-                .text_color(move || match state.get() {
-                    StepState::Doing => theme().foreground,
-                    StepState::Waiting | StepState::Done => theme().muted_foreground,
-                }),
-        )
+        .child(words.text_color(move || match state.get() {
+            StepState::Doing => theme().foreground,
+            StepState::Waiting | StepState::Done => theme().muted_foreground,
+        }))
 }
 
 /// The row under the last entry while the agent works: it is there before

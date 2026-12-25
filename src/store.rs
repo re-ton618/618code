@@ -21,6 +21,7 @@
 //! minutes.
 
 mod aside;
+mod attach;
 mod background;
 mod calls;
 mod capri;

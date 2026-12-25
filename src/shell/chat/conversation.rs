@@ -1,6 +1,9 @@
 //! The rows of a thread in a virtual list ([`turns`] tells which). It follows
 //! its end until the user scrolls up, and begins again where the thread was
 //! left.
+//!
+//! A finger moves it too: from when it began to drag until the list came to rest
+//! ([`Hand`]), it is where the user put it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,30 +11,36 @@ use std::time::{Duration, Instant};
 
 use nsh_base::{button, theme};
 use nsh_core::WheelEvent;
+use nsh_core::element::KeyboardTaps;
 use nsh_core::prelude::*;
 
 use super::entries::{self, Shape};
 use super::find;
-use super::row::ROW_HEIGHT;
+use super::row;
 use super::turn;
 use crate::model::chat::{self, Message as ChatMessage, Scroll as Place};
 use crate::model::settings::WhileWorking;
 use crate::model::turns::{self, Row};
 use crate::model::{Message, Status, ThreadId};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, pressable};
 
 /// The height of an entry nobody measured yet: a row's, as most are. A new
 /// row at the end then is where it stays; were it guessed taller, the list
 /// would go past it and come back.
-const ESTIMATED_HEIGHT: f32 = ROW_HEIGHT + CHROME_BORDER_WIDTH;
+fn estimated_height() -> f32 {
+    row::height() + CHROME_BORDER_WIDTH
+}
+
 /// How near its end the list follows it.
 const END_ROOM: f32 = 24.0;
 /// The room under the last entry.
 const END_PADDING: f32 = 16.0;
-const JUMP_HEIGHT: f32 = 28.0;
-const JUMP_TEXT_SIZE: f32 = 11.0;
+fn jump_height() -> f32 {
+    phone::size(28.0, phone::CELL_HEIGHT)
+}
+
 const JUMP_ICON_SIZE: f32 = 12.0;
 const JUMP_GAP: f32 = 6.0;
 /// How long after a turn of the wheel, or after a turn was unfolded, the
@@ -51,6 +60,16 @@ struct Seen {
     height: f32,
     /// How far under the view its end is.
     left: f32,
+}
+
+/// A finger that moves the list, and what it set going.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Hand {
+    #[default]
+    Off,
+    Drags,
+    /// It let go, and the list glides on.
+    Threw,
 }
 
 impl Seen {
@@ -99,6 +118,7 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
     let brought = Rc::new(Cell::new(false));
     let seen = Rc::new(Cell::new(Seen::default()));
     let put = Rc::new(Cell::new(None::<Instant>));
+    let hand = Rc::new(Cell::new(Hand::default()));
     let bring_to = move |row, offset: f32| {
         let at = rows.with_untracked(|rows| turns::index_of(rows, row));
         reach.scroll_to_index(at as u32, Percentage(0.0), px(-offset), false);
@@ -156,7 +176,7 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
         },
     )
     .key_at(move |at| rows.with(|rows| rows[at]))
-    .estimated_item_size(px(ESTIMATED_HEIGHT))
+    .estimated_item_size(px(estimated_height()))
     .follow_end(px(END_ROOM))
     .follow_end_animated(true)
     .content_padding_bottom(px(END_PADDING))
@@ -259,8 +279,29 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
         }
     };
 
+    // A glide that follows tells of itself after this.
+    let let_go = {
+        let (hand, put) = (hand.clone(), put.clone());
+        move || {
+            hand.set(Hand::Off);
+            put.set(Some(nsh_core::time::now()));
+        }
+    };
+    let (drags, throws, rests) = (hand.clone(), hand.clone(), let_go.clone());
+    let stops_gliding = brought.clone();
+
     let list = list
         .element_ref(&reach)
+        // A tap on what is pressed presses it at once; any other takes the
+        // keyboard away.
+        .keyboard_taps(KeyboardTaps::Handled)
+        .on_scroll_drag_start(move |_: &Point<Points>| {
+            drags.set(Hand::Drags);
+            stops_gliding.set(false);
+        })
+        .on_scroll_drag_end(move |_: &Point<Points>| let_go())
+        .on_momentum_start(move |_: &Point<Points>| throws.set(Hand::Threw))
+        .on_momentum_end(move |_: &Point<Points>| rests())
         .on_scroll(move |event: &ScrollEvent| {
             let now = Seen::of(event);
             let before = seen.replace(now);
@@ -272,9 +313,10 @@ pub(super) fn conversation(thread: ThreadId) -> impl IntoElement {
             if brought.get() {
                 return;
             }
-            let by_user = put
-                .get()
-                .is_some_and(|at| nsh_core::time::now().saturating_duration_since(at) < PUT);
+            let by_user = hand.get() != Hand::Off
+                || put
+                    .get()
+                    .is_some_and(|at| nsh_core::time::now().saturating_duration_since(at) < PUT);
             if follows.get_untracked() && !by_user && !now.moved_up_from(before) {
                 owner.run(&settle);
                 return;
@@ -315,7 +357,9 @@ fn footer(thread: ThreadId) -> impl IntoElement {
     let working = store.select(move |model| {
         let thread = model.threads.get(&thread)?;
         let (_, last) = thread.conversation.last()?;
-        let told = model.settings.composer == WhileWorking::Compact && thread.parent.is_none();
+        let told = model.settings.composer == WhileWorking::Compact
+            && thread.parent.is_none()
+            && !phone::is_drawn();
         (thread.status == Status::Running && !told).then(|| Shape::of(last) == Shape::Prose)
     });
     dynamic(move || {
@@ -333,14 +377,14 @@ fn footer(thread: ThreadId) -> impl IntoElement {
 }
 
 /// The cell under a conversation that was scrolled up: the way back, or to
-/// what waits there.
+/// what waits there. On a phone that is in sight, over the message box.
 fn to_the_end(thread: ThreadId, jump: impl Fn() + 'static) -> View {
     let Here { store, .. } = here();
     let waits = store.select(move |model| {
         model
             .threads
             .get(&thread)
-            .is_some_and(|thread| thread.status.awaits_user())
+            .is_some_and(|thread| thread.status.awaits_user() && !phone::is_drawn())
     });
     let says = move || {
         if waits.get() {
@@ -358,7 +402,7 @@ fn to_the_end(thread: ThreadId, jump: impl Fn() + 'static) -> View {
     };
     let cell = button()
         .w_full()
-        .h(px(JUMP_HEIGHT))
+        .h(px(jump_height()))
         .flex_row()
         .items_center()
         .justify_center()
@@ -377,7 +421,7 @@ fn to_the_end(thread: ThreadId, jump: impl Fn() + 'static) -> View {
                 .child(Icon::ChevronDown.view(JUMP_ICON_SIZE).text_color(color))
                 .child(
                     text(says)
-                        .text_size(px(JUMP_TEXT_SIZE))
+                        .text_size(px(row::text_size()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color),
                 ),
