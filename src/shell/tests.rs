@@ -19,6 +19,7 @@ mod hints;
 #[cfg(unix)]
 mod kept;
 mod keyboard;
+mod line;
 mod links;
 mod message;
 mod news;

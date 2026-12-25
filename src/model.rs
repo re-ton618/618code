@@ -133,7 +133,6 @@ pub(crate) struct Model {
     pub(crate) aside: aside::State,
     pub(crate) news: news::State,
     pub(crate) unkept: unkept::State,
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) phones: phones::State,
     /// On a phone, whose copy this is; none on the computer.
     pub(crate) computer: Option<computer::State>,
@@ -185,7 +184,6 @@ pub(crate) enum Message {
     Outside(outside::Message),
     Context(context::Message),
     Unkept(unkept::Message),
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     Phones(phones::Message),
     #[allow(dead_code)] // Not all of the phone's app is joined yet.
     Computer(computer::Message),
@@ -251,6 +249,8 @@ pub(crate) enum Effect {
     Capri(capri::Order),
     /// Opens the panel of the model in that composer.
     OpenSetup(ThreadId),
+    /// Opens the menu of what its agent may do there.
+    OpenPermissions(ThreadId),
     /// Lets the user choose files to go with the thread's next message.
     ChooseFiles(ThreadId),
     /// Asks an agent which commands it has in the project's folder.
@@ -295,6 +295,10 @@ pub(crate) enum Effect {
     News(news::Order),
     /// Asks an agent for its skills and MCP servers, or changes them.
     Skills(skills::Order),
+    /// Tells a phone something out of its turn.
+    Phones(phones::Order),
+    /// Keeps which phones are paired.
+    SavePhones,
 }
 
 /// Who is to hear of an update.
@@ -371,7 +375,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
-        Message::Phones(message) => phones::update(model, message),
+        Message::Phones(message) => phones::update(model, now, message),
         Message::Computer(_) => Reach::Nothing.into(),
         Message::Pictures(message) => pictures::update(model, message),
     };
@@ -496,8 +500,14 @@ impl Model {
     }
 
     /// The thread in front of the user is looked at: what it finished is
-    /// read, and it is the last one used.
+    /// read, and it is the last one used. One in front on a phone is read too.
     pub(crate) fn look_at_focused(&mut self) {
+        let on_phones: Vec<_> = phones::looked_at(self).collect();
+        for id in on_phones {
+            if let Some(thread) = self.threads.get_mut(&id) {
+                thread.seen();
+            }
+        }
         let front = self
             .windows
             .focused()

@@ -11,7 +11,7 @@ use crate::model::catalog::Asked;
 use crate::theme as tokens;
 use crate::ui::{accent_button, caption, edged, label_column_row, selection, strip};
 
-const HEIGHT: f32 = 248.0;
+pub(super) const HEIGHT: f32 = 248.0;
 const SEARCH_HEIGHT: f32 = 36.0;
 const ROW_HEIGHT: f32 = 28.0;
 const PADDING: f32 = 10.0;

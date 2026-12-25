@@ -17,7 +17,7 @@ use std::time::Duration;
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::Computer;
 use crate::agent::{
@@ -41,6 +41,7 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
+use crate::remote::link::{self, Carrier, computer};
 use crate::storage;
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
@@ -367,10 +368,18 @@ pub(crate) struct Fake {
     pub(crate) sessions: Mutex<PathBuf>,
     /// What its app is asked from outside.
     pub(crate) calls: Mutex<Option<Calls>>,
+    /// The other end of the line to the user's phones, once that runs.
+    pub(crate) line: Mutex<Option<Far>>,
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
     /// How the user's phones are as the app starts.
     pub(crate) phones: Mutex<phones::State>,
+}
+
+/// The network and the phones, as the app has them before it.
+pub(crate) struct Far {
+    pub(crate) orders: UnboundedReceiver<computer::Order>,
+    pub(crate) events: UnboundedSender<computer::Event>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -536,6 +545,25 @@ impl Editors for Fake {
         let opened = format!("{} {path}", editor.name);
         self.opened.lock().unwrap().push(opened);
         Ok(())
+    }
+}
+
+impl Carrier for Fake {
+    fn computer(&self, _: PathBuf) -> link::Line<computer::Order, computer::Event> {
+        let (orders, told) = unbounded_channel();
+        let (events, hears) = unbounded_channel();
+        *self.line.lock().unwrap() = Some(Far {
+            orders: told,
+            events,
+        });
+        link::Line {
+            orders,
+            events: hears,
+        }
+    }
+
+    fn phone(&self, _: PathBuf) -> link::Line<link::phone::Order, link::phone::Event> {
+        unreachable!("this is the computer's app")
     }
 }
 
@@ -935,6 +963,9 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     };
     model.capri.talk = storage::load_talk(epoch);
     model.phones = std::mem::take(&mut fake.phones.lock().unwrap());
+    if model.phones.paired.is_empty() {
+        model.phones.paired = storage::load_phones();
+    }
     let places = fake.places.lock().unwrap().clone();
     let missing = || {
         Arc::new(Fake {
@@ -951,8 +982,9 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     let computer = Computer {
         editors: fake.clone(),
         shells: fake.clone(),
-        awake: fake,
+        awake: fake.clone(),
         places,
+        carrier: fake,
     };
     crate::root(model, epoch, reached, computer, calls)
 }

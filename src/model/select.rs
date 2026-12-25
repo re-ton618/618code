@@ -14,8 +14,8 @@ use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
-use super::{Desk, Millis, Model, ProjectId, ThreadId, WindowId, subagents};
-use crate::agent::Agent;
+use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, subagents};
+use crate::agent::{Agent, Permission};
 use crate::{format, plain};
 
 /// A thread as a row, a tab or a cell shows it.
@@ -128,14 +128,14 @@ pub(crate) fn by_project(model: &Model) -> Vec<(ProjectId, Vec<ThreadId>)> {
 
 /// The threads that are the user's own and not archived, out of the way or
 /// not: those that may be at work.
-pub(super) fn own(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn own(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.parent.is_none() && !thread.archived)
 }
 
 /// Those of them that are to be seen. What is out of the way may be at work
 /// all the same.
-pub(super) fn listed(model: &Model) -> impl Iterator<Item = &super::Thread> {
+pub(super) fn listed(model: &Model) -> impl Iterator<Item = &Thread> {
     let all = model.threads.values();
     all.filter(|thread| thread.is_listed())
 }
@@ -210,14 +210,19 @@ pub(crate) fn profile(model: &Model, id: ThreadId) -> Option<ProfileId> {
     Some(profile.id)
 }
 
-/// What answers in a thread: the model, and its effort and permission.
+/// What answers in a thread: the model, and its effort.
 pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedString) {
     let Some(Desk { setup, .. }) = model.desk(id) else {
         return Default::default();
     };
-    let (effort, permission) = (setup.effort.label(), setup.permission.label());
-    let how = format!("{effort} \u{b7} {permission}");
-    (catalog::name(model, setup.agent, &setup.model), how.into())
+    let name = catalog::name(model, setup.agent, &setup.model);
+    (name, setup.effort.label().into())
+}
+
+/// What the agent of a thread may do without asking.
+pub(crate) fn permission(model: &Model, id: ThreadId) -> Permission {
+    let desk = model.desk(id);
+    desk.map_or_else(Permission::default, |desk| desk.setup.permission)
 }
 
 /// The folder a thread works in, from the root on.
@@ -271,9 +276,11 @@ pub(crate) fn context_share(model: &Model, id: ThreadId) -> Option<f32> {
 /// overview of it. It grows as text streams in: read it with
 /// [`crate::store::Store::last_line`], which follows that.
 pub(crate) fn last_line(model: &Model, id: ThreadId) -> SharedString {
-    let Some(thread) = model.threads.get(&id) else {
-        return SharedString::default();
-    };
+    let thread = model.threads.get(&id);
+    thread.map(last_line_of).unwrap_or_default()
+}
+
+pub(super) fn last_line_of(thread: &Thread) -> SharedString {
     thread
         .conversation
         .iter()

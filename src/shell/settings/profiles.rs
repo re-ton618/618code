@@ -9,8 +9,8 @@ use crate::agent::{Agent, Effort, Limits, Permission};
 use crate::model::catalog::Asked;
 use crate::model::settings::{Message as SettingsMessage, Profile, ProfileId};
 use crate::model::{Message, catalog, select};
+use crate::shell::agent_models::agent_models;
 use crate::shell::limits::limits_row;
-use crate::shell::model_list::model_list;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{
@@ -77,7 +77,8 @@ fn profile(id: ProfileId) -> View {
     let called = store.select(move |model| {
         let profile = model.settings.profile(id);
         profile.map_or_else(SharedString::default, |of| {
-            catalog::name(model, of.agent, &of.model)
+            let name = catalog::name(model, of.agent, &of.model);
+            format!("{} \u{b7} {name}", of.agent.name()).into()
         })
     });
     // How long it can think is the model's to say.
@@ -100,9 +101,13 @@ fn profile(id: ProfileId) -> View {
         }
     });
     let choosing = signal(false);
-    let pick = move |selector: SharedString| {
+    // Another agent whose models are looked at.
+    let other = signal(None);
+    let pick = move |of: Agent, selector: SharedString| {
         choosing.set(false);
+        other.set(None);
         set(&|profile| {
+            profile.give_to(of);
             profile.effort = store
                 .peek(|model| catalog::effort_for(model, profile.agent, &selector, profile.effort));
             profile.model = selector.clone();
@@ -113,13 +118,6 @@ fn profile(id: ProfileId) -> View {
             of.label(),
             move || is(&|profile| profile.effort == of),
             move || set(&|profile| profile.effort = of),
-        )
-    };
-    let run_by = move |of: Agent| {
-        choice(
-            of.name(),
-            move || agent.get() == of,
-            move || set(&|profile| profile.give_to(of)),
         )
     };
     let permission = move |of: Permission| {
@@ -184,7 +182,6 @@ fn profile(id: ProfileId) -> View {
                 })
             })),
         )
-        .child(label_column_row("Agent").children(Agent::ALL.map(run_by)))
         .child(dynamic(move || {
             trouble.get().map(|why| {
                 warning_strip(why)
@@ -199,13 +196,16 @@ fn profile(id: ProfileId) -> View {
                 choice(
                     called,
                     move || choosing.get(),
-                    move || choosing.update(|choosing| *choosing = !*choosing),
+                    move || {
+                        choosing.update(|choosing| *choosing = !*choosing);
+                        other.set(None);
+                    },
                 )
             })
         })))
         .child(when(
             move || choosing.get(),
-            move || model_list(move || agent.get(), selector, pick),
+            move || agent_models(agent, other, selector, |_| None, pick),
         ))
         .child(label_column_row("Effort").child(dynamic(move || {
             let efforts = efforts.get();

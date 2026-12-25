@@ -67,6 +67,8 @@ pub(crate) struct Computer {
     pub(crate) awake: Arc<dyn awake::Awake>,
     /// Where the agents keep what they used.
     pub(crate) places: ledger::Places,
+    /// What runs the line to the user's phones, or to the computer.
+    pub(crate) carrier: Arc<dyn remote::link::Carrier>,
 }
 
 impl Computer {
@@ -80,6 +82,7 @@ impl Computer {
                 home: std::env::home_dir(),
                 data: data_dir(),
             },
+            carrier: Arc::new(remote::link::Iroh),
         }
     }
 }
@@ -149,6 +152,7 @@ fn begin(ours: instance::Ours) -> impl IntoElement {
         layout.as_ref(),
     );
     model.capri.talk = storage::load_talk(epoch);
+    model.phones.paired = storage::load_phones();
     model.background.unreached = !ours.reached;
     root(
         model,

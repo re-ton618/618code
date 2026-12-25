@@ -42,13 +42,20 @@ fn open_profiles(app: &mut Headless) {
     app.press("label:Profiles").unwrap();
 }
 
+/// Has Pi run the profile that is the `nth` of OMP's on its page.
+fn give_to_pi(app: &mut Headless, nth: usize) {
+    open_profiles(app);
+    app.press(&format!("label:/^OMP \u{b7} / >> nth={nth}"))
+        .unwrap();
+    app.press("label:Pi").unwrap();
+    app.press("text:Acme One").unwrap();
+    app.wait_for("text:Pi \u{b7} Acme One").unwrap();
+}
+
 #[test]
 fn a_profile_is_given_to_pi_and_its_threads_run_beside_omps() {
     let (mut app, omp, pi, storage) = both();
-    open_profiles(&mut app);
-    // The first profile's.
-    app.press("label:Pi >> nth=0").unwrap();
-    app.wait_for("text:Acme One").unwrap();
+    give_to_pi(&mut app, 0);
     app.wait_for("text:/^Pi never asks before it uses a tool/")
         .unwrap();
     super::seconds(&mut app, 1);
@@ -61,7 +68,7 @@ fn a_profile_is_given_to_pi_and_its_threads_run_beside_omps() {
     app.press("label:Send").unwrap();
     app.wait_until("it is started", SOON, |_| pi.started() == 2)
         .unwrap();
-    let args = "--mode rpc --model acme/a/one --thinking low";
+    let args = "--mode rpc --model acme/a/one --thinking medium";
     assert!(pi.args().starts_with(args));
     pi.is_ready("acme/a/one");
     let prompt = RefCell::new(None);
@@ -98,10 +105,8 @@ fn a_profile_is_given_to_pi_and_its_threads_run_beside_omps() {
 #[test]
 fn a_thread_that_has_begun_says_that_it_stays_with_its_agent() {
     let (mut app, _, pi, _) = both();
-    open_profiles(&mut app);
-    // The second one's: threads that run have the first.
-    app.press("label:Pi >> nth=1").unwrap();
-    app.wait_for("text:Acme One").unwrap();
+    // The second one: threads that run have the first.
+    give_to_pi(&mut app, 1);
     app.press("role:tab >> text:Fix login").unwrap();
     // It runs folded, and opens as it is pointed at.
     app.hover("label:Working").unwrap();
@@ -110,7 +115,8 @@ fn a_thread_that_has_begun_says_that_it_stays_with_its_agent() {
     app.press("label:Google").unwrap();
     app.wait_for("text:/^OMP keeps the conversation of this thread/")
         .unwrap();
-    assert!(app.shows("Ask first"), "it is as it was");
+    // It is as it was.
+    app.wait_for("label:Permission: Ask first").unwrap();
     // The way to one that is Pi's.
     app.press("label:Start a new thread").unwrap();
     app.wait_for("text:/^Acme One .*Full access$/").unwrap();
@@ -119,28 +125,79 @@ fn a_thread_that_has_begun_says_that_it_stays_with_its_agent() {
 }
 
 #[test]
-fn without_pi_the_page_says_so_and_omp_goes_on() {
+fn the_models_of_each_agent_that_is_there_are_a_press_on_its_logo_away() {
+    let (mut app, _, pi, _) = both();
+    app.press("label:New thread").unwrap();
+    // By the keyboard alone: from the search back to the last logo, and on in
+    // the search.
+    app.type_text("label:Message", "/model").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("text:Sonnet").unwrap();
+    super::seconds(&mut app, 1);
+    app.press_key("shift+tab").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("label:Acme One").unwrap();
+    super::seconds(&mut app, 1);
+    app.press_key("enter").unwrap();
+    // No profile is Pi's, and none is needed.
+    app.wait_for("text:Message Pi\u{2026}").unwrap();
+    app.wait_for("text:/^Acme One .*Full access$/").unwrap();
+    // There the menu says why there is no choice.
+    app.press("label:Permission: Full access").unwrap();
+    app.wait_for("text:/^Pi never asks before it uses a tool/")
+        .unwrap();
+    app.press_key("escape").unwrap();
+
+    // One that has begun is offered a new one instead.
+    app.press("role:tab >> text:Fix login").unwrap();
+    app.hover("label:Working").unwrap();
+    app.run_for(Duration::from_millis(300)).unwrap();
+    app.press("label:Model").unwrap();
+    app.press("label:Pi").unwrap();
+    app.wait_for("text:/^OMP keeps the conversation of this thread.*Pi can only begin a new one/")
+        .unwrap();
+    assert_eq!(super::count(&app, "label:Models"), 0);
+    app.press("label:OMP").unwrap();
+    app.wait_for("label:Models").unwrap();
+    app.press("label:Pi").unwrap();
+    app.press("label:Start a new thread").unwrap();
+    app.wait_for("text:/^Acme One .*Full access$/").unwrap();
+    gone(&mut app, "text:/^OMP keeps the conversation/");
+    assert_eq!(pi.started(), 1, "nothing was said to it yet");
+}
+
+#[test]
+fn without_pi_the_page_says_so_and_the_profile_can_go_to_omp() {
     let omp = Arc::new(Fake::default());
-    let mut app = start_on(MemoryStorage::new(None), omp.clone(), false);
+    let models = json!({ "models": [{
+        "provider": "acme", "kind": "chat", "selector": "acme/one", "name": "Acme One",
+        "contextWindow": 1000, "thinking": ["low", "high"],
+    }] });
+    let printed = [("models --json".to_owned(), models.to_string())];
+    omp.prints.lock().unwrap().extend(printed);
+    let kept = json!({
+        "profiles": [{ "id": 0, "name": "Quick", "agent": "pi", "model": "acme/a/one" }],
+    });
+    let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), kept.to_string())]);
+    let mut app = start_on(storage, omp, true);
     open_profiles(&mut app);
-    app.press("label:Pi >> nth=0").unwrap();
     app.wait_for("text:/^Pi was not found on this computer. Threads with this profile/")
         .unwrap();
-    app.press("label:OMP >> nth=0").unwrap();
+    app.press("label:Pi \u{b7} one").unwrap();
+    app.press("label:OMP").unwrap();
+    app.press("text:Acme One").unwrap();
     gone(&mut app, "text:/^Pi was not found/");
-    app.wait_for("text:Opus").unwrap();
-    send(&mut app, &omp, AUDIO, "Go on");
-    omp.says(chunk("From OMP"));
-    app.wait_for("text:From OMP").unwrap();
+    // An agent that is not there has no logo beside the models.
+    app.press("label:OMP \u{b7} Acme One").unwrap();
+    app.wait_for("label:Models").unwrap();
+    assert_eq!(super::count(&app, "label:Pi"), 0);
 }
 
 /// Stopped before OMP was there, a thread has no session, and may go to Pi.
 #[test]
 fn what_the_first_agent_says_late_is_not_the_seconds() {
     let (mut app, omp, _, storage) = both();
-    open_profiles(&mut app);
-    app.press("label:Pi >> nth=1").unwrap();
-    app.wait_for("text:Acme One").unwrap();
+    give_to_pi(&mut app, 1);
     app.press("label:New thread").unwrap();
     app.type_text("label:Message", "Tidy up").unwrap();
     app.press("label:Send").unwrap();
@@ -163,8 +220,7 @@ fn what_the_first_agent_says_late_is_not_the_seconds() {
 #[test]
 fn the_message_box_is_for_the_agent_that_has_the_thread() {
     let (mut app, _, _, _) = both();
-    open_profiles(&mut app);
-    app.press("label:Pi >> nth=0").unwrap();
+    give_to_pi(&mut app, 0);
     app.press(&format!("label:{AUDIO}")).unwrap();
     app.wait_for("text:Message OMP\u{2026}").unwrap();
 }

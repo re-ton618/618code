@@ -32,6 +32,7 @@ mod hints;
 mod last_turn;
 pub(crate) mod news;
 mod offers;
+mod phones;
 mod pictures;
 mod search;
 mod skills;
@@ -72,6 +73,7 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::unkept::Message as UnkeptMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
+use crate::remote::link::Carrier;
 use crate::search::Library;
 use crate::ui::Popup;
 use crate::{Computer, format, model, storage, theme};
@@ -152,6 +154,10 @@ pub(crate) struct Store {
     /// Where the folders are noted for what the threads' last turns change;
     /// none where the system gives the app no folder.
     noted_in: Stored<Option<PathBuf>>,
+    /// What runs the line to the user's phones, or to the computer.
+    carrier: Stored<Arc<dyn Carrier>>,
+    /// The line to the phones, on the computer.
+    phones: Stored<Option<phones::Phones>>,
     /// The root's owner, which the store was made under: what its effects
     /// start lives as long as it does.
     owner: Owner,
@@ -219,6 +225,8 @@ pub(crate) struct Composer {
     pub(crate) setup: Popup,
     /// A command opened that: it closes on a choice.
     pub(crate) commanded: Stored<bool>,
+    /// The menu of what the agent may do, over its cell, is up.
+    pub(crate) permissions: Signal<bool>,
 }
 
 #[derive(Default)]
@@ -227,6 +235,7 @@ struct Unsaved {
     layout: bool,
     work: bool,
     talk: bool,
+    phones: bool,
     /// Counts the changes: only the last one's wait ends in a save, or one
     /// that is over late.
     changes: u64,
@@ -256,6 +265,7 @@ impl Store {
             shells,
             awake,
             places,
+            carrier,
         } = computer;
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
@@ -298,6 +308,8 @@ impl Store {
             pictures: stored(HashMap::new()),
             closing: stored(false),
             noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
+            carrier: stored(carrier),
+            phones: stored(None),
             owner: Owner::current(),
         };
         set_interval(CLOCK_TICK, move || {
@@ -309,6 +321,7 @@ impl Store {
             store.tidy_capri();
             store.look_at_terminals();
             store.end_snoozes();
+            store.renew_code();
         });
         spawn(store.hear(hears));
         spawn(store.hear_branches(hears_branches));
@@ -318,6 +331,9 @@ impl Store {
         store.run_background();
         store.run_calls(calls);
         store.run_news(told);
+        if store.peek(|model| model.computer.is_none()) {
+            store.run_phones(&*store.carrier.get());
+        }
         for agent in Agent::ALL {
             store.ask_offers(agent);
         }
@@ -507,6 +523,9 @@ impl Store {
         // handled under its view's: what an effect starts is the store's,
         // so it outlives the view that asked.
         self.owner.run(|| self.carry_out(outcome.effects));
+        if outcome.reach != Reach::Nothing {
+            self.phones_follow();
+        }
     }
 
     fn carry_out(&self, effects: Vec<Effect>) {
@@ -555,6 +574,7 @@ impl Store {
                     composer.commanded.replace(true);
                     composer.setup.open();
                 }
+                Effect::OpenPermissions(thread) => self.composer(thread).permissions.set(true),
                 Effect::ChooseFiles(thread) => self.attach(thread),
                 Effect::AskCommands(project, agent) => self.ask_commands(project, agent),
                 Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
@@ -577,6 +597,8 @@ impl Store {
                 Effect::TypeRun(id) => self.type_run(id),
                 Effect::News(order) => self.order_news(order),
                 Effect::Skills(order) => self.order_skills(order),
+                Effect::Phones(order) => self.order_phones(order),
+                Effect::SavePhones => self.save_soon(|unsaved| unsaved.phones = true),
             }
         }
     }
@@ -727,11 +749,15 @@ impl Store {
         tries(&mut unsaved.talk, &|model| {
             storage::save_talk(&model.capri.talk, epoch)
         });
+        tries(&mut unsaved.phones, &|model| {
+            storage::save_phones(&model.phones.paired)
+        });
         self.unsaved.with(|of| {
             of.settings = unsaved.settings;
             of.layout = unsaved.layout;
             of.work = unsaved.work;
             of.talk = unsaved.talk;
+            of.phones = unsaved.phones;
         });
         if !self.closing.get() {
             self.dispatch(Message::Unkept(UnkeptMessage::Saved(why)));

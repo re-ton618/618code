@@ -128,10 +128,15 @@ fn the_apps_own_act_at_once_and_are_not_sent() {
     assert_eq!(setup(&model).model.as_str(), "google/flash");
     does(&mut model, "/switch anthropic sonnet");
     assert_eq!(setup(&model).model.as_str(), "anthropic/sonnet");
-    // What is not is chosen in the panel.
-    for text in ["/model", "/effort", "/permission"] {
+    // What is not is chosen in the panel, or in the menu beside it.
+    let menu = Effect::OpenPermissions(LOGIN);
+    for (text, opens) in [
+        ("/model", &opens),
+        ("/effort", &opens),
+        ("/permission", &menu),
+    ] {
         let before = setup(&model);
-        assert!(does(&mut model, text).contains(&opens), "{text}");
+        assert!(does(&mut model, text).contains(opens), "{text}");
         assert_eq!(setup(&model), before, "{text}");
     }
     assert!(does(&mut model, "/attach").contains(&Effect::ChooseFiles(LOGIN)));
@@ -287,15 +292,16 @@ fn a_message_that_begins_like_a_command_is_not_lost() {
     assert_eq!(model.threads[&LOGIN].desk.setup, setup);
 
     // A few words are looked for in the panel, and stay to be sent.
-    for (text, stays) in [
-        ("/model none", "none"),
+    let (panel, menu) = (Effect::OpenSetup(LOGIN), Effect::OpenPermissions(LOGIN));
+    for (text, stays, opens) in [
+        ("/model none", "none", &panel),
         // Several are of that provider.
-        ("/model anthropic", "anthropic"),
-        ("/effort max", "max"),
-        ("/permission denied here now", "denied here now"),
+        ("/model anthropic", "anthropic", &panel),
+        ("/effort max", "max", &panel),
+        ("/permission denied here now", "denied here now", &menu),
     ] {
         let sent = say_to(&mut model, LOGIN, text);
-        assert!(sent.effects.contains(&Effect::OpenSetup(LOGIN)), "{text}");
+        assert!(sent.effects.contains(opens), "{text}");
         assert!(prompts(&sent).is_empty(), "{text}");
         assert_eq!(typed(&model, LOGIN), stays);
     }

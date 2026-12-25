@@ -2,8 +2,6 @@
 //! panel with one line around it, its bottom on the bar's own. It ends with
 //! the bar, and scrolls where the window has no room for all of it.
 
-use std::cell::Cell;
-
 use nsh_base::{PopoverElement, PopoverEvent, popover, theme};
 use nsh_core::element::watch_measure;
 use nsh_core::prelude::*;
@@ -129,21 +127,7 @@ fn hanging(
         );
     });
 
-    let back = Back::new(around);
-    let was_open = Cell::new(false);
-    effect(move || {
-        let open = popup.is_open();
-        if was_open.replace(open) == open {
-            return;
-        }
-        untracked(|| {
-            if open {
-                back.opens();
-            } else {
-                back.closes();
-            }
-        });
-    });
+    Back::new(around).follows(move || popup.is_open());
 
     let spot = element_ref();
     let panel = popover()
