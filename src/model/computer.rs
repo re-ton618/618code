@@ -671,7 +671,6 @@ pub(crate) fn says(model: &Model, id: ThreadId) -> Option<SharedString> {
     Some(says.clone())
 }
 
-#[allow(unused_imports)] // Not all of the phone's app is joined yet.
 pub(crate) use does::{is_sending, on_its_way, refused, waiting};
 
 /// Whether the entry is one of what the agent does, of which more may come.
