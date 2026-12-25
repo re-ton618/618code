@@ -11,6 +11,10 @@
 //! endpoint of its own ([`Seek::anew`]): the old one waits up to 16 seconds until
 //! it tries the relay again.
 //!
+//! A phone that came into another network does not wait for an answer: Android
+//! lets no app see by which network it goes out, and without that iroh waits 5
+//! seconds until it takes up what it is in now.
+//!
 //! Once the user does not look, what is tried costs battery, so it is tried
 //! seldom, and nothing is sent to find out whether the computer is there.
 
@@ -60,6 +64,7 @@ const GIVE_TIME: Duration = Duration::from_secs(45);
 
 const AWAY: &str = "The computer cannot be reached. It may be off, asleep or offline.";
 const WENT: &str = "618code was closed on the computer, or phones are turned off there.";
+const MOVED: &str = "The phone is in another network now.";
 const LOST: &str = "The connection was lost.";
 const OLD_CODE: &str = "This code is not good any more. Show a new one on the computer.";
 const NOT_THERE: &str = "The computer is not connected.";
@@ -276,6 +281,12 @@ impl Seek<'_> {
                     && phone.looks_around().await
                 {
                     self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
+                    if let Some(line) = self.line.take() {
+                        line.cut(REPLACED);
+                        self.asked = None;
+                        self.anew = true;
+                        self.tell(Event::Left(MOVED.to_owned()));
+                    }
                 }
                 if let Some(line) = &self.line {
                     line.say_own(Own::There);
