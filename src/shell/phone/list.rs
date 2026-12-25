@@ -132,12 +132,11 @@ fn whats_wrong(model: &Model) -> Option<Trouble> {
         Some(Line::Away { why, .. }) => {
             let why = why.trim_end_matches('.');
             let told = match computer::on_its_way(model) {
-                0 => "What you do here is told once it is back.".to_owned(),
-                1 => "It is told what you did once it is back.".to_owned(),
-                count => format!("It is told the {count} things you did once it is back."),
+                0 => "What you do here reaches it once it is back.".to_owned(),
+                1 => "What you did reaches it once it is back.".to_owned(),
+                count => format!("The {count} things you did reach it once it is back."),
             };
-            let says =
-                format!("{name} is not there: {why}. Is it on, and does 618code run there? {told}");
+            let says = format!("{why}. 618code has to run there. {told}");
             Some(Trouble::Says(says.into()))
         }
         _ => unkept::told(model).map(Trouble::Says),

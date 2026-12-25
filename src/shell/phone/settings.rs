@@ -185,8 +185,8 @@ fn in_touch() -> View {
             )
         }))
         .child(note(
-            "Only while the two are in touch does this phone tell you what is new. Always takes \
-             more of the battery.",
+            "This phone tells you what is new only while the two are in touch. To be so always \
+             costs more of its battery.",
         ))
         .child(when_settings(|| {
             let battery = computed(|| SharedString::from("Let Android keep it running"));
