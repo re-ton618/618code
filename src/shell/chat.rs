@@ -12,6 +12,7 @@ mod conversation;
 mod copy;
 mod empty;
 mod entries;
+mod links;
 mod local;
 mod menus;
 mod prose;

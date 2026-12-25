@@ -173,15 +173,6 @@ fn a_tab_dragged_out_streams_on_in_its_own_window_and_comes_back() {
 }
 
 #[test]
-fn an_address_in_a_message_is_text_and_no_link() {
-    let (mut app, fake) = app(false);
-    send(&mut app, &fake, AUDIO, "Where is it?");
-    fake.says(chunk("In the [docs](https://nsh.dev)"));
-    app.wait_for("text:/docs/").unwrap();
-    assert!(app.press("text:docs").is_err());
-}
-
-#[test]
 fn a_call_is_allowed_on_screen_and_goes_on() {
     let (mut app, fake) = app(false);
     let prompt = send(&mut app, &fake, AUDIO, "Run it");

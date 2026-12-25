@@ -10,6 +10,7 @@ use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::copy::copy_cell;
+use super::links::{self, Written};
 use super::row::{END_PADDING, MARK_COLUMN, MONO};
 use crate::model::conversation::EntryKind;
 use crate::model::{EntryId, ThreadId};
@@ -260,15 +261,25 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
 }
 
 fn markdown(text: impl Fn() -> SharedString + 'static) -> TextViewElement {
+    // A line that ends is meant to, as in any chat.
+    let options = MarkdownOptions {
+        preserve_line_breaks: true,
+        ..streamed()
+    };
+    let written = computed(move || Written::of(text(), options));
     text_view()
-        .markdown(text)
-        // The app opens no browser: a link is its text. A line that ends is
-        // meant to, as in any chat.
-        .options(MarkdownOptions {
-            links: false,
-            preserve_line_breaks: true,
-            ..streamed()
+        .markdown(move || match written.get() {
+            Written::Markdown(text) => Some(text),
+            Written::Read(_) => None,
         })
+        .document(move || match written.get() {
+            Written::Markdown(_) => None,
+            Written::Read(document) => Some(document),
+        })
+        .options(options)
+        .on_link_press(links::follow)
+        // A link has the menu of the text around it, to copy what is selected.
+        .context_menu(Vec::new())
         .selectable(true)
         .render_code_block(|block: &CodeBlock| {
             let code = Code {

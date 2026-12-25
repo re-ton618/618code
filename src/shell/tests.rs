@@ -8,6 +8,7 @@ mod chat;
 mod chrome;
 mod folder;
 mod hints;
+mod links;
 mod message;
 mod subagents;
 mod terminals;
