@@ -15,7 +15,7 @@ use super::tabs::Kind;
 use super::thread::Status;
 use super::windows::{Region, Window};
 use super::{Desk, Millis, Model, ProjectId, Thread, ThreadId, WindowId, subagents};
-use crate::agent::Agent;
+use crate::agent::{Agent, Permission};
 use crate::{format, plain};
 
 /// A thread as a row, a tab or a cell shows it.
@@ -210,14 +210,19 @@ pub(crate) fn profile(model: &Model, id: ThreadId) -> Option<ProfileId> {
     Some(profile.id)
 }
 
-/// What answers in a thread: the model, and its effort and permission.
+/// What answers in a thread: the model, and its effort.
 pub(crate) fn runs_on(model: &Model, id: ThreadId) -> (SharedString, SharedString) {
     let Some(Desk { setup, .. }) = model.desk(id) else {
         return Default::default();
     };
-    let (effort, permission) = (setup.effort.label(), setup.permission.label());
-    let how = format!("{effort} \u{b7} {permission}");
-    (catalog::name(model, setup.agent, &setup.model), how.into())
+    let name = catalog::name(model, setup.agent, &setup.model);
+    (name, setup.effort.label().into())
+}
+
+/// What the agent of a thread may do without asking.
+pub(crate) fn permission(model: &Model, id: ThreadId) -> Permission {
+    let desk = model.desk(id);
+    desk.map_or_else(Permission::default, |desk| desk.setup.permission)
 }
 
 /// The folder a thread works in, from the root on.

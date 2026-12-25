@@ -479,18 +479,42 @@ fn a_command_opens_the_models_and_a_choice_gives_the_keyboard_back() {
 }
 
 #[test]
-fn a_choice_of_any_kind_closes_what_a_command_opened() {
-    for (command, choice) in [
-        ("/effort", "label:High"),
-        ("/permission", "label:Accept edits"),
-    ] {
-        let mut app = open(&[8]);
-        app.type_text("label:Message", command).unwrap();
-        app.press("label:Send").unwrap();
-        app.wait_for("label:Models").unwrap();
-        app.press(choice).unwrap();
-        gone(&mut app, "label:Models");
+fn the_permission_has_a_cell_of_its_own_with_a_menu() {
+    let mut app = open(&[8]);
+    let holds = |app: &mut Headless, permission: &str| {
+        app.wait_for(&format!("label:Permission: {permission}"))
+            .unwrap();
+        gone(app, "role:menuitem");
+    };
+    holds(&mut app, "Ask first");
+    for permission in ["Accept edits", "Full access", "Ask first"] {
+        app.press("label:/^Permission/").unwrap();
+        app.press(&format!("text:{permission}")).unwrap();
+        holds(&mut app, permission);
     }
+    // A command opens it too. The keyboard is in it then, at the one that
+    // holds, and goes back to the message box.
+    app.type_text("label:Message", "/permission").unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("role:menuitem").unwrap();
+    seconds(&mut app, 1);
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    holds(&mut app, "Accept edits");
+    seconds(&mut app, 1);
+    app.press_key("x").unwrap();
+    let typed = app.screen().input_text("label:Message").unwrap();
+    assert_eq!(typed.unwrap(), "x");
+}
+
+#[test]
+fn a_choice_of_any_kind_closes_what_a_command_opened() {
+    let mut app = open(&[8]);
+    app.type_text("label:Message", "/effort").unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("label:Models").unwrap();
+    app.press("label:High").unwrap();
+    gone(&mut app, "label:Models");
     // Opened by a press it stays, for more than one to be made.
     let mut app = open(&[8]);
     app.press("label:Model").unwrap();
