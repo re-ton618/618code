@@ -556,6 +556,66 @@ fn a_choice_goes_there_whole_and_a_phone_asks_no_agent_for_anything() {
 }
 
 #[test]
+fn a_link_pairs_only_as_the_user_says_so_and_leaves_the_computer_there_is_only_then() {
+    let mut model = there();
+    let desk = Computer {
+        key: Key([1; 32]),
+        name: "Desk".into(),
+        place: Place::default(),
+    };
+    hear(&mut model, [Heard::Paired(desk.clone()), Heard::Came]);
+    told(&mut model, all());
+    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
+    let code = Code {
+        computer: Computer {
+            key: Key(*key.as_bytes()),
+            name: "Else".into(),
+            place: Place::default(),
+        },
+        secret: crate::remote::pairing::Secret([1; 16]),
+    };
+    let does = |model: &mut Model, message| {
+        orders(update(model, NOW, crate::model::Message::Computer(message)))
+    };
+    let link = || Message::LinkFollowed(code.to_string());
+    let of = |model: &Model| {
+        let of = model.computer.as_ref().unwrap();
+        (
+            of.paired.clone().unwrap(),
+            of.is_there(),
+            of.pairing.clone(),
+        )
+    };
+
+    assert_eq!(does(&mut model, link()), []);
+    let asked = Pairing::Asked(Box::new(code.clone()));
+    assert_eq!(of(&model), (desk.clone(), true, asked));
+    assert_eq!(does(&mut model, Message::LinkAnswered(false)), []);
+    assert_eq!(of(&model), (desk.clone(), true, Pairing::None));
+    // The question is answered once.
+    assert_eq!(does(&mut model, Message::LinkAnswered(true)), []);
+
+    does(&mut model, link());
+    let pairs = [Order::Pair(Box::new(code.clone()))];
+    assert_eq!(does(&mut model, Message::LinkAnswered(true)), pairs);
+    // The line is with the other one meanwhile, and another link waits.
+    assert_eq!(of(&model), (desk.clone(), false, Pairing::Trying));
+    assert_eq!(does(&mut model, link()), []);
+    assert!(is_pairing(&model));
+    hear(&mut model, [Heard::NotPaired("Too old.".into())]);
+    let failed = Pairing::Failed("Too old.".into());
+    assert_eq!(of(&model), (desk, false, failed));
+    assert_eq!(model.threads.len(), 2);
+
+    does(&mut model, link());
+    does(&mut model, Message::LinkAnswered(true));
+    let left = hear(&mut model, [Heard::Paired(code.computer.clone())]);
+    assert_eq!(left, [Order::Forget]);
+    assert_eq!(of(&model), (code.computer, false, Pairing::None));
+    assert!(model.threads.is_empty());
+}
+
+#[test]
 fn a_phone_that_forgets_its_computer_has_nothing_of_it() {
     let mut model = there();
     show(&mut model, LOGIN);

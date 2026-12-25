@@ -25,6 +25,7 @@ use crate::agent::{
     Permission, PlanStep, Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
     TurnSetup,
 };
+use crate::format;
 
 /// The title of a thread nothing was said in.
 pub(crate) const UNTITLED: &str = "New thread";
@@ -1012,7 +1013,7 @@ impl Thread {
     /// Takes a title that a model wrote for it; whether that is news. One that
     /// works for another, or is about it, is called after that.
     pub(super) fn take_title(&mut self, title: &str) -> bool {
-        let title = title_of(&visible(title), WRITTEN_TITLE_LENGTH);
+        let title = title_of(&format::visible(title), WRITTEN_TITLE_LENGTH);
         let known = self.title_written && self.title == title;
         if self.parent.is_some() || title.is_empty() || known {
             return false;
@@ -1085,17 +1086,6 @@ pub(super) fn wish(tool: &Tool) -> String {
 /// Text of several lines as one.
 pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A model's `text` in one line, without what cannot be seen or would turn the
-/// text around it.
-fn visible(text: &str) -> String {
-    let is_seen = |letter: &char| {
-        !matches!(letter, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
-            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
-    let spaced = |letter: char| if letter.is_control() { ' ' } else { letter };
-    one_line(&text.chars().filter(is_seen).map(spaced).collect::<String>())
 }
 
 /// The first line of `text`, cut at a word where it has more than `most`

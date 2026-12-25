@@ -169,7 +169,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Removed(key) => {
             of.paired.retain(|phone| phone.key != key);
             of.there.remove(&key);
-            of.own.done.remove(&key);
+            // What it did stays known: it tells what was not answered once more if
+            // it is ever paired again.
             of.own.untold.remove(&key);
             return vec![Effect::SavePhones].into();
         }

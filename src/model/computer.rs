@@ -104,6 +104,9 @@ pub(crate) enum Line {
 pub(crate) enum Pairing {
     #[default]
     None,
+    /// A link has this code, and the user did not say yet that they want it: any
+    /// page and any app can open one, and who made it could be anybody.
+    Asked(Box<Code>),
     Trying,
     Failed(SharedString),
 }
@@ -132,8 +135,13 @@ impl Readable for Kept {}
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
-    /// A code was scanned, pasted or opened as a link.
+    /// The user scanned a code in the app, or pasted it.
     CodeGiven(String),
+    /// The app was opened by a link of its own.
+    LinkFollowed(String),
+    /// Whether the user wants to pair by the code of a link; or they read why
+    /// that came to nothing.
+    LinkAnswered(bool),
     /// The phone is to know the computer no more.
     Forgotten,
     /// What the line told since the last frame.
@@ -227,20 +235,32 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     };
     let effects = match message {
         Message::CodeGiven(text) => match text.parse::<Code>() {
-            Ok(code) => {
-                of.pairing = Pairing::Trying;
-                vec![Order::Pair(Box::new(code)).into()]
-            }
+            Ok(code) => of.pair(Box::new(code)),
             Err(why) => {
                 of.pairing = Pairing::Failed(why.into());
                 Vec::new()
             }
         },
-        Message::Forgotten => {
-            let mut effects = model.forget_computer();
-            effects.push(Order::Forget.into());
-            effects
+        // What is on its way is not given up for a link.
+        Message::LinkFollowed(_) if of.pairing == Pairing::Trying => {
+            return Reach::Nothing.into();
         }
+        Message::LinkFollowed(link) => {
+            of.pairing = match link.parse::<Code>() {
+                Ok(code) => Pairing::Asked(Box::new(code)),
+                Err(why) => Pairing::Failed(why.into()),
+            };
+            Vec::new()
+        }
+        Message::LinkAnswered(yes) => match std::mem::take(&mut of.pairing) {
+            Pairing::Asked(code) if yes => of.pair(code),
+            Pairing::Trying => {
+                of.pairing = Pairing::Trying;
+                return Reach::Nothing.into();
+            }
+            _ => Vec::new(),
+        },
+        Message::Forgotten => model.forget_computer(),
         Message::Heard(heard) => {
             let mut outcome = Outcome::from(Reach::Nothing);
             for heard in heard {
@@ -324,6 +344,15 @@ pub(super) fn mind(model: &mut Model) -> Vec<Effect> {
 impl State {
     fn is_there(&self) -> bool {
         matches!(self.line, Line::There(_))
+    }
+
+    /// Has the line go to the computer of the code. It leaves the one it is at,
+    /// which is looked for again if nothing comes of it.
+    fn pair(&mut self, code: Box<Code>) -> Vec<Effect> {
+        self.pairing = Pairing::Trying;
+        self.line = Line::Looking;
+        self.starts_over();
+        vec![Order::Pair(code).into()]
     }
 
     /// The line is gone, or another one is there: what was on its way is lost.
@@ -446,7 +475,7 @@ impl Model {
                 ..State::default()
             };
         }
-        effects.extend([Effect::SaveSettings, Effect::SaveWork]);
+        effects.extend([Order::Forget.into(), Effect::SaveSettings, Effect::SaveWork]);
         effects
     }
 
@@ -594,6 +623,24 @@ fn has_earlier(thread: &super::Thread) -> bool {
 }
 
 // Selects. On the computer itself there is nothing of all this.
+
+/// Whether the line is at a computer that this phone is being paired with.
+pub(crate) fn is_pairing(model: &Model) -> bool {
+    let of = model.computer.as_ref();
+    of.is_some_and(|of| of.pairing == Pairing::Trying)
+}
+
+/// A link that wants the user to pair, and what came of that. A phone that knows no
+/// computer tells the rest on the page that it has then.
+pub(crate) fn followed(model: &Model) -> Option<&Pairing> {
+    let of = model.computer.as_ref()?;
+    let shows = match of.pairing {
+        Pairing::None => false,
+        Pairing::Asked(_) => true,
+        Pairing::Trying | Pairing::Failed(_) => of.paired.is_some(),
+    };
+    shows.then_some(&of.pairing)
+}
 
 /// The computer that is to be looked for.
 pub(crate) fn reached(model: &Model) -> Option<Key> {

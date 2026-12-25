@@ -41,7 +41,7 @@ pub(super) fn page() -> View {
     };
     let trouble = move || match pairing.get() {
         Pairing::Trying => None,
-        Pairing::None => unscanned.get(),
+        Pairing::None | Pairing::Asked(_) => unscanned.get(),
         Pairing::Failed(why) => unscanned.get().or(Some(why)),
     };
     let tries = computed(move || pairing.get() == Pairing::Trying);
@@ -77,7 +77,8 @@ pub(super) fn page() -> View {
         ))
 }
 
-fn words(says: &'static str) -> View {
+pub(super) fn words(says: impl Into<SharedString>) -> View {
+    let says: SharedString = says.into();
     view()
         .w_full()
         .px(px(PADDING))

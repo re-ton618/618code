@@ -200,6 +200,18 @@ pub(crate) fn one_line(said: &str, most: usize) -> String {
     }
 }
 
+/// What a model or another device calls something, in one line: without what cannot
+/// be seen or would turn the text around it.
+pub(crate) fn visible(text: &str) -> String {
+    let is_seen = |letter: &char| {
+        !matches!(letter, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let spaced = |letter: char| if letter.is_control() { ' ' } else { letter };
+    let seen: String = text.chars().filter(is_seen).map(spaced).collect();
+    seen.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;

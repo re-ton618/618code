@@ -849,6 +849,34 @@ fn a_phone_that_was_removed_is_told_nothing_and_does_nothing() {
 }
 
 #[test]
+fn what_a_phone_did_before_it_was_removed_is_not_done_again_once_it_is_paired_again() {
+    let mut pair = Pair::new();
+    let phone = pair.model.phones.paired[0].clone();
+    let did = || Message::Did {
+        phone: KEY,
+        number: 5,
+        of_this_run: true,
+        act: send(FLAKY, "Go on"),
+    };
+    // The answer was lost, so the phone tells it once more.
+    assert!(pair.does(did()).len() > 1);
+    pair.does(Message::Removed(KEY));
+    pair.does(Message::Paired(phone));
+    let again = pair.does(did());
+    assert!(
+        matches!(
+            again[..],
+            [Effect::Phones(Order::Answer {
+                number: 5,
+                came: Ok(None),
+                ..
+            })]
+        ),
+        "{again:?}"
+    );
+}
+
+#[test]
 fn a_code_holds_ten_minutes_is_followed_by_another_and_ends_as_nobody_looks() {
     let mut pair = Pair::new();
     pair.does(Message::Removed(KEY));

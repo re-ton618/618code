@@ -312,6 +312,29 @@ fn the_line_rests_in_the_background_and_is_looked_for_as_the_user_or_a_network_i
 }
 
 #[test]
+fn the_computer_is_looked_for_again_once_another_did_not_let_the_phone_in() {
+    let mut phone = Phone::start(MemoryStorage::new(None));
+    phone.tells([Event::Paired(desk()), Event::Came]);
+    phone.orders();
+    phone.app.press("label:Scan").unwrap();
+    assert!(matches!(phone.orders()[..], [LineOrder::Pair(..)]));
+    // That would have the line give up the pairing.
+    phone
+        .app
+        .set_environment("it changes", |of| {
+            of.network = Network::new(NetworkKind::Cellular)
+        })
+        .unwrap();
+    assert!(phone.orders().is_empty());
+    phone.tells([Event::NotPaired("Too old.".to_owned())]);
+    let orders = phone.orders();
+    assert!(
+        matches!(&orders[..], [LineOrder::Reach { computer, .. }] if *computer == desk()),
+        "{orders:?}"
+    );
+}
+
+#[test]
 fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let png = image::ImageFormat::Png;
