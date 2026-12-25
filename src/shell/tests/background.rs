@@ -7,7 +7,7 @@ use nsh_testing::{Headless, MemoryStorage};
 use serde_json::json;
 
 use super::agents::{AUDIO, app, chunk, result, send};
-use super::{count, gone, seconds, start_on};
+use super::{SOON, count, gone, seconds, start_on};
 use crate::storage::SETTINGS_KEY;
 use crate::testing::Fake;
 
@@ -124,6 +124,22 @@ fn enter_answers_the_question_and_sends_nothing_that_is_typed_behind_it() {
     gone(&mut app, CANCEL);
     app.wait_for("text:Not yet").unwrap();
     assert!(!app.quit());
+}
+
+#[test]
+fn the_computer_stays_awake_while_an_agent_works_and_not_longer() {
+    let fake = Arc::<Fake>::default();
+    let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
+    app.wait_until("it is held", SOON, |_| fake.keeps_awake())
+        .unwrap();
+    app.press("label:Settings").unwrap();
+    app.press("label:Background").unwrap();
+    app.press("label:May sleep").unwrap();
+    seconds(&mut app, 1);
+    assert!(!fake.keeps_awake());
+    app.press("label:Stays awake").unwrap();
+    app.wait_until("it is held", SOON, |_| fake.keeps_awake())
+        .unwrap();
 }
 
 #[test]

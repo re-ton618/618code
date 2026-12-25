@@ -16,11 +16,13 @@ use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::Computer;
 use crate::agent::{
     Agent, ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis,
     Offered, Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
 };
 use crate::agents::Reached;
+use crate::awake::Awake;
 use crate::editors::{Editor, Editors};
 use crate::ledger::Places;
 use crate::model::Model;
@@ -344,6 +346,8 @@ pub(crate) struct Fake {
     pub(crate) shells: Mutex<Vec<Arc<FakeShell>>>,
     /// Where the app looks for what agents used: nowhere, unless a test says.
     pub(crate) places: Mutex<Places>,
+    /// There as often as the computer is kept awake.
+    awake: Arc<()>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -493,6 +497,12 @@ impl Editors for Fake {
     }
 }
 
+impl Awake for Fake {
+    fn hold(&self) -> Result<Box<dyn Any + Send>, String> {
+        Ok(Box::new(self.awake.clone()))
+    }
+}
+
 impl Shells for Fake {
     fn start(
         &self,
@@ -575,6 +585,11 @@ impl Fake {
             pi: Some(pi),
             ..Self::default()
         }
+    }
+
+    /// Whether the computer is kept awake.
+    pub(crate) fn keeps_awake(&self) -> bool {
+        Arc::strong_count(&self.awake) > 1
     }
 
     /// The shell of this number, from 0.
@@ -790,7 +805,13 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         pi: fake.pi.clone().unwrap_or_else(missing),
     };
     let (_, calls) = unbounded_channel();
-    crate::root(model, epoch, reached, fake.clone(), fake, places, calls)
+    let computer = Computer {
+        editors: fake.clone(),
+        shells: fake.clone(),
+        awake: fake,
+        places,
+    };
+    crate::root(model, epoch, reached, computer, calls)
 }
 
 /// The words for a decision, as OMP offers them.

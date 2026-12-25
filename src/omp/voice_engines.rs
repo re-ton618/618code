@@ -173,7 +173,7 @@ fn extension(server: &Server) -> String {
 
 /// Writes the file for nobody but the user to read, and tells where it is.
 /// OMP follows the file as it changes, so it changes at once or not at all.
-fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
+pub(super) fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
     let failed = |error: io::Error| format!("The settings for OMP cannot be written: {error}");
     let at = folder.join(name);
     if fs::read_to_string(&at).is_ok_and(|now| now == contents) {

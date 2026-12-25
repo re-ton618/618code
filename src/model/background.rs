@@ -8,7 +8,7 @@
 //! in a turn.
 
 use super::settings::WhenClosed;
-use super::{Effect, Millis, Model, Outcome, Reach, WindowId, subagents};
+use super::{Effect, Millis, Model, Outcome, Reach, Status, WindowId, subagents};
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -145,4 +145,11 @@ pub(crate) fn at_work(model: &Model) -> usize {
     own.sort_unstable();
     own.dedup();
     own.len()
+}
+
+/// Whether the computer is to stay awake: an agent works. One that waits
+/// for the user does not, and may do so all night.
+pub(crate) fn keeps_awake(model: &Model) -> bool {
+    let mut threads = model.threads.values();
+    model.settings.stay_awake && threads.any(|thread| thread.status == Status::Running)
 }

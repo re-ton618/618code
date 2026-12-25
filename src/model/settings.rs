@@ -209,6 +209,8 @@ pub(crate) struct Settings {
     pub(crate) voice: Voice,
     pub(crate) capri: Capri,
     pub(crate) when_closed: WhenClosed,
+    /// The computer does not go to sleep while an agent works.
+    pub(crate) stay_awake: bool,
 }
 
 impl Default for Settings {
@@ -233,6 +235,7 @@ impl Default for Settings {
             voice: Voice::default(),
             capri: Capri::default(),
             when_closed: WhenClosed::default(),
+            stay_awake: true,
         }
     }
 }
@@ -273,6 +276,7 @@ pub(crate) enum Message {
     /// The model she thinks with.
     CapriModelChosen(SharedString),
     WhenClosedChosen(WhenClosed),
+    StayAwakeChosen(bool),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -372,6 +376,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::WhenClosedChosen(of) => {
             settings.when_closed = of;
+            vec![Effect::SaveSettings]
+        }
+        Message::StayAwakeChosen(on) => {
+            settings.stay_awake = on;
             vec![Effect::SaveSettings]
         }
     };

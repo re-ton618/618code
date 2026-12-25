@@ -45,6 +45,8 @@ struct SavedSettings {
     voice: SavedVoice,
     capri: SavedCapri,
     when_closed: WhenClosed,
+    #[serde(default = "yes")]
+    stay_awake: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -161,7 +163,13 @@ pub(crate) fn load_settings() -> Settings {
             model: saved.capri.model.into(),
         },
         when_closed: saved.when_closed,
+        stay_awake: saved.stay_awake,
     }
+}
+
+/// What was turned on before it could be kept.
+const fn yes() -> bool {
+    true
 }
 
 /// How loud the app is where no volume was kept.
@@ -202,6 +210,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                 model: settings.capri.model.to_string(),
             },
             when_closed: settings.when_closed,
+            stay_awake: settings.stay_awake,
         },
     );
 }
@@ -264,9 +273,10 @@ mod tests {
     }
 
     #[test]
-    fn a_save_from_before_the_background_goes_on() {
+    fn a_save_from_before_the_background_goes_on_and_keeps_awake() {
         let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
         assert_eq!(saved.when_closed, WhenClosed::GoOn);
+        assert!(saved.stay_awake);
     }
 
     #[test]

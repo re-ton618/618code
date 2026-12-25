@@ -19,6 +19,7 @@ mod form;
 pub(crate) mod history;
 mod local;
 pub(crate) mod offers;
+pub(crate) mod power;
 pub(crate) mod process;
 mod reading;
 pub(crate) mod sound;
@@ -377,7 +378,7 @@ impl Omp {
         let heard = self.heard.clone();
         let pipe = self.programs.start(
             &setup.folder,
-            &launch(&setup),
+            &[launch(&setup), power::args()].concat(),
             &[],
             Ends::ByItself,
             Box::new(move |frame| {

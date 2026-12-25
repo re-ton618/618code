@@ -51,16 +51,14 @@ use crate::agent::{Agent, Millis, Order, Report};
 use crate::agents::{Agents, Heard, Reached};
 use crate::editors::Editors;
 use crate::instance::Calls;
-use crate::ledger::Places;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
-use crate::terminals::Shells;
 use crate::ui::Popup;
-use crate::{format, model, storage, theme};
+use crate::{Computer, format, model, storage, theme};
 
 /// The least time between two changes by the agents: a frame at 60 a
 /// second. A timer and not the display's frames, which stop while the
@@ -94,6 +92,7 @@ pub(crate) struct Store {
     books: Stored<usage::Books>,
     /// When each project's folder was last looked at.
     looked: Stored<HashMap<ProjectId, Instant>>,
+    wakefulness: Stored<background::Wakefulness>,
     /// Whether the last download of a speech engine still goes on.
     downloads: Stored<Arc<AtomicBool>>,
     began: Instant,
@@ -174,19 +173,22 @@ pub(crate) fn store() -> Store {
 
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
-    /// the agents, which are `reached` so, what they offer, and looks which
-    /// `editors` there are. Its terminals run `shells`, what the agents used
-    /// is read in `places`, and `calls` are what later starts of the app ask
-    /// for. The app started at `epoch`, by which `model` counts its times too.
+    /// the agents, which are `reached` so, what they offer, and looks what
+    /// there is on this `computer`. `calls` are what later starts of the app
+    /// ask for. It started at `epoch`, by which `model` counts its times too.
     pub(crate) fn new(
         model: Model,
         epoch: Millis,
         reached: Reached,
-        editors: Arc<dyn Editors>,
-        shells: Arc<dyn Shells>,
-        places: Places,
+        computer: Computer,
         calls: Calls,
     ) -> Self {
+        let Computer {
+            editors,
+            shells,
+            awake,
+            places,
+        } = computer;
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
         let of_the_app = reached.of(Agent::OF_THE_APP);
@@ -205,6 +207,7 @@ impl Store {
             usage_asked: stored(None),
             books: stored(usage::Books::new(places)),
             looked: stored(HashMap::new()),
+            wakefulness: stored(background::Wakefulness::new(awake)),
             downloads: stored(Arc::default()),
             began: nsh_core::time::now(),
             epoch,

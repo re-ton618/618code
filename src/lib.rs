@@ -5,6 +5,7 @@
 mod agent;
 mod agents;
 pub mod app;
+mod awake;
 mod editors;
 mod files;
 mod format;
@@ -38,6 +39,15 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
+/// What the app has of the computer it runs on; the tests have stand-ins.
+pub(crate) struct Computer {
+    pub(crate) editors: Arc<dyn editors::Editors>,
+    pub(crate) shells: Arc<dyn terminals::Shells>,
+    pub(crate) awake: Arc<dyn awake::Awake>,
+    /// Where the agents keep what they used.
+    pub(crate) places: ledger::Places,
+}
+
 /// The app's root, as the last run left it. Where one runs on the same data
 /// already, that one opens its window and this one ends.
 #[component]
@@ -45,7 +55,13 @@ pub fn App() -> impl IntoElement {
     // Before anything is read: what the one before it keeps last is there
     // once that is gone.
     let claim = match data_dir() {
-        Some(data) => instance::claim(&data),
+        Some(data) => {
+            let claim = instance::claim(&data);
+            if awake::CAN && matches!(claim, instance::Claim::Ours(_)) {
+                omp::power::leave_to_app(&data);
+            }
+            claim
+        }
         None => instance::Claim::Ours(tokio::sync::mpsc::unbounded_channel().1),
     };
     let calls = match claim {
@@ -73,11 +89,14 @@ pub fn App() -> impl IntoElement {
         model,
         epoch,
         agents::Reached::installed(),
-        Arc::new(editors::Installed),
-        Arc::new(terminals::Installed),
-        ledger::Places {
-            home: std::env::home_dir(),
-            data: data_dir(),
+        Computer {
+            editors: Arc::new(editors::Installed),
+            shells: Arc::new(terminals::Installed),
+            awake: Arc::new(awake::Installed),
+            places: ledger::Places {
+                home: std::env::home_dir(),
+                data: data_dir(),
+            },
         },
         calls,
     )
@@ -91,14 +110,12 @@ fn root(
     model: model::Model,
     epoch: agent::Millis,
     reached: agents::Reached,
-    editors: Arc<dyn editors::Editors>,
-    shells: Arc<dyn terminals::Shells>,
-    places: ledger::Places,
+    computer: Computer,
     calls: instance::Calls,
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, epoch, reached, editors, shells, places, calls);
+    let store = store::Store::new(model, epoch, reached, computer, calls);
     provide_context(store);
     shell::tray(store);
     let windows = store.select(model::background::windows);

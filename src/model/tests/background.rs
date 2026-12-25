@@ -1,10 +1,11 @@
-//! The app without a window.
+//! The app without a window, and what keeps the computer awake.
 
 use super::*;
 use crate::agent::News as SubagentNews;
 use crate::model::background::{
-    Asks, Choice, Message as BackgroundMessage, asks, at_work, windows as open_windows,
+    Asks, Choice, Message as BackgroundMessage, asks, at_work, keeps_awake, windows as open_windows,
 };
+use crate::model::settings::Message as SettingsMessage;
 use crate::model::terminals::{self, Message as TerminalMessage, TerminalId};
 use crate::model::voice::{Message as VoiceMessage, News, Order, Stage, stage};
 
@@ -101,4 +102,37 @@ fn quitting_counts_a_thread_once_whoever_works_in_it() {
     assert_eq!(send(&mut model, quit.clone()), [Effect::Quit]);
     // Pressed twice, it was answered already.
     assert_eq!(send(&mut model, quit), []);
+}
+
+#[test]
+fn a_thread_that_waits_for_the_user_lets_the_computer_sleep() {
+    let mut model = model();
+    assert!(keeps_awake(&model));
+    let running: Vec<_> = model
+        .threads
+        .values()
+        .filter(|thread| thread.status == Status::Running)
+        .map(|thread| thread.id)
+        .collect();
+    for thread in running {
+        settle(&mut model, thread);
+    }
+    assert_eq!(at_work(&model), 2);
+    assert!(!keeps_awake(&model));
+
+    let awaited = model.threads[&OPUS].awaited().unwrap();
+    let entry = model.threads[&OPUS].conversation.get(awaited).unwrap();
+    let EntryKind::Approval { asked, .. } = &entry.kind else {
+        panic!("it asks to run something");
+    };
+    let decided = ThreadMessage::Decided {
+        thread: OPUS,
+        request: asked.request,
+        decision: Decision::Deny,
+    };
+    threads(&mut model, decided);
+    assert!(keeps_awake(&model));
+    let off = SettingsMessage::StayAwakeChosen(false);
+    update(&mut model, 0, Message::Settings(off));
+    assert!(!keeps_awake(&model));
 }
