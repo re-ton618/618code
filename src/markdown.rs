@@ -366,6 +366,41 @@ fn apart(content: Vec<Inline>, align: ColumnAlign) -> Vec<Block> {
     blocks
 }
 
+/// Whether a picture may be in `text`, at one look: most have none.
+pub(crate) fn may_show(text: &str) -> bool {
+    ["![", "<img", "<IMG"]
+        .iter()
+        .any(|begins| text.contains(begins))
+}
+
+/// The addresses of the pictures of this computer that `text` shows, each once.
+/// One among words is told of too, though that is not drawn.
+pub(crate) fn pictures(text: &str) -> Vec<String> {
+    fn take(inlines: &[Inline], to: &mut Vec<String>) {
+        for inline in inlines {
+            match inline {
+                Inline::Image(image) if is_address(&image.src) && !to.contains(&image.src) => {
+                    to.push(image.src.clone());
+                }
+                Inline::Link { content, .. } => take(content, to),
+                _ => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for stretch in stretches(text, false) {
+        if let Stretch::Prose(text) = stretch {
+            let mut document = Parser::new().options(options()).markdown(&text);
+            walk(&mut document, &mut |leaf| {
+                if let Leaf::Words(inlines) = leaf {
+                    take(inlines, &mut all);
+                }
+            });
+        }
+    }
+    all
+}
+
 /// Where the picture is that `node` stands for.
 pub(crate) fn picture_address(node: &CustomNode) -> &str {
     node.attributes.get(ADDRESS).map_or("", String::as_str)
@@ -605,6 +640,14 @@ mod tests {
             assert!(!cut.contains("]: /") || cut.contains(".png"), "{cut}");
         }
         assert_eq!(cut(written, true), [written]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_text_are_told_as_they_are_drawn() {
+        let text = "So:\n![a](/a.png)\n\n- ![b][x]\n- <img src=\"c.png\">\n\n\
+            [![d](/d%20e.png)](/d.png)\n\n![a](/a.png) ![w](https://a.b/c.png)\n\n[x]: ~/b.png\n\n\
+            ```\n![no](/no.png)\n```";
+        assert_eq!(pictures(text), ["/a.png", "~/b.png", "c.png", "/d%20e.png"]);
     }
 
     #[test]

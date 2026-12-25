@@ -6,6 +6,7 @@ use crate::agent::{
     ApprovalRequest, CallId, Decision, FileDiff, MadeRoom, Millis, PlanStep, Question, Spent, Tool,
     TurnOutcome,
 };
+use crate::markdown::may_show;
 
 /// The place of an entry in its conversation, from the start: entries are
 /// only ever added, at the end, so it names one for as long as the thread is
@@ -201,6 +202,9 @@ pub(crate) struct Conversation {
     /// Those that ended, in their order.
     turns: Vec<Turn>,
     touched: Vec<EntryId>,
+    /// The texts that may show pictures and are whole now, or whose turn is over:
+    /// for who keeps those ([`super::pictures`]).
+    pictured: Vec<EntryId>,
     /// How often anything changed here, and for each entry when it last did: a
     /// phone is told only what is new to it.
     changes: u64,
@@ -355,6 +359,13 @@ impl Conversation {
     pub(super) fn push(&mut self, at: Millis, kind: EntryKind) {
         if matches!(kind, EntryKind::TurnEnd { .. }) {
             self.end_turn();
+            // One that was not there yet may be by now.
+            if let Some(turn) = self.turns.last() {
+                let from = self.place(turn.first).unwrap_or(0);
+                let texts = (from..self.entries.len()).filter(|at| self.is_pictured(*at));
+                let texts: Vec<_> = texts.map(|at| self.id(at)).collect();
+                self.pictured.extend(texts);
+            }
         }
         self.entries.push(Entry { at, kind });
         self.changes += 1;
@@ -440,6 +451,22 @@ impl Conversation {
         let at = from + self.entries[from..].iter().position(open)?;
         self.touch(at);
         Some(&mut self.entries[at])
+    }
+
+    /// The last entry is whole, which was still written.
+    pub(super) fn is_written(&mut self) {
+        let last = self.entries.len().checked_sub(1);
+        if let Some(at) = last.filter(|at| self.is_pictured(*at)) {
+            self.pictured.push(self.id(at));
+        }
+    }
+
+    fn is_pictured(&self, at: usize) -> bool {
+        matches!(&self.entries[at].kind, EntryKind::Assistant { text, .. } if may_show(text))
+    }
+
+    pub(super) fn take_pictured(&mut self) -> impl Iterator<Item = EntryId> {
+        self.pictured.drain(..)
     }
 
     fn touch(&mut self, at: usize) {

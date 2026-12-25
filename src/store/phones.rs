@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use super::Store;
+use super::{Picture, Store};
 use crate::agent::Millis;
 use crate::files::names::Names;
 use crate::git;
@@ -23,7 +23,7 @@ use crate::instance::said::{Pairing, Refusal, Why};
 use crate::model::phones::tells::Telling;
 use crate::model::phones::{self, MayCome, Message as PhoneMessage, Order, Shown};
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{EntryId, Message, Model, ProjectId, ThreadId, select};
+use crate::model::{EntryId, Message, Model, ProjectId, ThreadId};
 use crate::pictures;
 use crate::remote::FROM_PHONES;
 use crate::remote::link::computer::{Event, Order as LineOrder};
@@ -39,6 +39,8 @@ const ACTED: Millis = 250;
 const ACTS_FOR: Millis = 5_000;
 /// How long the names in a folder are good for while an `@` is typed.
 const NAMES_KEEP: Millis = 10_000;
+/// The answer where a phone asks for what it knew of.
+const GONE: &str = "It is not there any more.";
 /// The largest picture a phone gets: its longer side, and its bytes.
 const MOST_PIXELS: u32 = 2_048;
 const MOST_BYTES: usize = 600 * 1024;
@@ -449,8 +451,6 @@ impl Store {
 
     /// Looks up what a phone asked for under this number.
     fn fetch(&self, phone: Key, number: u64, want: Want) {
-        const GONE: &str = "It is not there any more.";
-        let folder = |thread| self.peek(|model| select::folder(model, ThreadId(thread)));
         let folder_of =
             |project| self.peek(|model| Some(model.project(ProjectId(project))?.folder.clone()));
         match want {
@@ -467,27 +467,59 @@ impl Store {
             }
             Want::Picture {
                 thread,
+                entry,
                 address,
                 most,
             } => {
-                let folder = folder(thread);
-                let keeps = data_dir().map(|data| data.join("pictures"));
                 let there = |model: &Model| model.phones.there.get(&phone).cloned();
                 let is_direct = self.peek(there).is_some_and(|there| there.way.direct);
                 let most_bytes = if is_direct { MOST_BYTES } else { MOST_RELAYED };
-                self.give_read(number, move || {
-                    let folder = folder.as_ref().map(|folder| Path::new(folder.as_str()));
-                    let found = pictures::look(&address, folder, keeps.as_deref())?;
-                    let most = most.clamp(1, MOST_PIXELS);
-                    let small = pictures::small::small(&found.file, most, most_bytes)?;
-                    Ok(small.bytes)
-                });
+                let most = most.clamp(1, MOST_PIXELS);
+                self.give_picture(
+                    number,
+                    (ThreadId(thread), EntryId(entry), address.into()),
+                    (most, most_bytes),
+                );
             }
             Want::Names { project, typed } => match folder_of(project) {
                 Some(folder) => self.give_names(number, folder, typed),
                 None => self.give(number, Err(GONE.to_owned())),
             },
         }
+    }
+
+    /// Answers with a picture of a text, no larger than `most` in pixels and
+    /// bytes.
+    fn give_picture(
+        &self,
+        number: u64,
+        (thread, entry, address): (ThreadId, EntryId, SharedString),
+        most: (u32, usize),
+    ) {
+        let Some(picture) = self.picture_now(thread, entry, address.clone()) else {
+            return self.give(number, Err(GONE.to_owned()));
+        };
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let file = match picture.await {
+                    Picture::Shown { file, .. } => file,
+                    Picture::Missing(why) => {
+                        return store.give(number, Err(why.to_string()));
+                    }
+                    Picture::Looking => return store.give(number, Err(GONE.to_owned())),
+                };
+                let small = blocking(move || {
+                    pictures::small::small(Path::new(file.as_str()), most.0, most.1)
+                });
+                let small = small.await.unwrap_or_else(|error| Err(error.to_string()));
+                if small.is_err() {
+                    // Its beginning is one, so it was not whole yet.
+                    store.picture_broke(thread, entry, &address);
+                }
+                store.give(number, small.map(|small| small.bytes));
+            });
+        });
     }
 
     /// The names that fit are looked for in what is known of the folder, for as

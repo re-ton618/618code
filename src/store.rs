@@ -150,7 +150,7 @@ pub(crate) struct Store {
     /// The fields of the strips that find words in a thread.
     finds: Stored<HashMap<ThreadId, ElementRef>>,
     /// The pictures in what the agents say, as far as they were looked for.
-    pictures: pictures::Pictures,
+    pictures: Stored<pictures::Pictures>,
     /// The app is closing: what its windows still tell changes nothing.
     closing: Stored<bool>,
     /// Where the folders are noted for what the threads' last turns change;
@@ -311,7 +311,7 @@ impl Store {
             library: stored(library),
             looks: stored(HashMap::new()),
             finds: stored(HashMap::new()),
-            pictures: stored(HashMap::new()),
+            pictures: stored(pictures::Pictures::new(epoch)),
             closing: stored(false),
             noted_in: stored(data_dir().map(|folder| folder.join("turns"))),
             carrier: stored(carrier),
@@ -352,6 +352,7 @@ impl Store {
         store.find_editors();
         store.find_engines();
         store.tidy_turns();
+        store.tidy_pictures();
         store
     }
 
@@ -515,12 +516,13 @@ impl Store {
     /// carries out what it asks for.
     pub(crate) fn dispatch(&self, message: Message) {
         let now = self.now();
-        let (outcome, touched) = {
+        let (outcome, touched, pictured) = {
             let model = self.model.get();
             let mut model = model.borrow_mut();
             let outcome = model::update(&mut model, now, message);
             let touched = model.take_touched();
-            (outcome, touched)
+            let pictured = model.take_pictured();
+            (outcome, touched, pictured)
         };
         batch(|| {
             for entry in touched {
@@ -537,6 +539,7 @@ impl Store {
         // handled under its view's: what an effect starts is the store's,
         // so it outlives the view that asked.
         self.owner.run(|| self.carry_out(outcome.effects));
+        self.keep_pictures(pictured);
         if outcome.reach != Reach::Nothing {
             self.phones_follow();
         }

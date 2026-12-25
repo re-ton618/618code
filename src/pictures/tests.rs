@@ -1,3 +1,5 @@
+use std::io::Cursor;
+
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
 use super::small::small;
@@ -15,7 +17,7 @@ fn noise(width: u32, height: u32) -> RgbImage {
 }
 
 fn found(at: &Path, folder: &Path) -> Result<Found, String> {
-    look(at.to_str().unwrap(), Some(folder), None)
+    take(at.to_str().unwrap(), Some(folder), None)
 }
 
 #[test]
@@ -177,11 +179,11 @@ fn a_picture_that_is_in_the_text_is_put_in_a_file() {
         .unwrap();
     // The kind it is said to be is no matter.
     let address = format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(&bytes));
-    let found = look(&address, None, Some(&keeps)).unwrap();
+    let found = take(&address, None, Some(&keeps)).unwrap();
     assert_eq!((found.width, found.height), (5, 3));
     assert!(found.file.starts_with(&keeps) && is_called_one(found.file.to_str().unwrap()));
     assert_eq!(fs::read(&found.file).unwrap(), bytes);
-    assert_eq!(look(&address, None, Some(&keeps)), Ok(found));
+    assert_eq!(take(&address, None, Some(&keeps)), Ok(found));
     assert_eq!(fs::read_dir(&keeps).unwrap().count(), 1);
     for address in [
         "data:text/html;base64,AAAA",
@@ -189,8 +191,61 @@ fn a_picture_that_is_in_the_text_is_put_in_a_file() {
         "data:image/png;base64,AAAA",
         "data:image/png;base64,\u{fc}",
     ] {
-        assert!(look(address, None, Some(&keeps)).is_err(), "{address}");
+        assert!(take(address, None, Some(&keeps)).is_err(), "{address}");
     }
+}
+
+#[test]
+fn what_was_taken_stays_whatever_becomes_of_the_file() {
+    let folder = Folder::new("pictures-taken", &[("a", "")]);
+    let (at, keeps) = (folder.join("a.png"), folder.join("kept/one"));
+    let takes = |width| {
+        noise(width, 4).save(&at).unwrap();
+        take(at.to_str().unwrap(), None, Some(&keeps)).unwrap()
+    };
+    assert_eq!(kept(&keeps), None);
+    let first = takes(6);
+    assert_eq!((first.width, kept(&keeps)), (6, Some(first.clone())));
+    assert_eq!(takes(6), first);
+    // Another picture has another name, and is the only one.
+    let next = takes(8);
+    assert_ne!(next.file, first.file);
+    assert_eq!(fs::read_dir(&keeps).unwrap().count(), 1);
+    fs::write(&at, "no picture").unwrap();
+    assert!(take(at.to_str().unwrap(), None, Some(&keeps)).is_err());
+    fs::remove_file(&at).unwrap();
+    assert!(take(at.to_str().unwrap(), None, Some(&keeps)).is_err());
+    assert_eq!(kept(&keeps), Some(next));
+    assert_eq!(named(at.to_str().unwrap(), None), Some(at));
+}
+
+#[test]
+fn copies_go_that_are_old_or_too_much() {
+    let all = Folder::new("pictures-tidied", &[("of-before.png", "1234")]);
+    let now = SystemTime::now();
+    let day = Duration::from_hours(24);
+    let puts = |name: &str, age: u32| {
+        let folder = all.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a.png"), "1234").unwrap();
+        let file = File::options().write(true).open(folder.join("a.png"));
+        file.unwrap().set_modified(now - day * age).unwrap();
+    };
+    for (name, age) in [("new", 0), ("week", 7), ("weeks", 20), ("old", 31)] {
+        puts(name, age);
+    }
+    let left = || {
+        let names = ["new", "week", "weeks", "old"];
+        let is_there = |name: &&str| all.join(name).join("a.png").exists();
+        names.into_iter().filter(is_there).collect::<Vec<_>>()
+    };
+    tidy_to(&all, now, 100);
+    assert_eq!(left(), ["new", "week", "weeks"]);
+    assert!(!all.join("of-before.png").exists());
+    tidy_to(&all, now, 8);
+    assert_eq!(left(), ["new", "week"]);
+    // With nothing left in it a folder goes too.
+    assert!(!all.join("old").exists());
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::time::Duration;
 use nsh_testing::{Headless, MemoryStorage};
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::agents::{AUDIO, FRAME, chunk, draws_nothing_but_its_entry, send};
+use super::agents::{AUDIO, FRAME, chunk, draws_nothing_but_its_entry, result, send};
 use super::{SOON, seconds, start_with};
 use crate::agent::ThreadId;
 use crate::instance::said::{Answer, Pairing, Request, Why};
@@ -248,6 +248,7 @@ fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file
         let address = desk.data.join(name).to_string_lossy().into_owned();
         desk.wants(Want::Picture {
             thread,
+            entry: 2,
             address,
             most: 100,
         })
@@ -256,6 +257,42 @@ fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file
     let small = image::load_from_memory(&small).unwrap();
     assert_eq!((small.width(), small.height()), (100, 67));
     assert_eq!(asks("a"), Err("not a picture".to_owned()));
+}
+
+#[test]
+fn a_phone_gets_the_picture_an_answer_had_though_the_file_is_another_by_now() {
+    let mut desk = Desk::paired("line-pictures", RESTING);
+    let at = desk.data.join("shot.png");
+    let shows = format!("![The chart]({})", at.display());
+    let mut entries = Vec::new();
+    for width in [60, 90] {
+        image::RgbImage::new(width, 30).save(&at).unwrap();
+        let prompt = send(&mut desk.app, &desk.fake, AUDIO, "Draw it");
+        desk.fake.says(chunk(&shows));
+        desk.fake.says(result(&prompt));
+        seconds(&mut desk.app, 3);
+        let told = desk.told().into_iter().filter_map(|told| match told {
+            ToPhone::Said(said) => Some(said.entries),
+            _ => None,
+        });
+        let shows = |entry: &Entry| serde_json::to_string(entry).unwrap().contains("The chart");
+        let entry = told.flatten().rfind(|(_, entry)| shows(entry));
+        entries.push((entry.expect("it is told").0, width));
+        // The copy was made though nobody looks: the app may be in the tray.
+        std::thread::sleep(Duration::from_millis(200));
+        seconds(&mut desk.app, 1);
+    }
+    std::fs::remove_file(&at).unwrap();
+    for (entry, width) in entries {
+        let given = desk.wants(Want::Picture {
+            thread: RESTING,
+            entry,
+            address: at.to_string_lossy().into_owned(),
+            most: 1_000,
+        });
+        let given = image::load_from_memory(&given.unwrap()).unwrap();
+        assert_eq!(given.width(), width, "{entry}");
+    }
 }
 
 #[test]

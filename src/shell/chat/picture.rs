@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use super::find::Place;
 use crate::markdown::{HERE, picture_address};
 use crate::model::pictures::{Large, Message as PictureMessage};
-use crate::model::{Message, ThreadId};
+use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::{Here, here, phone};
 use crate::store::Picture;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
@@ -46,6 +46,7 @@ const STRIP_GAP: f32 = 8.0;
 /// is not there would be looked for each time.
 pub(super) struct Pictures {
     thread: ThreadId,
+    entry: EntryId,
     here: Here,
     place: Option<Place>,
     asked: RefCell<HashMap<SharedString, Memo<Picture>>>,
@@ -54,9 +55,10 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    pub(super) fn of(thread: ThreadId) -> Self {
+    pub(super) fn of(thread: ThreadId, entry: EntryId) -> Self {
         Self {
             thread,
+            entry,
             here: here(),
             place: use_context::<Place>(),
             asked: RefCell::default(),
@@ -68,7 +70,7 @@ impl Pictures {
         let Here { store, .. } = self.here;
         let known = self.asked.borrow().get(address).copied();
         let picture = known.unwrap_or_else(|| {
-            let ask = || store.picture(self.thread, address.clone());
+            let ask = || store.picture(self.thread, self.entry, address.clone());
             let picture = self.owner.run(ask);
             self.asked.borrow_mut().insert(address.clone(), picture);
             picture
@@ -79,21 +81,23 @@ impl Pictures {
     /// The one that `node` stands for ([`crate::markdown::set_apart`]).
     pub(super) fn draw(&self, node: &CustomNode) -> View {
         let Here { store, window } = self.here;
-        let thread = self.thread;
+        let (thread, entry) = (self.thread, self.entry);
         let address = SharedString::from(picture_address(node).to_owned());
         let caption = caption(&node.content, self.place);
-        let (file, width, height) = match self.at(&address) {
+        let (file, named, width, height) = match self.at(&address) {
             Picture::Shown {
                 file,
+                named,
                 width,
                 height,
-            } => (file, width, height),
+            } => (file, named, width, height),
             Picture::Looking => return strip(caption, None),
             Picture::Missing(why) => return strip(caption, Some(why)).tooltip(hint(address)),
         };
         let says = node.content.iter().map(Inline::plain_text);
         let large = Large {
             file,
+            named,
             width,
             height,
             says: says.collect::<String>().into(),
@@ -108,7 +112,7 @@ impl Pictures {
             .gap(px(CAPTION_GAP))
             .items_start()
             .child(drawn(large, open, move || {
-                store.picture_broke(thread, &address);
+                store.picture_broke(thread, entry, &address);
             }))
             .child(caption)
     }
