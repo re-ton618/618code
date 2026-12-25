@@ -16,6 +16,21 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ProfileId(pub(crate) u32);
 
+impl Agent {
+    /// What it may do where `other` was to do it with `permission`: the same,
+    /// or its first where that is none of its own. Nobody chose what was the
+    /// only one there: it goes no further.
+    pub(super) fn permission_after(self, other: Self, permission: Permission) -> Permission {
+        let chosen = other.why_no_others().is_none();
+        let offered = self.permissions();
+        if chosen && offered.contains(&permission) {
+            permission
+        } else {
+            offered[0]
+        }
+    }
+}
+
 /// How a thread begins: with which agent and model, and how that is to work.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Profile {
@@ -38,12 +53,7 @@ impl Profile {
         if agent == self.agent {
             return;
         }
-        // Nobody chose what was the only one there: it goes no further.
-        let chosen = self.agent.why_no_others().is_none();
-        let offered = agent.permissions();
-        if !chosen || !offered.contains(&self.permission) {
-            self.permission = offered[0];
-        }
+        self.permission = agent.permission_after(self.agent, self.permission);
         if self.name == *self.agent.name() {
             self.name = agent.name().into();
         }
@@ -417,6 +427,11 @@ pub(crate) fn next_profile(used: impl Iterator<Item = u32>, unread: &Unread) -> 
 impl Settings {
     pub(crate) fn profile(&self, id: ProfileId) -> Option<&Profile> {
         self.profiles.iter().find(|profile| profile.id == id)
+    }
+
+    /// The first that is run by `agent`.
+    pub(crate) fn profile_with(&self, agent: Agent) -> Option<&Profile> {
+        self.profiles.iter().find(|profile| profile.agent == agent)
     }
 
     pub(crate) fn default_profile(&self) -> &Profile {

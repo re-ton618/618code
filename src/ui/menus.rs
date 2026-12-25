@@ -116,8 +116,18 @@ pub(crate) fn bar_menu(
     trigger: impl IntoElement,
     rows: impl Fn() -> Vec<AnyElement> + 'static,
 ) -> View {
+    bar_menu_of(signal(false), trigger, rows)
+}
+
+/// The same, where more than the press on its cell opens it: it is up while
+/// `open` is.
+pub(crate) fn bar_menu_of(
+    open: Signal<bool>,
+    trigger: impl IntoElement,
+    rows: impl Fn() -> Vec<AnyElement> + 'static,
+) -> View {
     let around = element_ref();
-    let back = Back::new(around);
+    Back::new(around).follows(move || open.get());
     view()
         .element_ref(&around)
         .h_full()
@@ -127,10 +137,11 @@ pub(crate) fn bar_menu(
             menu()
                 .offset(px(MENU_OFFSET))
                 .popup_style(panel)
-                .on_open_change(move |event: &MenuEvent| match event {
-                    MenuEvent::OpenChange(true, _) => back.opens(),
-                    MenuEvent::OpenChange(false, _) => back.closes(),
-                    _ => {}
+                .open(move || Some(open.get()))
+                .on_open_change(move |event: &MenuEvent| {
+                    if let MenuEvent::OpenChange(is, _) = event {
+                        open.set(*is);
+                    }
                 })
                 .trigger(trigger)
                 .child(dynamic(move || untracked(&rows))),
