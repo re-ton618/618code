@@ -2,6 +2,7 @@
 //! which is as Pi 1.10 and 1.11 say it.
 
 mod extensions;
+mod files;
 mod kept;
 mod replayed;
 mod sessions;

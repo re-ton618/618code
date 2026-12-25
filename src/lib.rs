@@ -13,6 +13,7 @@ mod files;
 mod format;
 mod git;
 mod instance;
+mod kept;
 mod ledger;
 mod markdown;
 mod model;

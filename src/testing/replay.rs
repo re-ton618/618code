@@ -2,7 +2,8 @@
 //! (`user`), what the app told the program (`told`, or `sent`, which is both)
 //! and what that said (`said`), with the time. The lines and the parts of them
 //! that the adapters pass over are left out. One is played to the app, which is
-//! then started again and told what the agent kept, the last line.
+//! then started again and told what the agent kept, the last line: by the agent,
+//! and by the file of it.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -10,9 +11,10 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::Fake;
+use super::{Fake, Folder};
 use crate::agent::{Agent, Effort, Limits, Millis, Permission, ThreadId};
 use crate::agents::{Agents, Heard, Reached};
+use crate::kept;
 use crate::model::conversation::{CallState, EntryKind, ToolCall};
 use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
@@ -92,6 +94,14 @@ impl App {
         while let Ok(heard) = self.hears.try_recv() {
             self.agents.take(self.now, heard, &mut reports);
         }
+        self.tell(Message::Agents(reports));
+    }
+
+    /// Takes in what comes of the file of a session.
+    fn reads(&mut self) {
+        let heard = self.hears.blocking_recv().expect("it tells of it");
+        let mut reports = Vec::new();
+        self.agents.take(self.now, heard, &mut reports);
         self.tell(Message::Agents(reports));
     }
 
@@ -232,16 +242,26 @@ pub(crate) fn replay(agent: Agent, session: &str) -> Replayed {
     let kept = serde_json::to_string(&app.model.work(epoch)).unwrap();
     let mut app = App::new(agent, &serde_json::from_str(&kept).unwrap(), epoch);
     app.tell(Message::Threads(ThreadMessage::Shown(thread)));
+    app.reads();
     assert!(app.fake.args().contains("--session-id"));
     let state = lines.iter().find(|line| line["said"]["id"] == "state");
-    app.says(state.unwrap()["said"].clone());
-    app.says(lines.last().unwrap()["said"].clone());
+    let state = &state.unwrap()["said"];
+    app.says(state.clone());
+    let answer = &lines.last().unwrap()["said"];
+    app.says(answer.clone());
     assert_eq!(app.model.threads[&thread].known, Known::Whole);
-    Replayed {
-        live,
-        past: app.rows(thread),
-        typed,
-    }
+    let past = app.rows(thread);
+
+    let session = state["data"]["sessionId"].as_str().unwrap();
+    let text = kept::file_of(&answer["data"], session, "/home/me/app");
+    let file = format!("--app--/2026_{session}.jsonl");
+    let folder = Folder::new(&format!("replayed-{session}"), &[(&file, &text)]);
+    let mut app = App::new(agent, &serde_json::from_str(&kept).unwrap(), epoch);
+    *app.fake.sessions.lock().unwrap() = folder.to_path_buf();
+    app.tell(Message::Threads(ThreadMessage::Shown(thread)));
+    app.reads();
+    assert_eq!(app.rows(thread), past, "the file tells the same");
+    Replayed { live, past, typed }
 }
 
 /// The same of what is asked about a thread on its side (`ask`); the last

@@ -295,17 +295,20 @@ fn is_cut_off(result: &Value, after: &[&Value]) -> bool {
 /// What an entry of a transcript is to [`past`], if anything: the message in
 /// it, or itself where it is what woke the agent, or a summary.
 pub(super) fn message(entry: &Value) -> Option<&Value> {
-    match entry["type"].as_str() {
-        Some("message") => Some(&entry["message"]),
-        Some("custom_message" | SUMMED_UP) => Some(entry),
-        Some(NOTED)
-            if [BEGAN, ALLOWED, CAME]
-                .iter()
-                .any(|of| entry["customType"] == **of) =>
-        {
-            Some(entry)
-        }
-        _ => None,
+    let kind = entry["type"].as_str()?;
+    let custom = entry["customType"].as_str().unwrap_or_default();
+    tells(kind, custom).then(|| match kind {
+        "message" => &entry["message"],
+        _ => entry,
+    })
+}
+
+/// Whether a past is told of an entry of this type, and this custom one.
+pub(super) fn tells(kind: &str, custom: &str) -> bool {
+    match kind {
+        "message" | "custom_message" | SUMMED_UP => true,
+        NOTED => [BEGAN, ALLOWED, CAME].contains(&custom),
+        _ => false,
     }
 }
 

@@ -1,5 +1,6 @@
-//! Where Pi keeps its conversations, by its own rule, and what is said in one,
-//! for what looks for words in them ([`crate::search`]).
+//! Where Pi keeps its conversations, by its own rule, and what is said in one:
+//! for what looks for words in them ([`crate::search`]), and for who reads one
+//! again ([`crate::kept`]).
 
 use std::env;
 use std::fs;
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::history;
+use crate::kept::Format;
 use crate::search::files::{Files, Kind};
 
 /// Where Pi on this computer keeps them.
@@ -50,3 +52,33 @@ pub(crate) fn within(folder: PathBuf) -> Files {
     };
     Files::new(folder, kind)
 }
+
+/// How a file is written, by Pi's `session-format.md` of 1.11.
+pub(crate) const FORMAT: Format = Format {
+    entries: &[
+        "branch_summary",
+        "compaction",
+        "context_edit",
+        "custom",
+        "custom_message",
+        "label",
+        "message",
+        "model_change",
+        "session_info",
+        "thinking_level_change",
+        "usage",
+    ],
+    tells: |kind, _| {
+        [
+            "compaction",
+            "context_edit",
+            "custom_message",
+            "message",
+            "usage",
+        ]
+        .contains(&kind)
+    },
+    is_mended: |_| false,
+    in_its_folder: true,
+    goes_on_elsewhere: false,
+};

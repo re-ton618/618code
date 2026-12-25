@@ -22,7 +22,7 @@ mod form;
 mod guard;
 pub(crate) mod history;
 mod home;
-mod lines;
+pub(crate) mod lines;
 mod links;
 mod local;
 pub(crate) mod offers;
@@ -62,8 +62,8 @@ use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
 use self::titles::TITLE;
 use crate::agent::{
-    Ability, Brought, Command, Event, Millis, Order, Permission, Report, RequestId, SideOrder,
-    Spent, ThreadId, TurnOutcome, TurnSetup,
+    Ability, Brought, Command, Event, Millis, Order, Past, Permission, Report, RequestId,
+    SideOrder, Spent, ThreadId, TurnOutcome, TurnSetup,
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::speed::Speed;
@@ -172,6 +172,9 @@ struct Link {
     /// Something woke the agent that it is to go on with, but not in this
     /// process, or not yet.
     resumes: bool,
+    /// It began as the thread was looked at, and is to be there for whatever
+    /// comes next.
+    is_looked_at: bool,
     /// It is to be asked for the past.
     wants_past: bool,
     /// The messages of the past told so far, while they come.
@@ -233,6 +236,28 @@ impl Omp {
     /// The system's clock was set anew: the app started at `epoch` by it.
     pub(crate) fn clock_set(&mut self, epoch: Millis) {
         self.epoch = epoch;
+    }
+
+    /// Whether the thread has a process, or one is about to begin.
+    pub(crate) fn runs(&self, thread: ThreadId) -> bool {
+        self.links.contains_key(&thread)
+    }
+
+    /// The past of a session of which that is `kept` ([`crate::kept`]).
+    pub(crate) fn past(&mut self, kept: &Value, folder: &str) -> Vec<Past> {
+        let numbers = &mut self.numbers;
+        let entries = history::branch(kept);
+        history::past(entries, folder, self.epoch, || numbers.next()).past
+    }
+
+    /// The thread is looked at, and its past told without a process: it gets one
+    /// that has nothing to do yet. Where none can begin, whoever writes to it is
+    /// told so.
+    pub(crate) fn looked_at(&mut self, now: Millis, thread: ThreadId, setup: &TurnSetup) {
+        match self.link(now, thread, setup) {
+            Ok(link) => link.is_looked_at = true,
+            Err(why) => log::info!("618code: no OMP for a thread that is looked at: {why}"),
+        }
     }
 
     /// Takes a command for the agent of a thread. What it has to say of
@@ -565,6 +590,7 @@ impl Link {
             room: None,
             lowered: None,
             resumes: false,
+            is_looked_at: false,
             wants_past: false,
             past: None,
             calls: HashMap::new(),

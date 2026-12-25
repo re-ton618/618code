@@ -46,8 +46,8 @@ use self::asking::Asked;
 use self::messages::{asked, made_room, outcome, plain, spent, spent_on};
 use self::steering::Steering;
 use crate::agent::{
-    Ability, Agent, CallId, Command, Effort, Event, Millis, Order, Permission, Report, RequestId,
-    Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
+    Ability, Agent, CallId, Command, Effort, Event, Millis, Order, Past, Permission, Report,
+    RequestId, Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::instance;
@@ -192,6 +192,25 @@ impl Pi {
     /// The system's clock was set anew: the app started at `epoch` by it.
     pub(crate) fn clock_set(&mut self, epoch: Millis) {
         self.epoch = epoch;
+    }
+
+    /// Whether the thread has a process.
+    pub(crate) fn runs(&self, thread: ThreadId) -> bool {
+        self.links.contains_key(&thread)
+    }
+
+    /// The past of a session of which that is `kept` ([`crate::kept`]).
+    pub(crate) fn past(&mut self, kept: &Value, folder: &str) -> Vec<Past> {
+        history::past(kept, folder, self.epoch, || self.numbers.next())
+    }
+
+    /// The thread is looked at, and its past told without a process: it gets one
+    /// that has nothing to do yet. Where none can begin, whoever writes to it is
+    /// told so.
+    pub(crate) fn looked_at(&mut self, now: Millis, thread: ThreadId, setup: &TurnSetup) {
+        if let Err(why) = self.link(now, thread, setup) {
+            log::info!("618code: no Pi for a thread that is looked at: {why}");
+        }
     }
 
     /// Takes a command for the agent of a thread. What it has to say of

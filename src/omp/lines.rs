@@ -3,7 +3,9 @@
 //! With all that a shell command has done and printed so far OMP sends a
 //! `trace` of it, for its own terminal to draw, some 25 times a second: a loop
 //! that printed 5 KB came to 144 MB. The app shows none of that, so it is
-//! passed over as a line is read, and never made.
+//! passed over as a line is read, and never made. So are the `diagnostics` of a
+//! request, nearly half of what Pi keeps of a conversation, and the lines of the
+//! files of both are read the same.
 
 use std::fmt;
 
@@ -62,8 +64,9 @@ impl Chunks {
     }
 }
 
-/// The JSON in `line`, with nothing in the traces of tools.
-fn parse(line: &[u8]) -> serde_json::Result<Value> {
+/// The JSON in `line`, with nothing in the traces of tools and in the
+/// `diagnostics` of requests.
+pub(crate) fn parse(line: &[u8]) -> serde_json::Result<Value> {
     let mut from = serde_json::Deserializer::from_slice(line);
     let said = At::Way.deserialize(&mut from)?;
     from.end()?;
@@ -100,6 +103,10 @@ impl<'de> Visitor<'de> for At {
                 // That there was one still tells a result with details from
                 // one without.
                 Self::Details if key == "trace" => {
+                    of.next_value::<IgnoredAny>()?;
+                    Value::Null
+                }
+                Self::Way if key == "diagnostics" => {
                     of.next_value::<IgnoredAny>()?;
                     Value::Null
                 }
@@ -211,6 +218,18 @@ mod tests {
             let read = chunks.read(second.as_bytes()).unwrap();
             assert_eq!(read, Some(without));
         }
+    }
+
+    #[test]
+    fn so_are_the_diagnostics_of_a_request() {
+        let args = json!({ "diagnostics": [1] });
+        let entry = |of: Value| {
+            let content = [json!({ "type": "toolCall", "arguments": args })];
+            let message = json!({ "content": content, "details": args, "diagnostics": of });
+            json!({ "type": "message", "id": "a", "message": message })
+        };
+        let kept = entry(json!([{ "type": "retry", "details": { "at": 1 } }])).to_string();
+        assert_eq!(parse(kept.as_bytes()).unwrap(), entry(Value::Null));
     }
 
     #[test]

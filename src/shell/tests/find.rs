@@ -154,17 +154,6 @@ fn start_kept(fake: &Arc<Fake>, threads: &Value) -> Headless {
     start_on(storage, fake.clone(), true)
 }
 
-/// What it tells of its past, as it is in that file.
-fn past(kept: &str) -> Value {
-    let lines = kept.lines().map(|line| serde_json::from_str(line).unwrap());
-    let entries: Vec<Value> = lines.skip(2).collect();
-    let leaf = entries.last().unwrap()["id"].clone();
-    json!({
-        "type": "response", "id": "past", "success": true,
-        "data": { "leafId": leaf, "entries": entries },
-    })
-}
-
 #[test]
 fn what_was_said_is_found_in_a_thread_nobody_read_yet_and_opens_there() {
     for (name, archived) in [("found-unread", false), ("found-archived", true)] {
@@ -181,10 +170,7 @@ fn what_was_said_is_found_in_a_thread_nobody_read_yet_and_opens_there() {
         app.press(hit).unwrap();
         app.wait_for("role:tab >> text:Tokens").unwrap();
         gone(&mut app, "label:Threads found");
-        app.wait_for("text:/^Opening the conversation/").unwrap();
-        fake.is_ready("acme/one");
-        fake.says(past(KEPT));
-        // It is in the work of a turn, which unfolds.
+        // Its file tells the past. It is in the work of a turn, which unfolds.
         app.wait_for("text:1 of 1").unwrap();
         app.wait_for("label:Ran git status").unwrap();
         seconds(&mut app, 1);
@@ -230,14 +216,11 @@ fn words_deep_in_a_long_message_are_in_sight_as_the_thread_opens() {
         ("found-deep", "Paragraph 200."),
         ("found-far", "Paragraph 120."),
     ] {
-        let (mut app, fake, _folder) = kept_as(name, false, &session);
+        let (mut app, _, _folder) = kept_as(name, false, &session);
         app.type_text("label:Search threads", words).unwrap();
         let hit = format!("label:/^Tokens: {words}/");
         app.wait_for(&hit).unwrap();
         app.press(&hit).unwrap();
-        app.wait_for("text:/^Opening the conversation/").unwrap();
-        fake.is_ready("acme/one");
-        fake.says(past(&session));
         app.wait_for("text:1 of 1").unwrap();
         seconds(&mut app, 2);
         let (top, end) = (bounds(&app, FIELD), bounds(&app, "label:Message"));

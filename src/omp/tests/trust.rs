@@ -109,6 +109,17 @@ fn all_that_starts_an_agent_waits() {
 }
 
 #[test]
+fn one_that_is_only_looked_at_waits_and_begins_after_the_answer() {
+    let (mut bench, _folder, setup) = bench("trust-look");
+    bench.omp.looked_at(bench.now, THREAD, &setup);
+    let brought = asked(looked(&mut bench));
+    assert_eq!(bench.fake.started(), 0);
+    bench.order(Command::Trust(answer(&brought, false)));
+    looked(&mut bench);
+    assert_eq!(bench.fake.started(), 1);
+}
+
+#[test]
 fn it_is_asked_once_and_again_as_the_code_changes() {
     let (mut first, folder, mut setup) = bench("trust-again");
     first.prompt(setup.clone());
@@ -144,7 +155,7 @@ fn a_process_with_that_code_ends_once_it_may_not_run() {
     bench.prompt(setup);
     assert!(bench.fake.ended(0));
     bench.fake.is_gone(0, "");
-    bench.events();
+    looked(&mut bench);
     asked(looked(&mut bench));
 }
 
