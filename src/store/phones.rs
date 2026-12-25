@@ -23,7 +23,7 @@ use crate::instance::said::{Pairing, Refusal, Why};
 use crate::model::phones::tells::Telling;
 use crate::model::phones::{self, MayCome, Message as PhoneMessage, Order, Shown};
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{EntryId, Message, Model, ThreadId, select};
+use crate::model::{EntryId, Message, Model, ProjectId, ThreadId, select};
 use crate::pictures;
 use crate::remote::link::computer::{Event, Order as LineOrder};
 use crate::remote::link::{Carrier, Line, this_computer};
@@ -254,7 +254,10 @@ impl Store {
                 let epoch = untracked(|| self.epoch.get());
                 let told = self.with_phones(|of| {
                     of.paces.insert(key, Pace::default());
-                    self.peek(|model| of.telling.came(key, this_computer(), model, epoch))
+                    self.peek(|model| {
+                        of.telling
+                            .came(key, this_computer(), model, epoch, Self::epoch())
+                    })
                 });
                 self.tell_phone(key, told.unwrap_or_default());
                 self.phones_told(PhoneMessage::Came(key, Self::epoch()));
@@ -449,6 +452,8 @@ impl Store {
     fn fetch(&self, phone: Key, number: u64, want: Want) {
         const GONE: &str = "It is not there any more.";
         let folder = |thread| self.peek(|model| select::folder(model, ThreadId(thread)));
+        let folder_of =
+            |project| self.peek(|model| Some(model.project(ProjectId(project))?.folder.clone()));
         match want {
             Want::Entry { thread, entry } => {
                 let epoch = untracked(|| self.epoch.get());
@@ -479,7 +484,7 @@ impl Store {
                     Ok(small.bytes)
                 });
             }
-            Want::Names { thread, typed } => match folder(thread) {
+            Want::Names { project, typed } => match folder_of(project) {
                 Some(folder) => self.give_names(number, folder, typed),
                 None => self.give(number, Err(GONE.to_owned())),
             },

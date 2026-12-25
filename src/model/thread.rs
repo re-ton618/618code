@@ -113,6 +113,8 @@ pub(crate) struct Draft {
     pub(crate) recalled: Option<Recalled>,
     /// The user had Capri pass it on.
     pub(crate) through_capri: bool,
+    /// They wrote it on a phone: it is typed again there and not here.
+    pub(crate) from_phone: bool,
     /// What the text is meant for.
     pub(crate) aim: Aimed,
 }
@@ -253,6 +255,9 @@ pub(crate) struct Thread {
     pub(crate) queue: Vec<Queued>,
     /// What is on its way into the turn that runs, as it was sent.
     pub(crate) steered: Vec<Steered>,
+    /// What was written on a phone and is not to be sent any more, until it is in
+    /// the message box there.
+    pub(crate) returned: Vec<Queued>,
     /// What was on its way as the app ended, and is typed again.
     pub(super) typed_again: Vec<TypedAgain>,
     /// The user stopped the turn while something was: it ends once the agent
@@ -330,6 +335,7 @@ impl Thread {
             runs_on: None,
             queue: Vec::new(),
             steered: Vec::new(),
+            returned: Vec::new(),
             typed_again: Vec::new(),
             stopping: false,
             next_queued: 0,
@@ -506,8 +512,8 @@ impl Thread {
             id, parent, title, titled, title_written, title_asked, titles_asked,
             session, known, status, doing, turn_began, turns_begun, woke_by_itself,
             spent, changed_at, context_used, archived, muted, desk, aim_before,
-            abreast, outlives, allowed_always, runs_on, queue, steered, typed_again,
-            stopping, typed, began_with, of_folder, passed_on, not_taken, limit,
+            abreast, outlives, allowed_always, runs_on, queue, steered, returned,
+            typed_again, stopping, typed, began_with, of_folder, passed_on, not_taken, limit,
             came_to_limit, cost, outgrew, limited, view, aside, aside_at, filled
         }
     }
@@ -574,8 +580,8 @@ impl Thread {
         self.queue.push(queued);
     }
 
-    /// What waited to be sent goes back to the composer, before what is
-    /// typed there.
+    /// What waited to be sent goes back to the composer it was written in, before
+    /// what is typed there.
     pub(super) fn unqueue_all(&mut self) {
         let waited = std::mem::take(&mut self.queue);
         self.type_before(waited);
@@ -589,6 +595,9 @@ impl Thread {
     }
 
     fn type_before(&mut self, messages: Vec<Queued>) {
+        let messages = messages.into_iter();
+        let (there, messages): (Vec<_>, Vec<_>) = messages.partition(|of| of.draft.from_phone);
+        self.returned.extend(there);
         if messages.is_empty() {
             return;
         }

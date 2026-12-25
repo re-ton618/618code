@@ -85,6 +85,10 @@ pub(crate) struct Thread {
     pub(crate) queue: Vec<Waits>,
     #[serde(default)]
     pub(crate) steered: Vec<Waits>,
+    /// Those that were written on a phone and are not to be sent any more: they are
+    /// typed again there ([`super::wire::Act::TypedAgain`]).
+    #[serde(default)]
+    pub(crate) returned: Vec<Waits>,
     /// The turn is to end, once the agent told of those.
     #[serde(default)]
     pub(crate) stopping: bool,

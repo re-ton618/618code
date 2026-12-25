@@ -71,14 +71,19 @@ impl Model {
             }
             Act::Settle { .. } | Act::Snooze { .. } | Act::BringBack { .. } => {
                 let seen = aside::seen(self, id);
+                let ahead = self.computer.as_ref().and_then(|of| of.ahead);
                 let message = match act.act {
-                    Act::Snooze { until, .. } => AsideMessage::Snoozed(id, until, seen),
+                    Act::Snooze { until, .. } => {
+                        AsideMessage::Snoozed(id, until - ahead.unwrap_or_default(), seen)
+                    }
                     Act::BringBack { .. } => AsideMessage::BroughtBack(id),
                     _ => AsideMessage::Settled(id, seen),
                 };
                 aside::update(self, now, message);
                 return;
             }
+            // They are typed.
+            Act::TypedAgain { .. } | Act::Unknown => return,
             Act::Stop { .. } => ThreadMessage::Stopped(id),
             Act::Decide {
                 request, decision, ..

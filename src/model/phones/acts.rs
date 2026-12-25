@@ -11,11 +11,12 @@ use super::super::settings::ProfileId;
 use super::super::steering::{self, Way};
 use super::super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::super::threads::{self, Message, stays_with};
-use super::super::{Effect, Millis, Model, ProjectId, ThreadId, commands};
+use super::super::{Effect, Millis, Model, ProjectId, Reach, ThreadId, commands};
 use crate::agent::{Agent, Permission, RequestId, command_in};
 use crate::remote::wire::{self, Act};
 
 const ANOTHER_RUN: &str = "618code was started anew since. Look again.";
+const UNKNOWN: &str = "618code on the computer is too old for this. Update it there.";
 const GONE: &str = "This thread is not there any more.";
 const ARCHIVED: &str = "This thread is archived.";
 const NOTHING: &str = "There is nothing to send.";
@@ -29,6 +30,7 @@ type Done = Result<(Option<ThreadId>, Vec<Effect>), String>;
 /// before it was started anew.
 pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -> Done {
     let effects = match act {
+        Act::Unknown => return Err(UNKNOWN.to_owned()),
         Act::Send {
             thread,
             text,
@@ -60,7 +62,7 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
                 request,
                 decision: decision.into(),
             };
-            told(model, now, message)
+            answered(model, now, message)?
         }
         Act::Reply {
             thread,
@@ -77,16 +79,16 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
                 request,
                 text: text.into(),
             };
-            told(model, now, message)
+            answered(model, now, message)?
         }
         Act::Unqueue { thread, message } => {
             let id = own(model, thread)?;
-            queued(model, id, message)?;
+            queued(model, id, message, of_this_run)?;
             told(model, now, Message::Unqueued(id, message))
         }
         Act::SteerQueued { thread, message } => {
             let id = own(model, thread)?;
-            queued(model, id, message)?;
+            queued(model, id, message, of_this_run)?;
             if !steering::queued_can_steer(model, id, message) {
                 return Err("This cannot go into the turn that runs. It goes out after it.".into());
             }
@@ -94,11 +96,21 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
         }
         Act::TakeBack { thread, message } => {
             let id = own(model, thread)?;
+            seen(of_this_run)?;
             let mut steered = model.threads[&id].steered.iter();
             if !steered.any(|of| of.message.id == message) {
                 return Err("The agent has this message already.".into());
             }
             told(model, now, Message::TakenBack(id, message))
+        }
+        Act::TypedAgain { thread, messages } => {
+            let id = known(model, thread)?;
+            // Another run has other numbers, and what came back in one is typed here
+            // in the next.
+            if let Some(thread) = model.threads.get_mut(&id).filter(|_| of_this_run) {
+                thread.returned.retain(|of| !messages.contains(&of.id));
+            }
+            vec![Effect::SaveWork]
         }
         Act::SetUp { thread, setup } => set_up(model, now, own(model, thread)?, setup)?,
         Act::PutLimitAway { thread } => {
@@ -141,6 +153,15 @@ fn told(model: &mut Model, now: Millis, message: Message) -> Vec<Effect> {
     threads::update(model, now, message).effects
 }
 
+/// The same with an answer: one in words is none to what is to be allowed.
+fn answered(model: &mut Model, now: Millis, message: Message) -> Result<Vec<Effect>, String> {
+    let done = threads::update(model, now, message);
+    match done.reach {
+        Reach::Nothing => Err(ANSWERED.to_owned()),
+        _ => Ok(done.effects),
+    }
+}
+
 fn put(model: &mut Model, now: Millis, message: AsideMessage) -> Vec<Effect> {
     aside::update(model, now, message).effects
 }
@@ -166,6 +187,13 @@ fn is_archived(model: &Model, thread: u32) -> bool {
     thread.is_some_and(|thread| thread.archived)
 }
 
+/// Whether the user saw what is called so by now.
+fn seen(of_this_run: bool) -> Result<(), String> {
+    of_this_run
+        .then_some(())
+        .ok_or_else(|| ANOTHER_RUN.to_owned())
+}
+
 /// The number of what the thread asks, if it still does. What an earlier run of
 /// the app called so was another thing.
 fn asked(
@@ -174,9 +202,7 @@ fn asked(
     request: u32,
     of_this_run: bool,
 ) -> Result<RequestId, String> {
-    if !of_this_run {
-        return Err(ANOTHER_RUN.to_owned());
-    }
+    seen(of_this_run)?;
     let request = RequestId(request);
     let is_asked = model.threads[&id].is_asked(request);
     is_asked
@@ -184,7 +210,8 @@ fn asked(
         .ok_or_else(|| ANSWERED.to_owned())
 }
 
-fn queued(model: &Model, id: ThreadId, message: u32) -> Result<(), String> {
+fn queued(model: &Model, id: ThreadId, message: u32, of_this_run: bool) -> Result<(), String> {
+    seen(of_this_run)?;
     let mut queue = model.threads[&id].queue.iter();
     let waits = queue.any(|of| of.id == message);
     waits.then_some(()).ok_or_else(|| SENT.to_owned())
@@ -194,6 +221,7 @@ fn written(text: String, files: Vec<String>) -> Result<Draft, String> {
     let draft = Draft {
         text,
         files: files.into_iter().map(Into::into).collect(),
+        from_phone: true,
         ..Draft::default()
     };
     match draft.is_empty() {

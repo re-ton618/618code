@@ -139,7 +139,10 @@ fn whats_wrong(model: &Model) -> Option<Trouble> {
             let says = format!("{why}. {told}");
             Some(Trouble::Says(says.into()))
         }
-        _ => unkept::told(model).map(Trouble::Says),
+        _ => {
+            let is_behind = computer::is_behind(model).map(Into::into);
+            is_behind.or_else(|| unkept::told(model)).map(Trouble::Says)
+        }
     }
 }
 

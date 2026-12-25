@@ -9,11 +9,14 @@
 //! ([`Effect::is_a_phones`]). After every update it is looked what there is to
 //! tell the computer then ([`mind`]).
 
+#[cfg(test)]
+mod any_order;
 pub(super) mod does;
 mod takes;
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
@@ -26,11 +29,11 @@ use super::{
     settings,
 };
 use crate::readable::{List, Readable};
-use crate::remote::docs::Docs;
+use crate::remote::docs::{Docs, Fields};
 use crate::remote::link::Way;
 use crate::remote::pairing::{Code, Computer, Key, Place};
 use crate::remote::told;
-use crate::remote::wire::{Entry, Has, NewsKind, Notice, ToComputer, ToPhone};
+use crate::remote::wire::{Entry, Has, NewsKind, Notice, SPEAKS, ToComputer, ToPhone};
 use does::OnItsWay;
 
 /// The threads that are only on this phone have numbers from here on: one that
@@ -46,19 +49,27 @@ pub(crate) struct State {
     pub(crate) version: SharedString,
     /// It is being paired, or why the last try came to nothing.
     pub(crate) pairing: Pairing,
-    /// When this app started, by the system's clock: all that the computer tells
-    /// is in that.
+    /// When this app started, by the clock of the computer: all that it tells is in
+    /// that.
     epoch: Millis,
+    /// How far that clock is ahead of this phone's; none before the computer told in
+    /// this run, and it is taken for the same.
+    ahead: Option<Millis>,
+    /// How far its app understands this one.
+    speaks: Option<u32>,
     /// The run of its app that the copy is of.
     run: u64,
     /// The documents as it told them last, and those of a line that begins,
     /// until all of them were told.
     docs: Docs,
-    begins: Option<Docs>,
+    begins: Option<Begins>,
     /// They were told since the line is there.
     is_told: bool,
     /// What is had of what was said in the threads.
     said: BTreeMap<ThreadId, Told>,
+    /// The run that each shows: one may be behind for as long as something is on
+    /// its way in it.
+    shows: BTreeMap<ThreadId, u64>,
     /// How many entries each has on the computer, where that is known.
     lengths: BTreeMap<ThreadId, u32>,
     /// The last line of each agent.
@@ -75,6 +86,13 @@ pub(crate) struct State {
     /// Something of [`Kept`], or of the documents, is another by now.
     unkept: bool,
     is_new: bool,
+}
+
+/// What was told so far on a line that begins, and by which run.
+#[derive(Debug, Default)]
+struct Begins {
+    run: u64,
+    docs: Docs,
 }
 
 /// Up to where a conversation is had.
@@ -120,12 +138,23 @@ struct Left {
     asked: bool,
 }
 
-/// What a phone keeps for its next run, beside the documents and the drafts.
+/// The run that the documents are of, kept with them as one of the phone's own.
+const RUN: &str = "run";
+
+fn run_of(of: &Fields) -> Option<u64> {
+    of.get(RUN)?.as_u64()
+}
+
+/// From how much on two clocks are not the same: less may be how long the line
+/// took to tell.
+const CLOCKS_DIFFER: Millis = 10_000;
+
+/// What a phone keeps for its next run, beside the documents, with the run they
+/// are of, and the drafts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Kept {
     paired: Option<Computer>,
-    run: u64,
     acts: List<OnItsWay>,
     /// The files in drafts that are on the computer.
     theirs: Vec<String>,
@@ -369,6 +398,19 @@ impl State {
         self.does.starts_over();
     }
 
+    /// When this app started, as the computer's clock tells. What was told by
+    /// another is told anew.
+    fn began_at(&mut self, epoch: Millis) {
+        let ahead = self.ahead.get_or_insert_default();
+        let by = epoch - self.epoch;
+        if by.abs() >= CLOCKS_DIFFER {
+            self.epoch = epoch;
+            *ahead += by;
+            self.said.clear();
+            self.open = None;
+        }
+    }
+
     /// The thread is to be told from nothing: what is here of it is not what
     /// the computer has.
     fn open_anew(&mut self, id: ThreadId) {
@@ -400,7 +442,7 @@ impl Model {
     pub(crate) fn restore_computer(&mut self, kept: Kept, docs: Docs, epoch: Millis) {
         let mut of = State {
             paired: kept.paired,
-            run: kept.run,
+            run: docs.get(RUN).and_then(run_of).unwrap_or_default(),
             docs,
             epoch,
             ..State::default()
@@ -425,7 +467,6 @@ impl Model {
         let theirs = drafts.filter(|file| of.does.theirs.iter().any(|of| of == file.as_str()));
         Some(Kept {
             paired: of.paired.clone(),
-            run: of.run,
             acts: of.does.acts.clone().into(),
             theirs: theirs.map(ToString::to_string).collect(),
         })
@@ -435,11 +476,18 @@ impl Model {
         Some(&self.computer.as_ref()?.docs)
     }
 
-    /// The system's clock was set: every time the computer told is anew.
+    /// The system's clock was set: every time the computer told is anew, as long as
+    /// its own clock is taken for the same.
     pub(super) fn computers_clock_set(&mut self, by: Millis) {
         let Some(of) = &mut self.computer else {
             return;
         };
+        if let Some(ahead) = &mut of.ahead {
+            // That of the computer is what it was.
+            *ahead -= by;
+            self.take_docs(0);
+            return;
+        }
         of.epoch += by;
         if let Some(open) = of.open {
             of.open_anew(open);
@@ -472,6 +520,7 @@ impl Model {
         if let Some(of) = &mut self.computer {
             *of = State {
                 epoch: of.epoch,
+                ahead: of.ahead,
                 ..State::default()
             };
         }
@@ -504,7 +553,7 @@ impl Model {
             }
             Heard::Came => {
                 of.starts_over();
-                of.begins = Some(Docs::default());
+                of.begins = Some(Begins::default());
                 of.line = Line::There(Way::default());
                 Vec::new()
             }
@@ -549,10 +598,21 @@ impl Model {
             return Reach::Nothing.into();
         };
         match told {
-            ToPhone::Hello { app, name, run, .. } => {
+            ToPhone::Hello {
+                app,
+                name,
+                speaks,
+                run,
+                clock,
+            } => {
                 of.version = app.into();
-                of.unkept |= of.run != run;
-                of.run = run;
+                of.speaks = Some(speaks);
+                if let Some(begins) = &mut of.begins {
+                    begins.run = run;
+                }
+                if let Some(clock) = clock {
+                    of.began_at(clock - now);
+                }
                 if let Some(paired) = of.paired.as_mut().filter(|of| of.name != name) {
                     paired.name = name;
                     of.unkept = true;
@@ -562,7 +622,7 @@ impl Model {
             ToPhone::Is(changes) => {
                 if let Some(begins) = &mut of.begins {
                     for change in changes {
-                        begins.take(change);
+                        begins.docs.take(change);
                     }
                     return Reach::Nothing.into();
                 }
@@ -579,8 +639,11 @@ impl Model {
                 effects.into()
             }
             ToPhone::Whole => {
-                if let Some(docs) = of.begins.take() {
+                if let Some(Begins { run, mut docs }) = of.begins.take() {
+                    docs.is(RUN, [(RUN.to_owned(), run.into())].into_iter().collect());
                     of.docs = docs;
+                    // What the user did before saw the one before.
+                    of.run = run;
                     of.is_new = true;
                 }
                 of.is_told = true;
@@ -653,15 +716,21 @@ pub(crate) fn is_there(model: &Model) -> bool {
     model.computer.as_ref().is_some_and(State::is_there)
 }
 
-/// The thread whose names are asked for as they are wanted for the one that is
-/// typed in: one that is only here is not known there, but another in its folder
-/// may be.
-pub(crate) fn names_known_in(model: &Model) -> Option<ThreadId> {
-    let id = super::hints::typed_in(model)?;
-    let project = model.desk(id)?.project;
-    let mut there = model.threads.values().filter(|of| of.id.0 < OWN_THREADS);
-    let known = there.find(|of| of.desk.project == project).map(|of| of.id);
-    if id.0 < OWN_THREADS { Some(id) } else { known }
+/// Which of the two apps is to be updated, where they do not know all that the
+/// other says.
+pub(crate) fn is_behind(model: &Model) -> Option<&'static str> {
+    let there = model.computer.as_ref()?.speaks?;
+    match there.cmp(&SPEAKS) {
+        Ordering::Equal => None,
+        Ordering::Greater => Some(
+            "618code on the computer is newer than on this phone. \
+            Update it here, or some things are missing.",
+        ),
+        Ordering::Less => Some(
+            "618code on the computer is older than on this phone. \
+            Update it there, or some things do not work.",
+        ),
+    }
 }
 
 /// How much was left out of an entry, and whether that is on its way.
