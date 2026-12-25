@@ -222,6 +222,7 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let Shortened {
         begins,
+        is_cut,
         more,
         ends,
         rest,
@@ -254,7 +255,13 @@ fn shortened(thread: ThreadId, id: EntryId, short: Shortened, flip: impl Fn() + 
         );
     view()
         .w_full()
-        .child(spoken(begins))
+        .child(spoken(move || {
+            if is_cut && !unfolded.get() {
+                format!("{begins}\u{2026}").into()
+            } else {
+                begins.clone()
+            }
+        }))
         .child(row)
         .child(spoken(move || {
             if unfolded.get() {

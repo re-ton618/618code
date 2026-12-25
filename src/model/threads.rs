@@ -118,7 +118,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 && let Some((name, rest)) = commands::own(model, id)
             {
                 if let Some(desk) = model.desk_mut(id) {
-                    desk.draft.change(String::new());
+                    desk.draft.files = desk.draft.take().files;
                 }
                 return model.run(now, id, &name, &rest).into();
             }
@@ -140,7 +140,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let Some(desk) = model.desk_mut(id) else {
                 return Reach::Nothing.into();
             };
-            let draft = std::mem::take(&mut desk.draft);
+            let draft = desk.draft.take();
             effects.extend(model.send(now, id, draft));
             effects
         }

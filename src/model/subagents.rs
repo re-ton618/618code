@@ -95,8 +95,8 @@ impl Model {
                     text: text.to_string(),
                     ..Draft::default()
                 };
-                let typed = std::mem::replace(&mut thread.desk.draft, refused);
-                thread.desk.draft.append(typed);
+                let typed = std::mem::take(&mut thread.desk.draft);
+                thread.desk.draft = Draft::join([refused], typed);
                 if let Some(parent) = &mut thread.parent {
                     parent.refused = Some(why);
                 }
@@ -146,7 +146,7 @@ impl Model {
         let thread = self.threads.get_mut(&id)?;
         let parent = thread.parent.as_mut()?;
         parent.refused = None;
-        let text = std::mem::take(&mut thread.desk.draft).whole().into_owned();
+        let text = thread.desk.draft.take().whole().into_owned();
         Some(parent.order(SubagentOrder::Tell(text.into())))
     }
 
@@ -164,6 +164,7 @@ impl Model {
                 thread.conversation = Conversation::default();
                 thread.spent = Spent::default();
                 thread.view = chat::View::default();
+                thread.desk.draft.recalled = None;
             }
         }
         effects

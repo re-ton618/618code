@@ -157,7 +157,7 @@ impl Model {
             return Vec::new();
         };
         // What was there already comes along, and is not sent.
-        let mut draft = std::mem::take(&mut desk.draft);
+        let mut draft = desk.draft.take();
         if !text.is_empty() {
             draft.change(text.to_owned());
         }

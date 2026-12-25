@@ -30,6 +30,22 @@ impl Draft {
     }
 }
 
+impl Thread {
+    /// How many messages there are to recall.
+    pub(super) fn said(&self) -> usize {
+        messages(self).count()
+    }
+
+    /// The past was read, before the messages that were `known`: what an
+    /// arrow brought is as much further on.
+    pub(super) fn recall_from(&mut self, known: usize) {
+        let more = self.said() - known;
+        if let Some(recalled) = &mut self.desk.draft.recalled {
+            recalled.at += more;
+        }
+    }
+}
+
 impl Model {
     /// An arrow was pressed: up for less than 0.
     pub(super) fn recall(&mut self, id: ThreadId, by: isize) -> Vec<Effect> {

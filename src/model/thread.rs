@@ -238,6 +238,7 @@ impl Thread {
             }
         };
         self.known = Known::Whole;
+        let known = self.said();
         let changed_at = self.changed_at;
         for past in past {
             match past {
@@ -274,6 +275,7 @@ impl Thread {
                 }
             }
         }
+        self.recall_from(known);
         // It is no news.
         self.seen();
         self.changed_at = changed_at;
@@ -319,9 +321,7 @@ impl Thread {
         }
         let typed = std::mem::take(&mut self.desk.draft);
         let waited = self.queue.drain(..).map(|queued| queued.draft);
-        for draft in waited.chain([typed]) {
-            self.desk.draft.append(draft);
-        }
+        self.desk.draft = Draft::join(waited, typed);
     }
 
     /// What the user has not answered yet, the last asked first.

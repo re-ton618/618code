@@ -24,7 +24,7 @@ fn a_long_paste_is_a_cell_over_the_field_and_is_sent_whole() {
     app.paste(FIELD, &PasteEvent::new("a short one, ")).unwrap();
     app.paste(FIELD, &PasteEvent::new(lines(84))).unwrap();
     app.wait_for("text:Pasted, 84 lines").unwrap();
-    assert_eq!(typed(&app), "Look: a short one, \u{2460}");
+    assert_eq!(typed(&app), "Look: a short one, \u{24f5}");
 
     // It is there again after its tab was hidden.
     app.press("role:tab >> text:Move sessions to Redis")
@@ -99,4 +99,17 @@ fn the_arrows_are_the_menus_while_it_is_open() {
     app.press_key("down").unwrap();
     app.press_key("up").unwrap();
     assert_eq!(typed(&app), "/");
+}
+
+#[test]
+fn a_message_that_is_cut_in_a_line_is_as_it_was_once_unfolded() {
+    let mut app = open(&[8]);
+    app.paste(FIELD, &PasteEvent::new("x".repeat(3_000)))
+        .unwrap();
+    app.press("label:Send").unwrap();
+    app.wait_for("text:/^x+\u{2026}$/").unwrap();
+    app.press("label:2200 more characters").unwrap();
+    app.wait_for("text:/^x{2600}$/").unwrap();
+    app.wait_for("text:/^x{400}$/").unwrap();
+    assert_eq!(count(&app, "text:/x\u{2026}$/"), 0);
 }

@@ -117,3 +117,39 @@ fn a_message_that_is_sent_again_is_the_last_one() {
     arrow(&mut model, UP);
     assert_eq!(text(&model), "/compact");
 }
+
+#[test]
+fn the_arrows_go_on_from_there_once_the_past_is_read() {
+    use crate::agent::{Event, Past, Report};
+    use crate::model::thread::Known;
+
+    let mut model = crate::testing::world();
+    let thread = model.threads.get_mut(&BUSY).unwrap();
+    thread.conversation = Default::default();
+    thread.known = Known::Reading;
+    say(&mut model, "First");
+    say(&mut model, "Second");
+    arrow(&mut model, UP);
+    let past = ["Old", "Older still"].map(|text| Past::Prompt {
+        at: 0,
+        text: text.into(),
+    });
+    let report = Report {
+        thread: BUSY,
+        at: 0,
+        event: Event::Remembered(Ok(past.into())),
+    };
+    update(&mut model, 0, Message::Agents(vec![report]));
+    for (by, there) in [
+        (UP, "First"),
+        (UP, "Older still"),
+        (UP, "Old"),
+        (DOWN, "Older still"),
+        (DOWN, "First"),
+        (DOWN, "Second"),
+        (DOWN, ""),
+    ] {
+        arrow(&mut model, by);
+        assert_eq!(text(&model), there);
+    }
+}

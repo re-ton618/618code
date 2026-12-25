@@ -1,5 +1,5 @@
 //! Text that was pasted in a message box and is too long to look at there:
-//! it is folded. In the box a mark stands in its place ([`marks`]), one
+//! it is folded. In the box a mark stands in its place ([`MARKS`]), one
 //! letter, so that the caret, a deletion and undo take it as a whole. What it
 //! stands for is told over the box, where it opens again too, and goes to the
 //! agent in its place ([`Draft::message`]).
@@ -56,12 +56,13 @@ impl Paste {
     }
 }
 
-/// The numbers in circles, from 1 to 50.
-fn marks() -> impl Iterator<Item = char> {
-    ('\u{2460}'..='\u{2473}')
-        .chain('\u{3251}'..='\u{325f}')
-        .chain('\u{32b1}'..='\u{32bf}')
-}
+/// The numbers in two circles, from 1 to 10: fonts have them, and nobody
+/// writes with them. A mark is told from the user's own text by its letter
+/// alone, so one that people use, as those in one circle, will not do.
+const MARKS: [char; 10] = [
+    '\u{24f5}', '\u{24f6}', '\u{24f7}', '\u{24f8}', '\u{24f9}', '\u{24fa}', '\u{24fb}', '\u{24fc}',
+    '\u{24fd}', '\u{24fe}',
+];
 
 fn is_longer(text: &str, lines: usize, letters: usize) -> bool {
     text.lines().nth(lines).is_some() || text.chars().nth(letters).is_some()
@@ -123,35 +124,46 @@ impl Draft {
         folded
     }
 
-    /// Writes `other` under what is there, its files with those that are.
-    pub(super) fn append(&mut self, other: Self) {
-        let mut moved = Vec::new();
-        for paste in other.folded() {
-            let taken = self.text.contains(paste.mark) || self.paste(paste.mark).is_some();
-            let mark = if taken {
-                self.free_mark(&other.text)
-            } else {
-                Some(paste.mark)
-            };
-            if let Some(mark) = mark {
-                let paste = paste.clone();
-                self.pastes.push(Paste { mark, ..paste });
+    /// Takes the draft to be sent. A paste that is not in its text stays:
+    /// its mark may still be on its way to the field.
+    pub(super) fn take(&mut self) -> Self {
+        let text = &self.text;
+        let stays = |paste: &mut Paste| !text.contains(paste.mark);
+        let pastes = self.pastes.extract_if(.., stays).collect();
+        let left = Self {
+            pastes,
+            ..Self::default()
+        };
+        std::mem::replace(self, left)
+    }
+
+    /// The drafts under one another, of which `typed` is in the field.
+    pub(super) fn join(over: impl IntoIterator<Item = Self>, mut typed: Self) -> Self {
+        let last = typed.take();
+        let drafts: Vec<_> = over.into_iter().chain([last]).collect();
+        // Each has marks of its own, which may be the same.
+        let own: String = drafts.iter().map(Self::whole).collect();
+        let mut joined = typed;
+        for draft in drafts {
+            let mut marks = Vec::new();
+            for paste in draft.folded() {
+                marks.push((paste.mark, joined.keep(paste.text.clone(), &own)));
             }
-            moved.push((paste.mark, mark));
-        }
-        if !other.text.trim().is_empty() {
-            if !self.text.is_empty() {
-                self.text.push_str("\n\n");
-            }
-            self.text.push_str(&other.replaced(|paste, to| {
-                let mark = moved.iter().find(|(of, _)| *of == paste.mark);
-                match mark.and_then(|(_, to)| *to) {
-                    Some(mark) => to.push(mark),
-                    None => to.push_str(&paste.text),
+            if !draft.text.trim().is_empty() {
+                if !joined.text.is_empty() {
+                    joined.text.push_str("\n\n");
                 }
-            }));
+                joined.text.push_str(&draft.replaced(|paste, to| {
+                    let mark = marks.iter().find(|(of, _)| *of == paste.mark);
+                    match mark.and_then(|(_, mark)| *mark) {
+                        Some(mark) => to.push(mark),
+                        None => to.push_str(&paste.text),
+                    }
+                }));
+            }
+            joined.files.extend(draft.files);
         }
-        self.files.extend(other.files);
+        joined
     }
 
     fn paste(&self, mark: char) -> Option<&Paste> {
@@ -173,17 +185,34 @@ impl Draft {
         Cow::Owned(whole)
     }
 
-    /// A mark that stands for nothing here, nor is in `other`.
-    fn free_mark(&self, other: &str) -> Option<char> {
-        let is_free = |mark: &char| {
-            !self.text.contains(*mark) && !other.contains(*mark) && self.paste(*mark).is_none()
+    /// Keeps a paste under a mark that is in no text here, nor in `other`.
+    /// None where all are in use.
+    fn keep(&mut self, text: SharedString, other: &str) -> Option<char> {
+        let is_free = |draft: &Self, mark: &char| {
+            let is_in = |paste: &Paste| paste.mark == *mark || paste.text.contains(*mark);
+            !draft.text.contains(*mark)
+                && !text.contains(*mark)
+                && !other.contains(*mark)
+                && !draft.pastes.iter().any(is_in)
         };
-        marks().find(is_free)
+        let mut mark = MARKS.into_iter().find(|mark| is_free(self, mark));
+        while mark.is_none() {
+            // Undo no longer brings back the one that was taken out first.
+            let out = |paste: &Paste| !self.text.contains(paste.mark);
+            let first = self.pastes.iter().position(out)?;
+            self.pastes.remove(first);
+            mark = MARKS.into_iter().find(|mark| is_free(self, mark));
+        }
+        self.pastes.push(Paste::new(mark?, text));
+        mark
     }
 
     /// Folds what is pasted, if it is long; its mark is yet to be written.
     fn fold(&mut self, pasted: &str) -> Option<char> {
-        if pasted.trim().is_empty() || !is_longer(pasted, MOST_LINES, MOST_LETTERS) {
+        // With a mark in it, it was cut out of the box and goes back.
+        let was_here = pasted.chars().any(|letter| self.paste(letter).is_some());
+        let is_long = is_longer(pasted, MOST_LINES, MOST_LETTERS);
+        if was_here || !is_long || pasted.trim().is_empty() {
             return None;
         }
         // The same once more, after undo or a removal.
@@ -192,9 +221,7 @@ impl Draft {
         if let Some(paste) = self.pastes.iter().find(again) {
             return Some(paste.mark);
         }
-        let mark = self.free_mark("")?;
-        self.pastes.push(Paste::new(mark, text.into()));
-        Some(mark)
+        self.keep(text.into(), "")
     }
 }
 
@@ -244,6 +271,8 @@ impl Model {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Shortened {
     pub(crate) begins: SharedString,
+    /// That ends within a line.
+    pub(crate) is_cut: bool,
     /// How much is not shown: "76 more lines".
     pub(crate) more: SharedString,
     pub(crate) ends: SharedString,
@@ -277,15 +306,16 @@ pub(crate) fn shortened(said: &str) -> Option<Shortened> {
         1 => format!("{} more characters", hidden.chars().count()),
         lines => format!("{lines} more lines"),
     };
-    // Cut within a line it says so.
-    let cut = |at: usize| !rest[..at].ends_with('\n');
-    let dots = |cut: bool| if cut { "\u{2026}" } else { "" };
-    let begins = format!("{}{}", &said[..head], dots(!rest.starts_with('\n')));
-    let ends = format!("{}{}", dots(cut(tail)), &rest[tail..]);
+    let dots = if rest[..tail].ends_with('\n') {
+        ""
+    } else {
+        "\u{2026}"
+    };
     Some(Shortened {
-        begins: begins.into(),
+        begins: said[..head].to_owned().into(),
+        is_cut: !rest.starts_with('\n'),
         more: more.into(),
-        ends: ends.into(),
+        ends: format!("{dots}{}", &rest[tail..]).into(),
         rest: rest.strip_prefix('\n').unwrap_or(rest).to_owned().into(),
     })
 }

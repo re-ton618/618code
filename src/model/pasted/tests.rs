@@ -59,7 +59,7 @@ fn long_pastes_are_folded_and_go_out_whole_where_they_were() {
     paste(&mut model, RESTING, " and this ");
     paste(&mut model, RESTING, &second);
     let of = draft(&model, RESTING);
-    assert_eq!(of.text, "Why this: \u{2460} and this \u{2461}");
+    assert_eq!(of.text, "Why this: \u{24f5} and this \u{24f6}");
     assert_eq!(
         of.in_short(),
         "Why this: [Pasted, 84 lines] and this [Pasted, 20k characters]"
@@ -87,8 +87,8 @@ fn a_paste_comes_back_with_its_mark_after_undo() {
     typed(&mut model, RESTING, "");
     paste(&mut model, RESTING, &second);
     // Another does not take the mark, which would bring back the wrong one.
-    assert_eq!(draft(&model, RESTING).text, "\u{2461}");
-    typed(&mut model, RESTING, "\u{2460}");
+    assert_eq!(draft(&model, RESTING).text, "\u{24f6}");
+    typed(&mut model, RESTING, "\u{24f5}");
     assert_eq!(draft(&model, RESTING).whole(), first);
 }
 
@@ -99,11 +99,11 @@ fn a_paste_opens_in_its_place_or_goes() {
     typed(&mut model, RESTING, "\u{1f600} ");
     paste(&mut model, RESTING, &first);
     paste(&mut model, RESTING, &second);
-    field(&mut model, FieldMessage::Opened(RESTING, '\u{2460}'));
+    field(&mut model, FieldMessage::Opened(RESTING, '\u{24f5}'));
     let of = draft(&model, RESTING);
-    assert_eq!(of.text, format!("\u{1f600} {first}\u{2461}"));
+    assert_eq!(of.text, format!("\u{1f600} {first}\u{24f6}"));
     assert_eq!(of.folded().len(), 1);
-    field(&mut model, FieldMessage::Removed(RESTING, '\u{2461}'));
+    field(&mut model, FieldMessage::Removed(RESTING, '\u{24f6}'));
     assert_eq!(draft(&model, RESTING).whole(), format!("\u{1f600} {first}"));
 }
 
@@ -120,7 +120,7 @@ fn what_waited_comes_back_with_the_pastes_of_each_message() {
     }
     threads(&mut model, ThreadMessage::Stopped(BUSY));
     let of = draft(&model, BUSY);
-    assert_eq!(of.text, "0: \u{2460}\n\n1: \u{2461}\n\n2: \u{2462}");
+    assert_eq!(of.text, "0: \u{24f5}\n\n1: \u{24f6}\n\n2: \u{24f7}");
     let [a, b, c] = &texts;
     assert_eq!(of.whole(), format!("0: {a}\n\n1: {b}\n\n2: {c}"));
 
@@ -135,7 +135,7 @@ fn what_waited_comes_back_with_the_pastes_of_each_message() {
         event: ended,
     };
     update(&mut model, 0, Message::Agents(vec![report]));
-    typed(&mut model, BUSY, "\u{2460}");
+    typed(&mut model, BUSY, "\u{24f5}");
     assert_eq!(draft(&model, BUSY).whole(), *a);
 }
 
@@ -180,6 +180,112 @@ fn a_long_message_shows_how_it_begins_and_ends() {
     let said = format!("{}\u{e4}", "x".repeat(20_000));
     let short = shortened(&said).unwrap();
     assert_eq!(short.more.as_str(), "19201 more characters");
-    assert!(short.begins.ends_with("x\u{2026}"));
+    assert!(short.is_cut && short.begins.ends_with('x'));
+    assert_eq!(format!("{}{}", short.begins, short.rest), said);
     assert!(short.ends.starts_with("\u{2026}x") && short.ends.ends_with('\u{e4}'));
+}
+
+/// Numbers in circles are the user's own, wherever they come from.
+const OWN: &str = "see \u{2460} above, then \u{2461}";
+
+#[test]
+fn a_letter_of_the_users_is_never_a_paste() {
+    let log = lines("log", 20);
+    let own = format!("{OWN}\n{}", lines("a", 20));
+
+    // In a paste that is opened.
+    let mut model = crate::testing::world();
+    paste(&mut model, RESTING, &own);
+    let mark = draft(&model, RESTING).folded()[0].mark;
+    field(&mut model, FieldMessage::Opened(RESTING, mark));
+    assert_eq!(told(&mut model, RESTING), own);
+
+    // In a short one after a long one, there or taken out.
+    for removed in [false, true] {
+        let mut model = crate::testing::world();
+        paste(&mut model, RESTING, &log);
+        if removed {
+            let mark = draft(&model, RESTING).folded()[0].mark;
+            field(&mut model, FieldMessage::Removed(RESTING, mark));
+        }
+        paste(&mut model, RESTING, OWN);
+        let before = if removed { "" } else { &log };
+        assert_eq!(told(&mut model, RESTING), format!("{before}{OWN}"));
+    }
+
+    // Typed, as a paste that waited comes back.
+    let mut model = crate::testing::world();
+    paste(&mut model, BUSY, &log);
+    threads(&mut model, ThreadMessage::Sent(BUSY));
+    typed(&mut model, BUSY, OWN);
+    threads(&mut model, ThreadMessage::Stopped(BUSY));
+    assert_eq!(draft(&model, BUSY).whole(), format!("{log}\n\n{OWN}"));
+}
+
+#[test]
+fn what_is_told_to_a_new_thread_is_unfolded_once() {
+    let mut model = crate::testing::world();
+    let own = format!("{OWN} \u{24f5}\n{}", lines("a", 20));
+    let tab = crate::model::tabs::Kind::Thread(RESTING);
+    model.show(crate::model::WindowId::MAIN, tab);
+    typed(&mut model, RESTING, "/new ");
+    paste(&mut model, RESTING, &own);
+    let text = format!("/new {}", draft(&model, RESTING).folded()[0].mark);
+    typed(&mut model, RESTING, &text);
+    assert_eq!(told(&mut model, RESTING), own.trim_end());
+}
+
+#[test]
+fn a_paste_on_its_way_to_the_field_outlives_what_is_sent_or_given_back() {
+    let log = lines("log", 20);
+    let paste_of = |model: &mut Model| {
+        let pasted = FieldMessage::Pasted(BUSY, log.clone());
+        let effects = update(model, 0, Message::Field(pasted)).effects;
+        let [Effect::Write(_, written)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        written.text.clone()
+    };
+    for sent in ["Go", "/effort high"] {
+        let mut model = crate::testing::world();
+        typed(&mut model, BUSY, sent);
+        let mark = paste_of(&mut model);
+        threads(&mut model, ThreadMessage::Sent(BUSY));
+        typed(&mut model, BUSY, &mark);
+        assert_eq!(draft(&model, BUSY).whole(), log, "{sent}");
+    }
+
+    let mut model = crate::testing::world();
+    paste(&mut model, BUSY, &lines("a", 20));
+    threads(&mut model, ThreadMessage::Sent(BUSY));
+    let mark = paste_of(&mut model);
+    threads(&mut model, ThreadMessage::Stopped(BUSY));
+    typed(&mut model, BUSY, &mark);
+    assert_eq!(draft(&model, BUSY).whole(), log);
+}
+
+#[test]
+fn what_is_cut_from_the_box_goes_back_with_its_pastes() {
+    let mut model = crate::testing::world();
+    let log = lines("log", 20);
+    paste(&mut model, RESTING, &log);
+    let mark = draft(&model, RESTING).text.clone();
+    // Long enough to be folded itself.
+    let cut = format!("{}{mark}", lines("typed", 20));
+    typed(&mut model, RESTING, "");
+    paste(&mut model, RESTING, &cut);
+    assert_eq!(
+        draft(&model, RESTING).whole(),
+        format!("{}{log}", lines("typed", 20))
+    );
+}
+
+#[test]
+fn a_mark_is_free_again_once_all_were_used() {
+    let mut model = crate::testing::world();
+    for at in 0..60 {
+        typed(&mut model, RESTING, "");
+        paste(&mut model, RESTING, &lines(&format!("log {at}"), 20));
+        assert_eq!(draft(&model, RESTING).folded().len(), 1, "{at}");
+    }
 }
