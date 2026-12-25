@@ -5,8 +5,8 @@
 //! something in that terminal since, it asks before it ends that. What else there is to
 //! do is in the menu of the secondary button.
 //!
-//! Without a command it is a slim cell that asks for one, and only where the
-//! bar has room to spare: the project's menu in the sidebar does it too.
+//! Without a command the cell asks for one, and is there only where the bar
+//! has room to spare: the project's menu in the sidebar does it too.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -15,7 +15,7 @@ use super::Side;
 use crate::model::Message;
 use crate::model::terminals::run::Button;
 use crate::model::terminals::{Mark, Message as TerminalMessage};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH, square};
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, square};
 use crate::shell::run_command::{self, run_command};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
@@ -27,11 +27,8 @@ use crate::ui::{
 const MARK_GAP: f32 = 5.0;
 const ASKS_SIZE: f32 = 11.0;
 
-/// How wide the cell is, its edge included, where there is a command
-/// and where there is none.
-pub(super) const fn width(command: bool) -> f32 {
-    if command { BAR_CELL_WIDTH } else { MORE_WIDTH }
-}
+/// The cell, its edge included.
+pub(super) const WIDTH: f32 = BAR_CELL_WIDTH;
 
 /// The cell, which `button` tells what to show. It is there only while there
 /// is one.
@@ -65,11 +62,11 @@ fn asks(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
     let popup = Popup::new();
     let trigger = chrome_glyph(
         Icon::Play,
-        MORE_ICON_SIZE,
+        BAR_ICON_SIZE,
         "Give a command to run",
         Tone::Quiet,
     )
-    .w(px(width(false)))
+    .w(px(WIDTH))
     .style_when(
         move || popup.is_open(),
         |s| s.bg(move || theme().background),
@@ -96,7 +93,7 @@ fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
                 send(TerminalMessage::RunPressed(project));
             }
         })
-        .w(px(width(true)))
+        .w(px(WIDTH))
         .gap(px(MARK_GAP))
         .style_when(loud, |s| s.bg(tokens::failed_tint))
         .tooltip(hint(move || {
@@ -112,7 +109,7 @@ fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
                     .text_color(move || theme().destructive)
                     .into_element()
             } else if runs.get() {
-                glyph(Icon::Stop, MORE_ICON_SIZE, Tone::Quiet).into_element()
+                glyph(Icon::Stop, BAR_ICON_SIZE, Tone::Quiet).into_element()
             } else {
                 glyph(Icon::Play, BAR_ICON_SIZE, Tone::Quiet).into_element()
             }

@@ -590,3 +590,33 @@ fn at_half_a_screen_nothing_overlaps() {
     assert!(time_end <= end);
     assert!(width_of(&app, &format!("{first} >> text:/^[A-Z]/")) >= 20.0);
 }
+
+#[test]
+fn a_cell_with_only_an_icon_is_as_wide_as_it_is_tall() {
+    let square = |app: &Headless, label: &str| {
+        let cell = bounds(app, &format!("label:{label} >> nth=0")).size;
+        // One line of its own at most.
+        let line = cell.width.0 - cell.height.0;
+        assert!((0.0..=1.0).contains(&line), "{label}: {cell:?}");
+    };
+    let mut app = wide();
+    app.type_text("label:Search threads", "harbor").unwrap();
+    app.wait_for("label:Clear the search").unwrap();
+    for label in [
+        "Choose a profile for a new thread",
+        "Clear the search",
+        "Close tab",
+        "Open tab",
+        "Open in editor",
+        "Open in another editor",
+        "Give a command to run",
+    ] {
+        square(&app, label);
+    }
+    // Where it says what it does it is wider.
+    tiled(&mut app, 560.0);
+    square(&app, "New thread");
+    app.press("label:Terminals").unwrap();
+    app.wait_for("label:End terminal").unwrap();
+    square(&app, "End terminal");
+}

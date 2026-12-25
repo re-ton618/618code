@@ -16,7 +16,7 @@ use nsh_core::element::desktop::title_bar;
 use nsh_core::prelude::*;
 
 use self::search::{Place, search};
-use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH};
+use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE};
 use super::{DEFAULT_SIZE, Here, here};
 use crate::model::background::Message as BackgroundMessage;
 use crate::model::keybinds::Action;
@@ -35,7 +35,7 @@ const CELL_ICON_GAP: f32 = 6.0;
 const CELL_PADDING: f32 = 12.0;
 /// From this width of the bar on a new thread's cell says what it is, and
 /// the search has all of its room beside it.
-const LABEL_FROM: f32 = 640.0;
+const LABEL_FROM: f32 = 652.0;
 /// The cell at the bar's left end that macOS's traffic lights sit centered
 /// in, as wide as two of its cells.
 #[cfg(target_os = "macos")]
@@ -210,14 +210,16 @@ fn file_rows(here: Here, phones: Popup) -> Vec<AnyElement> {
 }
 
 /// Begins a thread, with what the last one here was begun with. It is only
-/// its icon where the bar has no room for more.
+/// its icon, in a square, where the bar has no room for more.
 fn new_thread(Here { store, window }: Here, labeled: Memo<bool>) -> impl IntoElement {
     let cell = button()
         .group()
         .h_full()
         .flex_shrink_0()
+        .min_w(px(BAR_CELL_WIDTH))
         .flex_row()
         .items_center()
+        .justify_center()
         .gap(px(CELL_ICON_GAP))
         .px(px(CELL_PADDING))
         .border_r_1()
@@ -234,11 +236,11 @@ fn profiles_menu(here: Here) -> impl IntoElement {
     bar_menu(
         chrome_glyph(
             Icon::ChevronDown,
-            MORE_ICON_SIZE,
+            BAR_ICON_SIZE,
             "Choose a profile for a new thread",
             Tone::Quiet,
         )
-        .w(px(MORE_WIDTH))
+        .w(px(BAR_CELL_WIDTH))
         .border_r_1()
         .border_color(move || theme().border),
         move || {
