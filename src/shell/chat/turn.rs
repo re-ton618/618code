@@ -172,7 +172,12 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
         says
     });
 
-    let label = move || says.with(|says| SharedString::from(format!("Turn: {}", says.join(", "))));
+    let label = move || {
+        says.with(|says| match &says[..] {
+            [] => SharedString::from("Turn"),
+            says => format!("Turn: {}", says.join(", ")).into(),
+        })
+    };
     let ended = hint(move || {
         let ended = format!("Ended {}", store.date(at.get()));
         let speed = how_fast(spent.speed).map(|speed| format!("\n{speed}"));

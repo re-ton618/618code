@@ -97,3 +97,22 @@ fn a_press_on_the_context_asks_what_fills_it_each_time_it_opens() {
     app.wait_for("text:/^Asking OMP/").unwrap();
     assert_eq!(asked(&fake), 1);
 }
+
+#[test]
+fn a_turn_without_figures_is_still_called_one() {
+    let (mut app, fake) = app(false);
+    let prompt = send(&mut app, &fake, AUDIO, "Go on");
+    for kind in ["start", "end"] {
+        fake.says(json!({
+            "type": format!("tool_execution_{kind}"), "toolCallId": "c", "toolName": "bash",
+            "args": { "command": "make" }, "result": { "content": [] }, "isError": false,
+        }));
+    }
+    fake.says(chunk("Done."));
+    fake.says(result(&prompt));
+    for figure in 0..4 {
+        turned(&mut app, figure, "Hidden");
+    }
+    app.wait_for("label:/^Turn$/").unwrap();
+    assert!(!app.shows("label:/^Turn: $/"));
+}

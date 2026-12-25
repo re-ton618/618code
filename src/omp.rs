@@ -162,6 +162,9 @@ struct Link {
     complaint: Option<String>,
     /// What fills the model's context is asked.
     asking: Asking,
+    /// What a command said meanwhile that may be the answer to that, or of
+    /// the user's command: the next response tells.
+    unread: Option<String>,
 }
 
 struct Message {
@@ -474,6 +477,7 @@ impl Omp {
             rests_since: now,
             complaint: None,
             asking: Asking::No,
+            unread: None,
         })
     }
 
@@ -670,7 +674,7 @@ impl Link {
                 return;
             }
             "command_output"
-                if self.parts_told(said["text"].as_str().unwrap_or_default(), tell) =>
+                if self.parts_told(now, said["text"].as_str().unwrap_or_default(), tell) =>
             {
                 return;
             }
@@ -808,6 +812,9 @@ impl Link {
             let why = said["error"].as_str().unwrap_or("OMP refused.");
             SharedString::from(why.to_owned())
         });
+        if id != PARTS {
+            self.unread_is_users(now, tell);
+        }
         match id {
             STATE => {
                 self.ready = true;

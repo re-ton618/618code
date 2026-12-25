@@ -142,8 +142,8 @@ fn where_there_is_no_answer_it_says_so() {
 
     // Another version may tell it in other words, which are not guessed.
     bench.order(asks());
-    assert!(!lost(&bench.says(output("Context: 12k of 1M"))));
-    assert!(lost(&bench.says(done("parts"))));
+    assert!(lost(&bench.says(output("Context: 12k of 1M"))));
+    assert_eq!(bench.says(done("parts")), []);
 
     bench.order(asks());
     let refused = json!({
@@ -176,4 +176,114 @@ fn a_question_outlives_a_process_that_gives_way_to_another() {
     bench.events();
     assert_eq!(bench.told(), ["prompt", "prompt"]);
     assert_eq!(bench.says(output(TOLD)), [told()]);
+}
+
+/// What OMP says where counting fails, and what other versions may say.
+const UNREAD: [&str; 3] = [
+    "Context usage is unavailable.",
+    "Context\nWindow: 200000\nUsed: 12000",
+    "Context window: 1,048,576 tokens (1% used)\n  Skills [█░] 0%  1,238 tokens",
+];
+
+#[test]
+fn an_answer_that_cannot_be_read_is_never_the_users() {
+    for unread in UNREAD {
+        let (mut bench, id) = Bench::prompted(setup());
+        bench.order(asks());
+        assert!(lost(&bench.says(output(unread))), "{unread}");
+        assert_eq!(bench.says(done("parts")), []);
+        assert_eq!(bench.says(result(&id, "completed")).len(), 1);
+
+        // OMP answers `/compact` first, and then goes on with it.
+        let (mut bench, id) = compacting();
+        bench.order(asks());
+        let mut events = bench.says(output(unread));
+        events.extend(bench.says(done("parts")));
+        assert!(lost(&events), "{unread}: {events:?}");
+        // What the command says itself still ends it.
+        let events = bench.says(output("Nothing to compact"));
+        assert!(
+            matches!(events[..], [Event::Printed(_), Event::TurnEnded(_)]),
+            "{id}: {events:?}"
+        );
+    }
+}
+
+/// One whose user sent `/compact`, which is under way, and the id of that.
+fn compacting() -> (Bench, String) {
+    let mut bench = Bench::new();
+    bench.order(Command::Prompt {
+        text: "/compact".into(),
+        files: Vec::new(),
+        setup: setup(),
+    });
+    bench.fake.is_ready("acme/one");
+    bench.events();
+    let id = Fake::prompt(&bench.fake.told()).unwrap();
+    bench.says(done(&id));
+    bench.says(json!({ "type": "manual_compaction_start" }));
+    (bench, id)
+}
+
+#[test]
+fn what_a_command_of_the_users_says_meanwhile_is_theirs() {
+    let says = "Nothing to compact (session too small)";
+    for (answer, read) in [(TOLD, true), (UNREAD[0], false), (UNREAD[1], false)] {
+        let (mut bench, _) = compacting();
+        bench.order(asks());
+        let mut events = bench.says(output(says));
+        events.extend(bench.says(output(answer)));
+        events.extend(bench.says(done("parts")));
+        let [printed, ended, parts] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!(*printed, Event::Printed(says.into()));
+        assert!(matches!(ended, Event::TurnEnded(_)));
+        assert!(matches!(parts, Event::ContextTold(told) if told.is_ok() == read));
+    }
+
+    // Another response comes first: it was not the answer.
+    let (mut bench, _) = compacting();
+    bench.order(asks());
+    assert_eq!(bench.says(output(says)), []);
+    let events = bench.says(json!({ "id": "effort", "type": "response", "success": true }));
+    assert!(matches!(
+        events[..],
+        [Event::Printed(_), Event::TurnEnded(_)]
+    ));
+    assert_eq!(bench.says(output(TOLD)), [told()]);
+}
+
+#[test]
+fn the_last_words_of_a_stopped_command_are_not_the_answer() {
+    let (mut bench, _) = compacting();
+    bench.order(Command::Stop);
+    bench.order(asks());
+    assert_eq!(bench.says(output("Compaction cancelled")), []);
+    assert_eq!(bench.says(output(TOLD)), [told()]);
+}
+
+#[test]
+fn figures_that_do_not_add_up_to_what_omp_says_are_not_shown() {
+    for (was, is) in [
+        ("Auto-compact buf", "Reserved        "),
+        ("  Free  ", "  Left  "),
+        (
+            "Messages         [░░░░░░░░░░░░░░░░░░░░░░░░] 0%",
+            "Messages  0%",
+        ),
+        ("(1% used)", "(40% used)"),
+        (" (1% used)", ""),
+    ] {
+        assert!(TOLD.contains(was));
+        let (mut bench, _) = Bench::prompted(setup());
+        bench.order(asks());
+        assert!(lost(&bench.says(output(&TOLD.replace(was, is)))), "{was}");
+    }
+    // What comes under the parts, of another setting, is none of them.
+    let (mut bench, _) = Bench::prompted(setup());
+    bench.order(asks());
+    let more =
+        "\nSnapcompact (estimated wire savings):\n  Estimated next request: ~9 tokens on the wire";
+    assert_eq!(bench.says(output(&format!("{TOLD}{more}"))), [told()]);
 }
