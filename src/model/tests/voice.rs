@@ -30,12 +30,12 @@ fn start(model: &Model, capture: u32) -> Order {
     Order::Start(capture, model.settings.voice.clone())
 }
 
-fn hear(model: &mut Model, now: Millis, capture: u32, news: News) -> Outcome {
+pub(super) fn hear(model: &mut Model, now: Millis, capture: u32, news: News) -> Outcome {
     let heard = voice(model, now, VoiceMessage::Heard(vec![(capture, news)]));
     unseen(model, heard)
 }
 
-fn ended(words: &str, error: Option<&str>) -> News {
+pub(super) fn ended(words: &str, error: Option<&str>) -> News {
     News::Ended {
         words: words.to_owned(),
         error: error.map(str::to_owned),
@@ -43,7 +43,7 @@ fn ended(words: &str, error: Option<&str>) -> News {
 }
 
 /// The thread is listened to as this capture.
-fn listen(model: &mut Model, thread: ThreadId, capture: u32) {
+pub(super) fn listen(model: &mut Model, thread: ThreadId, capture: u32) {
     let orders = press(model, thread);
     assert_eq!(orders.last(), Some(&start(model, capture)));
     hear(model, 0, capture, News::Recording);

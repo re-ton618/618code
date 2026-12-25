@@ -230,7 +230,7 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
         .element_ref(&store.pane(window, kind))
         .focusable(shown)
         .on_focus(move || {
-            store.writes(window, None);
+            store.types(window, None);
             focus();
         })
         .on_key_down(move |event: &KeyEvent| {
@@ -253,21 +253,25 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
         .overflow_hidden()
         .child(when(
             move || shown.get(),
-            move || match kind {
-                Kind::Thread(thread)
-                    if store.peek(|model| model.unread.title(thread).is_some()) =>
-                {
-                    strip("This thread was made by a newer 618code. It is kept for that one.")
-                        .border_b_1()
-                        .border_color(move || theme().border)
-                        .into_element()
+            move || {
+                // For its fields ([`crate::ui::Typing`]).
+                provide_context(kind);
+                match kind {
+                    Kind::Thread(thread)
+                        if store.peek(|model| model.unread.title(thread).is_some()) =>
+                    {
+                        strip("This thread was made by a newer 618code. It is kept for that one.")
+                            .border_b_1()
+                            .border_color(move || theme().border)
+                            .into_element()
+                    }
+                    Kind::Thread(thread) => chat::chat(thread).into_element(),
+                    Kind::Settings => settings::settings().into_element(),
+                    Kind::Agents => agents::agents().into_element(),
+                    Kind::File(id) => file::file(id).into_element(),
+                    Kind::Usage => usage::usage().into_element(),
+                    Kind::Capri => capri::capri().into_element(),
                 }
-                Kind::Thread(thread) => chat::chat(thread).into_element(),
-                Kind::Settings => settings::settings().into_element(),
-                Kind::Agents => agents::agents().into_element(),
-                Kind::File(id) => file::file(id).into_element(),
-                Kind::Usage => usage::usage().into_element(),
-                Kind::Capri => capri::capri().into_element(),
             },
         ))
 }

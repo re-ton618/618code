@@ -164,8 +164,26 @@ struct Handles {
     keyed: Stored<Option<Instant>>,
     /// Something in it has the keyboard.
     has_keyboard: Stored<bool>,
-    /// Whose message box had the keyboard last, until a pane took it.
-    wrote: Stored<Option<ThreadId>>,
+    /// The field that had the keyboard last, until a pane took it.
+    typed: Stored<Option<Typed>>,
+    /// It has it still, and not only had it.
+    types: Stored<bool>,
+    /// The search has it, or had it after that field.
+    searched: Stored<bool>,
+}
+
+/// A field that one types in, and the tab it is in.
+#[derive(Clone, Copy)]
+pub(crate) struct Typed {
+    /// None for the search, which is over all tabs.
+    pub(crate) tab: Option<Kind>,
+    pub(crate) field: ElementRef,
+}
+
+impl PartialEq for Typed {
+    fn eq(&self, other: &Self) -> bool {
+        self.tab == other.tab && self.field.node() == other.field.node()
+    }
 }
 
 /// What the store reaches of a tab, and what that is made under.

@@ -13,6 +13,7 @@
 //! always may do everything here, as nobody knows what comes under that. What
 //! it writes says who it is from.
 
+use super::aim::Aim;
 use super::aside::Shelf;
 use super::chat::Scroll;
 use super::chrome::Group;
@@ -115,7 +116,7 @@ impl Model {
             effects.extend(self.read(id));
         }
         let scroll = self.threads.get(&id).map(|of| of.view.scroll);
-        effects.extend(self.send(now, id, draft, way));
+        effects.extend(self.send(now, id, draft, way, Aim::Message));
         // The user may be reading there.
         if let Some(thread) = self.threads.get_mut(&id) {
             thread.view.scroll = scroll.unwrap_or(Scroll::End);

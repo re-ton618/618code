@@ -141,10 +141,10 @@ impl Model {
     /// Changes the draft of a thread whose field is not on screen.
     pub(super) fn write_unseen(&mut self, thread: ThreadId, written: Written) {
         let mut field = self.field.of(thread);
-        let Some(desk) = self.desk_mut(thread) else {
+        let Some(desk) = self.desk(thread) else {
             return;
         };
-        let mut draft = std::mem::take(&mut desk.draft.text);
+        let mut draft = desk.draft.text.clone();
         let Written {
             over, text, caret, ..
         } = written;
@@ -158,10 +158,7 @@ impl Model {
         let after = units(&draft[..from + text.len()]);
         let caret = caret.unwrap_or(after);
         field.selected = Some((caret, caret));
-        desk.draft.change(draft);
-        if let Some(of) = self.threads.get_mut(&thread) {
-            of.draft_changed();
-        }
+        self.type_in(thread, draft);
         self.field.fields.insert(thread, field);
     }
 }

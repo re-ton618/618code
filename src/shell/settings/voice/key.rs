@@ -9,7 +9,7 @@ use crate::model::voice::engines::{self, Keeping, Message as EngineMessage, Secr
 use crate::shell::settings::{CELL_PADDING, TEXT_SIZE};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{accent_button, button, edged, label_column_row, selection, warning_strip};
+use crate::ui::{Typing, accent_button, button, edged, label_column_row, selection, warning_strip};
 
 pub(super) const NO_KEY: &str =
     "This is not a key: there is a space in it. Paste only the key itself.";
@@ -84,6 +84,8 @@ pub(in crate::shell::settings) fn field(
     masked: bool,
     submit: impl Fn() + 'static,
 ) -> View {
+    let reach = element_ref();
+    let typing = Typing::new(reach);
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -96,6 +98,9 @@ pub(in crate::shell::settings) fn field(
         .focus_within(|s| s.bg(move || theme().card))
         .child(
             input()
+                .element_ref(&reach)
+                .on_focus(move || typing.begins())
+                .on_blur(move || typing.ends())
                 .label(label)
                 .value(typed)
                 .masked(masked)

@@ -10,6 +10,7 @@ use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::aim::Aimed;
 use super::aside::Aside;
 use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
@@ -260,6 +261,8 @@ impl Work {
                         .collect(),
                     recalled: None,
                     through_capri: false,
+                    // No question is open after a restart.
+                    aim: Aimed::default(),
                 },
                 setup: Setup {
                     profile: ProfileId(saved.profile),

@@ -7,7 +7,7 @@ use nsh_core::element::create_root;
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 
-use super::{Composer, Handles, PANE_LIT, PANES_SETTLE, Pane, Store};
+use super::{Composer, Handles, PANE_LIT, PANES_SETTLE, Pane, Store, Typed};
 use crate::model::keybinds::Action;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::windows::Message as WindowMessage;
@@ -28,7 +28,9 @@ impl Store {
                     lights: stored(0),
                     keyed: stored(None),
                     has_keyboard: stored(false),
-                    wrote: stored(None),
+                    typed: stored(None),
+                    types: stored(false),
+                    searched: stored(false),
                 })
             })
         })
@@ -183,29 +185,83 @@ impl Store {
         self.handles(window).has_keyboard.get()
     }
 
-    /// The thread's message box has the keyboard in the window; none where the
-    /// pane itself does.
-    pub(crate) fn writes(&self, window: WindowId, thread: Option<ThreadId>) {
-        self.handles(window).wrote.replace(thread);
+    /// The field has the keyboard in the window; none where a pane itself
+    /// does.
+    pub(crate) fn types(&self, window: WindowId, typed: Option<Typed>) {
+        let handles = self.handles(window);
+        let searches = typed.is_some_and(|typed| typed.tab.is_none());
+        handles.types.replace(typed.is_some());
+        handles.searched.replace(searches);
+        // What was typed in before the search has it back after.
+        if !searches {
+            handles.typed.replace(typed);
+        }
     }
 
-    /// The thread in front in the window, where its message box has the
-    /// keyboard or had it before a cell or something over the window took it.
-    pub(crate) fn wrote(&self, window: WindowId) -> Option<ThreadId> {
-        let thread = self.handles(window).wrote.get()?;
-        let front = self.peek(|model| model::select::focused(model, window));
-        (front == Some(Kind::Thread(thread))).then_some(thread)
+    /// The field has the keyboard no more.
+    pub(crate) fn typed(&self, window: WindowId, typed: Typed) {
+        // Another one may have told first that it has it.
+        if self.last_typed(window) == Some(typed) {
+            self.handles(window).types.replace(false);
+        }
+    }
+
+    /// Whether a field has the window's keyboard.
+    pub(crate) fn is_typed_in(&self, window: WindowId) -> bool {
+        self.handles(window).types.get()
+    }
+
+    fn last_typed(&self, window: WindowId) -> Option<Typed> {
+        let handles = self.handles(window);
+        if handles.searched.get() {
+            let field = handles.search;
+            return Some(Typed { tab: None, field });
+        }
+        handles.typed.get()
+    }
+
+    /// The field that has the window's keyboard or had it before a cell or
+    /// something over the window took it, where one can type in it: it is in
+    /// the tab in front, and no terminal is over that.
+    pub(crate) fn field_in_sight(&self, window: WindowId) -> Option<Typed> {
+        let typed = self.last_typed(window)?;
+        let in_front = self.peek(|model| {
+            let is = |tab| model::select::focused(model, window) == Some(tab);
+            typed.tab.is_none_or(is) && model::terminals::shown(model, window).is_none()
+        });
+        (in_front && typed.field.node().is_some()).then_some(typed)
     }
 
     /// Something that had the window's keyboard is over, the search or a
-    /// terminal: it goes back to where it was, the message box or the pane.
+    /// terminal: it goes back to where it was, a field or the pane.
     pub(crate) fn give_back(&self, window: WindowId) {
-        let Some(kind) = self.peek(|model| model::select::focused(model, window)) else {
+        self.handles(window).searched.replace(false);
+        if let Some(typed) = self.field_in_sight(window) {
+            self.give_back_to(window, typed, || true);
             return;
-        };
-        self.owner.run(|| match self.wrote(window) {
-            Some(thread) => self.focus_composer(thread),
-            None => self.focus_pane(window, kind),
+        }
+        let front = self.peek(|model| model::select::focused(model, window));
+        if let Some(kind) = front {
+            self.owner.run(|| self.focus_pane(window, kind));
+        }
+    }
+
+    /// Gives the field the keyboard on the next frame, if it is still the
+    /// last that had it and nothing else has it by then: `is_free` says so.
+    /// What had it meanwhile may be gone before that.
+    pub(crate) fn give_back_to(
+        &self,
+        window: WindowId,
+        typed: Typed,
+        is_free: impl Fn() -> bool + 'static,
+    ) {
+        let store = *self;
+        self.owner.run(|| {
+            request_animation_frame(move |_| {
+                if is_free() && store.field_in_sight(window) == Some(typed) {
+                    typed.field.focus();
+                }
+            });
         });
     }
 

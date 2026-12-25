@@ -26,6 +26,7 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
+pub(crate) mod aim;
 pub(crate) mod aside;
 pub(crate) mod background;
 pub(crate) mod bar;

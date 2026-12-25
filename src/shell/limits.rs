@@ -8,7 +8,7 @@ use crate::agent::{Agent, Limits};
 use crate::format;
 use crate::model::spending::{LEAST, MOST};
 use crate::theme as tokens;
-use crate::ui::{label_column_row, selection, strip, warning_strip};
+use crate::ui::{Typing, label_column_row, selection, strip, warning_strip};
 
 const TEXT_SIZE: f32 = 11.0;
 const CELL_PADDING: f32 = 10.0;
@@ -68,6 +68,8 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
     let written = |of: Option<f64>| of.map_or_else(String::new, format::amount);
     let typed = signal(written(of));
     let kept = stored(of);
+    let reach = element_ref();
+    let typing = Typing::new(reach);
     cell()
         .px(px(CELL_PADDING))
         .focus_within(|s| s.bg(move || theme().card))
@@ -81,6 +83,8 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
         )
         .child(
             input()
+                .element_ref(&reach)
+                .on_focus(move || typing.begins())
                 .label(format!("{name}, in dollars"))
                 .value(typed)
                 .max_length(LENGTH)
@@ -92,7 +96,10 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
                         set(amount);
                     }
                 })
-                .on_blur(move || typed.set(written(kept.get())))
+                .on_blur(move || {
+                    typing.ends();
+                    typed.set(written(kept.get()));
+                })
                 .placeholder("Never")
                 .placeholder_color(|| color(tokens::text_faint()))
                 .caret_color(|| color(theme().primary))

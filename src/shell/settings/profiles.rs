@@ -14,8 +14,8 @@ use crate::shell::model_list::model_list;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{
-    accent_button, cells, choice, chrome_text_button, edged, label_column_row, section_title,
-    selection, strip, warning_strip,
+    Typing, accent_button, cells, choice, chrome_text_button, edged, label_column_row,
+    section_title, selection, strip, warning_strip,
 };
 
 /// The longest a profile's name gets.
@@ -241,6 +241,8 @@ fn profile(id: ProfileId) -> View {
 fn name_field(name: SharedString, rename: impl Fn(SharedString) + 'static) -> View {
     let typed = signal(name.to_string());
     let kept = stored(name);
+    let reach = element_ref();
+    let typing = Typing::new(reach);
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -253,6 +255,8 @@ fn name_field(name: SharedString, rename: impl Fn(SharedString) + 'static) -> Vi
         .focus_within(|s| s.bg(move || theme().card))
         .child(
             input()
+                .element_ref(&reach)
+                .on_focus(move || typing.begins())
                 .label("Profile name")
                 .value(typed)
                 .max_length(NAME_LENGTH)
@@ -266,7 +270,10 @@ fn name_field(name: SharedString, rename: impl Fn(SharedString) + 'static) -> Vi
                         rename(name);
                     }
                 })
-                .on_blur(move || typed.set(kept.get().to_string()))
+                .on_blur(move || {
+                    typing.ends();
+                    typed.set(kept.get().to_string());
+                })
                 .placeholder("Name")
                 .placeholder_color(|| color(tokens::text_faint()))
                 .caret_color(|| color(theme().primary))

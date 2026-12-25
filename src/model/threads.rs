@@ -3,6 +3,7 @@
 
 use nsh_core::prelude::SharedString;
 
+use super::aim::{Aim, Aimed};
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
 use super::spending::CameTo;
@@ -100,17 +101,16 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::ReadAgain(id) => model.read(id).into_iter().collect(),
         Message::DraftChanged(target, text) => {
-            if let Some(thread) = model.threads.get_mut(&target) {
-                let (was, recalled) = thread.desk.draft.change(text);
+            if let Some((was, recalled)) = model.type_in(target, text) {
                 // A command that comes back is no reason to open the menu,
                 // which would keep the arrows.
                 if !recalled {
                     model.hints.typed(target, was);
                 }
-                if let Some(parent) = &mut thread.parent {
+                let thread = model.threads.get_mut(&target);
+                if let Some(parent) = thread.and_then(|of| of.parent.as_mut()) {
                     parent.refused = None;
                 }
-                thread.draft_changed();
             }
             let mut effects = vec![Effect::SaveWork];
             effects.extend(model.draft_changed(now, target));
@@ -132,7 +132,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::Sent(id) => return model.sent(now, id, Way::Set),
         Message::SentOther(id) => return model.sent(now, id, Way::Other),
-        Message::Prompted(id, draft) => model.send(now, id, draft, Way::Set),
+        Message::Prompted(id, draft) => model.send(now, id, draft, Way::Set, Aim::Message),
         Message::Unqueued(id, number) => {
             if let Some(thread) = model.threads.get_mut(&id) {
                 thread.queue.retain(|queued| queued.id != number);
@@ -533,6 +533,19 @@ impl Model {
             }
             return self.run(now, id, &name, &rest).into();
         }
+        if (self.voice.spells(id) || self.can_send(id)) && !self.keeps_aim(now, id) {
+            // What is spoken is written down, and waits as well.
+            self.keep_words(id);
+            let effects = if self.voice.spells(id) {
+                self.finish(id)
+            } else {
+                Vec::new()
+            };
+            return Outcome {
+                reach: Reach::Model,
+                effects,
+            };
+        }
         let (waits, mut effects) = self.send_waits(id, way);
         if waits {
             return effects.into();
@@ -548,25 +561,29 @@ impl Model {
             effects.push(effect);
             return effects.into();
         }
+        let aim = self.aim(id);
         let Some(desk) = self.desk_mut(id) else {
             return Reach::Nothing.into();
         };
         let mut draft = desk.draft.take();
+        draft.aim = Aimed::default();
         if self.threads.get(&id).is_some_and(Thread::is_side_questions) {
             draft = commands::asked(draft);
         }
         if !draft.is_empty() {
-            effects.extend(self.send(now, id, draft, way));
+            effects.extend(self.send(now, id, draft, way, aim));
         }
         effects.into()
     }
 
+    /// Sends it to what it is meant for.
     pub(super) fn send(
         &mut self,
         now: Millis,
         id: ThreadId,
         draft: Draft,
         way: Way,
+        aim: Aim,
     ) -> Vec<Effect> {
         let mut effects = Vec::new();
         let steers = self.steers(id, &draft, way);
@@ -577,8 +594,7 @@ impl Model {
         thread.view.scroll = chat::Scroll::default();
         thread.hears(aside::News::Said);
         effects.push(Effect::SaveWork);
-        let asks = thread.asks().map(|asked| asked.request);
-        if let Some(request) = asks.filter(|_| thread.known != Known::Reading) {
+        if let Aim::Answer(request) = aim {
             // The files stay for the next message.
             let text = draft.message();
             thread.desk.draft.files.extend(draft.files);

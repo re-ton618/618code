@@ -14,7 +14,7 @@ use crate::model::tabs::Kind;
 use crate::shell::Here;
 use crate::shell::parts::BAR_ICON_SIZE;
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, chrome_button, selection};
+use crate::ui::{Icon, Tone, Typing, chrome_button, selection};
 
 /// The cell, its edges included, where there is room for it.
 const WIDTH: f32 = 300.0;
@@ -118,8 +118,10 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
         }
     });
 
+    let reach = store.search(window);
+    let typing = Typing::new(reach);
     let field = input()
-        .element_ref(&store.search(window))
+        .element_ref(&reach)
         .label("Search threads")
         .value(query)
         .on_change(move |text: &str| change(text.to_owned()))
@@ -129,10 +131,14 @@ pub(super) fn search(here: Here, place: Memo<Place>) -> impl IntoElement {
             }
         })
         .on_focus(move || {
+            typing.begins();
             focused.set(true);
             dismissed.set(false);
         })
-        .on_blur(move || focused.set(false))
+        .on_blur(move || {
+            typing.ends();
+            focused.set(false);
+        })
         .on_submit(move |_: &str| {
             let at = picked.get_untracked();
             match found.with_untracked(|found| found.get(at).cloned()) {

@@ -1,8 +1,11 @@
 //! Where the keyboard is once something over the window is gone: in the
-//! message box, if it was there.
+//! field that had it last, if that is in sight, and else in none.
+
+use serde_json::json;
 
 use super::chat::open;
 use super::*;
+use crate::storage::SETTINGS_KEY;
 
 const FIELD: &str = "label:Message";
 
@@ -87,6 +90,71 @@ fn what_was_chosen_or_pressed_meanwhile_keeps_it() {
     seconds(&mut app, 1);
     app.press_char("z").unwrap();
     assert_eq!(typed(&app), before);
+}
+
+/// What is in these fields.
+fn all_typed<const N: usize>(app: &Headless, fields: [&str; N]) -> [String; N] {
+    fields.map(|field| app.screen().input_text(field).unwrap().unwrap().to_owned())
+}
+
+#[test]
+fn it_goes_back_to_whichever_field_had_it_last() {
+    const FIND: &str = "label:Find in the thread";
+    let mut app = open(&[8]);
+    app.set_viewport(size(px(1440.0), px(900.0))).unwrap();
+    app.type_text(FIELD, "One").unwrap();
+    app.press_key("ctrl+f").unwrap();
+    app.wait_for(FIND).unwrap();
+    seconds(&mut app, 1);
+    app.press_char("a").unwrap();
+    app.press("label:Usage limits").unwrap();
+    seconds(&mut app, 1);
+    app.press_key("escape").unwrap();
+    seconds(&mut app, 1);
+    app.press_char("b").unwrap();
+    assert_eq!(all_typed(&app, [FIELD, FIND]), ["One", "ab"]);
+
+    app.press("label:Terminals").unwrap();
+    app.wait_for("label:Hide the terminal").unwrap();
+    seconds(&mut app, 1);
+    app.press_at("label:Hide the terminal", point(px(4.0), px(4.0)))
+        .unwrap();
+    seconds(&mut app, 1);
+    app.press_char("c").unwrap();
+    assert_eq!(all_typed(&app, [FIELD, FIND]), ["One", "abc"]);
+
+    // The search too, and what had it before that once it is left.
+    app.type_text("label:Search threads", "d").unwrap();
+    app.press("label:File").unwrap();
+    seconds(&mut app, 1);
+    app.press_key("escape").unwrap();
+    seconds(&mut app, 1);
+    app.press_char("e").unwrap();
+    let all = [FIELD, FIND, "label:Search threads"];
+    assert_eq!(all_typed(&app, all), ["One", "abc", "de"]);
+    app.press_key("escape").unwrap();
+    seconds(&mut app, 1);
+    app.press_char("f").unwrap();
+    assert_eq!(all_typed(&app, all), ["One", "abcf", ""]);
+}
+
+#[test]
+fn nothing_under_an_open_terminal_gets_it() {
+    let kept = json!({ "when_closed": "ask" }).to_string();
+    let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), kept)]);
+    let mut app = start_on(storage, Arc::<Fake>::default(), false);
+    app.type_text(FIELD, "One").unwrap();
+    app.press("label:Terminals").unwrap();
+    app.wait_for("label:Hide the terminal").unwrap();
+    seconds(&mut app, 1);
+    app.press_window_close("main").unwrap();
+    app.wait_for("label:Keep running").unwrap();
+    seconds(&mut app, 1);
+    app.press_key("escape").unwrap();
+    gone(&mut app, "label:Keep running");
+    seconds(&mut app, 1);
+    drop(app.press_char("x"));
+    assert_eq!(all_typed(&app, [FIELD]), ["One"]);
 }
 
 #[test]

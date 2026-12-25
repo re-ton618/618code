@@ -37,6 +37,7 @@ use self::limit::limit;
 use self::strips::{attached, queue};
 use super::compact::{self, compact};
 use super::menus;
+use crate::model::aim;
 use crate::model::hints as offered;
 use crate::model::keybinds::Action;
 use crate::model::select;
@@ -49,7 +50,7 @@ use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, keys};
 use crate::shell::{Here, here};
 use crate::store::Composer;
 use crate::theme::CHROME_BORDER_WIDTH;
-use crate::ui::{Icon, Tone, chrome_button, hint, strip};
+use crate::ui::{Icon, Tone, chrome_button, hint, strip, warning_strip};
 
 /// The cells under the field.
 const CELLS_HEIGHT: f32 = 38.0;
@@ -105,8 +106,10 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let pointed = signal(false);
     let speaks = store.select(move |model| speech::strip(model, thread).is_some());
     let costs = store.select(move |model| spending::told(model, thread).is_some());
+    // Where what is typed goes: the placeholder is gone by then.
+    let goes = store.select(move |model| aim::line(model, thread));
     let small = computed(move || {
-        let tells = speaks.get() || costs.get();
+        let tells = speaks.get() || costs.get() || goes.with(Option::is_some);
         let used = pointed.get() || written.get() || setup.is_open() || tells;
         compacts.get() && !used
     });
@@ -139,12 +142,6 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let border = move || theme().border;
     let waits = store.select(move |model| subagents::waited_for(model, thread));
     let refused = store.select(move |model| commands::refused(model, thread));
-    let among_others = store.select(move |model| {
-        let asked = model.threads.get(&thread)?.asks_among_others()?;
-        Some(SharedString::from(
-            asked.text.lines().next().unwrap_or_default().to_owned(),
-        ))
-    });
     let whole = view()
         .w_full()
         .flex_shrink_0()
@@ -175,10 +172,13 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                 .map(|why| strip(why).border_b_1().border_color(border))
         }))
         .child(dynamic(move || {
-            // The placeholder is gone as one types.
-            let asked = among_others.get()?;
-            let says = format!("What you write answers \u{201c}{asked}\u{201d}");
-            Some(strip(says).border_b_1().border_color(border))
+            let aim::Line { says, held_back } = goes.get()?;
+            let line = if held_back {
+                warning_strip(says)
+            } else {
+                strip(says)
+            };
+            Some(line.border_b_1().border_color(border))
         }))
         .child(limit(thread))
         .child(queue(thread))

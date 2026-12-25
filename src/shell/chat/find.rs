@@ -21,7 +21,7 @@ use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::parts::{BAR_ICON_SIZE, STRIP_HEIGHT};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
-use crate::ui::{Icon, Tone, caption, chrome_button, selection};
+use crate::ui::{Icon, Tone, Typing, caption, chrome_button, selection};
 use crate::words::Marks;
 
 const TEXT_SIZE: f32 = 12.0;
@@ -171,8 +171,10 @@ fn open_strip(thread: ThreadId, told: Memo<Told>) -> View {
     });
     let query = computed(move || told.with(|told| told.query.clone()));
     let nothing = computed(move || told.with(|told| told.count == 0));
+    let reach = store.find_field(thread);
+    let typing = Typing::new(reach);
     let field = input()
-        .element_ref(&store.find_field(thread))
+        .element_ref(&reach)
         .label("Find in the thread")
         .value(query)
         .on_change(move |text: &str| tell(FindMessage::Changed(thread, text.to_owned())))
@@ -184,8 +186,14 @@ fn open_strip(thread: ThreadId, told: Memo<Told>) -> View {
                 close();
             }
         })
-        .on_focus(move || focused.set(true))
-        .on_blur(move || focused.set(false))
+        .on_focus(move || {
+            typing.begins();
+            focused.set(true);
+        })
+        .on_blur(move || {
+            typing.ends();
+            focused.set(false);
+        })
         .placeholder("Find in the thread")
         .placeholder_color(|| color(tokens::text_faint()))
         .caret_color(|| color(theme().primary))

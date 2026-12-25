@@ -14,7 +14,7 @@ use crate::model::{Message, ThreadId};
 use crate::shell::{Here, here};
 use crate::store::{Composer, Store};
 use crate::theme as tokens;
-use crate::ui::selection;
+use crate::ui::{Typing, selection};
 
 /// One line of text, and what is over and under the field's lines: a field
 /// of one line is as tall as a bar's cell.
@@ -30,7 +30,7 @@ const NARROW: f32 = 260.0;
 /// The field, between the cells of the composer's bar. It grows taller with
 /// its text; `left` is told where it begins.
 pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) -> impl IntoElement {
-    let Here { store, window } = here();
+    let Here { store, .. } = here();
     let Composer {
         field: reach,
         written,
@@ -81,6 +81,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
     });
     // One that goes away with its tab tells of no blur.
     cleanup(move || store.dispatch(Message::Field(FieldMessage::Gone(thread))));
+    let typing = Typing::new(reach);
     let field = input()
         .element_ref(&reach)
         .label("Message")
@@ -120,11 +121,12 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         })
         .on_composition_change(move |of: &Composition| composing.set(of.composing))
         .on_focus(move || {
-            store.writes(window, Some(thread));
+            typing.begins();
             written.set(true);
             focused.set(true);
         })
         .on_blur(move || {
+            typing.ends();
             written.set(false);
             focused.set(false);
         })

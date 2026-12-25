@@ -19,13 +19,13 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::SharedString;
 
 use self::engines::Ready;
+use super::aim::Aimed;
 use super::field::{Field, Written, byte_at, units};
 use super::settings::Voice;
 use super::steering::Way;
 use super::tabs::Kind;
 use super::terminals;
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId, select};
-use crate::agent::RequestId;
 
 /// The longest one speaks at once.
 pub(crate) const MOST: Millis = 5 * 60_000;
@@ -66,20 +66,13 @@ pub(crate) struct Capture {
     /// What was made out so far.
     pub(crate) words: SharedString,
     /// The message goes out once the words are in.
-    sends: Option<Sends>,
+    sends: Option<Way>,
+    /// What the words are meant for, from when it began.
+    pub(super) aim: Aimed,
     /// It was ended as it took too long.
     long: bool,
     /// What came of it, until that is in the draft.
     came: Option<Came>,
-}
-
-/// What a message that waits for its words is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sends {
-    /// The question that was open as it was sent. The words are no answer to
-    /// another, which the user may not have seen.
-    answers: Option<RequestId>,
-    way: Way,
 }
 
 #[derive(Debug)]
@@ -308,6 +301,21 @@ impl State {
         self.captures.iter().find(|of| of.thread == thread)
     }
 
+    /// Whether there is something spoken for the thread that is yet to be
+    /// written in its draft.
+    pub(super) fn spells(&self, thread: ThreadId) -> bool {
+        let capture = self.capture(thread);
+        capture.is_some_and(|of| of.stage != Stage::Starting)
+    }
+
+    /// What is spoken for the thread is meant for something else now.
+    pub(super) fn aim(&mut self, thread: ThreadId, aim: Aimed) {
+        let mut captures = self.captures.iter_mut();
+        if let Some(capture) = captures.find(|of| of.thread == thread) {
+            capture.aim = aim;
+        }
+    }
+
     /// The thread the microphone is open for, or about to be.
     pub(super) fn listens(&self) -> Option<ThreadId> {
         let open = self.captures.iter().find(|of| of.stage != Stage::Finishing);
@@ -375,6 +383,7 @@ impl Model {
         let mut effects = self.end_dictation();
         effects.extend(self.capri.give_way());
         let number = self.voice.number();
+        let aim = self.aim_of_words(thread);
         self.voice.captures.push(Capture {
             number,
             thread,
@@ -383,6 +392,7 @@ impl Model {
             levels: [0.0; LEVELS],
             words: SharedString::default(),
             sends: None,
+            aim,
             long: false,
             came: None,
         });
@@ -401,7 +411,7 @@ impl Model {
 
     /// Closes the thread's microphone and has what was said written down.
     /// Nothing was where it had not opened yet.
-    fn finish(&mut self, thread: ThreadId) -> Vec<Effect> {
+    pub(super) fn finish(&mut self, thread: ThreadId) -> Vec<Effect> {
         let mut captures = self.voice.captures.iter_mut();
         match captures.find(|of| of.thread == thread) {
             Some(capture) if capture.stage == Stage::Recording => {
@@ -530,12 +540,13 @@ impl Model {
         let Some(Came { words, error, .. }) = capture.came else {
             return Vec::new();
         };
-        let asks = self.answered(thread);
-        let sends = capture.sends.filter(|sends| sends.answers == asks);
+        let writes = error.is_none() && !words.is_empty();
+        let sends = capture.sends.filter(|_| writes);
+        let sends = sends.filter(|_| self.keeps_aim(now, thread));
         let notice = match error {
             Some(why) => Notice::Failed(why.into()),
             None if words.is_empty() => Notice::Silence(now),
-            None if let Some(Sends { way, .. }) = sends => {
+            None if let Some(way) = sends => {
                 return vec![Effect::SendSoon(thread, way)];
             }
             None if capture.long => Notice::Long,
@@ -545,25 +556,14 @@ impl Model {
         Vec::new()
     }
 
-    /// The question that a message to the thread answers.
-    fn answered(&self, thread: ThreadId) -> Option<RequestId> {
-        let asked = self.threads.get(&thread)?.asks()?;
-        Some(asked.request)
-    }
-
     /// The thread's message is to be sent: whether it waits for words that
     /// are still to come, and what is to be done for them. One that does not
     /// listen yet is given up.
     pub(super) fn send_waits(&mut self, thread: ThreadId, way: Way) -> (bool, Vec<Effect>) {
-        let answers = self.answered(thread);
         let mut captures = self.voice.captures.iter_mut();
         match captures.find(|of| of.thread == thread) {
             Some(capture) if capture.stage != Stage::Starting => {
-                capture.sends = Some(Sends { answers, way });
-                // The words are for that one, whatever is asked by then.
-                if let Some(of) = self.threads.get_mut(&thread) {
-                    of.answers(answers);
-                }
+                capture.sends = Some(way);
                 (true, self.finish(thread))
             }
             Some(_) => (false, self.hush(thread)),

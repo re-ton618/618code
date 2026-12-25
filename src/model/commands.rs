@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nsh_core::prelude::SharedString;
 
+use super::aim::{Aim, Aimed};
 use super::catalog;
 use super::field::{self, Written};
 use super::side_questions;
@@ -194,6 +195,7 @@ impl Model {
         };
         // What was there already comes along, and is not sent.
         let mut draft = desk.draft.take();
+        draft.aim = Aimed::default();
         if !text.is_empty() {
             draft.change(text.to_owned());
         }
@@ -234,7 +236,7 @@ impl Model {
                 files,
                 ..Draft::default()
             };
-            return self.send(now, id, draft, Way::Set);
+            return self.send(now, id, draft, Way::Set, Aim::Message);
         }
         // As if it were typed there: that opens the menu.
         let written = Written {
@@ -301,16 +303,10 @@ fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<Thread
 }
 
 /// The thread, where what is typed in it may be a command: not for one that
-/// works for another, nor where it is the answer to a question. A question of
-/// the user's own is none, and the thread is to hear nothing of it.
+/// works for another.
 fn commanded(model: &Model, thread: ThreadId) -> Option<&Thread> {
     let of = model.threads.get(&thread)?;
-    let answers = || of.asks().is_some() && !asks_on_side(&of.desk.draft);
-    (of.parent.is_none() && !answers()).then_some(of)
-}
-
-fn asks_on_side(draft: &Draft) -> bool {
-    command_in(draft.whole().trim_start()).0 == ASIDE
+    of.parent.is_none().then_some(of)
 }
 
 /// What is asked where every message is a question on the side: the command
@@ -375,7 +371,23 @@ pub(super) enum Refusal {
 /// Whether what is typed in the thread is a command that cannot be sent. What
 /// names none is a message.
 pub(super) fn refusal(model: &Model, thread: ThreadId) -> Option<Refusal> {
-    refusal_of(model, thread, &commanded(model, thread)?.desk.draft)
+    let of = commanded(model, thread)?;
+    let draft = &of.desk.draft;
+    if of.asks().is_none() {
+        return refusal_of(model, thread, draft);
+    }
+    // An answer may look like what the agent knows, and is one then. One of
+    // the app's own is none, not even where it can do nothing.
+    let whole = draft.whole();
+    let (name, _) = command_in(whole.trim_start());
+    if !is_own(name) {
+        return None;
+    }
+    refusal_of(model, thread, draft).or_else(|| {
+        let why = format!("/{name} is a command of 618code, and no answer.");
+        let does_nothing = own(model, thread).is_none();
+        does_nothing.then(|| Refusal::For(why.into()))
+    })
 }
 
 /// The same of a message that is not typed there.
@@ -456,6 +468,8 @@ pub(crate) fn of(model: &Model, thread: ThreadId) -> Vec<Command> {
         ));
     }
     let known = model.commands.known_in(&of.desk);
+    // What goes to the agent would be the answer to its question.
+    let known = known.filter(|_| of.asks().is_none());
     let offered = known.map_or(&[][..], |known| &known.offered);
     if offered.iter().any(|of| of.skill) {
         all.push(Command::own(SKILL[0], "See the skills", ""));

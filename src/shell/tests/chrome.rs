@@ -531,6 +531,24 @@ fn a_profile_is_called_what_is_typed_and_never_nothing() {
 }
 
 #[test]
+fn a_long_name_leaves_what_can_be_done_with_the_profile_in_sight() {
+    // From before there was a most to how long one may be.
+    let name = "A long name ".repeat(9);
+    let profile =
+        |id, name| json!({ "id": id, "name": name, "model": "a/b", "agent": "omp", "limits": {} });
+    let kept = json!({ "profiles": [profile(1, "Opus"), profile(2, &name)], "default_profile": 1 });
+    let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), kept.to_string())]);
+    let mut app = start_on(storage, Arc::<Fake>::default(), true);
+    app.press("label:Settings").unwrap();
+    app.press("label:Profiles").unwrap();
+    tiled(&mut app, 700.0);
+    for cell in ["label:Make default", "label:Remove >> nth=1"] {
+        let (_, end) = across(&app, cell);
+        assert!(end <= 692.0, "{cell} ends at {end}");
+    }
+}
+
+#[test]
 fn at_half_a_screen_nothing_overlaps() {
     let mut app = fresh();
     tiled(&mut app, 700.0);

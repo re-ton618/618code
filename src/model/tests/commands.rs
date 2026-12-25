@@ -182,9 +182,11 @@ fn what_names_no_command_is_a_message_and_what_harms_is_none() {
     let why = commands::refused(&model, LOGIN).unwrap();
     assert!(why.starts_with("/move is not used here."), "{why}");
 
-    // The answer to a question is one, whatever it looks like.
-    assert!(commands::of(&model, LIMITS).is_empty());
-    let sent = say_to(&mut model, LIMITS, "/new");
+    // The answer to a question may look like one, and none is offered for it
+    // but the app's own.
+    let is_own = |of: &Offer| of.kind == commands::Kind::App;
+    assert!(commands::of(&model, LIMITS).iter().all(is_own));
+    let sent = say_to(&mut model, LIMITS, "/compact");
     assert!(matches!(orders(&sent)[..], [Command::Reply { .. }]));
 }
 

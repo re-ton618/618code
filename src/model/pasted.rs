@@ -160,11 +160,13 @@ impl Draft {
 
     /// The drafts under one another, of which `typed` is in the field.
     pub(super) fn join(over: impl IntoIterator<Item = Self>, mut typed: Self) -> Self {
+        let aim = typed.aim;
         let last = typed.take();
         let drafts: Vec<_> = over.into_iter().chain([last]).collect();
         // Each has marks of its own, which may be the same.
         let own: String = drafts.iter().map(Self::whole).collect();
         let mut joined = typed;
+        joined.aim = aim;
         for draft in drafts {
             let mut marks = Vec::new();
             for paste in draft.folded() {

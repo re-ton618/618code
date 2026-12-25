@@ -18,6 +18,7 @@ use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
 pub(crate) use icons::Icon;
+pub(crate) use keyboard::Typing;
 pub(crate) use menus::{
     MenuRows, bar_menu, menu_choice, menu_divider, menu_more, menu_note, menu_row, menu_title,
     subject_menu,
