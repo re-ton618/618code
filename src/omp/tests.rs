@@ -764,6 +764,46 @@ fn a_turn_it_was_woken_to_is_one_of_its_own_in_its_past_too() {
     assert!(past.contains(&woke), "{past:?}");
 }
 
+/// As the real one keeps it: the thread was to do less as the first of two that
+/// it handed work to ended.
+#[test]
+fn a_wake_that_was_cut_is_no_turn_of_its_past() {
+    let came = |at| {
+        json!({
+            "role": "custom", "customType": "async-result", "attribution": "agent",
+            "timestamp": at, "content": "<system-notice>Background job Reader has completed.",
+        })
+    };
+    let messages = [
+        json!({ "role": "user", "attribution": "user", "timestamp": 10, "content": "Go" }),
+        answer(20, "Handed on."),
+        came(60_000),
+        json!({
+            "role": "assistant", "content": [], "timestamp": 60_001, "completedAt": 60_002,
+            "stopReason": "aborted", "errorMessage": "Interrupted by user",
+        }),
+        came(90_000),
+        json!({
+            "role": "developer", "attribution": "agent", "timestamp": 95_000,
+            "content": "<system-notice>\nContinue.",
+        }),
+        answer(95_001, "Both are done."),
+    ];
+    let past = history::past(&messages, FOLDER, 0, || 1).past;
+    let turns = past.iter().filter_map(|past| match past {
+        Past::Event { at, event } => match event {
+            Event::Woke => Some((*at, None)),
+            Event::TurnEnded(outcome) => Some((*at, Some(outcome.clone()))),
+            _ => None,
+        },
+        _ => None,
+    });
+    let turns: Vec<_> = turns.collect();
+    let finished = Some(TurnOutcome::Finished);
+    let is = [(20, finished.clone()), (95_001, None), (95_001, finished)];
+    assert_eq!(turns, is);
+}
+
 #[test]
 fn a_reason_is_what_omp_says_and_no_line_of_the_command() {
     let (mut bench, _) = Bench::prompted(setup());

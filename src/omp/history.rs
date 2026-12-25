@@ -152,6 +152,13 @@ pub(super) fn past<'a>(
                     woken.get_or_insert(at);
                 }
             }
+            // It was ended before it said a word, by the user or as it may do
+            // less by then ([`super::links`]): what woke it is still to be
+            // answered.
+            Some("assistant")
+                if woken.is_some()
+                    && message["stopReason"] == "aborted"
+                    && message["content"].as_array().is_none_or(Vec::is_empty) => {}
             Some("assistant") => {
                 // What woke it may have waited a while for it to begin.
                 if woken.take().is_some()
