@@ -1,49 +1,41 @@
 //! Both ends on this computer alone, without relays or the lookup.
 
 use std::net::UdpSocket;
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::computer::{Event as Hears, Order as Tells};
 use super::net::Net;
 use super::phone::{Event, Order};
 use super::{Line, door, on_a_thread, seek};
+use crate::format::in_digits;
 use crate::remote::pairing::{Code, Computer, Key, Secret};
 use crate::remote::wire::{Act, ToComputer, ToPhone, Want};
+use crate::testing::Folder;
 
 const SECRET: Secret = Secret([5; 16]);
 
-/// A folder that is gone after the test.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        let mut random = [0; 8];
-        getrandom::fill(&mut random).unwrap();
-        let name = format!("618code-link-{}", super::digits(&random));
-        Self(std::env::temp_dir().join(name))
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// The data of one of the two.
+fn folder() -> Folder {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let number = LAST.fetch_add(1, Ordering::Relaxed);
+    Folder::new(&format!("link-{number}"), &[("a", "")])
 }
 
 type Desk = Line<Tells, Hears>;
 type Pocket = Line<Order, Event>;
 
-fn desk(at: &Folder) -> Desk {
+fn desk(at: &Path) -> Desk {
     // One that is free, and stays the same if the computer comes back.
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let net = Net::Here(socket.local_addr().unwrap().port());
-    let data = at.0.clone();
+    let data = at.to_owned();
     on_a_thread(move |orders, events| door::run(data, net, orders, events))
 }
 
-fn pocket(at: &Folder) -> Pocket {
-    let data = at.0.clone();
+fn pocket(at: &Path) -> Pocket {
+    let data = at.to_owned();
     on_a_thread(move |orders, events| seek::run(data, Net::Here(0), orders, events))
 }
 
@@ -101,7 +93,7 @@ struct Both {
 }
 
 fn both() -> Both {
-    let (here, there) = (Folder::new(), Folder::new());
+    let (here, there) = (folder(), folder());
     let (mut desk, mut pocket) = (desk(&here), pocket(&there));
     opens(&desk, Vec::new());
     let code = shows(&mut desk);
@@ -131,7 +123,7 @@ fn a_code_lets_one_phone_in_once_and_a_phone_that_is_removed_is_put_out() {
         computer: both.computer.clone(),
         secret: SECRET,
     };
-    let elsewhere = Folder::new();
+    let elsewhere = folder();
     let mut other = pocket(&elsewhere);
     // It was used up by the first.
     pairs(&other, code.clone());
@@ -160,12 +152,23 @@ fn a_code_lets_one_phone_in_once_and_a_phone_that_is_removed_is_put_out() {
 }
 
 #[test]
+fn a_phone_that_cannot_keep_a_key_says_so_as_it_is_paired() {
+    let folder = folder();
+    // There is a file where its data would go.
+    let mut pocket = pocket(&folder.join("a"));
+    let (computer, secret) = (crate::testing::desk(), SECRET);
+    pairs(&pocket, Code { computer, secret });
+    let why = hears!(pocket, Event::NotPaired(why) => why.clone());
+    assert!(why.starts_with("The key of this device could not be"));
+}
+
+#[test]
 fn what_is_said_comes_in_order_whatever_its_length() {
     let mut both = both();
     // Hard to deflate, and more than what is sent without being taken.
     let mut noise = vec![0; 2_000_000];
     getrandom::fill(&mut noise).unwrap();
-    let long = super::digits(&noise);
+    let long = in_digits(&noise);
     let said = |number: u64| ToPhone::Done {
         number,
         came: Err(if number == 3 {
@@ -229,17 +232,17 @@ fn pictures_come_and_files_go_beside_the_line() {
         answered += 1;
     }
 
-    let file = both.there.0.join("a \"photo\".png");
+    let file = both.there.join("a \"photo\".png");
     std::fs::write(&file, &picture).unwrap();
     both.pocket.orders.send(Order::Put(8, file)).unwrap();
     let path = hears!(both.pocket, Event::IsPut(8, put) => put.clone()).unwrap();
     let path = std::path::PathBuf::from(path);
-    assert!(path.starts_with(both.here.0.join("from-phones")));
+    assert!(path.starts_with(both.here.join("from-phones")));
     assert!(path.to_str().unwrap().ends_with("-a__photo_.png"));
     assert!(std::fs::read(&path).unwrap() == picture);
     both.pocket
         .orders
-        .send(Order::Put(9, both.there.0.join("none")))
+        .send(Order::Put(9, both.there.join("none")))
         .unwrap();
     let there = hears!(both.pocket, Event::IsPut(9, put) => put.clone());
     assert!(there.unwrap_err().starts_with("The file could not be read"));
@@ -273,7 +276,7 @@ fn a_phone_is_back_once_the_computer_is_and_takes_its_own_place() {
 
 /// Connects as the device with its key in this folder, by hand.
 async fn connects(from: &Folder, to: &Computer) -> (iroh::Endpoint, iroh::endpoint::Connection) {
-    let key = super::net::key(&from.0).unwrap();
+    let key = super::net::key(from).unwrap();
     let phone = super::net::phone(Net::Here(0), key, None).await;
     let endpoint = phone.unwrap().endpoint;
     let id = iroh::EndpointId::from_bytes(&to.key.0).unwrap();
@@ -308,7 +311,7 @@ fn a_frame_out_of_bounds_ends_the_connection() {
 #[test]
 fn a_stranger_who_says_nothing_is_closed_on_while_no_code_is_shown() {
     let both = both();
-    let elsewhere = Folder::new();
+    let elsewhere = folder();
     let runs = tokio::runtime::Runtime::new().unwrap();
     runs.block_on(async {
         let (endpoint, connection) = connects(&elsewhere, &both.computer).await;

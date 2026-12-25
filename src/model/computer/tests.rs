@@ -13,9 +13,9 @@ use crate::model::thread::Status;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{chat, update};
-use crate::remote::docs::{Change, Fields};
 use crate::remote::pairing::Phone;
-use crate::remote::wire::{Act, Choice, Grew, Said};
+use crate::remote::wire::{Act, Grew, Said};
+use crate::testing::document as is;
 
 const MAIN: WindowId = WindowId::MAIN;
 /// When the phone's app started. All that the computer tells is of before.
@@ -24,19 +24,6 @@ const NOW: Millis = 5_000;
 const LOGIN: ThreadId = ThreadId(1);
 const OPUS: ThreadId = ThreadId(2);
 const LIMITS: ThreadId = ThreadId(4);
-
-fn fields(of: Value) -> Fields {
-    crate::remote::docs::fields(&of)
-}
-
-fn is(name: &str, set: Value) -> ToPhone {
-    let set = fields(set);
-    ToPhone::Is(vec![Change {
-        name: name.to_owned(),
-        set,
-        ..Change::default()
-    }])
-}
 
 fn setup() -> Value {
     json!({"profile": 3, "agent": "omp", "model": "a/opus", "effort": "medium",
@@ -47,7 +34,7 @@ fn thread(title: &str, status: &str, more: Value) -> Value {
     let mut told = json!({"project": 0, "title": title, "setup": setup(), "status": status,
         "begun": true, "changed_at": EPOCH - 60_000, "says": "As it was."});
     let of = told.as_object_mut().unwrap();
-    of.extend(fields(more));
+    of.extend(more.as_object().unwrap().clone());
     told
 }
 
@@ -327,7 +314,7 @@ fn an_approval_is_given_from_the_list_and_asked_again_where_that_was_refused() {
     let decided = Act::Decide {
         thread: 2,
         request: 9,
-        decision: Choice::Once,
+        decision: Decision::AllowOnce,
     };
     assert_eq!(act, decided);
     assert_eq!(model.threads[&OPUS].status, Status::Running);
@@ -490,6 +477,41 @@ fn the_files_of_a_message_go_first_and_it_can_be_taken_back_until_then() {
 }
 
 #[test]
+fn a_file_goes_on_its_way_though_a_message_in_another_thread_is_taken_back() {
+    let mut model = there();
+    told(&mut model, [is("thread/2", json!({"status": "running"}))]);
+    let mut sends = |id, file: &str| {
+        let attached = ThreadMessage::Attached(id, vec![file.to_owned().into()]);
+        does(&mut model, attached);
+        send(&mut model, id, "Look.")
+    };
+    assert!(matches!(sends(LOGIN, "/phone/a.png")[..], [Order::Put(..)]));
+    assert_eq!(sends(OPUS, "/phone/b.png"), []);
+    let message = waiting(&model, OPUS)[0].queued.unwrap();
+    let back = ThreadMessage::TakenBack(OPUS, message);
+    assert_eq!(does(&mut model, back), []);
+    assert_eq!(on_its_way(&model), 1);
+}
+
+#[test]
+fn a_message_on_its_way_stays_of_now_as_the_clock_is_set() {
+    const LATER: Millis = 3 * 3_600_000;
+    let mut model = there();
+    show(&mut model, LOGIN);
+    told(&mut model, [ToPhone::Said(login())]);
+    hear(&mut model, [Heard::Left("No network.".into())]);
+    let draft = ThreadMessage::DraftChanged(LOGIN, "And now?".into());
+    for message in [draft, ThreadMessage::Sent(LOGIN)] {
+        update(&mut model, LATER, crate::model::Message::Threads(message));
+    }
+    let set = crate::model::Message::ClockSet(60_000);
+    update(&mut model, LATER, set);
+    let thread = &model.threads[&LOGIN];
+    let (_, said) = thread.conversation.last().unwrap();
+    assert_eq!((thread.turn_began, said.at), (Some(LATER), LATER));
+}
+
+#[test]
 fn a_message_with_files_of_the_computers_is_sent_once_more_as_it_is() {
     let mut model = there();
     show(&mut model, LOGIN);
@@ -566,17 +588,14 @@ fn a_link_pairs_only_as_the_user_says_so_and_leaves_the_computer_there_is_only_t
     let mut model = there();
     let desk = Computer {
         key: Key([1; 32]),
-        name: "Desk".into(),
-        place: Place::default(),
+        ..crate::testing::desk()
     };
     hear(&mut model, [Heard::Paired(desk.clone()), Heard::Came]);
     told(&mut model, all());
-    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
     let code = Code {
         computer: Computer {
-            key: Key(*key.as_bytes()),
             name: "Else".into(),
-            place: Place::default(),
+            ..crate::testing::desk()
         },
         secret: crate::remote::pairing::Secret([1; 16]),
     };

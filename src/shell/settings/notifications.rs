@@ -5,7 +5,7 @@ use nsh_base::theme;
 use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::*;
 
-use super::{CELL_PADDING, TEXT_SIZE};
+use super::{CELL_PADDING, TEXT_SIZE, lined};
 use crate::TITLE;
 use crate::model::Message;
 use crate::model::settings::{Alerts, Message as SettingsMessage};
@@ -16,7 +16,7 @@ use crate::ui::{choice, label_column_row, percent_slider, section_title, strip, 
 const PERCENT_WIDTH: f32 = 32.0;
 
 /// One of the switches.
-type Switch = fn(&mut Alerts) -> &mut bool;
+pub(in crate::shell) type Switch = fn(&mut Alerts) -> &mut bool;
 
 pub(super) fn page() -> View {
     let Here { store, .. } = here();
@@ -65,7 +65,8 @@ fn silent(system: Option<NotificationPermission>) -> Option<&'static str> {
     }
 }
 
-fn switch(name: &'static str, of: Switch) -> View {
+/// Whether that one is on, and what turns it.
+pub(in crate::shell) fn alert(of: Switch) -> (Memo<bool>, impl Fn(bool) + Copy) {
     let Here { store, .. } = here();
     let on = store.select(move |model| *of(&mut model.settings.alerts.clone()));
     let turn = move |on| {
@@ -73,15 +74,15 @@ fn switch(name: &'static str, of: Switch) -> View {
         *of(&mut alerts) = on;
         store.dispatch(Message::Settings(SettingsMessage::AlertsChosen(alerts)));
     };
+    (on, turn)
+}
+
+fn switch(name: &'static str, of: Switch) -> View {
+    let (on, turn) = alert(of);
     label_column_row(name).children(
         [("On", true), ("Off", false)]
             .map(|(label, there)| choice(label, move || on.get() == there, move || turn(there))),
     )
-}
-
-/// A strip with the line under it that a block of a page owns.
-fn lined(strip: View) -> View {
-    strip.border_b_1().border_color(move || theme().border)
 }
 
 fn volume_row() -> View {

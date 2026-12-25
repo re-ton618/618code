@@ -53,6 +53,13 @@ impl Command {
     }
 }
 
+/// What a command leaves to be chosen in the setup that it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Model,
+    Effort,
+}
+
 /// What the app's own are called, and what else they are found under.
 const NEW: &str = "new";
 const CLEAR: &str = "clear";
@@ -229,7 +236,8 @@ impl Model {
         }
         let opens = match name {
             PERMISSION => Effect::OpenPermissions(id),
-            _ => Effect::OpenSetup(id),
+            EFFORT => Effect::OpenSetup(id, Choice::Effort),
+            _ => Effect::OpenSetup(id, Choice::Model),
         };
         vec![opens, Effect::SaveWork]
     }

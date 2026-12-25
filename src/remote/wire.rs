@@ -1,7 +1,7 @@
 //! What a phone and the computer tell each other, in the order it is told, as
-//! JSON. The types are the line's own and not the model's, so that either app can
-//! change without the other: a field that is new has a default, and what one does
-//! not know it passes over.
+//! JSON. The types are the line's own and not the model's, but for the plain ones,
+//! which say what they are called here: either app can change without the other. A
+//! field that is new has a default, and what one does not know it passes over.
 //!
 //! Every time is the system clock's, in milliseconds, as each app counts its own
 //! from when it started. A thread, a project and an entry go by their numbers on
@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::docs::Change;
 use crate::agent::{Agent, Decision, Effort, Limits, Permission};
+use crate::model::{news, settings::ProfileId, thread};
 pub(crate) use said::Entry;
 
 /// How far the two understand each other, told in the hello. It goes up with what
@@ -67,15 +68,20 @@ pub(crate) enum ToComputer {
 
 /// An act of a later app is answered too: the phone would wait for that for ever.
 fn known<'a, D: Deserializer<'a>>(from: D) -> Result<Act, D::Error> {
+    Ok(if_known(from)?.unwrap_or(Act::Unknown))
+}
+
+/// What is told, unless only a later app knows it.
+fn if_known<'a, D: Deserializer<'a>, T: Deserialize<'a>>(from: D) -> Result<Option<T>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Told {
-        Known(Act),
+    enum Told<T> {
+        Known(T),
         Other(IgnoredAny),
     }
     Ok(match Told::deserialize(from)? {
-        Told::Known(act) => act,
-        Told::Other(_) => Act::Unknown,
+        Told::Known(told) => Some(told),
+        Told::Other(_) => None,
     })
 }
 
@@ -162,17 +168,9 @@ pub(crate) struct News {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Notice {
-    pub(crate) kind: NewsKind,
+    pub(crate) kind: news::Kind,
     pub(crate) title: String,
     pub(crate) says: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum NewsKind {
-    Finished,
-    Failed,
-    NeedsYou,
 }
 
 /// What a thread runs with, or is to.
@@ -185,6 +183,32 @@ pub(crate) struct Setup {
     pub(crate) permission: Permission,
     #[serde(default)]
     pub(crate) limits: Limits,
+}
+
+impl From<&thread::Setup> for Setup {
+    fn from(of: &thread::Setup) -> Self {
+        Self {
+            profile: of.profile.0,
+            agent: of.agent,
+            model: of.model.to_string(),
+            effort: of.effort,
+            permission: of.permission,
+            limits: of.limits,
+        }
+    }
+}
+
+impl From<Setup> for thread::Setup {
+    fn from(of: Setup) -> Self {
+        Self {
+            profile: ProfileId(of.profile),
+            agent: of.agent,
+            model: of.model.into(),
+            effort: of.effort,
+            permission: of.permission,
+            limits: of.limits,
+        }
+    }
 }
 
 /// Everything a phone can have done. A list of its own and not the model's
@@ -218,7 +242,7 @@ pub(crate) enum Act {
     Decide {
         thread: u32,
         request: u32,
-        decision: Choice,
+        decision: Decision,
     },
     /// The answer to its question of this number.
     Reply {
@@ -284,34 +308,6 @@ pub(crate) enum Act {
     },
     /// Something that this app does not know yet.
     Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Choice {
-    Once,
-    Always,
-    Deny,
-}
-
-impl From<Decision> for Choice {
-    fn from(decision: Decision) -> Self {
-        match decision {
-            Decision::AllowOnce => Self::Once,
-            Decision::AllowAlways => Self::Always,
-            Decision::Deny => Self::Deny,
-        }
-    }
-}
-
-impl From<Choice> for Decision {
-    fn from(choice: Choice) -> Self {
-        match choice {
-            Choice::Once => Self::AllowOnce,
-            Choice::Always => Self::AllowAlways,
-            Choice::Deny => Self::Deny,
-        }
-    }
 }
 
 /// What a phone asks for beside the line, each on a stream of its own, so that

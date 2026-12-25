@@ -2,19 +2,18 @@
 //! that thinks and what it may do. A press opens what there is to choose from
 //! ([`super::menu`]).
 
-use nsh_base::{input, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
+use super::CELL_HEIGHT;
 use super::menu::{self, choice, choice_with};
-use super::rows::{note, opens, warning};
-use super::{CELL_HEIGHT, PADDING, TEXT_SIZE};
+use super::rows::{field, note, opens, warning};
 use crate::agent::Agent;
 use crate::model::catalog::{self, Asked};
+use crate::model::settings::ProfileId;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId, select};
 use crate::shell::{Here, here};
-use crate::theme as tokens;
-use crate::ui::selection;
 
 /// The most models that are listed: typing finds the others.
 const MOST: usize = 40;
@@ -30,12 +29,6 @@ pub(in crate::shell) fn rows(thread: ThreadId) -> View {
     let of = move |read: fn(&Model, ThreadId) -> SharedString| {
         store.select(move |model| read(model, thread))
     };
-    let runs = move |read: fn(&crate::model::thread::Setup) -> &'static str| {
-        store.select(move |model| {
-            let desk = model.desk(thread);
-            SharedString::from(desk.map_or("", |desk| read(&desk.setup)))
-        })
-    };
 
     let agents = move || {
         let chosen = store.peek(|model| select::profile(model, thread));
@@ -43,20 +36,6 @@ pub(in crate::shell) fn rows(thread: ThreadId) -> View {
         view().children(profiles.into_iter().map(|(id, name, runs)| {
             choice_with(name, runs, chosen == Some(id), move || {
                 send(ThreadMessage::ProfileChosen(thread, id));
-            })
-        }))
-    };
-    let efforts = move || {
-        let (chosen, efforts) = store.peek(|model| {
-            let setup = model.desk(thread).map(|desk| &desk.setup);
-            let of = |setup: &crate::model::thread::Setup| {
-                catalog::efforts(model, setup.agent, &setup.model)
-            };
-            (setup.map(|of| of.effort), setup.map(of).unwrap_or_default())
-        });
-        view().children(efforts.into_iter().map(|of| {
-            choice(of.label(), chosen == Some(of), move || {
-                send(ThreadMessage::EffortChosen(thread, of));
             })
         }))
     };
@@ -68,48 +47,64 @@ pub(in crate::shell) fn rows(thread: ThreadId) -> View {
         .child(opens(
             "Model",
             of(|model, id| select::runs_on(model, id).0),
-            move || sheet.open("Model", move || models(here, thread)),
+            move || sheet.open("Model", move || models(thread)),
         ))
-        .child(opens("Effort", runs(|of| of.effort.label()), move || {
-            sheet.open("Effort", efforts);
-        }))
+        .child(opens(
+            "Effort",
+            of(|model, id| select::runs_on(model, id).1),
+            move || {
+                sheet.open("Effort", move || efforts(thread));
+            },
+        ))
         .child(opens(
             "Permission",
-            runs(|of| of.permission.label()),
+            of(|model, id| select::permission(model, id).label().into()),
             move || sheet.open("Permission", move || permissions(thread)),
         ))
+}
+
+/// How hard its model can think, a row for each.
+pub(super) fn efforts(thread: ThreadId) -> View {
+    let here = here();
+    let (chosen, efforts) = here
+        .store
+        .peek(|model| {
+            let setup = &model.desk(thread)?.setup;
+            let offered = catalog::efforts(model, setup.agent, &setup.model);
+            Some((setup.effort, offered))
+        })
+        .unwrap_or_default();
+    view().children(efforts.into_iter().map(|of| {
+        choice(of.label(), of == chosen, move || {
+            let chosen = ThreadMessage::EffortChosen(thread, of);
+            here.dispatch(Message::Threads(chosen));
+        })
+    }))
 }
 
 /// What the thread may do without asking, a row for each choice.
 pub(super) fn permissions(thread: ThreadId) -> View {
     let here = here();
-    let setup = here
-        .store
-        .peek(|model| Some(model.desk(thread)?.setup.clone()));
-    let Some(setup) = setup else {
-        return view();
-    };
-    let offered = setup.agent.permissions().iter().copied();
+    let (agent, holds) = here.store.peek(|model| {
+        (
+            select::agent(model, thread),
+            select::permission(model, thread),
+        )
+    });
+    let offered = agent.permissions().iter().copied();
     view()
         .children(offered.map(|of| {
-            choice(of.label(), of == setup.permission, move || {
+            choice(of.label(), of == holds, move || {
                 let chosen = ThreadMessage::PermissionChosen(thread, of);
                 here.dispatch(Message::Threads(chosen));
             })
         }))
-        .children(setup.agent.why_no_others().map(note))
+        .children(agent.why_no_others().map(note))
 }
 
 /// The profiles the thread can go on with, by their names, and what each runs:
 /// what was said in it already only its own agent has.
-fn profiles(
-    model: &Model,
-    thread: ThreadId,
-) -> Vec<(
-    crate::model::settings::ProfileId,
-    SharedString,
-    SharedString,
-)> {
+fn profiles(model: &Model, thread: ThreadId) -> Vec<(ProfileId, SharedString, SharedString)> {
     let own = model.threads.get(&thread).filter(|of| of.is_kept());
     let own = own.map(|of| of.desk.setup.agent);
     let all = model.settings.profiles.iter();
@@ -122,45 +117,35 @@ fn profiles(
         .collect()
 }
 
-/// The models of the thread's agent, which typing narrows. The chosen one comes
-/// first.
-fn models(here: Here, thread: ThreadId) -> View {
+/// The models of the thread's agent, once those are told.
+pub(super) fn models(thread: ThreadId) -> View {
+    let here = here();
     let Here { store, .. } = here;
-    let (agent, asked) = store.peek(|model| {
-        let agent = select::agent(model, thread);
-        (agent, model.offers.of(agent).asked.clone())
-    });
-    match asked {
-        Asked::Waiting => {
-            return view().child(note(format!(
-                "Asking {} for its models\u{2026}",
-                agent.name()
-            )));
-        }
-        Asked::Failed(why) => {
-            return view().child(warning(format!(
-                "There are no models to choose from. {why}"
-            )));
-        }
-        Asked::Told => {}
-    }
+    let agent = store.peek(|model| select::agent(model, thread));
+    let asked = store.select(move |model| model.offers.of(agent).asked.clone());
+    view().child(dynamic(move || {
+        let asked = asked.get();
+        untracked(|| match asked {
+            Asked::Waiting => note(format!("Asking {} for its models\u{2026}", agent.name())),
+            Asked::Failed(why) => warning(format!("There are no models to choose from. {why}")),
+            Asked::Told => told(here, thread, agent),
+        })
+    }))
+}
+
+/// Those there are, which typing narrows. The chosen one comes first.
+fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
+    let Here { store, .. } = here;
     let typed = signal(String::new());
     let count = store.peek(|model| model.offers.of(agent).catalog.models.len());
     let field = move || {
-        input()
-            .label("Search models")
+        field("Search models")
             .placeholder("Search models")
             .on_change(move |text: &str| typed.set(text.to_owned()))
-            .placeholder_color(|| color(tokens::text_faint()))
-            .caret_color(|| color(theme().primary))
-            .selection_color(|| selection(theme().popover))
             .w_full()
             .min_h(px(CELL_HEIGHT))
-            .px(px(PADDING))
             .border_b_1()
             .border_color(move || theme().border)
-            .text_size(px(TEXT_SIZE))
-            .text_color(move || theme().foreground)
     };
     view()
         .when(count >= SEARCHED_FROM, |list| list.child(field()))

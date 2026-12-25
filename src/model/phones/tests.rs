@@ -2,6 +2,7 @@
 //! goes over the line as JSON and holds it against the model.
 
 use super::super::aside::Aside;
+use super::super::news::Kind as NewsKind;
 use super::super::settings::Sending;
 use super::super::tabs::Kind;
 use super::super::thread::{Draft, Known, Status};
@@ -10,13 +11,13 @@ use super::super::{Message as ModelMessage, WindowId, select, update as update_m
 use super::tells::Telling;
 use super::*;
 use crate::agent::{
-    Agent, ApprovalRequest, Command, Effort, Event, Limits, Past, Permission, Question, Report,
-    RequestId, Tool, TurnOutcome,
+    Agent, ApprovalRequest, Command, Decision, Effort, Event, Limits, Past, Permission, Question,
+    Report, RequestId, Tool, TurnOutcome,
 };
 use crate::remote::docs::Docs;
 use crate::remote::told;
 use crate::remote::wire::said::Kind as Said;
-use crate::remote::wire::{Choice, Entry, Has, News, NewsKind, Setup, ToPhone};
+use crate::remote::wire::{Entry, Has, News, Setup, ToPhone};
 use crate::testing::world;
 
 const KEY: Key = Key([7; 32]);
@@ -623,18 +624,19 @@ fn what_an_agent_asks_is_answered_once_and_not_by_who_saw_an_earlier_run() {
         request,
         decision,
     };
-    let (came, effects) = pair.acts_as(901, false, decide(3, Choice::Once));
+    let (came, effects) = pair.acts_as(901, false, decide(3, Decision::AllowOnce));
     assert_eq!(
         came,
         Err("618code was started anew since. Look again.".into())
     );
     assert!(orders(&effects).is_empty());
     assert_eq!(pair.model.threads[&LOGIN].status, Status::AwaitsApproval);
-    assert!(pair.acts_as(902, true, decide(4, Choice::Once)).0.is_err());
-    let (came, effects) = pair.acts_as(903, true, decide(3, Choice::Deny));
+    let other = pair.acts_as(902, true, decide(4, Decision::AllowOnce));
+    assert!(other.0.is_err());
+    let (came, effects) = pair.acts_as(903, true, decide(3, Decision::Deny));
     assert_eq!(came, Ok(None));
     assert!(matches!(orders(&effects)[..], [Command::Decide { .. }]));
-    let (came, effects) = pair.acts_as(904, true, decide(3, Choice::Once));
+    let (came, effects) = pair.acts_as(904, true, decide(3, Decision::AllowOnce));
     assert!(came.is_err() && orders(&effects).is_empty());
 
     pair.says(
@@ -788,7 +790,7 @@ fn a_phone_hears_of_every_kind_and_of_its_end_but_not_of_what_is_before_the_user
     let answered = pair.thread(ThreadMessage::Decided {
         thread: LOGIN,
         request: RequestId(1),
-        decision: crate::agent::Decision::AllowOnce,
+        decision: Decision::AllowOnce,
     });
     assert_eq!(kind(&news_in(&answered)), (1, None));
     pair.says(LOGIN, [text("Done."), finished()]);
@@ -882,11 +884,6 @@ fn what_a_phone_did_before_it_was_removed_is_not_done_again_once_it_is_paired_ag
 fn a_code_holds_ten_minutes_is_followed_by_another_and_ends_as_nobody_looks() {
     let mut pair = Pair::new();
     pair.does(Message::Removed(KEY));
-    assert!(!super::super::background::keeps_awake(&{
-        let mut model = world();
-        model.threads.clear();
-        model
-    }));
     // It says who came in until that was seen.
     pair.does(Message::CodeWanted(true));
     assert!(matches!(pair.model.phones.code, Shown::Taken(_)));

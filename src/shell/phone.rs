@@ -135,8 +135,8 @@ fn page(model: &Model, window: WindowId) -> Page {
     if computer::followed(model).is_some() {
         return Page::Link;
     }
-    let paired = |of: &crate::model::computer::State| of.paired.is_some();
-    if !model.computer.as_ref().is_none_or(paired) {
+    let of = model.computer.as_ref();
+    if of.is_some_and(|of| of.paired.is_none()) {
         return Page::Pair;
     }
     match select::focused(model, window) {
@@ -199,13 +199,9 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
         .text_color(move || theme().foreground)
         .text_size(px(TEXT_SIZE))
         .child(
-            view()
+            clear(view())
                 .flex_1()
                 .min_h(px(0.0))
-                .pt(|| safe_area().top)
-                .pl(|| safe_area().left)
-                .pr(|| safe_area().right)
-                .pb(|| px(under()))
                 .child(dynamic(move || {
                     let shown = shown.get();
                     untracked(|| {
@@ -244,6 +240,23 @@ fn stay_in_touch(Here { store, .. }: Here) {
         store.keeps_in_touch(stays.is_some());
         device::stay(stays.as_ref());
     });
+}
+
+/// `of` over all of the screen.
+fn fill<T: Styled>(of: T) -> T {
+    of.absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+}
+
+/// `page` clear of the system's bars and of the keyboard.
+fn clear(page: View) -> View {
+    page.pt(|| safe_area().top)
+        .pl(|| safe_area().left)
+        .pr(|| safe_area().right)
+        .pb(|| px(under()))
 }
 
 /// What the system has at the bottom of the screen: its own bar, or the

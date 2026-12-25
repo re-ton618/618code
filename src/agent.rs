@@ -533,7 +533,8 @@ pub(crate) struct Slash {
 /// What requests to a model took. The one that was under way as the user
 /// stopped a turn is missing, as nothing more is told of that turn; a past
 /// may have it.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Spent {
     /// The tokens the model was given. Each request gives it the whole
     /// conversation again, so what a turn of five was given has it five
@@ -760,10 +761,13 @@ pub(crate) struct DiffLine {
     pub(crate) text: SharedString,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Change {
+    #[serde(rename = "=")]
     Same,
+    #[serde(rename = "+")]
     Added,
+    #[serde(rename = "-")]
     Removed,
 }
 
@@ -813,7 +817,8 @@ pub(crate) struct PlanStep {
     pub(crate) state: StepState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum StepState {
     Waiting,
     Doing,
@@ -834,10 +839,13 @@ pub(crate) struct ApprovalRequest {
     pub(crate) always: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Decision {
+    #[serde(rename = "once")]
     AllowOnce,
     /// This and everything of its kind in the thread from now on.
+    #[serde(rename = "always")]
     AllowAlways,
     Deny,
 }

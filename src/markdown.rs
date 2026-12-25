@@ -34,9 +34,13 @@ pub(crate) fn options() -> MarkdownOptions {
 }
 
 fn read(text: &str) -> Document {
-    let mut document = Parser::new().options(options()).markdown(text);
+    let mut document = parsed(text);
     set_apart(&mut document);
     document
+}
+
+fn parsed(text: &str) -> Document {
+    Parser::new().options(options()).markdown(text)
 }
 
 /// A stretch of what the agent wrote.
@@ -280,8 +284,11 @@ pub(crate) fn says_of(image: &Image) -> &str {
 /// The same of a picture at `address` that `says` what it shows.
 pub(crate) fn shows<'a>(says: &'a str, address: &'a str) -> &'a str {
     let (says, address) = (says.trim(), address.trim());
-    if !says.is_empty() || !is_address(address) {
-        return if says.is_empty() { address } else { says };
+    if !says.is_empty() {
+        return says;
+    }
+    if !is_address(address) {
+        return address;
     }
     if address
         .get(..5)
@@ -395,7 +402,7 @@ pub(crate) fn pictures(text: &str) -> Vec<String> {
     let mut all = Vec::new();
     for stretch in stretches(text, false) {
         if let Stretch::Prose(text) = stretch {
-            let mut document = Parser::new().options(options()).markdown(&text);
+            let mut document = parsed(&text);
             walk(&mut document, &mut |leaf| {
                 if let Leaf::Words(inlines) = leaf {
                     take(inlines, &mut all);

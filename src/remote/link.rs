@@ -20,7 +20,9 @@ mod seek;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use iroh::endpoint::SendStream;
@@ -86,8 +88,21 @@ async fn answer(mut to: SendStream, what: Result<Vec<u8>, String>) {
     }
 }
 
-fn digits(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+/// Puts a file at this place that is the user's alone, by way of one at `half`:
+/// it is there whole or not at all.
+fn put_private(bytes: &[u8], half: &Path, at: &Path) -> io::Result<()> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let put = options
+        .open(half)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| fs::rename(half, at));
+    if put.is_err() {
+        let _ = fs::remove_file(half);
+    }
+    put
 }
 
 fn from_digits(text: &str) -> Option<Secret> {

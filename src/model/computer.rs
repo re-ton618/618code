@@ -22,18 +22,18 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
-use super::conversation::EntryKind;
+use super::conversation::{CallState, EntryKind};
+use super::tabs::Kind;
 use super::thread::Known;
 use super::{
-    Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId, chat, news, select,
-    settings,
+    Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId, chat, select, settings,
 };
 use crate::readable::{List, Readable};
 use crate::remote::docs::{Docs, Fields};
 use crate::remote::link::Way;
 use crate::remote::pairing::{Code, Computer, Key, Place};
 use crate::remote::told;
-use crate::remote::wire::{Entry, Has, NewsKind, Notice, SPEAKS, ToComputer, ToPhone};
+use crate::remote::wire::{Entry, Has, Notice, SPEAKS, ToComputer, ToPhone};
 use does::OnItsWay;
 
 /// The threads that are only on this phone have numbers from here on: one that
@@ -192,6 +192,8 @@ pub(crate) enum Heard {
     Way(Way),
     Found(Place),
     Left(String),
+    /// It was let go of, and is looked for as the user is back.
+    Rests,
     Refused,
     Told(ToPhone),
     /// What came of [`Order::Put`]: where the file is there.
@@ -246,7 +248,8 @@ impl Effect {
                 | Self::FocusSearch(_)
                 | Self::FocusComposer(_)
                 | Self::SendSoon(..)
-                | Self::OpenSetup(_)
+                | Self::OpenSetup(..)
+                | Self::OpenPermissions(_)
                 | Self::ChooseFiles(_)
                 | Self::SaveSettings
                 | Self::SaveWork
@@ -321,8 +324,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 
 /// What there is to tell the computer now, and to keep.
 pub(super) fn mind(model: &mut Model) -> Vec<Effect> {
-    let in_front = model.windows.focused().is_some();
-    let front = select::focused(model, WindowId::MAIN).and_then(|kind| kind.thread());
+    let (front, in_front) = before_user(model);
     let Some(of) = &mut model.computer else {
         return Vec::new();
     };
@@ -368,6 +370,12 @@ pub(super) fn mind(model: &mut Model) -> Vec<Effect> {
         effects.push(Order::KeepCopy.into());
     }
     effects
+}
+
+/// The thread whose page shows, and whether the user looks at the app at all.
+fn before_user(model: &Model) -> (Option<ThreadId>, bool) {
+    let front = select::focused(model, WindowId::MAIN).and_then(Kind::thread);
+    (front, model.windows.focused().is_some())
 }
 
 impl State {
@@ -458,7 +466,7 @@ impl Model {
         }
         // Nobody looked at any in this run.
         self.recent.clear();
-        self.sort_recent(0);
+        self.sort_recent();
     }
 
     pub(crate) fn kept_of_computer(&self) -> Option<Kept> {
@@ -478,21 +486,21 @@ impl Model {
 
     /// The system's clock was set: every time the computer told is anew, as long as
     /// its own clock is taken for the same.
-    pub(super) fn computers_clock_set(&mut self, by: Millis) {
+    pub(super) fn computers_clock_set(&mut self, now: Millis, by: Millis) {
         let Some(of) = &mut self.computer else {
             return;
         };
         if let Some(ahead) = &mut of.ahead {
             // That of the computer is what it was.
             *ahead -= by;
-            self.take_docs(0);
+            self.take_docs(now);
             return;
         }
         of.epoch += by;
         if let Some(open) = of.open {
             of.open_anew(open);
         }
-        self.take_docs(0);
+        self.take_docs(now);
     }
 
     /// The user unfolded the entry, or folded it.
@@ -581,6 +589,14 @@ impl Model {
                 of.starts_over();
                 Vec::new()
             }
+            Heard::Rests => {
+                if !of.is_there() {
+                    return Reach::Nothing.into();
+                }
+                of.line = Line::Looking;
+                of.starts_over();
+                Vec::new()
+            }
             Heard::Refused | Heard::Told(ToPhone::Unpaired) => {
                 of.starts_over();
                 of.line = Line::Refused;
@@ -635,7 +651,7 @@ impl Model {
                     }
                     effects.extend(self.take_doc(now, &name));
                 }
-                self.sort_recent(now);
+                self.sort_recent();
                 effects.into()
             }
             ToPhone::Whole => {
@@ -653,12 +669,10 @@ impl Model {
             ToPhone::Done { number, came } => self.is_done(now, number, came).into(),
             ToPhone::News(news) => {
                 let id = ThreadId(news.thread);
-                let looks = self.windows.focused().is_some()
-                    && select::focused(self, WindowId::MAIN).and_then(|kind| kind.thread())
-                        == Some(id);
+                let looks = before_user(self) == (Some(id), true);
                 let order = match news.notice {
                     None => Order::TakeBack(id),
-                    Some(notice) if !looks && self.settings.alerts.notifies(kind(notice.kind)) => {
+                    Some(notice) if !looks && self.settings.alerts.notifies(notice.kind) => {
                         Order::Notify(id, notice)
                     }
                     Some(_) => return Reach::Nothing.into(),
@@ -670,14 +684,6 @@ impl Model {
             }
             ToPhone::Unpaired => Reach::Nothing.into(),
         }
-    }
-}
-
-fn kind(of: NewsKind) -> news::Kind {
-    match of {
-        NewsKind::Finished => news::Kind::Finished,
-        NewsKind::Failed => news::Kind::Failed,
-        NewsKind::NeedsYou => news::Kind::NeedsYou,
     }
 }
 
@@ -786,7 +792,6 @@ pub(crate) use does::{adds_folder, is_sending, on_its_way, refused, waiting};
 
 /// Whether the entry is one of what the agent does, of which more may come.
 fn still_runs(kind: &EntryKind) -> bool {
-    use super::conversation::CallState;
     matches!(kind, EntryKind::Tool(call) if call.state == CallState::Running)
 }
 

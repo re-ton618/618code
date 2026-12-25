@@ -91,13 +91,13 @@ pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     } = store.composer(thread);
     // A tab that comes back does so without its panel or menu.
     cleanup(move || {
-        commanded.replace(false);
+        commanded.replace(None);
         setup.close();
         permissions.set(false);
     });
     effect(move || {
         if !setup.is_open() {
-            commanded.replace(false);
+            commanded.replace(None);
         }
     });
     let status = store.select(move |model| select::status(model, thread));

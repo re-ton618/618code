@@ -41,7 +41,10 @@ use crate::model::voice::engines::{self, Ready};
 use crate::model::windows::SavedLayout;
 use crate::omp::process::{Ended, Ends, Frame, Heard, Line, Pipe, Programs, Ran};
 use crate::omp::sound;
+use crate::remote::docs;
 use crate::remote::link::{self, Carrier, computer};
+use crate::remote::pairing::{Computer as Paired, Key, Place};
+use crate::remote::wire::ToPhone;
 use crate::store::Store;
 use crate::terminals::{Foreground, Output, Shell, Shells};
 use crate::{shell, storage};
@@ -369,25 +372,52 @@ pub(crate) struct Fake {
     /// What its app is asked from outside.
     pub(crate) calls: Mutex<Option<Calls>>,
     /// The other end of the line to the user's phones, once that runs.
-    pub(crate) line: Mutex<Option<Far>>,
+    pub(crate) line: Mutex<Option<Far<computer::Order, computer::Event>>>,
     /// What the next ones are called; empty for bash.
     pub(crate) shell_name: Mutex<&'static str>,
     /// That of the line to a phone's computer.
-    to_computer: Mutex<Option<ToComputer>>,
+    to_computer: Mutex<Option<Far<link::phone::Order, link::phone::Event>>>,
     /// How the user's phones are as the app starts.
     pub(crate) phones: Mutex<phones::State>,
 }
 
-/// The network and the phones, as the app has them before it.
-pub(crate) struct Far {
-    pub(crate) orders: UnboundedReceiver<computer::Order>,
-    pub(crate) events: UnboundedSender<computer::Event>,
+/// The network and who is at the other end, as the app has them before it.
+pub(crate) struct Far<Order, Event> {
+    pub(crate) orders: UnboundedReceiver<Order>,
+    pub(crate) events: UnboundedSender<Event>,
 }
 
-/// The other end of the line from a phone to its computer.
-struct ToComputer {
-    orders: UnboundedReceiver<link::phone::Order>,
-    tells: UnboundedSender<link::phone::Event>,
+/// A line, with the other end of it in `far`.
+fn line<Order, Event>(far: &Mutex<Option<Far<Order, Event>>>) -> link::Line<Order, Event> {
+    let (orders, told) = unbounded_channel();
+    let (events, hears) = unbounded_channel();
+    *far.lock().unwrap() = Some(Far {
+        orders: told,
+        events,
+    });
+    link::Line {
+        orders,
+        events: hears,
+    }
+}
+
+/// A computer that a phone may be paired with.
+pub(crate) fn desk() -> Paired {
+    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
+    Paired {
+        key: Key(*key.as_bytes()),
+        name: "Desk".into(),
+        place: Place::default(),
+    }
+}
+
+/// What a computer tells of the document of this name.
+pub(crate) fn document(name: &str, set: Value) -> ToPhone {
+    ToPhone::Is(vec![docs::Change {
+        name: name.to_owned(),
+        set: docs::fields(&set),
+        ..docs::Change::default()
+    }])
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -558,27 +588,11 @@ impl Editors for Fake {
 
 impl Carrier for Fake {
     fn computer(&self, _: PathBuf) -> link::Line<computer::Order, computer::Event> {
-        let (orders, told) = unbounded_channel();
-        let (events, hears) = unbounded_channel();
-        *self.line.lock().unwrap() = Some(Far {
-            orders: told,
-            events,
-        });
-        link::Line {
-            orders,
-            events: hears,
-        }
+        line(&self.line)
     }
 
-    /// Nobody is at its other end.
     fn phone(&self, _: PathBuf) -> link::Line<link::phone::Order, link::phone::Event> {
-        let (orders, told) = unbounded_channel();
-        let (tells, events) = unbounded_channel::<link::phone::Event>();
-        *self.to_computer.lock().unwrap() = Some(ToComputer {
-            orders: told,
-            tells,
-        });
-        link::Line { orders, events }
+        line(&self.to_computer)
     }
 }
 
@@ -790,7 +804,7 @@ impl Fake {
     /// The computer of the phone this is on tells it this.
     pub(crate) fn computer_tells(&self, event: link::phone::Event) {
         let line = self.to_computer.lock().unwrap();
-        line.as_ref().unwrap().tells.send(event).unwrap();
+        line.as_ref().unwrap().events.send(event).unwrap();
     }
 
     /// What the line of the phone this is on was told since.

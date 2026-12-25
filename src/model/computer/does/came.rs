@@ -71,14 +71,13 @@ impl Model {
         let mut refused = vec![act];
         if refused[0].begins.is_some() {
             // What was said after it has no thread to go to.
-            let is = |act: &mut OnItsWay| act.thread() == id;
-            refused.extend(does.acts.extract_if(.., is));
+            refused.extend(does.take_out(|act| act.thread() == id));
         }
         refused.retain(|act| act.text().is_some());
         // What is here of the thread may be what led to that.
         of.open_anew(id);
         let mut effects = self.make_anew(now, id, false);
-        self.type_again(id, &refused);
+        self.type_again(id, refused.iter().map(OnItsWay::draft));
         effects.push(Effect::SaveWork);
         effects
     }

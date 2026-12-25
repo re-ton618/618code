@@ -5,7 +5,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use super::{CELL_PADDING, TEXT_SIZE};
+use super::{CELL_PADDING, TEXT_SIZE, lined};
 use crate::agent::Agent;
 use crate::app::APP_ID;
 use crate::model::capri::{self, KEY};
@@ -56,11 +56,6 @@ pub(super) fn page() -> View {
                 .child(key())
                 .into_element()
         }))
-}
-
-/// A strip with the line under it that a block of a page owns.
-fn lined(strip: View) -> View {
-    strip.border_b_1().border_color(move || theme().border)
 }
 
 fn on_row() -> View {

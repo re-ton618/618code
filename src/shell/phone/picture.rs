@@ -9,7 +9,7 @@ use nsh_core::ResizeMode;
 use nsh_core::prelude::*;
 
 use super::bar::{bar, icon_cell, title};
-use super::under;
+use super::{clear, fill};
 use crate::model::Message;
 use crate::model::pictures::{self, Large, Message as PictureMessage};
 use crate::shell::{Here, here};
@@ -66,17 +66,8 @@ fn shown(of: &Large) -> View {
             .h(move || px(own.1 * scale.get()))
             .object_fit(ResizeMode::Contain),
     );
-    view()
-        .absolute()
-        .top(px(0.0))
-        .bottom(px(0.0))
-        .left(px(0.0))
-        .right(px(0.0))
+    clear(fill(view()))
         .bg(move || theme().background)
-        .pt(|| safe_area().top)
-        .pl(|| safe_area().left)
-        .pr(|| safe_area().right)
-        .pb(|| px(under()))
         .child(
             bar()
                 .child(title(of.says.clone()))

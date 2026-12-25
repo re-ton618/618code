@@ -2,20 +2,21 @@
 
 use std::sync::Arc;
 
+use nsh_core::ViewKind;
 use nsh_core::picker::PickedFile;
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::{Value, json};
 
-use super::{config_of, count};
-use crate::model::Model;
-use crate::model::computer::State;
-use crate::remote::docs::{Change, fields};
+use super::phone_frame::there;
+use super::{EngineConfig, config_of, count};
+use crate::agent::Agent;
+use crate::model::catalog::Asked;
+use crate::model::{Model, ThreadId};
 use crate::remote::link::phone::Event;
-use crate::remote::pairing::{Computer, Key, Place};
 use crate::remote::wire::{Said, ToPhone};
 use crate::storage::LAYOUT_KEY;
-use crate::testing::{self, Fake};
+use crate::testing::{self, Fake, document};
 
 /// As large as a Galaxy S Ultra, in points.
 const SCREEN: Size<Points> = Size {
@@ -30,18 +31,14 @@ fn layout(tab: &str) -> String {
 /// The app on the test world with the `tab` in front (`thread-1`, `agents`),
 /// `fake` in OMP's place and `change` made to the model it begins with.
 pub(super) fn phone(tab: &str, fake: Arc<Fake>, change: fn(&mut Model)) -> Headless {
+    Headless::start(config(tab, fake, change)).unwrap()
+}
+
+fn config(tab: &str, fake: Arc<Fake>, change: fn(&mut Model)) -> EngineConfig {
     let storage = MemoryStorage::new([(LAYOUT_KEY.to_owned(), layout(tab))]);
     let mut config = config_of(testing::phone_root(fake, false, change), storage, None);
     config.viewport = SCREEN;
-    Headless::start(config).unwrap()
-}
-
-#[test]
-fn a_thread_shows_on_a_phone_and_back_leads_to_the_list() {
-    let mut app = phone("thread-1", Arc::default(), |_| {});
-    app.wait_for("label:Message").unwrap();
-    app.press("label:Back").unwrap();
-    app.wait_for_gone("label:Message", super::SOON).unwrap();
+    config
 }
 
 /// The threads of the test world, by their tabs.
@@ -192,12 +189,8 @@ fn nothing_leads_to_the_latest_once_the_keyboard_went_and_all_of_it_shows() {
 #[test]
 fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     let cache = testing::Folder::new("picked", &[("there", "")]);
-    let root = testing::phone_root(Arc::default(), false, |_| {});
-    let layout = layout(RESTS);
-    let storage = MemoryStorage::new([(LAYOUT_KEY.to_owned(), layout)]);
-    let mut config = config_of(root, storage, None);
+    let mut config = config(RESTS, Arc::default(), |_| {});
     config.cache.location = nsh_engine::CacheLocation::Dir(cache.to_path_buf());
-    config.viewport = SCREEN;
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Message").unwrap();
     app.on_pick(|_| {
@@ -217,13 +210,59 @@ fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     assert_eq!(count(&app, "label:Remove file"), 0);
 }
 
-/// A document the computer tells.
-pub(super) fn is(name: &str, set: Value) -> ToPhone {
-    ToPhone::Is(vec![Change {
-        name: name.to_owned(),
-        set: fields(&set),
-        ..Change::default()
-    }])
+#[test]
+fn a_picture_that_only_the_computer_has_shows_as_a_file() {
+    let mut app = phone(RESTS, Arc::default(), |model| {
+        let thread = model.threads.get_mut(&ThreadId(10)).unwrap();
+        let file = "/there/from-phones/e6-door.png".into();
+        thread.desk.draft.files.push(file);
+    });
+    app.wait_for("text:door.png").unwrap();
+    let draws = |app: &Headless| {
+        let nodes = app.screen().layout_nodes();
+        nodes.iter().any(|of| of.kind == ViewKind::Image)
+    };
+    assert!(draws(&app));
+    app.fail_images("*door.png").unwrap();
+    assert!(!draws(&app));
+    app.wait_for("text:door.png").unwrap();
+}
+
+#[test]
+fn a_command_opens_the_list_of_what_it_is_for() {
+    for (command, choice) in [
+        ("/model", "label:Gemini Flash"),
+        ("/effort", "label:High"),
+        ("/permission", "label:Accept edits"),
+    ] {
+        let mut app = thread(RESTS);
+        app.type_text("label:Message", command).unwrap();
+        app.press("label:Send").unwrap();
+        app.wait_for(choice).unwrap();
+        // It opens once.
+        app.back().unwrap();
+        app.wait_for_gone(choice, super::SOON).unwrap();
+        assert_eq!(typed(&app), "");
+    }
+}
+
+#[test]
+fn the_models_show_as_the_computer_tells_them() {
+    let fake = Arc::<Fake>::default();
+    let mut app = phone(RESTS, fake.clone(), |model| {
+        there(model);
+        model.offers.of_mut(Agent::Omp).asked = Asked::Waiting;
+    });
+    app.wait_for("label:Message").unwrap();
+    app.press("label:Model").unwrap();
+    app.press("label:/^Model: /").unwrap();
+    app.wait_for("text:Asking OMP for its models\u{2026}")
+        .unwrap();
+    let one = json!({ "selector": "a/one", "name": "Acme One", "provider": "Acme",
+        "context": 1000, "efforts": ["low"] });
+    let told = document("models/omp", json!({ "told": true, "models": [one] }));
+    fake.computer_tells(Event::Told(told));
+    app.wait_for("label:Acme One").unwrap();
 }
 
 /// All that was said in the first thread.
@@ -243,15 +282,7 @@ fn said(changes: u64, kinds: &[Value]) -> ToPhone {
 #[test]
 fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
     let fake = Arc::<Fake>::default();
-    let mut app = phone(RUNS, fake.clone(), |model| {
-        let mut state = State::default();
-        state.paired = Some(Computer {
-            key: Key([1; 32]),
-            name: "tower".to_owned(),
-            place: Place::default(),
-        });
-        model.computer = Some(state);
-    });
+    let mut app = phone(RUNS, fake.clone(), there);
     app.wait_for("label:Message").unwrap();
     let setup = json!({ "profile": 3, "agent": "omp", "model": "a/opus", "effort": "medium",
         "permission": "ask" });
@@ -267,8 +298,8 @@ fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
             run: 7,
             clock: None,
         },
-        is("project/0", json!({ "folder": "/nowhere/harbor" })),
-        is(
+        document("project/0", json!({ "folder": "/nowhere/harbor" })),
+        document(
             "thread/1",
             json!({ "project": 0, "title": "Fix login", "setup": setup, "status": "idle",
                 "begun": true }),

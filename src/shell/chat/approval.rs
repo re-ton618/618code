@@ -75,10 +75,10 @@ pub(super) fn approval(thread: ThreadId, id: EntryId) -> impl IntoElement {
 }
 
 /// The row of what waits for the user somewhere else.
-fn waited_for(verb: &'static str, target: SharedString, code: bool) -> Line {
+fn waited_for(target: SharedString, code: bool) -> Line {
     Line {
         mark: Mark::Of(Icon::Warning, Loudness::Waiting),
-        verb: verb.into(),
+        verb: "Asks".into(),
         target,
         code,
         outcome: Outcome::Said("Waits for you".into(), Loudness::Waiting),
@@ -97,7 +97,7 @@ fn decided(entry: &Entry) -> Line {
             (Icon::Close, Loudness::Quiet, "Left out", "")
         }
         Answer::Given(_) if of_folder => (Icon::Check, Loudness::Quiet, "Allowed", ""),
-        Answer::Awaited => return waited_for("Asks", asked.tool.target(), true),
+        Answer::Awaited => return waited_for(asked.tool.target(), true),
         Answer::Given(Decision::AllowOnce) => (Icon::Check, Loudness::Quiet, "Allowed", "Once"),
         Answer::Given(Decision::AllowAlways) => (Icon::Check, Loudness::Quiet, "Allowed", "Always"),
         Answer::Given(Decision::Deny) => (Icon::Close, Loudness::Bad, "Denied", ""),
@@ -412,7 +412,7 @@ fn answered(entry: &Entry) -> Line {
         return Line::default();
     };
     match answer {
-        Answer::Awaited => waited_for("Asks", in_a_line(&asked.text), false),
+        Answer::Awaited => waited_for(in_a_line(&asked.text), false),
         Answer::Given(answer) => Line {
             mark: Mark::Of(Icon::Question, Loudness::Quiet),
             verb: "Answered".into(),

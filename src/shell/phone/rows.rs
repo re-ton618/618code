@@ -2,20 +2,20 @@
 //! bottom of a page. A row is as tall as a finger needs and grows with the
 //! system's text; each has the line under it.
 
-use nsh_base::{ButtonElement, button, theme};
+use nsh_base::{ButtonElement, Input, button, input, theme};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::{PADDING, SMALL_SIZE, TEXT_SIZE};
 use crate::theme as tokens;
-use crate::ui::{Icon, pressable, tag};
+use crate::ui::{Icon, pressable, selection, tag};
 
 /// A row of a form, its line included.
 const HEIGHT: f32 = 52.0;
 const TITLE_HEIGHT: f32 = 36.0;
 const PADDING_Y: f32 = 8.0;
 const GAP: f32 = 12.0;
-const ICON_SIZE: f32 = 14.0;
+pub(super) const ICON_SIZE: f32 = 14.0;
 /// The wide cell at the bottom, its line included.
 const WIDE_HEIGHT: f32 = 56.0;
 const WIDE_ICON_SIZE: f32 = 16.0;
@@ -40,20 +40,18 @@ pub(super) fn section(name: &'static str) -> View {
         .child(tag(name.to_uppercase()))
 }
 
-macro_rules! row {
-    ($element:expr) => {
-        $element
-            .w_full()
-            .min_h(px(HEIGHT))
-            .flex_shrink_0()
-            .flex_row()
-            .items_center()
-            .gap(px(GAP))
-            .px(px(PADDING))
-            .py(px(PADDING_Y))
-            .border_b_1()
-            .border_color(move || theme().border)
-    };
+/// `of` in the look of a row.
+pub(super) fn as_row<T: Styled>(of: T) -> T {
+    of.w_full()
+        .min_h(px(HEIGHT))
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap(px(GAP))
+        .px(px(PADDING))
+        .py(px(PADDING_Y))
+        .border_b_1()
+        .border_color(move || theme().border)
 }
 
 fn name_of(name: impl IntoReactive<SharedString>) -> Text {
@@ -87,7 +85,9 @@ fn value_of(value: Memo<SharedString>) -> Text {
 
 /// A row that only tells.
 pub(super) fn tells(name: &'static str, value: Memo<SharedString>) -> View {
-    row!(view()).child(name_beside(name)).child(value_of(value))
+    as_row(view())
+        .child(name_beside(name))
+        .child(value_of(value))
 }
 
 /// A row that opens what its value is chosen from.
@@ -108,7 +108,7 @@ pub(super) fn opens_in(
 ) -> ButtonElement {
     let name: SharedString = name.into();
     let called = name.clone();
-    pressable!(row!(button()), card)
+    pressable!(as_row(button()), card)
         .accessibility_label(move || match value.get() {
             value if value.is_empty() => called.clone(),
             value => format!("{called}: {value}").into(),
@@ -129,7 +129,7 @@ pub(super) fn does(
     color: fn() -> AdaptiveColor,
     on_press: impl Fn() + 'static,
 ) -> ButtonElement {
-    pressable!(row!(button()), card)
+    pressable!(as_row(button()), card)
         .accessibility_label(name)
         .on_press(on_press)
         .child(name_of(name).text_color(color))
@@ -143,7 +143,7 @@ pub(super) fn pick(
     on_press: impl Fn() + 'static,
 ) -> ButtonElement {
     let name: SharedString = name.into();
-    pressable!(row!(button()), card)
+    pressable!(as_row(button()), card)
         .style_when(chosen, |s| s.bg(tokens::chosen_tint))
         .selected(chosen)
         .accessibility_label(name.clone())
@@ -186,6 +186,18 @@ fn said(says: impl IntoReactive<SharedString>, color: fn() -> AdaptiveColor) -> 
                 .line_height(LineHeight::Multiple(NOTE_LINE_HEIGHT))
                 .text_color(color),
         )
+}
+
+/// A field, in the look of all of them: a page's row, or part of one.
+pub(super) fn field(label: &'static str) -> Input {
+    input()
+        .label(label)
+        .placeholder_color(|| color(tokens::text_faint()))
+        .caret_color(|| color(theme().primary))
+        .selection_color(|| selection(theme().popover))
+        .px(px(PADDING))
+        .text_size(px(TEXT_SIZE))
+        .text_color(move || theme().foreground)
 }
 
 /// What a page is mostly for, across its bottom, where the thumb is.

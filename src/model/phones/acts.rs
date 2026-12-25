@@ -8,9 +8,8 @@
 
 use super::super::aside::{self, Message as AsideMessage};
 use super::super::projects::{self, Purpose};
-use super::super::settings::ProfileId;
 use super::super::steering::{self, Way};
-use super::super::thread::{Desk, Draft, Known, Setup, Thread};
+use super::super::thread::{Desk, Draft, Known, Thread};
 use super::super::threads::{self, Message, stays_with};
 use super::super::{Effect, Millis, Model, ProjectId, Reach, ThreadId, commands};
 use crate::agent::{Agent, Permission, RequestId, command_in};
@@ -62,7 +61,7 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
             let message = Message::Decided {
                 thread: id,
                 request,
-                decision: decision.into(),
+                decision,
             };
             answered(model, now, message)?
         }
@@ -260,7 +259,7 @@ fn start(
     may(setup.agent, setup.permission)?;
     let desk = Desk {
         draft: Draft::default(),
-        setup: chosen(setup),
+        setup: setup.into(),
         project,
     };
     let id = model.add_thread(desk, now);
@@ -304,20 +303,9 @@ fn set_up(
         ));
     }
     may(wanted.agent, wanted.permission)?;
-    let setup = chosen(wanted);
+    let setup = wanted.into();
     match model.threads[&id].desk.setup == setup {
         true => Ok(Vec::new()),
         false => Ok(model.set_up(now, id, setup).effects),
-    }
-}
-
-fn chosen(of: wire::Setup) -> Setup {
-    Setup {
-        profile: ProfileId(of.profile),
-        agent: of.agent,
-        model: of.model.into(),
-        effort: of.effort,
-        permission: of.permission,
-        limits: of.limits,
     }
 }

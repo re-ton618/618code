@@ -17,7 +17,7 @@
 //!   out and without asking the router for a port.
 
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::Arc;
@@ -79,18 +79,9 @@ pub(super) fn key(data: &Path) -> Result<SecretKey, String> {
     getrandom::fill(&mut bytes)
         .map_err(|error| format!("The system gave no randomness for a key: {error}."))?;
     fs::create_dir_all(data).map_err(failed)?;
-    // Whole or not at all.
     let new = path.with_extension("new");
     let _ = fs::remove_file(&new);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&new).map_err(failed)?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&new, &path))
-        .map_err(failed)?;
+    super::put_private(&bytes, &new, &path).map_err(failed)?;
     Ok(SecretKey::from_bytes(&bytes))
 }
 
@@ -233,21 +224,13 @@ fn here() -> Builder {
         .clear_ip_transports()
 }
 
-/// The user's own relay, if they set one.
+/// The user's own relay, if they set one ([`crate::model::phones::relay`]).
 fn own_relay(relay: &str) -> Result<Option<RelayUrl>, String> {
-    let relay = relay.trim();
     if relay.is_empty() {
         return Ok(None);
     }
-    let whole = if relay.contains("://") {
-        relay.to_owned()
-    } else {
-        format!("https://{relay}")
-    };
-    let url = whole.parse::<RelayUrl>().ok();
-    let url = url.filter(|url| url.scheme().starts_with("http") && url.host().is_some());
-    let wrong = || format!("\u{201c}{relay}\u{201d} is not the address of a relay.");
-    url.map(Some).ok_or_else(wrong)
+    let wrong = |_| format!("\u{201c}{relay}\u{201d} is not the address of a relay.");
+    relay.parse().map(Some).map_err(wrong)
 }
 
 /// This computer's own address in the network it goes out by. Nothing is sent to

@@ -23,7 +23,7 @@ use crate::ui::{Icon, Tone, caption, chrome_button, hint, pressable, strip, subj
 const RESTORE_ICON_SIZE: f32 = 11.0;
 
 /// The shelves with something on them.
-pub(super) fn shelves(model: &Model, window: WindowId) -> Vec<Shelf> {
+pub(in crate::shell) fn shelves(model: &Model, window: WindowId) -> Vec<Shelf> {
     let mut shelves = Shelf::ALL.to_vec();
     shelves.retain(|&shelf| aside::shelved(model, window, shelf).count > 0);
     shelves
@@ -81,8 +81,8 @@ pub(super) fn shelf(shelf: Shelf) -> View {
 }
 
 /// A thread that is out of the way, and square to its row the cell that
-/// brings it back. A press opens it, which leaves it where
-/// it is; but one that is archived has no tab, so it is restored first.
+/// brings it back. A press opens it, which leaves it where it is; but one that
+/// is archived has no tab, so it is restored first.
 fn row(shelf: Shelf, id: ThreadId) -> impl IntoElement {
     let here = here();
     let Here { store, .. } = here;

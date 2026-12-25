@@ -249,17 +249,25 @@ pub(super) fn attached(thread: ThreadId) -> AnyElement {
             .border_color(move || theme().border)
             .child(dynamic(move || {
                 let (_, path) = file.get();
-                // There a picture is known by how it looks, not by its name.
-                if phone::is_drawn() && is_called_one(&path) {
-                    return image(path)
-                        .w(px(THUMBNAIL))
-                        .h(px(THUMBNAIL))
-                        .object_fit(ResizeMode::Cover)
-                        .into_element();
+                let clip = || {
+                    Icon::Attach
+                        .view(remove_icon_size())
+                        .text_color(tokens::text_faint)
+                };
+                if !phone::is_drawn() || !is_called_one(&path) {
+                    return clip().into_element();
                 }
-                Icon::Attach
-                    .view(remove_icon_size())
-                    .text_color(tokens::text_faint)
+                // There a picture is known by how it looks, not by its name, but
+                // for one that came back from the computer: only that has it.
+                let is_away = signal(false);
+                when(is_away, clip)
+                    .otherwise(move || {
+                        image(path.clone())
+                            .w(px(THUMBNAIL))
+                            .h(px(THUMBNAIL))
+                            .object_fit(ResizeMode::Cover)
+                            .on_error(move |_: &str| is_away.set(true))
+                    })
                     .into_element()
             }))
             .child(
