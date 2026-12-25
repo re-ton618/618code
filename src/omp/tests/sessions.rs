@@ -10,7 +10,7 @@ use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
 use crate::agent::{Millis, ThreadId};
-use crate::omp::sessions::Sessions;
+use crate::omp::sessions;
 use crate::search::{Hit, Keeper, Library, Place, Request};
 use crate::testing::Folder;
 use crate::words::Words;
@@ -30,7 +30,7 @@ impl Bench {
     fn new(name: &str) -> Self {
         let file = format!("-app/2026-12-24T23-41-55-652Z_{ID}.jsonl");
         let folder = Folder::new(name, &[(&file, KEPT)]);
-        let sessions = Sessions::new(folder.to_path_buf(), EPOCH);
+        let sessions = sessions::within(folder.to_path_buf(), EPOCH);
         Self {
             library: Library::new(vec![Box::new(sessions)]),
             folder,
@@ -38,7 +38,7 @@ impl Bench {
     }
 
     fn file(&self) -> PathBuf {
-        Sessions::new(self.folder.to_path_buf(), EPOCH).files()[ID].clone()
+        sessions::within(self.folder.to_path_buf(), EPOCH).files()[ID].clone()
     }
 
     fn add(&self, entry: Value) {
@@ -187,12 +187,13 @@ fn a_search_goes_on_past_what_is_not_there_and_ends_once_it_is_given_up() {
     };
     let given_up = AtomicBool::new(false);
     let mut found = Vec::new();
-    bench.library.look(&request, &given_up, |hits| {
+    let missed = bench.library.look(&request, &given_up, |hits| {
         assert_eq!(hits.len(), 3, "the last ones, and no more");
         found.push(hits[0].thread.0);
         given_up.store(found.len() == 2, Ordering::Relaxed);
     });
     assert_eq!(found, [2, 3]);
+    assert_eq!(missed, [ThreadId(1)]);
 }
 
 #[test]

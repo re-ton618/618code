@@ -34,14 +34,16 @@ struct Search {
     before: bool,
     /// Not every thread was looked through yet.
     looks: bool,
+    /// The threads there was no conversation of.
+    missed: Vec<ThreadId>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
     /// More was found of what is looked for in the window now.
     Found(WindowId, Vec<Hit>),
-    /// Every thread was looked through.
-    Ended(WindowId),
+    /// Every thread was looked through but these, which nothing is there of.
+    Ended(WindowId, Vec<ThreadId>),
     /// The thread is to be shown at this message of it.
     Opened(WindowId, Hit),
 }
@@ -58,7 +60,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             search.hits.extend(hits);
             Reach::Model.into()
         }
-        Message::Ended(window) => {
+        Message::Ended(window, missed) => {
             let Some(search) = model.search.windows.get_mut(&window) else {
                 return Reach::Nothing.into();
             };
@@ -66,6 +68,7 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
                 search.hits.clear();
             }
             search.looks = false;
+            search.missed = missed;
             Reach::Model.into()
         }
         Message::Opened(window, hit) => {
@@ -114,6 +117,7 @@ impl Model {
             hits,
             before: true,
             looks: true,
+            missed: Vec::new(),
         };
         windows.insert(window, search);
         vec![Effect::LookForWords(window)]
@@ -155,6 +159,15 @@ pub(crate) fn hits(model: &Model, window: WindowId) -> Vec<Hit> {
 pub(crate) fn looks(model: &Model, window: WindowId) -> bool {
     let search = model.search.windows.get(&window);
     search.is_some_and(|search| search.looks)
+}
+
+/// How many conversations could not be looked through. One in a turn may have
+/// nothing kept yet: that is no loss.
+pub(crate) fn missed(model: &Model, window: WindowId) -> usize {
+    let search = model.search.windows.get(&window);
+    let missed = search.into_iter().flat_map(|search| &search.missed);
+    let missed = missed.filter_map(|id| model.threads.get(id));
+    missed.filter(|thread| !thread.status.in_turn()).count()
 }
 
 /// Whether something was found in the thread.

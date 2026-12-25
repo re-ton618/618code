@@ -29,6 +29,7 @@ pub(crate) mod commands;
 mod history;
 mod messages;
 pub(crate) mod offers;
+pub(crate) mod sessions;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -62,6 +63,7 @@ pub(crate) static PROGRAM: Program = Program {
     file: "pi",
     named_by: "PI_BIN",
     homes: &[".local/bin/pi", ".pi/agent/bin/pi", ".bun/bin/pi"],
+    sessions: sessions::folder,
     found: OnceLock::new(),
 };
 

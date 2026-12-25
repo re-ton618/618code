@@ -311,7 +311,7 @@ fn what_is_looked_for_everywhere_goes_with_each_letter() {
         update(model, 0, Message::Search(message));
     };
     tell(&mut model, SearchMessage::Found(MAIN, found));
-    tell(&mut model, SearchMessage::Ended(MAIN));
+    tell(&mut model, SearchMessage::Ended(MAIN, Vec::new()));
     assert!(!search::looks(&model, MAIN));
     let listed = |model: &Model| -> Vec<String> {
         let hits = search::hits(model, MAIN);

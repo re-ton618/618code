@@ -13,8 +13,8 @@ use crate::agent::Millis;
 use crate::agents::Reached;
 use crate::model::search::{self, Message as SearchMessage};
 use crate::model::{Message, ThreadId, WindowId, find};
-use crate::omp::sessions::Sessions;
 use crate::search::Library;
+use crate::{omp, pi};
 
 /// How long nothing more is to be typed before it is looked for: the letters
 /// of a word come faster than that.
@@ -22,8 +22,9 @@ const TYPED: Duration = Duration::from_millis(120);
 
 /// The conversations of all agents.
 pub(super) fn library(reached: &Reached, epoch: Millis) -> Arc<Library> {
-    let omp = Sessions::new(reached.omp.sessions(), epoch);
-    Arc::new(Library::new(vec![Box::new(omp)]))
+    let omp = omp::sessions::within(reached.omp.sessions(), epoch);
+    let pi = pi::sessions::within(reached.pi.sessions(), epoch);
+    Arc::new(Library::new(vec![Box::new(omp), Box::new(pi)]))
 }
 
 impl Store {
@@ -55,11 +56,11 @@ impl Store {
             let (found, mut comes) = unbounded_channel();
             let given = given_up.clone();
             // It tells of its end by letting go of `found`.
-            drop(blocking(move || {
+            let looked = blocking(move || {
                 library.look(&request, &given, |hits| {
                     let _ = found.send(hits);
-                });
-            }));
+                })
+            });
             while let Some(mut hits) = comes.recv().await {
                 while let Ok(more) = comes.try_recv() {
                     hits.extend(more);
@@ -70,8 +71,9 @@ impl Store {
                 tell(SearchMessage::Found(window, hits));
                 timer(FRAME).await;
             }
+            let missed = looked.await;
             if !is_given_up() {
-                tell(SearchMessage::Ended(window));
+                tell(SearchMessage::Ended(window, missed.unwrap_or_default()));
             }
         });
     }

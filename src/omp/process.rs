@@ -38,6 +38,8 @@ pub(crate) struct Program {
     /// Where it is looked for after the `PATH`, in the user's folder: an app
     /// started from the desktop may not have the shell's.
     pub(crate) homes: &'static [&'static str],
+    /// Where it keeps its conversations on this computer.
+    pub(crate) sessions: fn() -> PathBuf,
     /// Where it was found, which is looked up once.
     pub(crate) found: OnceLock<PathBuf>,
 }
@@ -52,6 +54,7 @@ pub(crate) static PROGRAM: Program = Program {
         ".bun/bin/omp",
         ".omp/bin/omp",
     ],
+    sessions: sessions::folder,
     found: OnceLock::new(),
 };
 
@@ -270,7 +273,7 @@ impl Programs for Installed {
     }
 
     fn sessions(&self) -> PathBuf {
-        sessions::folder()
+        (self.0.sessions)()
     }
 }
 

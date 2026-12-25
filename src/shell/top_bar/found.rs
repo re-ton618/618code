@@ -56,6 +56,7 @@ pub(super) fn results(
 ) -> View {
     let Here { store, window } = here;
     let looks = store.select(move |model| search::looks(model, window));
+    let missed = store.select(move |model| search::missed(model, window));
     let none = computed(move || found.with(Vec::is_empty));
     let is_thread = |found: &Found| matches!(found, Found::Thread(_));
     // How many of them are threads: the messages come after.
@@ -142,6 +143,17 @@ pub(super) fn results(
                 ))
                 .child(rows(false)),
         )
+        .child(when(
+            move || missed.get() > 0,
+            move || {
+                strip(move || {
+                    SharedString::from(match missed.get() {
+                        1 => "1 conversation could not be read.".to_owned(),
+                        missed => format!("{missed} conversations could not be read."),
+                    })
+                })
+            },
+        ))
 }
 
 /// Over the messages, and whether more of them may come.

@@ -131,18 +131,27 @@ fn kept_as(name: &str, archived: bool, kept: &str) -> (Headless, Arc<Fake>, Fold
     let folder = Folder::new(name, &[(&format!("-app/2026_{ID}.jsonl"), kept)]);
     let fake = Arc::new(Fake::default());
     *fake.sessions.lock().unwrap() = folder.to_path_buf();
+    let threads = json!([thread(1, "Tokens", "omp", ID, archived)]);
+    (start_kept(&fake, &threads), fake, folder)
+}
+
+fn thread(id: u32, title: &str, agent: &str, session: &str, archived: bool) -> Value {
+    json!({
+        "id": id, "title": title, "project": 0, "profile": 0, "agent": agent,
+        "model": "acme/one", "effort": "low", "permission": "full", "session": session,
+        "changed_at": 1_798_155_825_000_i64, "archived": archived,
+    })
+}
+
+/// The app with these threads kept.
+fn start_kept(fake: &Arc<Fake>, threads: &Value) -> Headless {
     let work = json!({
         "projects": [{ "id": 0, "folder": "/home/me/app" }],
-        "threads": [{
-            "id": 1, "title": "Tokens", "project": 0, "profile": 0, "model": "acme/one",
-            "effort": "low", "permission": "full", "session": ID,
-            "changed_at": 1_798_155_825_000_i64, "archived": archived,
-        }],
-        "next_thread": 2,
+        "threads": threads,
+        "next_thread": 9,
     });
     let storage = MemoryStorage::new([(WORK_KEY.to_owned(), work.to_string())]);
-    let app = start_on(storage, fake.clone(), true);
-    (app, fake, folder)
+    start_on(storage, fake.clone(), true)
 }
 
 /// What it tells of its past, as it is in that file.
@@ -258,4 +267,66 @@ fn words_far_into_a_line_of_code_come_into_sight() {
     );
     let room = copy.origin.x.0 + copy.size.width.0 - place(&app).x.0;
     assert!(room > 100.0, "there is room for {room} of the word");
+}
+
+#[test]
+fn conversations_of_every_agent_are_found_and_the_missing_ones_told_of() {
+    let folder = Folder::new(
+        "found-pi",
+        &[(
+            "--app--/2026_p1.jsonl",
+            &format!(
+                "{}\n{}\n",
+                r#"{"type":"session","version":3,"id":"p1"}"#,
+                r#"{"type":"message","id":"a","parentId":null,"timestamp":"2026-12-24T23:43:58.313Z","message":{"role":"user","timestamp":1798155838310,"content":[{"type":"text","text":"Say hello to Bob in three words, nothing else."}]}}"#,
+            ),
+        )],
+    );
+    let pi = Arc::new(Fake::default());
+    *pi.sessions.lock().unwrap() = folder.to_path_buf();
+    let fake = Arc::new(Fake::beside(pi));
+    let threads = json!([
+        thread(1, "Tokens", "omp", ID, false),
+        thread(2, "Bob", "pi", "p1", false),
+    ]);
+    let mut app = start_kept(&fake, &threads);
+    app.type_text("label:Search threads", "hello to bob")
+        .unwrap();
+    app.wait_for("label:/^Bob: Say hello to Bob/").unwrap();
+    app.wait_for("text:1 conversation could not be read.")
+        .unwrap();
+}
+
+#[test]
+fn what_is_found_in_a_long_message_unfolds_it_and_is_marked_in_its_pieces() {
+    let (mut app, fake) = app(false);
+    let mut lines: Vec<String> = (1..=90).map(|at| format!("line {at}")).collect();
+    lines[1] = "a walrus".to_owned();
+    lines[49] = "the second walrus".to_owned();
+    lines[88] = "the last walrus".to_owned();
+    let prompt = send(&mut app, &fake, AUDIO, &lines.join("\n"));
+    fake.says(chunk("No walrus here."));
+    fake.says(result(&prompt));
+    let more = "label:/more lines$/";
+    app.wait_for(more).unwrap();
+    app.press_key("ctrl+f").unwrap();
+    app.type_text(FIELD, "walrus").unwrap();
+    app.wait_for("text:4 of 4").unwrap();
+    // It is folded still, with the marks in how it begins and ends.
+    assert!(!app.shows("second walrus"));
+    for marked in ["text:/a walrus/", "text:/the last walrus/"] {
+        app.wait_for(marked).unwrap();
+    }
+    for at in [3, 2, 1] {
+        app.press("label:Find the one before").unwrap();
+        app.wait_for(&format!("text:{at} of 4")).unwrap();
+        app.wait_for("text:/the second .?walrus/").unwrap();
+        seconds(&mut app, 1);
+        let at = place(&app).y;
+        let (top, end) = (bounds(&app, FIELD), bounds(&app, "label:Message"));
+        assert!(top.origin.y < at && at < end.origin.y, "it is at {at:?}");
+    }
+    app.press("label:Find the one before").unwrap();
+    app.wait_for("text:4 of 4").unwrap();
+    gone(&mut app, "text:/the second .?walrus/");
 }

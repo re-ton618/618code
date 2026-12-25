@@ -9,6 +9,8 @@
 //! is what tools printed. So the first search reads files, and the ones after
 //! it none.
 
+pub(crate) mod files;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
@@ -144,29 +146,34 @@ impl Library {
     }
 
     /// Looks through all that is asked for, and tells what it finds thread by
-    /// thread. It ends in the middle once it is `given_up`.
+    /// thread. It ends in the middle once it is `given_up`. The threads it
+    /// has no conversation of are given back: no file of theirs is there, or
+    /// it cannot be read.
     pub(crate) fn look(
         &self,
         request: &Request,
         given_up: &AtomicBool,
         mut tell: impl FnMut(Vec<Hit>),
-    ) {
+    ) -> Vec<ThreadId> {
+        let mut missed = Vec::new();
         let files: Vec<_> = self.keepers.iter().map(|keeper| keeper.files()).collect();
         let mut left = MOST;
         for place in &request.places {
             if left == 0 || given_up.load(Ordering::Relaxed) {
-                return;
+                break;
             }
             let of = self.keepers.iter().zip(&files);
             let mut of =
                 of.filter_map(|(keeper, files)| Some((keeper, files.get(place.session.as_str())?)));
             let Some((keeper, file)) = of.next() else {
+                missed.push(place.thread);
                 continue;
             };
             let messages = match self.messages(&**keeper, file) {
                 Ok(messages) => messages,
                 Err(error) => {
                     log::warn!("618code: {} is not looked through: {error}", place.session);
+                    missed.push(place.thread);
                     continue;
                 }
             };
@@ -177,6 +184,7 @@ impl Library {
                 tell(hits);
             }
         }
+        missed
     }
 
     /// What was said in the file, which is read if it changed since.

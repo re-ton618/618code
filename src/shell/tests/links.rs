@@ -28,6 +28,18 @@ fn a_link_that_is_pressed_opens_once() {
 }
 
 #[test]
+fn a_link_is_one_still_where_words_are_marked_in_it() {
+    let mut app = says("It is in [the docs](https://docs.rs/a) for all.");
+    app.press_key("ctrl+f").unwrap();
+    app.type_text("label:Find in the thread", "in the docs")
+        .unwrap();
+    app.wait_for("text:1 of 1").unwrap();
+    app.press("text:the docs").unwrap();
+    seconds(&mut app, 1);
+    assert_eq!(app.screen().opened_urls(), ["https://docs.rs/a"]);
+}
+
+#[test]
 fn a_double_press_opens_a_link_once() {
     let mut app = says("It is in [the docs](https://docs.rs/a) or [the book](https://b.rs/).");
     app.press("text:the docs").unwrap();
