@@ -3,15 +3,14 @@
 //! ([`Entry::light`]): commands print megabytes that few look at.
 
 use nsh_core::prelude::SharedString;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::Choice;
+use super::if_known;
 use crate::agent::{
-    self, ApprovalRequest, Brought, CallId, FileDiff, MadeRoom, Millis, RequestId, TurnOutcome,
+    self, ApprovalRequest, Brought, CallId, Change, Decision, DiffLine, FileDiff, MadeRoom, Millis,
+    PlanStep, RequestId, Spent, StepState, TurnOutcome,
 };
 use crate::model::conversation::{self as model, CallState, EntryKind, ToolCall};
-use crate::speed::Speed;
 
 /// From how many letters on something is left out that is folded at first, and
 /// how many of its first ones are still told, for the row that it is folded to.
@@ -37,16 +36,7 @@ pub(crate) struct Entry {
 
 /// What a later app tells of has its place, and says what it is.
 fn known<'a, D: Deserializer<'a>>(from: D) -> Result<Kind, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Told {
-        Known(Kind),
-        Other(IgnoredAny),
-    }
-    Ok(match Told::deserialize(from)? {
-        Told::Known(kind) => kind,
-        Told::Other(_) => Kind::Printed(UNKNOWN.to_owned()),
-    })
+    Ok(if_known(from)?.unwrap_or_else(|| Kind::Printed(UNKNOWN.to_owned())))
 }
 
 fn is_none(left_out: &u32) -> bool {
@@ -85,7 +75,7 @@ pub(crate) enum Kind {
     Plan(Vec<Step>),
     Approval {
         asked: Asked,
-        answer: Answer<Choice>,
+        answer: Answer<Decision>,
     },
     Question {
         request: u32,
@@ -162,28 +152,10 @@ pub(crate) struct Diff {
     lines: Vec<(Change, u32, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Change {
-    #[serde(rename = "=")]
-    Same,
-    #[serde(rename = "+")]
-    Added,
-    #[serde(rename = "-")]
-    Removed,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Step {
     text: String,
-    state: Progress,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Progress {
-    Waiting,
-    Doing,
-    Done,
+    state: StepState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -194,25 +166,11 @@ pub(crate) enum Outcome {
     Failed(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Spent {
-    given: u64,
-    cached: u64,
-    written: u64,
-    cost: f64,
-    speed: Speed,
-}
-
-fn shared(text: String) -> SharedString {
-    text.into()
-}
-
 fn all(texts: Vec<String>) -> Vec<SharedString> {
     texts.into_iter().map(Into::into).collect()
 }
 
-fn strings(texts: &[SharedString]) -> Vec<String> {
+pub(crate) fn strings(texts: &[SharedString]) -> Vec<String> {
     texts.iter().map(ToString::to_string).collect()
 }
 
@@ -255,7 +213,7 @@ impl Entry {
             EntryKind::Plan(steps) => Kind::Plan(steps.iter().map(Step::of).collect()),
             EntryKind::Approval { asked, answer } => Kind::Approval {
                 asked: Asked::of(asked),
-                answer: Answer::of(answer, |decision| Choice::from(*decision)),
+                answer: Answer::of(answer, |decision| *decision),
             },
             EntryKind::Question { asked, answer } => Kind::Question {
                 request: asked.request.0,
@@ -275,13 +233,7 @@ impl Entry {
                     TurnOutcome::Failed(why) => Outcome::Failed(why.to_string()),
                 },
                 took: *took,
-                spent: Spent {
-                    given: spent.given,
-                    cached: spent.cached,
-                    written: spent.written,
-                    cost: spent.cost,
-                    speed: spent.speed,
-                },
+                spent: *spent,
             },
         };
         Self {
@@ -367,7 +319,7 @@ impl Entry {
             Kind::Plan(steps) => EntryKind::Plan(steps.into_iter().map(Step::into_step).collect()),
             Kind::Approval { asked, answer } => EntryKind::Approval {
                 asked: asked.into_request(),
-                answer: answer.into_answer(Into::into),
+                answer: answer.into_answer(|decision| decision),
             },
             Kind::Question {
                 request,
@@ -382,7 +334,7 @@ impl Entry {
                     choices: all(choices),
                     many,
                 },
-                answer: answer.into_answer(shared),
+                answer: answer.into_answer(Into::into),
             },
             Kind::TurnEnd {
                 outcome,
@@ -395,13 +347,7 @@ impl Entry {
                     Outcome::Failed(why) => TurnOutcome::Failed(why.into()),
                 },
                 took,
-                spent: agent::Spent {
-                    given: spent.given,
-                    cached: spent.cached,
-                    written: spent.written,
-                    cost: spent.cost,
-                    speed: spent.speed,
-                },
+                spent,
             },
         };
         model::Entry {
@@ -457,25 +403,17 @@ impl Asked {
 }
 
 impl Step {
-    fn of(step: &agent::PlanStep) -> Self {
+    fn of(step: &PlanStep) -> Self {
         Self {
             text: step.text.to_string(),
-            state: match step.state {
-                agent::StepState::Waiting => Progress::Waiting,
-                agent::StepState::Doing => Progress::Doing,
-                agent::StepState::Done => Progress::Done,
-            },
+            state: step.state,
         }
     }
 
-    fn into_step(self) -> agent::PlanStep {
-        agent::PlanStep {
+    fn into_step(self) -> PlanStep {
+        PlanStep {
             text: self.text.into(),
-            state: match self.state {
-                Progress::Waiting => agent::StepState::Waiting,
-                Progress::Doing => agent::StepState::Doing,
-                Progress::Done => agent::StepState::Done,
-            },
+            state: self.state,
         }
     }
 }
@@ -538,14 +476,8 @@ impl Tool {
 
 impl Diff {
     fn of(diff: &FileDiff) -> Self {
-        let lines = diff.lines.iter().map(|line| {
-            let change = match line.change {
-                agent::Change::Same => Change::Same,
-                agent::Change::Added => Change::Added,
-                agent::Change::Removed => Change::Removed,
-            };
-            (change, line.number, line.text.to_string())
-        });
+        let lines = diff.lines.iter();
+        let lines = lines.map(|of| (of.change, of.number, of.text.to_string()));
         Self {
             path: diff.path.to_string(),
             added: diff.added,
@@ -555,17 +487,11 @@ impl Diff {
     }
 
     fn into_diff(self) -> FileDiff {
-        let lines = self.lines.into_iter().map(|(change, number, text)| {
-            let change = match change {
-                Change::Same => agent::Change::Same,
-                Change::Added => agent::Change::Added,
-                Change::Removed => agent::Change::Removed,
-            };
-            agent::DiffLine {
-                change,
-                number,
-                text: text.into(),
-            }
+        let lines = self.lines.into_iter();
+        let lines = lines.map(|(change, number, text)| DiffLine {
+            change,
+            number,
+            text: text.into(),
         });
         FileDiff {
             path: self.path.into(),

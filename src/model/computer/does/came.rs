@@ -78,7 +78,7 @@ impl Model {
         // What is here of the thread may be what led to that.
         of.open_anew(id);
         let mut effects = self.make_anew(now, id, false);
-        self.type_again(id, &refused);
+        self.type_again(id, refused.iter().map(OnItsWay::draft));
         effects.push(Effect::SaveWork);
         effects
     }

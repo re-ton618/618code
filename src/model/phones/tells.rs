@@ -14,12 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter};
 use std::rc::Rc;
 
-use nsh_core::prelude::SharedString;
 use serde::Serialize;
 
 use super::super::catalog::{Asked, Offers};
 use super::super::conversation::{Conversation, EntryKind};
-use super::super::steering::Steered;
 use super::super::thread::{Known, Queued, Setup};
 use super::super::{Millis, Model, Thread, ThreadId, commands, select};
 use crate::agent::{Agent, Slashes};
@@ -27,7 +25,7 @@ use crate::format;
 use crate::remote::docs::{Change, Docs, fields};
 use crate::remote::pairing::Key;
 use crate::remote::told;
-use crate::remote::wire::said::Asked as AskedThere;
+use crate::remote::wire::said::{Asked as AskedThere, strings};
 use crate::remote::wire::{self, Entry, Grew, Has, Said, ToPhone};
 
 /// How many of the archived threads are told of, those archived last.
@@ -79,6 +77,8 @@ enum Doc {
 }
 
 type Documents = BTreeMap<Name, Rc<Doc>>;
+/// Documents with what each was made of.
+type Made<T> = BTreeMap<Name, (T, Rc<Doc>)>;
 
 /// What the phones were told, and what it was made of.
 pub(crate) struct Telling {
@@ -86,8 +86,8 @@ pub(crate) struct Telling {
     run: u64,
     /// The documents as they were last. One that is the same is the same `Rc`.
     made: Documents,
-    offers: BTreeMap<Agent, (Offers, Rc<Doc>)>,
-    slashes: BTreeMap<Name, (Slashes, Rc<Doc>)>,
+    offers: Made<Offers>,
+    slashes: Made<Slashes>,
     phones: BTreeMap<Key, Told>,
 }
 
@@ -210,9 +210,6 @@ impl Telling {
         epoch: Millis,
         after_act: bool,
     ) -> Vec<ToPhone> {
-        if !self.phones.contains_key(&phone) {
-            return Vec::new();
-        }
         let documents = self.documents(model, epoch);
         let Some(told) = self.phones.get_mut(&phone) else {
             return Vec::new();
@@ -270,30 +267,34 @@ impl Telling {
             put(Name::Thread(thread.id.0), Doc::Thread(doc));
         }
         for agent in Agent::ALL {
-            let offers = model.offers.of(agent);
-            let known = self.offers.get(&agent).filter(|(of, _)| of == offers);
-            let doc = known.map(|(_, doc)| doc.clone());
-            let doc = doc.unwrap_or_else(|| {
-                let doc = Rc::new(Doc::Models(models(offers)));
-                self.offers.insert(agent, (offers.clone(), doc.clone()));
-                doc
-            });
-            documents.insert(Name::Models(agent), doc);
+            let name = Name::Models(agent);
+            let makes = |of: &_| Doc::Models(models(of));
+            let doc = made(&mut self.offers, name, model.offers.of(agent), makes);
+            documents.insert(name, doc);
         }
         for (project, agent, slashes) in commands::known(model) {
             let name = Name::Slashes(project.0, agent);
-            let known = self.slashes.get(&name).filter(|(of, _)| of == slashes);
-            let doc = known.map(|(_, doc)| doc.clone());
-            let doc = doc.unwrap_or_else(|| {
-                let doc = Rc::new(Doc::Slashes(self::slashes(slashes)));
-                self.slashes.insert(name, (slashes.clone(), doc.clone()));
-                doc
-            });
-            documents.insert(name, doc);
+            let makes = |of: &_| Doc::Slashes(self::slashes(of));
+            documents.insert(name, made(&mut self.slashes, name, slashes, makes));
         }
         self.made.clone_from(&documents);
         documents
     }
+}
+
+/// The document of `of`, made anew only where that is another than it was.
+fn made<T: PartialEq + Clone>(
+    known: &mut Made<T>,
+    name: Name,
+    of: &T,
+    makes: impl FnOnce(&T) -> Doc,
+) -> Rc<Doc> {
+    if let Some((_, doc)) = known.get(&name).filter(|(known, _)| known == of) {
+        return doc.clone();
+    }
+    let doc = Rc::new(makes(of));
+    known.insert(name, (of.clone(), doc.clone()));
+    doc
 }
 
 impl Told {
@@ -483,24 +484,13 @@ fn app(model: &Model) -> told::App {
     let settings = &model.settings;
     let profiles = settings.profiles.iter().map(|of| told::Profile {
         name: of.name.to_string(),
-        setup: setup(&Setup::of(of)),
+        setup: (&Setup::of(of)).into(),
     });
     told::App {
         profiles: profiles.collect(),
         default_profile: settings.default_profile.0,
         sending: settings.sending,
         figures: settings.figures,
-    }
-}
-
-fn setup(of: &Setup) -> wire::Setup {
-    wire::Setup {
-        profile: of.profile.0,
-        agent: of.agent,
-        model: of.model.to_string(),
-        effort: of.effort,
-        permission: of.permission,
-        limits: of.limits,
     }
 }
 
@@ -556,11 +546,9 @@ fn slashes(of: &Slashes) -> told::Slashes {
     }
 }
 
-fn strings(texts: &[SharedString]) -> Vec<String> {
-    texts.iter().map(ToString::to_string).collect()
-}
-
 fn thread(of: &Thread, epoch: Millis) -> told::Thread {
+    let steered = of.steered.iter();
+    let steered = steered.map(|of| waits(&of.message, of.taken_back));
     let parent = of.parent.as_ref().map(|parent| told::Parent {
         thread: parent.thread.0,
         about: parent.task.about.to_string(),
@@ -569,7 +557,7 @@ fn thread(of: &Thread, epoch: Millis) -> told::Thread {
     told::Thread {
         project: of.desk.project.0,
         title: of.title.to_string(),
-        setup: setup(&of.desk.setup),
+        setup: (&of.desk.setup).into(),
         status: of.status,
         doing: of.doing.to_string(),
         turn_began: of.turn_began.map(|at| at + epoch),
@@ -581,7 +569,7 @@ fn thread(of: &Thread, epoch: Millis) -> told::Thread {
         aside: of.aside,
         aside_at: of.aside_at + epoch,
         queue: of.queue.iter().map(|of| waits(of, false)).collect(),
-        steered: of.steered.iter().map(on_its_way).collect(),
+        steered: steered.collect(),
         returned: of.returned.iter().map(|of| waits(of, false)).collect(),
         stopping: of.stopping,
         limit: of.limit,
@@ -604,10 +592,6 @@ fn waits(of: &Queued, taken_back: bool) -> told::Waits {
         files: strings(&of.draft.files),
         taken_back,
     }
-}
-
-fn on_its_way(of: &Steered) -> told::Waits {
-    waits(&of.message, of.taken_back)
 }
 
 /// What the thread asks, with what was said since, or how its last turn ended.

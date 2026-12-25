@@ -13,7 +13,8 @@ use nsh_android::jni::objects::{JClass, JObject, JValue};
 
 use super::{app_class, context};
 use crate::device::Stays;
-use crate::remote::wire::{NewsKind, Notice};
+use crate::model::news::Kind;
+use crate::remote::wire::Notice;
 
 const STAY: &str = "com.code618.Stay";
 const NOTICES: &str = "com.code618.Notices";
@@ -42,9 +43,9 @@ pub(crate) fn stay(stays: Option<&Stays>) {
 /// `name` is what the notification goes by, and what a press on it tells.
 pub(crate) fn notify(name: &str, notice: &Notice) {
     let channel = match notice.kind {
-        NewsKind::NeedsYou => "needs-you",
-        NewsKind::Failed => "failed",
-        NewsKind::Finished => "finished",
+        Kind::NeedsYou => "needs-you",
+        Kind::Failed => "failed",
+        Kind::Finished => "finished",
     };
     call(NOTICES, |env, class| {
         let channel = JObject::from(env.new_string(channel)?);

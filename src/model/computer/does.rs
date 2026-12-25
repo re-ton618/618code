@@ -351,7 +351,7 @@ pub(in crate::model) fn goes(model: &mut Model, now: Millis, message: &ThreadMes
         } => Goes::There(Act::Decide {
             thread: thread.0,
             request: request.0,
-            decision: decision.into(),
+            decision,
         }),
         ThreadMessage::Replied {
             thread,
@@ -426,15 +426,12 @@ impl Model {
             }
             Goes::There(act) => act,
             Goes::SetUp(id) => {
-                let Some(setup) = self
-                    .desk(id)
-                    .map(|desk| super::takes::wire_setup(&desk.setup))
-                else {
+                let Some(desk) = self.desk(id) else {
                     return;
                 };
                 Act::SetUp {
                     thread: id.0,
-                    setup,
+                    setup: (&desk.setup).into(),
                 }
             }
         };
@@ -501,7 +498,7 @@ impl Model {
             },
             Aim::Message if begins.is_some() && !of.does.has(id) => Act::Start {
                 project: thread.desk.project.0,
-                setup: super::takes::wire_setup(&thread.desk.setup),
+                setup: (&thread.desk.setup).into(),
                 text,
                 files: Vec::new(),
             },
@@ -543,13 +540,10 @@ impl Model {
         };
         self.is_on_its_way(now, act, files, begins);
         let shows = self.shows_since(id, length);
-        if let Some(act) = self.last_act() {
+        let acts = self.computer.iter_mut().flat_map(|of| &mut of.does.acts);
+        if let Some(act) = acts.last() {
             (act.entry, act.queued) = shows;
         }
-    }
-
-    fn last_act(&mut self) -> Option<&mut OnItsWay> {
-        self.computer.as_mut()?.does.acts.last_mut()
     }
 
     /// Where a message shows that was just sent, as there were `length` entries.
@@ -584,15 +578,15 @@ impl Model {
         // Their files are of no act any more.
         of.does.puts = None;
         self.make_anew(now, id, true);
-        self.type_again(id, &taken);
+        self.type_again(id, taken.iter().map(OnItsWay::draft));
         true
     }
 
     /// What the user wrote is back in the message box, before what is there.
-    fn type_again(&mut self, id: ThreadId, acts: &[OnItsWay]) {
+    fn type_again(&mut self, id: ThreadId, written: impl IntoIterator<Item = Draft>) {
         if let Some(desk) = self.desk_mut(id) {
             let typed = std::mem::take(&mut desk.draft);
-            desk.draft = Draft::join(acts.iter().map(OnItsWay::draft), typed);
+            desk.draft = Draft::join(written, typed);
         }
     }
 
@@ -633,10 +627,7 @@ impl Model {
             of.does.knows_file(file);
         }
         let (thread, messages) = (id.0, returned.iter().map(|of| of.id).collect());
-        if let Some(desk) = self.desk_mut(id) {
-            let typed = std::mem::take(&mut desk.draft);
-            desk.draft = Draft::join(returned.into_iter().map(|of| of.draft), typed);
-        }
+        self.type_again(id, returned.into_iter().map(|of| of.draft));
         let act = Act::TypedAgain { thread, messages };
         self.is_on_its_way(now, act, Vec::new(), None);
         vec![Effect::SaveWork]

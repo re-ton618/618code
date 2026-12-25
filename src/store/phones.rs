@@ -498,8 +498,6 @@ impl Store {
 
     /// Looks up what a phone asked for under this number.
     fn fetch(&self, phone: Key, number: u64, want: Want) {
-        let folder_of =
-            |project| self.peek(|model| Some(model.project(ProjectId(project))?.folder.clone()));
         match want {
             Want::Entry { thread, entry } => {
                 let epoch = untracked(|| self.epoch.get());
@@ -530,10 +528,13 @@ impl Store {
             Want::Folders { typed } => {
                 self.give_read(number, move || json(&folders::find(&typed)));
             }
-            Want::Names { project, typed } => match folder_of(project) {
-                Some(folder) => self.give_names(number, folder, typed),
-                None => self.give(number, Err(GONE.to_owned())),
-            },
+            Want::Names { project, typed } => {
+                let project = ProjectId(project);
+                match self.peek(|model| Some(model.project(project)?.folder.clone())) {
+                    Some(folder) => self.give_names(number, folder, typed),
+                    None => self.give(number, Err(GONE.to_owned())),
+                }
+            }
         }
     }
 
@@ -566,7 +567,7 @@ impl Store {
                     // Its beginning is one, so it was not whole yet.
                     store.picture_broke(thread, entry, &address);
                 }
-                store.give(number, small.map(|small| small.bytes));
+                store.give(number, small);
             });
         });
     }

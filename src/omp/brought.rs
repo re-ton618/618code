@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::format::in_digits;
+
 /// OMP's folder in a project.
 pub(super) const OMP: &str = ".omp";
 /// What of that holds code, and what each thing in it is.
@@ -163,15 +165,10 @@ pub(super) fn look(folder: &Path, home: &Path) -> Option<Code> {
     }
     Some(Code {
         files,
-        mark: written(hash),
+        mark: in_digits(&hash.finalize()),
         named,
         has_commands,
     })
-}
-
-fn written(hash: Sha256) -> String {
-    let bytes = hash.finalize();
-    bytes.iter().map(|of| format!("{of:02x}")).collect()
 }
 
 /// What was found.

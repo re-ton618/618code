@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 
 use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::SharedString;
+use serde::{Deserialize, Serialize};
 
 use super::capri::Finish;
 use super::conversation::{Answer, EntryKind};
@@ -74,7 +75,8 @@ const CUT: Millis = 600;
 const MOST: usize = 200;
 
 /// The least urgent first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
     Finished,
     Failed,

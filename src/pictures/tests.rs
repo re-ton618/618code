@@ -261,13 +261,11 @@ fn only_what_is_called_a_picture_is_opened_by_the_system() {
 #[test]
 fn a_picture_that_fits_is_given_as_it_is() {
     let folder = Folder::new("small-fits", &[("a", "")]);
-    for (name, mime) in [("a.png", "image/png"), ("a.gif", "image/gif")] {
+    for name in ["a.png", "a.gif"] {
         let at = folder.join(name);
         noise(40, 20).save(&at).unwrap();
         let bytes = fs::read(&at).unwrap();
-        let small = small(&at, 40, bytes.len()).unwrap();
-        assert_eq!((small.width, small.height, small.mime), (40, 20, mime));
-        assert_eq!(small.bytes, bytes);
+        assert_eq!(small(&at, 40, bytes.len()), Ok(bytes));
     }
 }
 
@@ -279,13 +277,13 @@ fn a_large_picture_is_made_as_small_as_it_has_to_be() {
     assert!(fs::metadata(&at).unwrap().len() > 2_000_000);
     for (most_px, most_bytes) in [(800, 10_000_000), (800, 60_000), (5_000, 200_000)] {
         let small = small(&at, most_px, most_bytes).unwrap();
-        assert!(small.bytes.len() <= most_bytes);
-        assert!(small.width <= most_px && small.width > 100);
+        assert!(small.len() <= most_bytes);
+        assert_eq!(format(&small), Some(ImageFormat::Jpeg));
+        let read = image::load_from_memory(&small).unwrap();
+        let (width, height) = (read.width(), read.height());
+        assert!(width <= most_px && width > 100);
         // Within the pixel that is lost to a half.
-        assert!(small.width.abs_diff(small.height * 2) <= 1, "{small:?}");
-        let read = image::load_from_memory(&small.bytes).unwrap();
-        assert_eq!((read.width(), read.height()), (small.width, small.height));
-        assert_eq!(small.mime, "image/jpeg");
+        assert!(width.abs_diff(height * 2) <= 1, "{width} x {height}");
     }
     assert!(small(&at, 800, 10).is_err());
 
@@ -293,7 +291,8 @@ fn a_large_picture_is_made_as_small_as_it_has_to_be() {
     RgbImage::from_pixel(1_200, 600, Rgb([9, 9, 9]))
         .save(&at)
         .unwrap();
-    assert_eq!(small(&at, 300, 60_000).unwrap().mime, "image/png");
+    let small = small(&at, 300, 60_000).unwrap();
+    assert_eq!(format(&small), Some(ImageFormat::Png));
 }
 
 #[test]
@@ -307,14 +306,13 @@ fn what_shows_through_a_picture_goes_on_doing_so_while_there_is_room() {
     });
     picture.save(&at).unwrap();
     let through = small(&at, 200, 1_000_000).unwrap();
-    let read = image::load_from_memory(&through.bytes)
-        .unwrap()
-        .into_rgba8();
+    let read = image::load_from_memory(&through).unwrap().into_rgba8();
     assert_eq!(read.get_pixel(10, 10).0[3], 0);
     // Without room for that it is on white, not on the colors nobody saw.
     let flat = small(&at, 200, 30_000).unwrap();
-    assert_eq!((flat.mime, flat.width), ("image/jpeg", 200));
-    let read = image::load_from_memory(&flat.bytes).unwrap().into_rgb8();
+    assert_eq!(format(&flat), Some(ImageFormat::Jpeg));
+    let read = image::load_from_memory(&flat).unwrap().into_rgb8();
+    assert_eq!(read.width(), 200);
     assert!(read.get_pixel(10, 10).0.iter().all(|&color| color > 245));
 }
 
@@ -330,6 +328,6 @@ fn a_photo_is_turned_as_the_camera_was_held() {
     bytes.splice(2..2, head);
     fs::write(&at, bytes).unwrap();
     // Though it would fit.
-    let small = small(&at, 100, 1_000_000).unwrap();
-    assert_eq!((small.width, small.height), (40, 60));
+    let small = image::load_from_memory(&small(&at, 100, 1_000_000).unwrap()).unwrap();
+    assert_eq!((small.width(), small.height()), (40, 60));
 }

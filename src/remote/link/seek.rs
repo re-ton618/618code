@@ -34,7 +34,8 @@ use super::line::{CLOSED, Gauge, Heard, Line, REFUSED, REPLACED, why_closed};
 use super::net::{self, ALPN, Net};
 use super::phone::{Event, Order};
 use super::{AT_ONCE, GIVEN, MOST_FILE};
-use crate::remote::pairing::{self, Computer, Place, Secret};
+use crate::format::in_digits;
+use crate::remote::pairing::{Code, Computer, Place, Secret};
 use crate::remote::wire::{ToComputer, ToPhone};
 
 /// How long nothing may come before the line is taken for gone, and how long the
@@ -95,6 +96,16 @@ struct Goal {
     pairs: Option<(Secret, String, Instant)>,
 }
 
+impl Goal {
+    fn pairs(code: Code, name: String) -> Self {
+        Self {
+            computer: code.computer,
+            eager: true,
+            pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
+        }
+    }
+}
+
 /// The link's thread: waits until a computer is looked for, and has a runtime only
 /// while one is.
 pub(super) fn run(
@@ -105,11 +116,7 @@ pub(super) fn run(
 ) {
     while let Some(order) = orders.blocking_recv() {
         let goal = match order {
-            Order::Pair(code, name) => Goal {
-                computer: code.computer,
-                eager: true,
-                pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
-            },
+            Order::Pair(code, name) => Goal::pairs(code, name),
             Order::Reach { computer, eager } => Goal {
                 computer,
                 eager,
@@ -258,11 +265,7 @@ impl Seek<'_> {
         match order {
             Order::Pair(code, name) => {
                 self.leaves();
-                self.goal = Goal {
-                    computer: code.computer,
-                    eager: true,
-                    pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
-                };
+                self.goal = Goal::pairs(code, name);
                 self.again = Some(Instant::now());
             }
             Order::Reach { computer, eager } => {
@@ -305,26 +308,23 @@ impl Seek<'_> {
                     line.say(what);
                 }
             }
-            Order::Ask(number, want) => {
+            asked @ (Order::Ask(..) | Order::Put(..)) => {
                 let Some(line) = &self.line else {
-                    return not_there(Order::Ask(number, want), self.events);
+                    return not_there(asked, self.events);
                 };
                 let (connection, events) = (line.connection.clone(), self.events.clone());
                 let room = Arc::clone(&self.room);
                 tokio::spawn(async move {
-                    let given = asks(&connection, &room, Own::Want(want), &[]).await;
-                    let _ = events.send(Event::Given(number, given));
-                });
-            }
-            Order::Put(number, path) => {
-                let Some(line) = &self.line else {
-                    return not_there(Order::Put(number, path), self.events);
-                };
-                let (connection, events) = (line.connection.clone(), self.events.clone());
-                let room = Arc::clone(&self.room);
-                tokio::spawn(async move {
-                    let put = puts(&connection, &room, path).await;
-                    let _ = events.send(Event::IsPut(number, put));
+                    let _ = events.send(match asked {
+                        Order::Ask(number, want) => {
+                            let given = asks(&connection, &room, Own::Want(want), &[]).await;
+                            Event::Given(number, given)
+                        }
+                        Order::Put(number, path) => {
+                            Event::IsPut(number, puts(&connection, &room, path).await)
+                        }
+                        _ => return,
+                    });
                 });
             }
             Order::Rest => unreachable!("the loop ends with it"),
@@ -343,7 +343,6 @@ impl Seek<'_> {
         self.told = None;
         self.failed = 0;
         self.again = None;
-        self.gauge.begins();
     }
 
     /// Tries once to come in.
@@ -379,7 +378,7 @@ impl Seek<'_> {
             .map(|at| iroh::TransportAddr::Ip(*at));
         let at = EndpointAddr::from_parts(id, ips.chain(relay.map(iroh::TransportAddr::Relay)));
         let (secret, name) = match &self.goal.pairs {
-            Some((secret, name, _)) => (Some(super::digits(&secret.0)), pairing::called(name)),
+            Some((secret, name, _)) => (Some(in_digits(&secret.0)), name.clone()),
             None => (None, String::new()),
         };
         let most = if self.goal.eager {

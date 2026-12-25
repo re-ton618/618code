@@ -13,7 +13,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::format::visible;
+use crate::format::{in_digits, visible};
 
 /// What every code begins with, so that a phone's camera opens the app with it.
 /// The rest is bytes in letters that need no care in a link: as few as can be,
@@ -85,7 +85,7 @@ pub(crate) struct Phone {
 
 impl From<Key> for String {
     fn from(key: Key) -> Self {
-        key.0.iter().map(|byte| format!("{byte:02x}")).collect()
+        in_digits(&key.0)
     }
 }
 
@@ -225,7 +225,7 @@ mod tests {
         let addresses = ["192.168.1.20:26180", "[2001:db8::7]:26180"];
         Code {
             computer: Computer {
-                key: Key(*iroh::SecretKey::from_bytes(&[7; 32]).public().as_bytes()),
+                key: crate::testing::desk().key,
                 name: "Büro".to_owned(),
                 place: Place {
                     relay: Some("https://euc1-1.relay.n0.iroh.link./".to_owned()),

@@ -5,7 +5,6 @@ use super::OnItsWay;
 use crate::agent::RequestId;
 use crate::model::aim::Aim;
 use crate::model::aside::{self, Message as AsideMessage};
-use crate::model::computer::takes;
 use crate::model::steering::Way;
 use crate::model::thread::Setup;
 use crate::model::threads::{self, Message as ThreadMessage};
@@ -62,7 +61,7 @@ impl Model {
                 return;
             }
             Act::SetUp { setup, .. } => {
-                let setup: Setup = takes::setup(setup.clone());
+                let setup: Setup = setup.clone().into();
                 if let Some(thread) = self.threads.get_mut(&id) {
                     thread.limits_are(setup.limits);
                     thread.desk.setup = setup;
@@ -90,7 +89,7 @@ impl Model {
             } => ThreadMessage::Decided {
                 thread: id,
                 request: RequestId(*request),
-                decision: (*decision).into(),
+                decision: *decision,
             },
             Act::Reply { request, text, .. } => ThreadMessage::Replied {
                 thread: id,
