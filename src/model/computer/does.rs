@@ -282,6 +282,7 @@ pub(in crate::model) fn goes(model: &mut Model, now: Millis, message: &ThreadMes
         }
         ThreadMessage::ProfileChosen(id, _)
         | ThreadMessage::ModelChosen(id, _)
+        | ThreadMessage::AgentChosen(id, ..)
         | ThreadMessage::EffortChosen(id, _)
         | ThreadMessage::PermissionChosen(id, _)
         | ThreadMessage::LimitsChosen(id, _)

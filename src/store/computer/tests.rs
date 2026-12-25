@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use nsh_core::platform::{Network, NetworkKind};
-use nsh_engine::{Clock, EngineConfig, Root};
+use nsh_engine::{CacheLocation, CacheOptions, Clock, EngineConfig, Root};
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::json;
 use tokio::sync::mpsc::unbounded_channel;
@@ -18,7 +18,8 @@ use crate::remote::docs::Change;
 use crate::remote::link::{Carrier, Line, computer as desk};
 use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
 use crate::remote::wire::{Act, Said, ToPhone};
-use crate::testing::Fake;
+use crate::store::Picture;
+use crate::testing::{Fake, Folder};
 use crate::ui::button;
 
 /// The other end.
@@ -90,10 +91,16 @@ fn Pocket(props: PocketProps) -> impl IntoElement {
     });
     let waits = store.select(|model| format!("waits: {}", computer::on_its_way(model)));
     let says = store.last_line(id);
+    let picture = store.picture(id, "shot.png".into());
     view()
         .child(text(move || titles.get()))
         .child(text(move || waits.get()))
         .child(text(move || format!("says: {}", says.get())))
+        .child(text(move || match picture.get() {
+            Picture::Looking => "picture: looks".to_owned(),
+            Picture::Shown { width, height, .. } => format!("picture: {width} x {height}"),
+            Picture::Missing(why) => format!("picture: {why}"),
+        }))
         .child(press(
             "Scan",
             vec![Message::Computer(ComputerMessage::CodeGiven(
@@ -120,6 +127,11 @@ struct Phone {
 
 impl Phone {
     fn start(storage: Arc<MemoryStorage>) -> Self {
+        Self::start_in(storage, None)
+    }
+
+    /// With a folder for what it can get again.
+    fn start_in(storage: Arc<MemoryStorage>, cache: Option<PathBuf>) -> Self {
         let end = {
             let mut ends = ENDS.lock().unwrap();
             ends.push(None);
@@ -130,6 +142,7 @@ impl Phone {
         });
         let mut config = EngineConfig::new(root);
         config.storage = Some(storage);
+        config.cache = CacheOptions::at(cache.map_or(CacheLocation::Off, CacheLocation::Dir));
         let began = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         config.clock = Clock::manual(began);
         let mut app = Headless::start(config).unwrap();
@@ -296,4 +309,41 @@ fn the_line_rests_in_the_background_and_is_looked_for_as_the_user_or_a_network_i
     assert!(eager(&phone.orders()));
     phone.tells([Event::Refused]);
     assert!(matches!(phone.orders()[..], [LineOrder::Rest]));
+}
+
+#[test]
+fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let png = image::ImageFormat::Png;
+    let drawn = image::DynamicImage::new_rgb8(4, 3);
+    drawn.write_to(&mut bytes, png).unwrap();
+    let folder = Folder::new("phone-pictures", &[("a", "")]);
+    let storage = MemoryStorage::new(None);
+    let mut phone = Phone::start_in(storage.clone(), Some(folder.to_path_buf()));
+    phone.tells([Event::Paired(desk())]);
+    assert!(
+        !phone
+            .orders()
+            .iter()
+            .any(|of| matches!(of, LineOrder::Ask(..)))
+    );
+    phone.app.wait_for("text:picture: looks").unwrap();
+    phone.tells([Event::Came]);
+    phone.tells(all());
+    let asked = |orders: Vec<LineOrder>| {
+        orders.into_iter().find_map(|order| match order {
+            LineOrder::Ask(number, Want::Picture { address, .. }) => Some((number, address)),
+            _ => None,
+        })
+    };
+    let (number, address) = asked(phone.orders()).expect("it is asked for");
+    assert_eq!(address, "shot.png");
+    phone.tells([Event::Given(number, Ok(bytes.into_inner()))]);
+    phone.app.wait_for("text:picture: 4 x 3").unwrap();
+    drop(phone);
+
+    let mut phone = Phone::start_in(storage, Some(folder.to_path_buf()));
+    phone.app.wait_for("text:picture: 4 x 3").unwrap();
+    phone.tells([Event::Came]);
+    assert_eq!(asked(phone.orders()), None);
 }
