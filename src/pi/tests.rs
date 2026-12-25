@@ -1,6 +1,7 @@
 //! What the adapter tells its processes and what it makes of what they say,
 //! which is as Pi 1.10 and 1.11 say it.
 
+mod kept;
 mod replayed;
 
 use std::sync::Arc;
@@ -9,7 +10,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::commands::REFUSED;
-use super::{Pi, RESTS, offers, plain};
+use super::messages::plain;
+use super::{Pi, RESTS, offers};
 use crate::agent::{
     Agent, Command, Effort, Event, Order, Permission, Question, Report, ThreadId, TurnOutcome,
     TurnSetup,
@@ -142,6 +144,10 @@ fn failed(why: &'static str) -> Vec<Event> {
     ended(TurnOutcome::Failed(why.into()))
 }
 
+fn not_taken(why: &'static str) -> Vec<Event> {
+    [vec![Event::NotTaken], failed(why)].concat()
+}
+
 fn asked(events: Vec<Event>) -> Question {
     match <[Event; 1]>::try_from(events) {
         Ok([Event::QuestionAsked(question)]) => question,
@@ -202,7 +208,7 @@ fn another_model_and_effort_are_set_one_after_the_other_before_the_message() {
     let refused = bench.says(json!({
         "type": "response", "id": "model", "success": false, "error": "Model not found: acme/two",
     }));
-    assert_eq!(refused, failed("Model not found: acme/two"));
+    assert_eq!(refused, not_taken("Model not found: acme/two"));
     bench.told();
     bench.prompt("Again", other);
     assert_eq!(bench.told(), ["set_model"]);
@@ -220,7 +226,9 @@ fn a_stop_that_comes_before_pi_took_the_message_is_told_again() {
     assert!(bench.told().is_empty(), "the next one waits");
     assert_eq!(bench.answers(&id, "started"), []);
     assert_eq!(bench.told(), ["abort"]);
-    assert_eq!(bench.says(json!({ "type": "agent_start" })), []);
+    // Pi has the message, though nothing is told of the turn.
+    let named = Event::SessionNamed("s-1".into());
+    assert_eq!(bench.says(json!({ "type": "agent_start" })), [named]);
     assert_eq!(
         bench.says(json!({ "type": "agent_settled", "aborted": true })),
         []
@@ -354,6 +362,75 @@ fn a_turn_ends_once_pi_tries_no_more() {
 }
 
 #[test]
+fn a_tool_may_end_a_turn() {
+    let mut bench = Bench::working();
+    bench.says(json!({ "type": "message_end", "message": {
+        "role": "assistant", "content": [], "stopReason": "toolUse", "usage": {},
+    } }));
+    assert_eq!(bench.settles(), ended(TurnOutcome::Finished));
+}
+
+#[test]
+fn a_session_is_told_of_once_pi_keeps_something_in_it() {
+    let mut bench = Bench::new();
+    bench.prompt("Go", setup());
+    bench.fake.is_ready("acme/one");
+    assert_eq!(bench.events(), []);
+    let id = Fake::prompt(&bench.fake.told()).expect("it is prompted");
+    bench.answers(&id, "started");
+    let begins = json!({ "type": "agent_start" });
+    let named = Event::SessionNamed("s-1".into());
+    assert_eq!(bench.says(begins.clone()), [named]);
+    bench.settles();
+    assert_eq!(bench.says(begins), [Event::Woke]);
+
+    // Pi was gone before it took anything.
+    let mut bench = Bench::new();
+    bench.prompt("Go", setup());
+    bench.fake.is_gone(0, "Model \"acme/one\" not found");
+    assert_eq!(bench.events(), not_taken("Model \"acme/one\" not found"));
+}
+
+#[test]
+fn what_pi_changed_in_a_message_is_told_and_its_notes_and_files_are_none() {
+    let given = |text: &str| {
+        let mut bench = Bench::working();
+        bench.says(json!({ "type": "message_end", "message": {
+            "role": "user", "timestamp": 70, "content": [{ "type": "text", "text": text }],
+        } }))
+    };
+    let note = "[Image: original 3000x3000, displayed at 2000x2000. Multiply coordinates by 1.50 \
+                to map to original image.]";
+    for same in [
+        "Go".to_owned(),
+        format!("Go\n\n{note}"),
+        format!("Go\n\nAttached files:\n- /tmp/a.txt\n\n{note}\n{note}"),
+    ] {
+        assert_eq!(given(&same), [], "{same}");
+    }
+    assert_eq!(given("Do go"), [Event::Reworded { at: 70 }]);
+}
+
+#[test]
+fn the_effort_is_set_once_the_model_is_known() {
+    let mut bench = Bench::new();
+    bench.prompt(
+        "Go",
+        TurnSetup {
+            model: "".into(),
+            ..setup()
+        },
+    );
+    assert_eq!(bench.fake.args(), "--mode rpc");
+    bench.fake.is_ready("acme/one");
+    bench.events();
+    bench.settles();
+    bench.told();
+    bench.prompt("Next", setup());
+    assert_eq!(bench.told(), ["set_thinking_level"]);
+}
+
+#[test]
 fn a_failure_is_told_in_a_line_with_what_to_do() {
     let key = "No API key found for openai.\n\nUse /login to log into a provider via OAuth or API \
                key. See:\n  /home/me/docs/providers.md";
@@ -362,7 +439,7 @@ fn a_failure_is_told_in_a_line_with_what_to_do() {
         "id": id, "type": "response", "command": "prompt", "success": false, "error": key,
     }));
     let says = "No API key found for openai. Log in with pi in a terminal.";
-    assert_eq!(refused, failed(says));
+    assert_eq!(refused, not_taken(says));
     let sent = r#"401: {"message":"The API key you provided is invalid.","param":null}"#;
     assert_eq!(plain(sent), "401: The API key you provided is invalid.");
     assert_eq!(plain("It {broke}\nat 1"), "It {broke}");

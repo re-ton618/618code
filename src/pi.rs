@@ -26,6 +26,7 @@ mod answers;
 mod asking;
 pub(crate) mod commands;
 mod history;
+mod messages;
 pub(crate) mod offers;
 #[cfg(test)]
 mod tests;
@@ -39,9 +40,10 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use self::asking::Asked;
+use self::messages::{asked, made_room, outcome, plain, spent, spent_on};
 use crate::agent::{
-    Ability, Agent, CallId, Command, Effort, Event, MadeRoom, Millis, Order, Permission, Report,
-    RequestId, Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
+    Ability, Agent, CallId, Command, Effort, Event, Millis, Order, Permission, Report, RequestId,
+    ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
 };
 use crate::agents::{Facts, Heard, Numbers};
 use crate::omp::process::{Ends, Frame, Line, Pipe, Program, Programs};
@@ -96,6 +98,10 @@ struct Link {
     effort: Option<Effort>,
     /// It told of its state: it can be told what to do.
     ready: bool,
+    /// The session it is in, which the app is told of once Pi keeps something
+    /// in it: until then the thread is not bound to Pi, nor to its folder.
+    session: SharedString,
+    begun: bool,
     /// What it is to run with is on its way to it.
     setting: bool,
     /// The message that is to be sent once all that is settled.
@@ -135,8 +141,8 @@ struct Message {
 struct Turn {
     /// The id of the prompt it is of; none where Pi began it by itself.
     prompt: Option<String>,
-    /// The command that prompt was, as it was typed.
-    typed: Option<String>,
+    /// What that prompt says, as it was typed.
+    typed: String,
     /// It is known what the model got of the user's.
     given: bool,
     /// How it ends, by the last message.
@@ -193,7 +199,7 @@ impl Pi {
                         link.calls.clear();
                         link.turn = Some(Turn {
                             prompt: Some(id.clone()),
-                            typed: text.starts_with('/').then(|| text.to_string()),
+                            typed: text.to_string(),
                             given: false,
                             outcome: TurnOutcome::Finished,
                         });
@@ -206,7 +212,10 @@ impl Pi {
                         });
                         link.go_on();
                     }
-                    Err(why) => tell(Event::TurnEnded(TurnOutcome::Failed(why.into()))),
+                    Err(why) => {
+                        tell(Event::NotTaken);
+                        tell(Event::TurnEnded(TurnOutcome::Failed(why.into())));
+                    }
                 }
             }
             Command::Stop => {
@@ -260,6 +269,9 @@ impl Pi {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if link.turn.is_some() {
+                    if link.waiting.is_some() || (link.sent.is_some() && !link.runs) {
+                        tell(Event::NotTaken);
+                    }
                     tell(Event::TurnEnded(TurnOutcome::Failed(why)));
                 }
             }
@@ -325,8 +337,11 @@ impl Pi {
             pipe,
             folder: setup.folder.clone(),
             model: setup.model.clone(),
-            effort: Some(setup.effort),
+            // It is given none where the model is Pi's own.
+            effort: (!setup.model.is_empty()).then_some(setup.effort),
             ready: false,
+            session: SharedString::default(),
+            begun: setup.session.is_some(),
             setting: false,
             waiting: None,
             sent: None,
@@ -356,70 +371,6 @@ fn launch(setup: &TurnSetup) -> Vec<String> {
         args.extend(["--session-id", session]);
     }
     args.into_iter().map(str::to_owned).collect()
-}
-
-/// How the turn that ends with an agent's `message` ended.
-fn outcome(message: &Value) -> TurnOutcome {
-    match message["stopReason"].as_str() {
-        Some("error") => {
-            let why = message["errorMessage"].as_str();
-            TurnOutcome::Failed(plain(why.unwrap_or("The model failed.")).into())
-        }
-        // A call that nothing came after: Pi was gone by then.
-        Some("aborted" | "toolUse") => TurnOutcome::Stopped,
-        _ => TurnOutcome::Finished,
-    }
-}
-
-/// What requests took, by the `usage` Pi has of them, where it has one. Its
-/// `input` is only what was neither read from the cache nor written to it:
-/// what the model was given is the three together.
-fn spent(usage: &Value) -> Option<Spent> {
-    let tokens = |of: &str| usage[of].as_u64().unwrap_or_default();
-    let cached = tokens("cacheRead");
-    let spent = Spent {
-        given: tokens("input") + cached + tokens("cacheWrite"),
-        cached,
-        written: tokens("output"),
-        cost: usage["cost"]["total"].as_f64().unwrap_or_default(),
-    };
-    (spent != Spent::default()).then_some(spent)
-}
-
-/// What the request took that an agent's `message` answers. Of one that was
-/// cut off Pi has only what it began with, and nothing is told of it as that
-/// happens: it is left out.
-fn spent_on(message: &Value) -> Option<Spent> {
-    let whole = message["stopReason"] != "aborted";
-    whole.then(|| spent(&message["usage"]))?
-}
-
-/// That the conversation was summed up. How much room there is since is only
-/// told as it happens, and only guessed: a past does not have it.
-fn made_room(summed_up: &Value) -> Option<Event> {
-    Some(Event::MadeRoom(MadeRoom {
-        before: summed_up["tokensBefore"].as_u64().unwrap_or_default() as u32,
-        after: None,
-        summary: summed_up["summary"].as_str()?.to_owned().into(),
-    }))
-}
-
-/// Why something failed, in a line. What a provider sent is told by the
-/// message in it, and the way out by where it is: Pi's own commands are only
-/// there in its terminal.
-fn plain(why: &str) -> String {
-    let first = why.trim().lines().next().unwrap_or_default();
-    if why.contains("/login") {
-        return format!("{first} Log in with pi in a terminal.");
-    }
-    let sent = why.split_once('{').and_then(|(before, _)| {
-        let body: Value = serde_json::from_str(&why[before.len()..]).ok()?;
-        let says = body["message"]
-            .as_str()
-            .or(body["error"]["message"].as_str())?;
-        Some(format!("{before}{says}"))
-    });
-    sent.unwrap_or_else(|| first.to_owned())
 }
 
 impl Link {
@@ -499,8 +450,7 @@ impl Link {
         if self.sent.is_some() {
             // A command of an extension may never be answered, and keeps Pi
             // from nothing.
-            let typed = turn.typed.unwrap_or_default();
-            if self.of_extensions.contains(command_in(&typed).0) {
+            if self.of_extensions.contains(command_in(&turn.typed).0) {
                 self.sent = None;
             } else {
                 self.late = true;
@@ -530,7 +480,12 @@ impl Link {
                 log::warn!("618code: an extension of Pi failed: {}", said["error"]);
                 return;
             }
-            "agent_start" => self.runs = true,
+            "agent_start" => {
+                self.runs = true;
+                if !std::mem::replace(&mut self.begun, true) {
+                    tell(Event::SessionNamed(self.session.clone()));
+                }
+            }
             "agent_settled" => {
                 self.runs = false;
                 self.rests_since = now;
@@ -544,7 +499,7 @@ impl Link {
             self.calls.clear();
             self.turn = Some(Turn {
                 prompt: None,
-                typed: None,
+                typed: String::new(),
                 given: false,
                 outcome: TurnOutcome::Finished,
             });
@@ -569,10 +524,15 @@ impl Link {
                 let message = &said["message"];
                 match message["role"].as_str() {
                     Some("user") => {
+                        let given = asked(&message["content"]);
+                        // The names of files go under what was typed.
+                        let same = given.strip_prefix(&turn.typed).is_some_and(|more| {
+                            more.is_empty() || more.trim_start().starts_with("Attached files:")
+                        });
                         if !std::mem::replace(&mut turn.given, true)
-                            && let Some(typed) = &turn.typed
+                            && turn.prompt.is_some()
+                            && !same
                             && let Some(at) = message["timestamp"].as_i64()
-                            && tools::said(&message["content"]) != *typed
                         {
                             tell(Event::Reworded { at: at - epoch });
                         }

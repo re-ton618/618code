@@ -47,7 +47,7 @@ struct SavedThread {
     draft: String,
     #[serde(default)]
     files: Vec<String>,
-    /// The commands that went to the model in other words, each with when,
+    /// The messages that went to the model in other words, each with when,
     /// in milliseconds of the system's clock.
     #[serde(default)]
     typed: Vec<(i64, String)>,
@@ -136,6 +136,9 @@ impl Model {
                 setup,
                 project,
             } = &thread.desk;
+            // It would be gone with the app.
+            let not_taken = thread.not_taken.iter().cloned();
+            let draft = Draft::join(not_taken, draft.clone());
             SavedThread {
                 id: thread.id.0,
                 title: thread.title.to_string(),

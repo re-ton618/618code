@@ -146,16 +146,5 @@ pub(crate) fn retry(model: &Model, thread: ThreadId, end: EntryId) -> Option<Dra
     if last != end || !thread.status.failed() || thread.parent.is_some() {
         return None;
     }
-    thread
-        .conversation
-        .iter()
-        .rev()
-        .find_map(|(_, entry)| match &entry.kind {
-            EntryKind::User { text, files } => Some(Draft {
-                text: text.to_string(),
-                files: files.clone(),
-                ..Draft::default()
-            }),
-            _ => None,
-        })
+    thread.last_message()
 }

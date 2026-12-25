@@ -137,11 +137,6 @@ pub(super) fn answers<const N: usize>(
                 let of = commands.iter().position(|of| of["id"] == said["id"]);
                 if let Some(at) = of.filter(|_| said["type"] == "response") {
                     told[at] = Some(said["data"].take());
-                } else if said["type"] == "extension_ui_request" {
-                    // It may wait for an answer before it tells anything.
-                    process.send(Line::Json(json!({
-                        "type": "extension_ui_response", "id": said["id"], "cancelled": true,
-                    })));
                 }
             }
             Ok(Frame::Gone(why)) => return Err(why),

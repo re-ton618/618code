@@ -117,6 +117,44 @@ fn a_thread_with_a_session_keeps_its_agent_and_another_does_not() {
 }
 
 #[test]
+fn a_message_that_was_not_taken_is_a_draft_after_a_restart() {
+    let mut model = both();
+    model.start(0, MAIN, None, None);
+    let id = select::current(&model, MAIN).unwrap();
+    let again = |model: &Model| {
+        let work = serde_json::to_string(&model.work(0)).unwrap();
+        let settings = model.settings.clone();
+        Model::new(settings, &serde_json::from_str(&work).unwrap(), 0, None)
+    };
+    let refused = || {
+        let why = TurnOutcome::Failed("No API key found.".into());
+        [Event::NotTaken, Event::TurnEnded(why)]
+    };
+    say(&mut model, id, "Go");
+    report(&mut model, id, refused());
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(id, "Then rest".into()),
+    );
+    let kept = again(&model);
+    let thread = &kept.threads[&id];
+    assert_eq!(thread.desk.draft.text, "Go\n\nThen rest");
+    // It can go to another agent and to another folder.
+    assert!(!thread.is_kept() && !thread.begun());
+
+    // It is taken the next time.
+    threads(&mut model, ThreadMessage::DraftChanged(id, String::new()));
+    say(&mut model, id, "Go");
+    let taken = [
+        Event::SessionNamed("s-1".into()),
+        Event::TurnEnded(TurnOutcome::Finished),
+    ];
+    report(&mut model, id, taken);
+    let kept = again(&model);
+    assert!(kept.threads[&id].desk.draft.is_empty());
+}
+
+#[test]
 fn what_is_typed_after_a_slash_is_what_the_threads_agent_has() {
     let mut model = both();
     let id = ThreadId(10);

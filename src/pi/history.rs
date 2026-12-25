@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use chrono::DateTime;
 use serde_json::Value;
 
-use super::{made_room, outcome, spent, spent_on, tools};
+use super::messages::{asked, made_room, outcome, spent, spent_on};
+use super::tools;
 use crate::agent::{CallId, Event, Millis, Past, Tool, TurnOutcome};
 
 /// What a tool says at the end that was stopped, after what it printed.
@@ -37,6 +38,8 @@ pub(super) fn past(
     let mut ending: Option<(Millis, TurnOutcome)> = None;
     // It was done, unless it was told of something since that woke it.
     let mut rested = false;
+    // The last answer.
+    let mut answer = &Value::Null;
     let mut woken = false;
     let mut calls: HashMap<&str, Open> = HashMap::new();
     let way = way(kept);
@@ -58,7 +61,7 @@ pub(super) fn past(
                     }
                     ending = Some((at, TurnOutcome::Stopped));
                 }
-                let mut text = tools::said(&message["content"]);
+                let mut text = asked(&message["content"]);
                 if text.is_empty() {
                     text = "(an image)".to_owned();
                 }
@@ -93,6 +96,8 @@ pub(super) fn past(
                     event(ended, Event::TurnEnded(outcome));
                     event(at, Event::Woke);
                 }
+                // What it was still writing as it was cut off never ran.
+                let cut_off = matches!(message["stopReason"].as_str(), Some("aborted" | "error"));
                 for block in message["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("thinking") => {
@@ -109,7 +114,7 @@ pub(super) fn past(
                                 event(at, Event::TextEnded);
                             }
                         }
-                        Some("toolCall") => {
+                        Some("toolCall") if !cut_off => {
                             let name = block["name"].as_str().unwrap_or_default();
                             let args = &block["arguments"];
                             let tool = tools::begun(name, args, folder);
@@ -130,8 +135,23 @@ pub(super) fn past(
                 if let Some(spent) = spent_on(message) {
                     event(whole, Event::Spent(spent));
                 }
-                ending = Some((whole, outcome(message)));
-                rested = message["stopReason"] != "toolUse";
+                let calls = message["stopReason"] == "toolUse";
+                // Where nothing comes after its calls, Pi was gone by then.
+                let outcome = if calls {
+                    TurnOutcome::Stopped
+                } else {
+                    outcome(message)
+                };
+                ending = Some((whole, outcome));
+                rested = !calls;
+                answer = &entry["id"];
+            }
+            // It took a failure out to try again: with nothing after that, it
+            // was stopped as it waited to.
+            Some("context_edit") if entry["targetId"] == *answer => {
+                if let Some((_, outcome @ TurnOutcome::Failed(_))) = &mut ending {
+                    *outcome = TurnOutcome::Stopped;
+                }
             }
             Some("toolResult") => {
                 if let Some((ended, _)) = &mut ending {

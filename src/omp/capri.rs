@@ -148,8 +148,9 @@ impl Capri {
             "--no-title",
         ];
         if !model.is_empty() {
-            args.extend(["--model", &model, "--thinking", effort.slug()]);
+            args.extend(["--model", &model]);
         }
+        args.extend(["--thinking", effort.slug()]);
         args.extend(["--system-prompt", CHARACTER]);
         let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
         self.run += 1;

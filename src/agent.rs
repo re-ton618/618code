@@ -267,11 +267,14 @@ pub(crate) enum Event {
     Slashes(Slashes),
     /// It began a turn by itself: something it left running ended.
     Woke,
-    /// The command that began the turn went to the model in other words, in
-    /// a message of this time: a past has it so.
+    /// What began the turn went to the model in other words, in a message of
+    /// this time: a past has it so.
     Reworded {
         at: Millis,
     },
+    /// The message that began the turn, which now ends, never came to the
+    /// conversation: the agent keeps nothing of it.
+    NotTaken,
     /// What a command that the agent carried out itself has to say, whole.
     Printed(String),
     /// It made room in the model's context.

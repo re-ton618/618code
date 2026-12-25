@@ -184,9 +184,12 @@ pub(crate) struct Thread {
     pub(super) runs_with: Option<Permission>,
     pub(crate) queue: Vec<Queued>,
     next_queued: u32,
-    /// The commands that went to the model in other words, by when: the
+    /// The messages that went to the model in other words, by when: the
     /// agent keeps only those.
     pub(super) typed: BTreeMap<Millis, SharedString>,
+    /// The last message, where the agent did not take it: only the app has
+    /// it then.
+    pub(super) not_taken: Option<Draft>,
     pub(crate) conversation: Conversation,
     /// How its tab is looked at: kept here, it goes with the thread to
     /// another pane or window, and stays while no tab shows it.
@@ -216,6 +219,7 @@ impl Thread {
             queue: Vec::new(),
             next_queued: 0,
             typed: BTreeMap::new(),
+            not_taken: None,
             conversation: Conversation::default(),
             view: chat::View::default(),
         }
@@ -310,6 +314,7 @@ impl Thread {
             self.title = title_of(&text);
             self.titled = true;
         }
+        self.not_taken = None;
         self.conversation.push(at, EntryKind::User { text, files });
         self.status = Status::Running;
         self.doing = "Starting".into();
@@ -339,6 +344,19 @@ impl Thread {
         let typed = std::mem::take(&mut self.desk.draft);
         let waited = self.queue.drain(..).map(|queued| queued.draft);
         self.desk.draft = Draft::join(waited, typed);
+    }
+
+    /// What the user said last, to be sent again.
+    pub(super) fn last_message(&self) -> Option<Draft> {
+        let mut entries = self.conversation.iter().rev();
+        entries.find_map(|(_, entry)| match &entry.kind {
+            EntryKind::User { text, files } => Some(Draft {
+                text: text.to_string(),
+                files: files.clone(),
+                ..Draft::default()
+            }),
+            _ => None,
+        })
     }
 
     /// What the user has not answered yet, the last asked first.
@@ -520,6 +538,10 @@ impl Thread {
                     _ => None,
                 });
                 self.typed.extend(typed.map(|text| (at, text)).take(1));
+                return Reach::Nothing;
+            }
+            Event::NotTaken => {
+                self.not_taken = self.last_message();
                 return Reach::Nothing;
             }
             Event::Printed(text) => self.told(at, EntryKind::Printed(text.into())),

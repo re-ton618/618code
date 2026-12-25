@@ -156,7 +156,6 @@ fn a_draft_is_kept_with_what_is_folded_in_it() {
 #[test]
 fn a_command_that_is_pasted_is_one() {
     let mut model = crate::testing::world();
-    model.commands.refuse(crate::omp::commands::REFUSED);
     let text = format!("\n/move {}", lines("a", 20));
     paste(&mut model, RESTING, &text);
     assert!(commands::refused(&model, RESTING).is_some());

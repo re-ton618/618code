@@ -1,8 +1,10 @@
 //! What an extension of Pi's wants of the user: to pick, to confirm or to
 //! write something; and how the answer goes back to it.
 //!
-//! One that asks while no turn is under way, as some do when a session
-//! begins, is told at once that nobody answers: it would wait forever.
+//! One that asks while no turn is under way, as one that looks at the time
+//! may, is told at once that nobody answers: it would wait forever. One that
+//! asks as the session begins cannot be told: Pi reads nothing until that is
+//! over, and ends.
 
 use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};

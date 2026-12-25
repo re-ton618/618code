@@ -5,7 +5,8 @@ use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
 use super::{
-    COMMANDS, EFFORT, HANDLED, Link, MODEL, PAST, STATE, STOP, commands, history, offers, plain,
+    COMMANDS, EFFORT, HANDLED, Link, MODEL, PAST, STATE, STOP, commands, history, messages::plain,
+    offers,
 };
 use crate::agent::{Event, Millis, TurnOutcome};
 use crate::agents::Numbers;
@@ -29,7 +30,10 @@ impl Link {
             STATE => {
                 self.ready = true;
                 if let Some(session) = data["sessionId"].as_str() {
-                    tell(Event::SessionNamed(session.to_owned().into()));
+                    self.session = session.to_owned().into();
+                    if self.begun {
+                        tell(Event::SessionNamed(self.session.clone()));
+                    }
                 }
                 if let Some((selector, _)) = offers::runs(data) {
                     if self.model.is_empty() {
@@ -48,6 +52,7 @@ impl Link {
                     // It runs what it did before, which is not known here.
                     self.model = SharedString::default();
                     if self.waiting.take().is_some() {
+                        tell(Event::NotTaken);
                         self.end(now, TurnOutcome::Failed(why), tell);
                     }
                 }
@@ -91,6 +96,9 @@ impl Link {
             return;
         }
         if let Some(why) = failed {
+            if said["command"] == "prompt" {
+                tell(Event::NotTaken);
+            }
             self.end(now, TurnOutcome::Failed(why), tell);
         } else if handled {
             self.send(json!({ "id": format!("{id}{HANDLED}"), "type": "get_state" }));
