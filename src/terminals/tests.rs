@@ -30,12 +30,29 @@ fn types(shell: &Started, line: &str) {
     shell.write(format!("{line}\n").into_bytes());
 }
 
-/// Whether one of the shell's session sleeps for `seconds`.
-fn sleeping(shell: &Started, seconds: &str) -> bool {
+/// The one of the shell's session that sleeps for `seconds`.
+fn sleeper(shell: &Started, seconds: &str) -> Option<u32> {
     let all = sessions::all(shell.process.unwrap());
     let line = Some(format!("sleep {seconds}"));
     all.into_iter()
-        .any(|process| sessions::command_line(process) == line)
+        .find(|&process| sessions::command_line(process) == line)
+}
+
+fn sleeping(shell: &Started, seconds: &str) -> bool {
+    sleeper(shell, seconds).is_some()
+}
+
+/// How often this thread reads something while `run` does.
+#[cfg(target_os = "linux")]
+fn reads(run: impl FnOnce()) -> u64 {
+    let count = || -> u64 {
+        let all = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+        let line = all.lines().find_map(|line| line.strip_prefix("syscr: "));
+        line.unwrap().parse().unwrap()
+    };
+    let before = count();
+    run();
+    count() - before
 }
 
 #[cfg(target_os = "linux")]
@@ -110,6 +127,96 @@ fn what_runs_in_front_is_told_until_it_ends() {
         shell.foreground(true).as_ref() == Some(&runs)
     });
     assert_eq!((shell.jobs(true).len(), shell.jobs(false).len()), (2, 1));
+    shell.end();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_runs_behind_is_told_as_jobs_come_and_go() {
+    let (shell, _output) = start();
+    let until_told = |what: &str, is: Foreground| {
+        until(what, || shell.foreground(true).as_ref() == Some(&is));
+    };
+    let behind = |line: &str| Foreground::Behind(Some(line.to_owned()));
+    types(&shell, "sleep 331 &");
+    until_told("the first", behind("sleep 331"));
+    types(&shell, "sleep 332 &");
+    until("the second is there", || sleeping(&shell, "332"));
+    assert_eq!(shell.foreground(true), Some(behind("sleep 331")));
+    types(&shell, "kill %1");
+    until_told("the second, as the first is gone", behind("sleep 332"));
+    types(&shell, "fg");
+    let in_front = Foreground::Program(Some("sleep 332".to_owned()));
+    until_told("in front again", in_front);
+    shell.write(vec![0x1a]);
+    until_told("stopped", behind("sleep 332"));
+    types(&shell, "kill -9 %2");
+    until_told("nothing", Foreground::Shell);
+
+    // It goes on, but not in this terminal: as when its number is another's.
+    let leaves = "trap \"exec setsid sleep 333\" USR1; while sleep 0.01; do :; done";
+    types(&shell, &format!("true | sh -c '{leaves}' &"));
+    until("it waits", || sleeping(&shell, "0.01"));
+    let line_of = |process| sessions::command_line(process).unwrap_or_default();
+    let is_it = |&process: &u32| line_of(process).starts_with("sh -c trap");
+    let mut all = sessions::all(shell.process.unwrap()).into_iter();
+    let leaving = all.find(is_it).unwrap();
+    until("it is remembered", || {
+        let told = shell.foreground(true);
+        matches!(told, Some(Foreground::Behind(Some(line))) if line.starts_with("sh -c trap"))
+    });
+    types(&shell, "kill -USR1 $!");
+    until_told("nothing of this terminal's", Foreground::Shell);
+    until("it goes on", || line_of(leaving) == "sleep 333");
+    types(&shell, &format!("kill {leaving}"));
+    until("it is gone", || line_of(leaving).is_empty());
+    shell.end();
+}
+
+/// A run leaves such a one: a script that starts servers and ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_is_there_until_the_last_of_it_ends() {
+    let (shell, _output) = start();
+    types(&shell, "sh -c 'sleep 341 & sleep 342 &'");
+    until("both sleep", || {
+        sleeping(&shell, "341") && sleeping(&shell, "342")
+    });
+    until("the script ended", || shell.foreground(false).is_none());
+    let left = shell.jobs(false);
+    assert_eq!(left.len(), 1);
+    types(&shell, "sleep 343 &");
+    until("another is there", || shell.jobs(true).len() == 2);
+    let both = shell.jobs(true);
+    for seconds in ["341", "342"] {
+        assert_eq!(shell.left_of(&left), left);
+        let ends = sleeper(&shell, seconds).unwrap().to_string();
+        types(&shell, &format!("kill {ends}"));
+        until("it ended", || !sleeping(&shell, seconds));
+    }
+    until("nothing is left of it", || shell.left_of(&left).is_empty());
+    let other = shell.left_of(&both);
+    assert!(other.len() == 1 && other != left, "{other:?}");
+    shell.end();
+}
+
+/// To look for jobs is to read of every process of the computer. Who started
+/// these is gone, as with those that a run leaves.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_that_is_known_is_looked_at_alone() {
+    let (shell, _output) = start();
+    let many = "for of in 1 2 3 4 5 6 7 8 9 10; do sh -c 'sleep 351 &'; done";
+    types(&shell, many);
+    until("all are there", || {
+        shell.jobs(false).len() == 10 && shell.foreground(false).is_none()
+    });
+    let all = shell.jobs(true);
+    let runs = Some(Foreground::Behind(Some("sleep 351".to_owned())));
+    let walk = reads(|| drop(shell.jobs(true)));
+    let look = reads(|| assert_eq!(shell.foreground(true), runs));
+    let left = reads(|| assert_eq!(shell.left_of(&all[..1]), all[..1]));
+    assert!(2 * look < walk && 2 * left < walk, "{look} {left} {walk}");
     shell.end();
 }
 

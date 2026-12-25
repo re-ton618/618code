@@ -125,7 +125,7 @@ impl Store {
             Some(held.shell.clone())
         });
         if let Some(shell) = shell {
-            self.look_what_is_left(id, shell, false);
+            self.look_what_is_left(id, shell, None);
         }
     }
 
@@ -149,24 +149,30 @@ impl Store {
     pub(super) fn look_at_runs(&self) {
         let left: Vec<_> = self.terminals.with(|terminals| {
             let held = terminals.held.iter();
-            let left = held.filter(|(_, held)| {
+            let left = held.filter_map(|(&id, held)| {
                 let run = held.run.as_ref();
-                run.is_some_and(|run| !run.left.is_empty())
+                let left = &run?.left;
+                (!left.is_empty()).then(|| (id, held.shell.clone(), left.clone()))
             });
-            left.map(|(&id, held)| (id, held.shell.clone())).collect()
+            left.collect()
         });
-        for (id, shell) in left {
-            self.look_what_is_left(id, shell, true);
+        for (id, shell, left) in left {
+            self.look_what_is_left(id, shell, Some(left));
         }
     }
 
     /// Of the jobs there are, those the command left: at first all that came
-    /// since it was typed and, looked at `again`, those of them that are there.
-    fn look_what_is_left(&self, id: TerminalId, shell: Arc<dyn Shell>, again: bool) {
+    /// since it was typed and, looked at again, those of them that are there.
+    fn look_what_is_left(&self, id: TerminalId, shell: Arc<dyn Shell>, left: Option<Vec<u32>>) {
         let store = *self;
         self.owner.run(|| {
             spawn(async move {
-                let jobs = blocking(move || shell.jobs(again)).await;
+                let again = left.is_some();
+                let look = move || match left {
+                    Some(left) => shell.left_of(&left),
+                    None => shell.jobs(false),
+                };
+                let jobs = blocking(look).await;
                 let mut jobs = jobs.unwrap_or_default();
                 let ended = store.terminals.with(|terminals| {
                     let run = terminals.held.get_mut(&id)?.run.as_mut()?;

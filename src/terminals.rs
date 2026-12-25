@@ -120,13 +120,17 @@ pub(crate) trait Shell: Send + Sync {
     fn resize(&self, size: TerminalSize);
 
     /// What has the terminal now. It asks the system, which takes long to say
-    /// what runs behind the shell: none where the shell has it and that was
-    /// not to be looked for.
+    /// what runs behind the shell, unless that is what ran there the last
+    /// time: none where the shell has it and that was not to be looked for.
     fn foreground(&self, behind: bool) -> Option<Foreground>;
 
     /// The jobs of the shell, by the numbers the system has for them, with or
     /// without the one that has the terminal. It asks the system, too.
     fn jobs(&self, in_front: bool) -> Vec<u32>;
+
+    /// Those of these jobs that are there yet. That takes long only as one of
+    /// them is gone.
+    fn left_of(&self, jobs: &[u32]) -> Vec<u32>;
 
     /// Ends the shell and all that was started in it, and waits for that.
     fn end(&self);
@@ -258,6 +262,8 @@ struct Started {
     /// The process of the shell, which its session is named by.
     #[cfg(unix)]
     process: Option<u32>,
+    #[cfg(unix)]
+    jobs: Mutex<sessions::Jobs>,
     #[cfg(not(unix))]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     #[cfg(unix)]
@@ -303,6 +309,8 @@ impl Started {
             name,
             #[cfg(unix)]
             process,
+            #[cfg(unix)]
+            jobs: Mutex::default(),
             #[cfg(not(unix))]
             killer,
             #[cfg(unix)]
@@ -339,16 +347,22 @@ impl Shell for Started {
                 Some(Foreground::Program(sessions::command_line(leader)))
             }
             _ if !behind => None,
-            _ => Some(match self.process.and_then(sessions::behind) {
-                Some(line) => Foreground::Behind(line),
-                None => Foreground::Shell,
-            }),
+            _ => Some(
+                match self
+                    .process
+                    .and_then(|shell| locked(&self.jobs).behind(shell))
+                {
+                    Some(line) => Foreground::Behind(line),
+                    None => Foreground::Shell,
+                },
+            ),
         }
     }
 
     #[cfg(unix)]
     fn jobs(&self, in_front: bool) -> Vec<u32> {
-        let mut jobs = self.process.map(sessions::jobs).unwrap_or_default();
+        let all = |shell| locked(&self.jobs).all(shell);
+        let mut jobs = self.process.map(all).unwrap_or_default();
         if !in_front {
             let front = locked(&self.master).process_group_leader();
             jobs.retain(|&job| i32::try_from(job).ok() != front);
@@ -356,8 +370,19 @@ impl Shell for Started {
         jobs
     }
 
+    #[cfg(unix)]
+    fn left_of(&self, jobs: &[u32]) -> Vec<u32> {
+        let left = |shell| locked(&self.jobs).left_of(jobs, shell);
+        self.process.map(left).unwrap_or_default()
+    }
+
     #[cfg(not(unix))]
     fn jobs(&self, _: bool) -> Vec<u32> {
+        Vec::new()
+    }
+
+    #[cfg(not(unix))]
+    fn left_of(&self, _: &[u32]) -> Vec<u32> {
         Vec::new()
     }
 

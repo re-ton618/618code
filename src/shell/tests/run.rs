@@ -232,6 +232,29 @@ fn what_the_user_does_in_the_terminal_after_the_run_is_not_the_run() {
 }
 
 #[test]
+fn a_run_goes_on_for_as_long_as_what_it_left_behind() {
+    let (mut app, fake) = started();
+    let shell = fake.shell(0);
+    let jobs = |are: &[u32]| *shell.jobs.lock().unwrap() = are.to_vec();
+    // The shell's own files had left one.
+    jobs(&[3]);
+    shell.output.put(READY);
+    is_typed(&mut app, &shell);
+    shell.output.put(BEGAN);
+    seconds(&mut app, 2);
+    jobs(&[3, 7, 8]);
+    shell.output.put(ENDED);
+    seconds(&mut app, 3);
+    assert_eq!(app.screen().count(STOP).unwrap(), 1);
+    // One of its two ends, and the user begins another.
+    jobs(&[3, 8, 9]);
+    seconds(&mut app, 3);
+    assert_eq!(app.screen().count(STOP).unwrap(), 1);
+    jobs(&[3, 9]);
+    app.wait_for(RUN).unwrap();
+}
+
+#[test]
 fn a_second_press_at_once_is_passed_over() {
     let (mut app, fake) = given(&MemoryStorage::new(None));
     app.press(RUN).unwrap();

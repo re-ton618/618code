@@ -612,6 +612,12 @@ impl Shell for FakeShell {
         self.jobs.lock().unwrap().clone()
     }
 
+    fn left_of(&self, jobs: &[u32]) -> Vec<u32> {
+        let mut left = self.jobs(true);
+        left.retain(|job| jobs.contains(job));
+        left
+    }
+
     fn end(&self) {
         if self.slow.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(400));

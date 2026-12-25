@@ -44,6 +44,10 @@ fn pid(raw: u32) -> Option<Pid> {
     Pid::from_raw(i32::try_from(raw).ok()?)
 }
 
+fn number(of: Pid) -> u32 {
+    of.as_raw_pid().unsigned_abs()
+}
+
 fn tell(session: Pid, signals: &[Signal]) {
     let groups: HashSet<Pid> = within(session).map(|of| of.group).collect();
     for group in groups {
@@ -69,6 +73,7 @@ fn gone_in(session: Pid, time: Duration) -> bool {
 }
 
 /// A process that did not end yet.
+#[derive(PartialEq)]
 struct Process {
     id: Pid,
     group: Pid,
@@ -80,33 +85,71 @@ fn within(session: Pid) -> impl Iterator<Item = Process> {
     all.filter(move |of| of.session == session)
 }
 
-/// What runs behind the shell `leader`, if anything does: the first of the
-/// jobs, by its command line. A job is a process group of its own, what the
-/// shell runs for itself is of its own one.
-pub(super) fn behind(leader: u32) -> Option<Option<String>> {
-    let session = pid(leader)?;
-    let jobs = within(session).filter(|of| of.group != session);
-    let first = jobs.min_by_key(|of| of.id.as_raw_nonzero())?;
-    let first = u32::try_from(first.id.as_raw_nonzero().get()).ok()?;
-    Some(command_line(first))
+impl Process {
+    /// Whether it is there yet, and the same one as far as is asked here:
+    /// its number may be another's by now.
+    fn is_there(&self) -> bool {
+        process(self.id).as_ref() == Some(self)
+    }
 }
 
-/// The jobs of the shell `leader`, by their process groups.
-pub(super) fn jobs(leader: u32) -> Vec<u32> {
-    let Some(session) = pid(leader) else {
-        return Vec::new();
-    };
-    let groups = within(session).map(|of| of.group);
-    let jobs: HashSet<Pid> = groups.filter(|&group| group != session).collect();
-    let numbers = jobs.into_iter().map(|job| job.as_raw_nonzero().get());
-    numbers.filter_map(|job| u32::try_from(job).ok()).collect()
+/// The jobs of a shell, as they were when last looked for: the first process
+/// of each, in the order of their numbers. A job is a process group of its
+/// own, what the shell runs for itself is of its own one.
+///
+/// To look for them is to ask about every process there is, too much for each
+/// second that a server runs behind its shell. As long as the process of a
+/// job is there, so is the job, and only that one is asked about.
+#[derive(Default)]
+pub(super) struct Jobs(Vec<Process>);
+
+impl Jobs {
+    fn look(&mut self, leader: u32) {
+        let Some(session) = pid(leader) else {
+            return;
+        };
+        let jobs = within(session).filter(|of| of.group != session);
+        self.0 = jobs.collect();
+        self.0.sort_unstable_by_key(|of| of.id.as_raw_pid());
+        let mut groups = HashSet::new();
+        self.0.retain(|of| groups.insert(of.group));
+    }
+
+    /// What runs behind the shell `leader`, if anything does: the first of
+    /// the jobs, by its command line.
+    pub(super) fn behind(&mut self, leader: u32) -> Option<Option<String>> {
+        if !self.0.first().is_some_and(Process::is_there) {
+            self.look(leader);
+        }
+        Some(command_line(number(self.0.first()?.id)))
+    }
+
+    /// All of the shell `leader`, by their process groups.
+    pub(super) fn all(&mut self, leader: u32) -> Vec<u32> {
+        self.look(leader);
+        self.0.iter().map(|of| number(of.group)).collect()
+    }
+
+    /// Those of `jobs` that are there yet.
+    pub(super) fn left_of(&mut self, jobs: &[u32], leader: u32) -> Vec<u32> {
+        let is_there = |job| {
+            let mut found = self.0.iter();
+            found.any(|of| number(of.group) == job && of.is_there())
+        };
+        if jobs.iter().copied().all(is_there) {
+            return jobs.to_vec();
+        }
+        let mut left = self.all(leader);
+        left.retain(|job| jobs.contains(job));
+        left
+    }
 }
 
 /// The processes of the session of the shell `leader`.
 #[cfg(test)]
 pub(super) fn all(leader: u32) -> Vec<u32> {
     within(pid(leader).unwrap())
-        .map(|of| of.id.as_raw_nonzero().get() as u32)
+        .map(|of| number(of.id))
         .collect()
 }
 
@@ -116,13 +159,13 @@ fn processes() -> Vec<Process> {
     let Ok(all) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
-    all.filter_map(|of| process(of.ok()?.file_name().to_str()?.parse().ok()?))
+    all.filter_map(|of| process(pid(of.ok()?.file_name().to_str()?.parse().ok()?)?))
         .collect()
 }
 
 /// What the system tells of the process. The kernel's own are of no session.
 #[cfg(target_os = "linux")]
-fn process(id: u32) -> Option<Process> {
+fn process(id: Pid) -> Option<Process> {
     let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
     // After its name, which is in brackets and may have some.
     let (_, rest) = stat.rsplit_once(") ")?;
@@ -132,7 +175,7 @@ fn process(id: u32) -> Option<Process> {
     }
     let mut number = |at| pid(fields.nth(at)?.parse().ok()?);
     Some(Process {
-        id: pid(id)?,
+        id,
         group: number(1)?,
         session: number(0)?,
     })
@@ -140,10 +183,22 @@ fn process(id: u32) -> Option<Process> {
 
 #[cfg(not(target_os = "linux"))]
 fn processes() -> Vec<Process> {
+    listed(&["-ax"])
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process(id: Pid) -> Option<Process> {
+    listed(&["-p", &id.to_string()]).pop()
+}
+
+/// What `ps` tells of `which` processes.
+#[cfg(not(target_os = "linux"))]
+fn listed(which: &[&str]) -> Vec<Process> {
     use rustix::process::{getpgid, getsid};
 
     let listed = std::process::Command::new("ps")
-        .args(["-axo", "pid=,state="])
+        .args(which)
+        .args(["-o", "pid=,state="])
         .output();
     let Ok(listed) = listed else {
         return Vec::new();
