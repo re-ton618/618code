@@ -11,6 +11,7 @@
 //! ```
 
 use nsh_base::theme;
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::bar::{back_cell, bar, icon_cell};
@@ -61,6 +62,8 @@ fn the_bar(thread: ThreadId) -> View {
     };
     let small = |says: Text| {
         says.text_size(px(SMALL_SIZE))
+            // What hangs under the line is not to be cut.
+            .line_height(LineHeight::Multiple(1.35))
             .max_font_size_multiplier(BAR_TEXT_MOST)
             .number_of_lines(1)
     };

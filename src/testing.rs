@@ -32,6 +32,7 @@ use crate::instance::Calls;
 use crate::ledger::Places;
 use crate::model::Model;
 use crate::model::catalog::{Asked, Catalog, Offers};
+use crate::model::phones;
 use crate::model::projects::{Project, ProjectId};
 use crate::model::saved::Work;
 use crate::model::settings::{Profile, ProfileId, Settings};
@@ -371,6 +372,8 @@ pub(crate) struct Fake {
     pub(crate) shell_name: Mutex<&'static str>,
     /// The other ends of the lines to phones or to a computer.
     lines: Mutex<Vec<Box<dyn Any + Send>>>,
+    /// How the user's phones are as the app starts.
+    pub(crate) phones: Mutex<phones::State>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -979,6 +982,7 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         model(settings, layout.as_ref())
     };
     model.capri.talk = storage::load_talk(epoch);
+    model.phones = std::mem::take(&mut fake.phones.lock().unwrap());
     let places = fake.places.lock().unwrap().clone();
     let missing = || {
         Arc::new(Fake {

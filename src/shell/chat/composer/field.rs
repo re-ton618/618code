@@ -23,7 +23,10 @@ pub(in crate::shell) fn line_height() -> f32 {
     phone::size(18.0, 22.0)
 }
 
-const PADDING_X: f32 = 10.0;
+fn padding_x() -> f32 {
+    phone::size(10.0, phone::PADDING)
+}
+
 pub(in crate::shell) const PADDING_Y: f32 = 10.0;
 
 /// The most lines it grows to.
@@ -166,7 +169,7 @@ pub(in crate::shell) fn field(
         .flex_1()
         .min_w(px(0.0))
         .h(move || px(height.get() + 2.0 * PADDING_Y))
-        .px(px(PADDING_X))
+        .px(px(padding_x()))
         .py(px(PADDING_Y))
         .text_size(px(text_size()))
         .line_height(px(line_height()))

@@ -15,13 +15,12 @@ use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, glyph, hint, pressable, strip, tag, warning_strip};
 
 const HEADER_HEIGHT: f32 = 29.0;
-/// A row, its line included.
+/// A row, its line included; the cell that removes it is square to it.
 const ROW_HEIGHT: f32 = 45.0;
 const PADDING: f32 = 10.0;
 /// A column of switches, its edge included.
 const SWITCH_WIDTH: f32 = 88.0;
 const CHECK_WIDTH: f32 = 68.0;
-const REMOVE_WIDTH: f32 = 60.0;
 const NAME_SIZE: f32 = 12.0;
 const LINE_SIZE: f32 = 11.0;
 const NOTE_SIZE: f32 = 10.0;
@@ -29,7 +28,7 @@ const NAME_GAP: f32 = 8.0;
 /// The most of its line that is said of whence it comes: the name, which may
 /// be long, gives way before that.
 const FROM_SHARE: f32 = 0.6;
-const REMOVE_ICON_SIZE: f32 = 10.0;
+const REMOVE_ICON_SIZE: f32 = 12.0;
 
 /// All of this kind, under the titles of their columns.
 pub(super) fn section(kind: Kind) -> View {
@@ -103,7 +102,7 @@ fn titles(kind: Kind) -> View {
             move || column(tag(name), SWITCH_WIDTH),
         ))
         .children((kind == Kind::Server).then(|| column(tag("ANSWERS"), CHECK_WIDTH)))
-        .child(column(tag(""), REMOVE_WIDTH))
+        .child(column(tag(""), ROW_HEIGHT))
 }
 
 fn row(id: ItemId) -> View {
@@ -384,7 +383,7 @@ fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
         computed(move || item.with(|item| item.as_ref().is_some_and(|of| of.goes.is_some())));
     let kind = id.kind;
     let label = format!("Remove {}", id.name);
-    let place = view().w(px(REMOVE_WIDTH)).h_full().flex_shrink_0();
+    let place = view().w(px(ROW_HEIGHT)).h_full().flex_shrink_0();
     place.child(dynamic(move || {
         if !removable.get() {
             let empty = view()
@@ -398,7 +397,7 @@ fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
         untracked(|| {
             let says = dynamic(move || {
                 if asks.get() || goes.get() {
-                    text(if goes.get() { "\u{2026}" } else { "Remove?" })
+                    text(if goes.get() { "\u{2026}" } else { "Sure?" })
                         .text_size(px(LINE_SIZE))
                         .number_of_lines(1)
                         .text_color(move || theme().destructive)
@@ -407,7 +406,7 @@ fn remove(id: ItemId, item: Memo<Option<Item>>) -> View {
                     glyph(Icon::Close, REMOVE_ICON_SIZE, Tone::Danger).into_element()
                 }
             });
-            cell(REMOVE_WIDTH, says)
+            cell(ROW_HEIGHT, says)
                 .accessibility_label(label)
                 .tooltip(hint(match kind {
                     Kind::Skill => "Move the skill to the trash",

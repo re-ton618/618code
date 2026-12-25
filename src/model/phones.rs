@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
 
-use super::Millis;
+use super::{Millis, Model, Outcome, Reach};
+use crate::format;
 use crate::remote::link::Way;
 use crate::remote::pairing::{Key, Phone};
 
@@ -58,10 +59,72 @@ pub(crate) enum Message {
     Removed(Key),
 }
 
+pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
+    let of = &mut model.phones;
+    match message {
+        Message::CodeWanted(true) if of.code == Shown::None => of.code = Shown::Waiting,
+        Message::CodeWanted(true) => {}
+        Message::CodeWanted(false) => of.code = Shown::None,
+        Message::Removed(key) => {
+            of.paired.retain(|phone| phone.key != key);
+            of.there.remove(&key);
+        }
+    }
+    Reach::Model.into()
+}
+
 // Selects.
 
-/// How the bar's cell stands: whether any phone is paired, and is there.
-pub(crate) fn overview(model: &super::Model) -> (bool, bool) {
-    let of = &model.phones;
-    (!of.paired.is_empty(), !of.there.is_empty())
+/// What the bar's cell tells: whether any phone is there, and which.
+pub(crate) fn overview(model: &Model) -> (bool, SharedString) {
+    let State { paired, there, .. } = &model.phones;
+    let is_there = |phone: &&Phone| there.contains_key(&phone.key);
+    let names = paired.iter().filter(is_there);
+    let names: Vec<_> = names.map(|phone| phone.name.as_str()).collect();
+    let says = match names[..] {
+        [] if paired.is_empty() => "Pair a phone".into(),
+        [] => "No phone is connected".into(),
+        [name] => format!("{name} is connected").into(),
+        _ => format!("{} are connected", names.join(" and ")).into(),
+    };
+    (!names.is_empty(), says)
+}
+
+pub(crate) fn paired(model: &Model, key: Key) -> Option<&Phone> {
+    model.phones.paired.iter().find(|phone| phone.key == key)
+}
+
+/// How a phone is: in touch and by which way, or when it last was. `now` is
+/// the system's clock, as what is kept of the phone is.
+pub(crate) fn how(model: &Model, phone: &Phone, now: Millis) -> SharedString {
+    let Some(There { way, .. }) = model.phones.there.get(&phone.key) else {
+        // It was there as it was paired.
+        let ago = format::ago(now - phone.last_seen.max(phone.since));
+        return match &*ago {
+            "now" => "Last seen just now".into(),
+            ago => format!("Last seen {ago} ago").into(),
+        };
+    };
+    let by = if way.direct {
+        "Direct"
+    } else {
+        "Through a relay"
+    };
+    match way.takes {
+        // It just came, and nothing went there and back yet.
+        0 => "Connected".into(),
+        takes => format!("{by}, {takes} ms").into(),
+    }
+}
+
+/// The address of a relay as it was typed, empty for the public ones; none
+/// where it cannot be one.
+pub(crate) fn relay(typed: &str) -> Option<SharedString> {
+    let typed = typed.trim();
+    let mut schemes = ["https://", "http://"].iter();
+    let host = schemes.find_map(|scheme| typed.strip_prefix(scheme));
+    let whole = host.is_some_and(|host| {
+        !host.is_empty() && !host.starts_with('/') && !host.contains(char::is_whitespace)
+    });
+    (whole || typed.is_empty()).then(|| typed.to_owned().into())
 }

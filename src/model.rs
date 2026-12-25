@@ -375,7 +375,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
         Message::Computer(message) => computer::update(model, now, message),
-        Message::Phones(_) => Reach::Nothing.into(),
+        Message::Phones(message) => phones::update(model, message),
     };
     // What the computer minds, a phone is told of.
     let is_computer = model.computer.is_none();

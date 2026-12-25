@@ -12,7 +12,7 @@ use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
 use super::menu::{self, row};
-use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, setup};
+use super::{BAR_TEXT_MOST, PADDING, setup};
 use crate::agent::Permission;
 use crate::model::computer::{self, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
@@ -20,16 +20,16 @@ use crate::model::{Message, ThreadId, select, steering};
 use crate::shell::chat::composer::field::{PADDING_Y, field, line_height};
 use crate::shell::chat::composer::hints::hints;
 use crate::shell::chat::composer::{Sends, notices};
+use crate::shell::parts::dismiss;
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
-use crate::ui::{Icon, Tone, chrome_button, chrome_cell, glyph, pressable, warning_strip};
+use crate::ui::{Icon, Tone, chrome_cell, glyph, pressable, warning_strip};
 
 /// A cell under the field, and the widest that of the model gets.
 const CELL: f32 = 48.0;
 const MOST_MODEL: f32 = 150.0;
 const SEND_WIDTH: f32 = 64.0;
 const ICON_SIZE: f32 = 18.0;
-const CLOSE_SIZE: f32 = 14.0;
 const MODEL_SIZE: f32 = 13.0;
 const EFFORT_SIZE: f32 = 12.0;
 
@@ -83,7 +83,6 @@ fn refused(thread: ThreadId) -> impl IntoElement {
     let read = move || store.dispatch(Message::Computer(ComputerMessage::RefusalRead(thread)));
     dynamic(move || {
         let why = refused.get()?;
-        let close = chrome_button(Icon::Close, CLOSE_SIZE, "Dismiss", Tone::Quiet, read);
         Some(
             view()
                 .w_full()
@@ -98,13 +97,7 @@ fn refused(thread: ThreadId) -> impl IntoElement {
                         .min_w(px(0.0))
                         .bg(|| AdaptiveColor::TRANSPARENT),
                 )
-                .child(
-                    close
-                        .w(px(CELL_HEIGHT))
-                        .h(px(CELL_HEIGHT))
-                        .border_l_1()
-                        .border_color(border),
-                ),
+                .child(dismiss(read)),
         )
     })
 }

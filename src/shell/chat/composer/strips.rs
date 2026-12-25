@@ -12,7 +12,6 @@ use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::model::{computer, steering};
 use crate::shell::chat::compact::one_line;
-use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
@@ -24,11 +23,6 @@ pub(super) fn strip_height() -> f32 {
 
 pub(super) fn strip_text_size() -> f32 {
     phone::size(11.0, 14.0)
-}
-
-/// How wide a cell of a strip is that is pressed.
-pub(super) fn cell_width() -> f32 {
-    phone::size(BAR_CELL_WIDTH, phone::CELL_HEIGHT)
 }
 
 pub(super) const STRIP_GAP: f32 = 8.0;
@@ -108,7 +102,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
         let send = move |message| store.dispatch(Message::Threads(message));
         let cell = |icon, label, tone, on_press: Box<dyn Fn()>| {
             chrome_button(icon, remove_icon_size(), label, tone, on_press)
-                .w(px(cell_width()))
+                .w(px(strip_height() + CHROME_BORDER_WIDTH))
                 .border_l_1()
                 .border_color(move || theme().border)
         };

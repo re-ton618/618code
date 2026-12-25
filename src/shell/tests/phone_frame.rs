@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nsh_core::prelude::*;
 use nsh_testing::Headless;
 
-use super::phone::phone;
+use super::on_a_phone::phone;
 use super::{bounds, count, gone, seconds};
 use crate::model::Model;
 use crate::model::computer::{Line, Pairing, State};

@@ -10,6 +10,7 @@
 //! too.
 
 use nsh_base::{button, theme};
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::find::{in_line, marked};
@@ -60,6 +61,7 @@ fn icon_size() -> f32 {
     phone::size(12.0, 16.0)
 }
 
+const TALLER: f32 = 1.4;
 /// Under this, a time is told in tenths of a second.
 const SHORT: Millis = 10_000;
 
@@ -147,6 +149,16 @@ impl Line {
     }
 }
 
+/// `words` on a phone have a line that is taller than they are, or what hangs
+/// under it is cut.
+pub(super) fn whole(words: Text) -> Text {
+    if phone::is_drawn() {
+        words.line_height(LineHeight::Multiple(TALLER))
+    } else {
+        words
+    }
+}
+
 /// How long something took: "0.3s", then as [`format::elapsed`].
 pub(super) fn took(time: Millis) -> SharedString {
     if time < SHORT {
@@ -170,16 +182,16 @@ pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
         Time::Since(since) => Some(since),
         _ => None,
     });
-    let verb = text(move || line.with(|line| line.verb.clone()))
+    let verb = whole(text(move || line.with(|line| line.verb.clone())))
         .flex_shrink_0()
         .text_size(px(text_size()))
         .number_of_lines(1)
         .text_color(move || theme().muted_foreground);
-    let took = text(move || match time.get() {
+    let took = whole(text(move || match time.get() {
         Time::None => SharedString::default(),
         Time::Since(_) => live.get(),
         Time::Took(time) => took(time),
-    })
+    }))
     .flex_shrink_0()
     .text_right()
     .text_size(px(time_text_size()))
@@ -206,7 +218,7 @@ pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
         .child(mark_cell(height, move || mark.get()))
         .child(verb)
         .child(
-            marked(target, marks(0))
+            whole(marked(target, marks(0)))
                 .min_w(px(0.0))
                 .text_size(px(text_size()))
                 .number_of_lines(1)
@@ -215,7 +227,7 @@ pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
                 .tooltip(hint(move || line.with(|line| line.target.clone()))),
         )
         .child(
-            marked(note, marks(1))
+            whole(marked(note, marks(1)))
                 .flex_1()
                 .min_w(px(0.0))
                 .ml(move || {
@@ -249,7 +261,7 @@ pub(super) fn mark_cell(height: f32, mark: impl Fn() -> Mark + 'static) -> View 
 
 pub(super) fn outcome_cell(outcome: Outcome) -> View {
     let figure = |says: SharedString, loudness: Loudness| {
-        text(says)
+        whole(text(says))
             .text_size(px(text_size()))
             .tabular_nums()
             .number_of_lines(1)
