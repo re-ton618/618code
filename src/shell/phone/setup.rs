@@ -157,6 +157,9 @@ fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
                 let (found, more) = store.peek(|model| found(model, agent, &chosen, &typed));
                 view()
                     .w_full()
+                    .when(found.is_empty(), |list| {
+                        list.child(note("No models found."))
+                    })
                     .children(found.into_iter().map(|(selector, name, provider)| {
                         let is = selector == chosen;
                         choice_with(name, provider, is, move || {

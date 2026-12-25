@@ -263,6 +263,21 @@ fn the_models_show_as_the_computer_tells_them() {
     let told = document("models/omp", json!({ "told": true, "models": [one] }));
     fake.computer_tells(Event::Told(told));
     app.wait_for("label:Acme One").unwrap();
+    let many = (1..10).map(|of| {
+        json!({ "selector": format!("a/{of}"), "name": format!("Acme {of}"),
+            "provider": "Acme", "context": 1000, "efforts": ["low"] })
+    });
+    let told = document(
+        "models/omp",
+        json!({ "told": true, "models": many.collect::<Vec<_>>() }),
+    );
+    fake.computer_tells(Event::Told(told));
+    app.press("label:Close").unwrap();
+    app.wait_for_gone("label:Acme One", super::SOON).unwrap();
+    app.press("label:Model").unwrap();
+    app.press("label:/^Model: /").unwrap();
+    app.type_text("label:Search models", "nobody's").unwrap();
+    app.wait_for("text:No models found.").unwrap();
 }
 
 /// All that was said in the first thread.
