@@ -16,6 +16,7 @@ mod find;
 mod links;
 mod local;
 mod menus;
+mod passed_on;
 mod prose;
 mod row;
 mod side_question;
@@ -24,6 +25,7 @@ mod tools;
 mod turn;
 
 pub(super) use entries::{spoken, users_words};
+pub(super) use passed_on::passed_on;
 pub(super) use prose::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, plain_prose};
 pub(super) use row::MONO;
 pub(super) use tools::{change_tint, sign, sign_color};

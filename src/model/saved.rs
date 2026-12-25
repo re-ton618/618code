@@ -117,6 +117,9 @@ struct SavedThread {
     /// What it cost as it came to the last.
     #[serde(default)]
     cost: Option<f64>,
+    /// The messages that came through Capri, as `typed`.
+    #[serde(default)]
+    passed_on: Vec<(i64, String)>,
 }
 
 impl Readable for SavedThread {
@@ -251,6 +254,7 @@ impl Work {
                         .map(|(mark, of)| Paste::new(*mark, text(of)))
                         .collect(),
                     recalled: None,
+                    through_capri: false,
                 },
                 setup: Setup {
                     profile: ProfileId(saved.profile),
@@ -277,6 +281,8 @@ impl Work {
             thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
+            let passed_on = saved.passed_on.iter();
+            thread.passed_on = passed_on.map(|(at, of)| (at - epoch, text(of))).collect();
             thread.session = saved.session.as_deref().map(text);
             if thread.session.is_some() {
                 // Without one the agent has nothing to look for it in.
@@ -359,6 +365,10 @@ impl Model {
                     .map(|of| of.moved(epoch))
                     .collect(),
                 side_questions,
+                passed_on: thread
+                    .all_passed_on()
+                    .map(|(at, text)| (at + epoch, text.to_string()))
+                    .collect(),
             }
         });
         let projects = self.projects.iter().map(|project| SavedProject {

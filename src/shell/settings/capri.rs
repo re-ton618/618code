@@ -34,9 +34,13 @@ pub(super) fn page() -> View {
         .child(label_column_row("Talk").child(edged(talk).flex_1().justify_center()))
         .child(lined(strip(
             "Ask her what your threads are up to, from any app, and she tells you in a sentence \
-             or two. She only reads and talks. The last turns of your threads go to this model \
-             with each question; her voice is made on this computer, and its 68 MB are \
-             downloaded as she first speaks.",
+             or two. The last turns of your threads go to this model with each question; her \
+             voice is made on this computer, and its 68 MB are downloaded as she first speaks.",
+        )))
+        .child(lined(strip(
+            "Say \u{201c}tell the login one to run the tests\u{201d}, and she passes it on. She \
+             says what goes to which thread, and sends it once she has: her key stops it before. \
+             She allows nothing and answers no thread for you.",
         )))
         .child(when(on, || {
             view()

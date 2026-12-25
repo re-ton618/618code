@@ -30,6 +30,14 @@ fn open(app: &mut Headless) {
 
 /// Asks her `what`, from the cell in her tab; the id of the prompt.
 fn ask(app: &mut Headless, fake: &Fake, what: &str) -> Value {
+    let prompt = say(app, fake, what);
+    let asked = prompt["message"].as_str().unwrap();
+    assert!(asked.contains("Fix login") && asked.ends_with(what));
+    prompt["id"].clone()
+}
+
+/// The same; what her model is given.
+fn say(app: &mut Headless, fake: &Fake, what: &str) -> Value {
     app.press("label:Talk to her").unwrap();
     app.wait_for("label:Capri is about to listen").unwrap();
     let start = until_told(app, fake, "dictation_start");
@@ -41,10 +49,7 @@ fn ask(app: &mut Headless, fake: &Fake, what: &str) -> Value {
     until_told(app, fake, "dictation_stop");
     fake.says(json!({ "type": "dictation_end", "captureId": id, "text": what }));
     app.wait_for("label:Capri is thinking").unwrap();
-    let prompt = until_told(app, fake, "prompt");
-    let asked = prompt["message"].as_str().unwrap();
-    assert!(asked.contains("Fix login") && asked.ends_with(what));
-    prompt["id"].clone()
+    until_told(app, fake, "prompt")
 }
 
 fn answers(fake: &Fake, id: &Value, says: &str) {
@@ -88,6 +93,45 @@ fn a_talk_is_had_and_read_in_her_tab_and_forgotten_on_a_second_press() {
     gone(&mut app, "text:All quiet.");
     seconds(&mut app, 1);
     assert!(!storage.entries()[TALK_KEY].contains("quiet"));
+}
+
+/// Her tab as she says what she is about to pass on.
+fn telling() -> (Headless, Arc<Fake>) {
+    let fake = Arc::<Fake>::default();
+    let (mut app, _) = her_tab(&fake);
+    let form = say(&mut app, &fake, "Tell the chart one to commit.");
+    let asked = form["message"].as_str().unwrap();
+    let line = asked.lines().find(|line| line.contains("\"Chart axis\""));
+    let number = line.and_then(|line| line.split('.').next()).unwrap();
+    answers(&fake, &form["id"], &format!("{number} | Commit."));
+    app.wait_for("label:/^Capri is about to send/").unwrap();
+    assert_eq!(fake.spoken(), ["Telling Chart axis in lattice: Commit."]);
+    app.wait_for("text:Telling").unwrap();
+    (app, fake)
+}
+
+#[test]
+fn a_message_she_passes_on_is_stopped_from_her_tab_or_seen_there_and_in_the_thread() {
+    let (mut app, fake) = telling();
+    app.press("label:About to send it. Press to stop it")
+        .unwrap();
+    app.wait_for("text:You stopped it").unwrap();
+    app.wait_for("text:Not told").unwrap();
+    seconds(&mut app, 2);
+    let processes = fake.started();
+
+    let (mut app, fake) = telling();
+    fake.has_made(0, 10_000);
+    app.wait_until("she is heard", SOON, |_| fake.played().len() == 3)
+        .unwrap();
+    assert_eq!(fake.started(), processes);
+    fake.has_played(2, None);
+    app.wait_for("text:Sent").unwrap();
+    // The thread's agent is started with it.
+    app.wait_until("it goes", SOON, |_| fake.started() > processes)
+        .unwrap();
+    app.press("label:Chart axis").unwrap();
+    app.wait_for("text:Through Capri").unwrap();
 }
 
 #[test]

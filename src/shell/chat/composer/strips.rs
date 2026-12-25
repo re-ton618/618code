@@ -166,7 +166,9 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
 /// A message in one line: its text, or the files it is made of.
 fn says(draft: &Draft) -> SharedString {
     let text = one_line(&draft.in_short());
-    if text.is_empty() {
+    if draft.through_capri {
+        format!("Through Capri: {text}").into()
+    } else if text.is_empty() {
         let names = draft.files.iter().map(|file| format::file_name(file));
         names.collect::<Vec<_>>().join(", ").into()
     } else {

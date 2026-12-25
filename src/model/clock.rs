@@ -31,6 +31,9 @@ impl Model {
             for ended in &mut thread.limited {
                 *ended -= by;
             }
+            for (at, _) in &mut thread.passed_on {
+                *at = moved(*at, by);
+            }
         }
         self.capri.talk.clock_set(by);
         self.last_turns.clock_set(by);

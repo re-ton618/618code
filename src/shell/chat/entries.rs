@@ -13,7 +13,7 @@ use super::find::{self, Piece, marked};
 use super::row::{
     self, END_PADDING, Line, Loudness, MARK_COLUMN, Mark, ROW_HEIGHT, ROW_TEXT_SIZE, Time,
 };
-use super::{approval, local, prose, tools, turn};
+use super::{approval, local, passed_on, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
 use crate::model::chat;
 use crate::model::conversation::{Entry, EntryKind};
@@ -133,6 +133,15 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         _ => Vec::new(),
     });
     let at = store.entry(thread, id, |entry| entry.at);
+    let through_capri = store.entry(thread, id, |entry| {
+        matches!(
+            entry.kind,
+            EntryKind::User {
+                through_capri: true,
+                ..
+            }
+        )
+    });
     let says = dynamic(move || match short.get() {
         Some(short) => shortened(thread, id, short, flip.clone()).into_element(),
         None => when(
@@ -141,6 +150,10 @@ fn said(thread: ThreadId, id: EntryId, flip: impl Fn() + Clone + 'static) -> Vie
         )
         .into_element(),
     });
+    let says = view()
+        .w_full()
+        .child(says)
+        .child(when(through_capri, passed_on::mark));
     users_words(says, files, move || at.get())
 }
 

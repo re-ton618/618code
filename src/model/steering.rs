@@ -209,6 +209,9 @@ impl Thread {
             // The turn ended just before.
             self.prompted(taken.at, text, files);
         }
+        if taken.message.draft.through_capri {
+            self.came_through_capri();
+        }
         self.changed_at = now;
         true
     }

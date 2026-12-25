@@ -12,6 +12,7 @@ use std::ops::Range;
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::STOPPED;
 use super::brief::cut;
 use crate::agent::Millis;
 use crate::model::clock::moved;
@@ -43,14 +44,36 @@ pub(crate) enum Words<T = SharedString> {
     Said(T),
     /// Why the question before it got no answer.
     Failed(T),
+    /// A message of the user's that she passes on `to` a thread.
+    Told { to: T, words: T, went: Went<T> },
+}
+
+/// Whether it was sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Went<T = SharedString> {
+    /// It is once she has said it.
+    Soon,
+    Yes,
+    /// And why not.
+    No(T),
 }
 
 impl<T> Words<T> {
-    fn map<U>(&self, of: impl FnOnce(&T) -> U) -> Words<U> {
+    fn map<U>(&self, of: impl Fn(&T) -> U) -> Words<U> {
         match self {
             Self::Asked(words) => Words::Asked(of(words)),
             Self::Said(words) => Words::Said(of(words)),
             Self::Failed(why) => Words::Failed(of(why)),
+            Self::Told { to, words, went } => Words::Told {
+                to: of(to),
+                words: of(words),
+                went: match went {
+                    Went::Soon => Went::Soon,
+                    Went::Yes => Went::Yes,
+                    Went::No(why) => Went::No(of(why)),
+                },
+            },
         }
     }
 }
@@ -94,6 +117,23 @@ struct SavedEntry {
 
 impl Readable for SavedEntry {}
 
+/// Where the talk begins that ends before `end`.
+fn begins(entries: &[Entry], end: usize) -> usize {
+    let pause = entries[..end]
+        .windows(2)
+        .rposition(|two| is_over(two[0].at, two[1].at));
+    pause.map_or(0, |last| last + 1)
+}
+
+/// Where the talk begins that goes on at `now`: past the end where the last
+/// one is over.
+fn goes_on_from(entries: &[Entry], now: Millis) -> usize {
+    match entries.last() {
+        Some(last) if !is_over(last.at, now) => begins(entries, entries.len()),
+        _ => entries.len(),
+    }
+}
+
 fn is_over(last: Millis, now: Millis) -> bool {
     now - last >= GOES_ON
 }
@@ -105,10 +145,12 @@ impl Talk {
             at: of.at - epoch,
             words: of.words.map(|words| words.clone().into()),
         });
-        Self {
+        let mut talk = Self {
             entries: entries.collect(),
             ..Self::default()
-        }
+        };
+        talk.went(Went::No("The app was closed".into()));
+        talk
     }
 
     pub(crate) fn saved(&self, epoch: Millis) -> SavedTalk {
@@ -131,6 +173,18 @@ impl Talk {
         self.drop_first(self.entries.len().saturating_sub(KEPT));
     }
 
+    /// What came of the message she was about to pass on, if there is one.
+    pub(super) fn went(&mut self, how: Went) {
+        let told = self.entries.iter_mut().rev();
+        let mut soon = told.filter_map(|entry| match &mut entry.words {
+            Words::Told { went, .. } if *went == Went::Soon => Some(went),
+            _ => None,
+        });
+        if let Some(went) = soon.next() {
+            *went = how;
+        }
+    }
+
     /// The system's clock was set `by` this much later
     /// ([`crate::model::clock`]).
     pub(in crate::model) fn clock_set(&mut self, by: Millis) {
@@ -149,32 +203,27 @@ impl Talk {
         self.gone += many as u32;
     }
 
-    /// Where the talk begins that ends before `end`.
-    fn begins(&self, end: usize) -> usize {
-        let pause = self.entries[..end]
-            .windows(2)
-            .rposition(|two| is_over(two[0].at, two[1].at));
-        pause.map_or(0, |last| last + 1)
+    /// Whether the last thing before the user spoke now was a message that
+    /// they stopped.
+    pub(super) fn was_stopped(&self) -> bool {
+        let last = self.before().last().map(|entry| &entry.words);
+        matches!(last, Some(Words::Told { went: Went::No(why), .. }) if *why == STOPPED)
     }
 
-    /// Where the talk begins that goes on at `now`: past the end where the
-    /// last one is over.
-    fn goes_on_from(&self, now: Millis) -> usize {
-        match self.entries.last() {
-            Some(last) if !is_over(last.at, now) => self.begins(self.entries.len()),
-            _ => self.entries.len(),
-        }
+    /// What was said before the user asked last: her model has that apart.
+    fn before(&self) -> &[Entry] {
+        let asked = |of: &Entry| matches!(of.words, Words::Asked(_));
+        let last = self.entries.iter().rposition(asked);
+        &self.entries[..last.unwrap_or(self.entries.len())]
     }
 
-    /// What she has in mind at `now` of the talk that goes on.
-    pub(super) fn in_mind(&self, now: Millis) -> &[Entry] {
-        last(&self.entries[self.goes_on_from(now)..], IN_MIND)
-    }
-
-    /// And of the one before it.
-    pub(super) fn earlier(&self, now: Millis) -> &[Entry] {
-        let end = self.goes_on_from(now);
-        last(&self.entries[self.begins(end)..end], OF_EARLIER)
+    /// What she has in mind at `now` of the talk that goes on, and of the one
+    /// before it.
+    pub(super) fn in_mind(&self, now: Millis) -> (&[Entry], &[Entry]) {
+        let entries = self.before();
+        let from = goes_on_from(entries, now);
+        let earlier = &entries[begins(entries, from)..from];
+        (last(&entries[from..], IN_MIND), last(earlier, OF_EARLIER))
     }
 
     // What her tab reads.

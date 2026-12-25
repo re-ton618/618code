@@ -92,6 +92,18 @@ impl Model {
             Some(way) if way != self.settings.sending => Way::Other,
             _ => Way::Set,
         };
+        self.write_to(now, id, written(text), way)
+    }
+
+    /// Sends a message that was not written in the thread's own box. What is
+    /// typed there stays, and so does what the user looks at.
+    pub(super) fn write_to(
+        &mut self,
+        now: Millis,
+        id: ThreadId,
+        draft: Draft,
+        way: Way,
+    ) -> Vec<Effect> {
         let mut effects = Vec::new();
         // It goes out once what was said before is read, or that would come
         // after it.
@@ -103,7 +115,7 @@ impl Model {
             effects.extend(self.read(id));
         }
         let scroll = self.threads.get(&id).map(|of| of.view.scroll);
-        effects.extend(self.send(now, id, written(text), way));
+        effects.extend(self.send(now, id, draft, way));
         // The user may be reading there.
         if let Some(thread) = self.threads.get_mut(&id) {
             thread.view.scroll = scroll.unwrap_or(Scroll::End);
@@ -183,6 +195,25 @@ pub(crate) fn find(model: &Model, name: &str) -> Result<ThreadId, Refusal> {
     }
 }
 
+/// Why a thread takes no message that the user did not write in its own box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Closed {
+    Archived,
+    /// It waits for the user to allow something, or to answer: it would take
+    /// a message for that.
+    Approval,
+    Answer,
+}
+
+pub(super) fn closed(thread: &Thread) -> Option<Closed> {
+    match thread.status {
+        _ if thread.archived => Some(Closed::Archived),
+        Status::AwaitsApproval => Some(Closed::Approval),
+        Status::AwaitsAnswer => Some(Closed::Answer),
+        _ => None,
+    }
+}
+
 /// Why the thread is not to be told this; none where it is.
 pub(crate) fn refusal(model: &Model, id: ThreadId, letter: &Letter) -> Option<Refusal> {
     let Some(thread) = model.threads.get(&id).filter(|of| of.parent.is_none()) else {
@@ -229,13 +260,13 @@ pub(crate) fn refusal(model: &Model, id: ThreadId, letter: &Letter) -> Option<Re
         let error = "An agent cannot use a skill in another thread.";
         return Some(refused(Why::IsCommand, error));
     }
-    if thread.archived {
-        return Some(refused(Why::Archived, format!("{name} is archived.")));
-    }
-    let waits = match thread.status {
-        Status::AwaitsApproval => "for the user to allow something",
-        Status::AwaitsAnswer => "for the user's answer to a question",
-        _ => return not_sent(model, id, &letter.text),
+    let waits = match closed(thread) {
+        Some(Closed::Archived) => {
+            return Some(refused(Why::Archived, format!("{name} is archived.")));
+        }
+        Some(Closed::Approval) => "for the user to allow something",
+        Some(Closed::Answer) => "for the user's answer to a question",
+        None => return not_sent(model, id, &letter.text),
     };
     let error = format!("{name} waits {waits}. That is answered in the app.");
     Some(refused(Why::NeedsUser, error))

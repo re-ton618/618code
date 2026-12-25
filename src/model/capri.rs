@@ -1,6 +1,7 @@
 //! Capri: whom the user asks, by voice and from anywhere, what the threads
-//! are up to, and who tells it in a few spoken words. She only reads and
-//! talks: nothing she does reaches a thread.
+//! are up to, and who tells it in a few spoken words. The one thing of hers
+//! that reaches a thread is a message the user has her pass on ([`wish`] is
+//! how the app knows that they do, and [`errand`] what comes of it).
 //!
 //! A press of her key begins to listen, the next one ends that, and what
 //! was said goes to a model of its own with what the threads did lately
@@ -19,17 +20,21 @@
 //! What hears, thinks and speaks is behind the store ([`crate::omp::capri`]).
 
 pub(crate) mod brief;
+mod errand;
 pub(crate) mod talk;
+mod wish;
 
 use nsh_core::prelude::SharedString;
 
-use self::talk::{Talk, Words};
+use self::errand::{Errand, Heard};
+use self::talk::{Talk, Went, Words};
+use self::wish::Open;
 
 use super::catalog::{self, Asked};
 use super::settings::{Profile, Settings};
 use super::voice::engines::{self, Ready};
 use super::voice::{self, News, Stage};
-use super::{Effect, Millis, Model, Outcome, Reach};
+use super::{Effect, Millis, Model, Outcome, Reach, ThreadId};
 use crate::agent::{Agent, Effort};
 
 /// Her key, the system's: it is heard whichever app has the keyboard.
@@ -50,16 +55,22 @@ const NO_SOUND: &str = "Something's off with the microphone. My tab says what.";
 const NOTHING: &str = "Didn't catch that.";
 const ONE_SECOND: &str = "One sec.";
 const NO_ANSWER: &str = "I can't get my head straight right now. My tab says why.";
+/// Why a message was not passed on.
+const STOPPED: &str = "You stopped it";
+const UNHEARD: &str = "She could not say it to you first";
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
     ear: Option<Ear>,
     ask: Option<Ask>,
-    /// The number of what is being spoken, and what is to be next ([`mind`]
-    /// has it begin).
-    speech: Option<u32>,
-    next: Option<SharedString>,
+    speech: Option<Speech>,
+    /// What is to be spoken after that ([`mind`] has it begin).
+    next: Vec<Say>,
     pub(crate) talk: Talk,
+    /// What she asked of a wish of the user's, and when.
+    open: Option<(Open, Millis)>,
+    /// The thread they spoke of last, and when.
+    about: Option<(ThreadId, Millis)>,
     /// What went wrong last with the microphone or her voice, in more words
     /// than were spoken.
     pub(crate) trouble: Option<SharedString>,
@@ -78,13 +89,40 @@ struct Ear {
     since: Millis,
 }
 
-/// A question her model has.
+/// Something her model is asked.
 #[derive(Debug)]
 struct Ask {
     number: u32,
     since: Millis,
     /// She said that it takes a moment.
     told: bool,
+    about: About,
+}
+
+#[derive(Debug)]
+enum About {
+    /// What the user wants to know.
+    Question,
+    /// Whether the user has her pass a message on.
+    Wish(Heard),
+}
+
+/// Something she is to say.
+#[derive(Debug)]
+enum Say {
+    Words(SharedString),
+    /// That it takes a moment.
+    Moment,
+    /// That she passes this on, which she does once she said it.
+    Errand(Errand),
+}
+
+/// What is being spoken.
+#[derive(Debug)]
+struct Speech {
+    number: u32,
+    /// What is done once that is over.
+    errand: Option<Errand>,
 }
 
 /// What she does now.
@@ -95,6 +133,8 @@ pub(crate) enum Phase {
     Listening,
     Thinking,
     Speaking,
+    /// She says what she is about to pass on.
+    Telling,
 }
 
 #[derive(Debug, Clone)]
@@ -154,13 +194,21 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Answered(number, answer) => model.capri_answered(now, number, answer),
         Message::Spoken(number, how) => {
             let capri = &mut model.capri;
-            if capri.speech.take_if(|of| *of == number).is_none() {
+            let Some(speech) = capri.speech.take_if(|of| of.number == number) else {
                 return Reach::Nothing.into();
+            };
+            match (how, speech.errand) {
+                (Ok(()), Some(errand)) => model.pass_on(now, errand).into(),
+                (Ok(()), None) => Reach::Model.into(),
+                (Err(why), errand) => {
+                    capri.trouble = Some(why);
+                    // The user did not hear what it was going to be.
+                    if errand.is_some() {
+                        capri.talk.went(Went::No(UNHEARD.into()));
+                    }
+                    vec![Effect::SaveTalk].into()
+                }
             }
-            if let Err(why) = how {
-                capri.trouble = Some(why);
-            }
-            Reach::Model.into()
         }
         Message::KeyTold(given) => {
             model.capri.key = Some(given);
@@ -170,6 +218,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             // An answer to what is forgotten would be one to nothing.
             let mut effects = model.hush_capri();
             model.capri.talk.forget();
+            model.capri.open = None;
+            model.capri.about = None;
             effects.push(Effect::SaveTalk);
             effects.into()
         }
@@ -205,18 +255,12 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
             model.capri.answers_not(now, why.into());
         } else if thinks >= PATIENCE && !ask.told {
             ask.told = true;
-            capri.next = Some(ONE_SECOND.into());
+            capri.next.push(Say::Moment);
         }
     }
     let quiet = model.capri.ear.is_none() && model.voice.listens().is_none();
-    let capri = &mut model.capri;
-    if quiet
-        && capri.speech.is_none()
-        && let Some(next) = capri.next.take()
-    {
-        let number = capri.number();
-        capri.speech = Some(number);
-        effects.push(Effect::Capri(Order::Say(number, next)));
+    if quiet && model.capri.speech.is_none() {
+        effects.extend(model.speak_next());
     }
     (!effects.is_empty()).then_some(effects)
 }
@@ -224,7 +268,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Option<Vec<Effect>> {
 impl State {
     /// She does nothing.
     pub(crate) fn rests(&self) -> bool {
-        let silent = self.speech.is_none() && self.next.is_none();
+        let silent = self.speech.is_none() && self.next.is_empty();
         self.ear.is_none() && self.ask.is_none() && silent
     }
 
@@ -259,15 +303,31 @@ impl State {
     /// Her model had no answer, and why. She says so in her words.
     fn answers_not(&mut self, now: Millis, why: SharedString) {
         self.talk.add(now, Words::Failed(why));
-        self.next = Some(NO_ANSWER.into());
+        self.answers(NO_ANSWER.into());
+    }
+
+    /// She has an answer.
+    fn answers(&mut self, says: SharedString) {
+        self.next.retain(|next| !matches!(next, Say::Moment));
+        self.next.push(Say::Words(says));
+    }
+
+    /// The same where it is a part of the talk.
+    fn says(&mut self, now: Millis, says: SharedString) {
+        self.talk.add(now, Words::Said(says.clone()));
+        self.answers(says);
     }
 
     /// The microphone is a thread's from now on: she is done listening, and
     /// does not talk into it.
     pub(super) fn give_way(&mut self) -> Vec<Effect> {
         let mut effects = self.heard_enough();
-        if self.speech.take().is_some() {
+        if let Some(speech) = self.speech.take() {
             effects.push(Effect::Capri(Order::Quiet));
+            // She says it again after that, or it would not go.
+            if let Some(errand) = speech.errand {
+                self.next.insert(0, Say::Errand(errand));
+            }
         }
         effects
     }
@@ -283,14 +343,14 @@ impl Model {
             let too_soon = ear.stage == Stage::Starting;
             let effects = self.capri.heard_enough();
             if too_soon {
-                self.capri.next = Some(TOO_SOON.into());
+                self.capri.answers(TOO_SOON.into());
             }
             return effects;
         }
         let mut effects = self.hush_capri();
         self.capri.trouble = None;
         if let Some(why) = self.deaf() {
-            self.capri.next = Some(why.into());
+            self.capri.answers(why.into());
             return effects;
         }
         effects.extend(self.end_dictation());
@@ -329,9 +389,15 @@ impl Model {
             effects.push(Effect::Voice(voice::Order::Drop(ear.capture)));
         }
         let thinks = capri.ask.take().is_some();
-        capri.next = None;
-        if capri.speech.take().is_some() || thinks {
+        let speech = capri.speech.take();
+        if speech.is_some() || thinks {
             effects.push(Effect::Capri(Order::Hush));
+        }
+        let waits = std::mem::take(&mut capri.next);
+        let is_errand = |next: &Say| matches!(next, Say::Errand(_));
+        if speech.is_some_and(|of| of.errand.is_some()) || waits.iter().any(is_errand) {
+            capri.talk.went(Went::No(STOPPED.into()));
+            effects.push(Effect::SaveTalk);
         }
         effects
     }
@@ -357,16 +423,36 @@ impl Model {
                     }
                     Some(why) => {
                         self.capri.trouble = Some(why.into());
-                        self.capri.next = Some(NO_SOUND.into());
+                        self.capri.answers(NO_SOUND.into());
                     }
-                    None => self.capri.next = Some(NOTHING.into()),
+                    None => self.capri.answers(NOTHING.into()),
                 }
                 Reach::Model.into()
             }
         }
     }
 
+    /// The user said this to her.
     fn ask_capri(&mut self, now: Millis, said: SharedString) -> Vec<Effect> {
+        self.capri.talk.add(now, Words::Asked(said.clone()));
+        let mut effects = self
+            .ask_for_wish(now, &said)
+            .unwrap_or_else(|| self.ask_question(now, &said, false));
+        effects.push(Effect::SaveTalk);
+        effects
+    }
+
+    /// Asks her model what the user wants to know. She may be `telling` a
+    /// thread something, which they said with it.
+    fn ask_question(&mut self, now: Millis, said: &SharedString, telling: bool) -> Vec<Effect> {
+        if !telling {
+            self.follow_talk(now, said);
+        }
+        let prompt = brief::prompt(self, now, said, telling);
+        self.think(now, About::Question, prompt)
+    }
+
+    fn think(&mut self, now: Millis, about: About, prompt: String) -> Vec<Effect> {
         let number = self.capri.number();
         let model = model_of(self);
         let question = Question {
@@ -374,15 +460,30 @@ impl Model {
             // She is to be quick, and has nothing to work out.
             effort: catalog::effort_for(self, Agent::OF_THE_APP, &model, Effort::Off),
             model,
-            prompt: brief::prompt(self, now, &said),
+            prompt,
         };
         self.capri.ask = Some(Ask {
             number,
             since: now,
             told: false,
+            about,
         });
-        self.capri.talk.add(now, Words::Asked(said));
-        vec![Effect::Capri(Order::Ask(question)), Effect::SaveTalk]
+        vec![Effect::Capri(Order::Ask(question))]
+    }
+
+    /// Has the next thing spoken.
+    fn speak_next(&mut self) -> Vec<Effect> {
+        if self.capri.next.is_empty() {
+            return Vec::new();
+        }
+        let (says, errand) = match self.capri.next.remove(0) {
+            Say::Words(says) => (says, None),
+            Say::Moment => (ONE_SECOND.into(), None),
+            Say::Errand(errand) => (self.telling(&errand), Some(errand)),
+        };
+        let number = self.capri.number();
+        self.capri.speech = Some(Speech { number, errand });
+        vec![Effect::Capri(Order::Say(number, says))]
     }
 
     fn capri_answered(
@@ -392,19 +493,21 @@ impl Model {
         answer: Result<String, SharedString>,
     ) -> Outcome {
         let capri = &mut self.capri;
-        if capri.ask.take_if(|ask| ask.number == number).is_none() {
+        let Some(ask) = capri.ask.take_if(|ask| ask.number == number) else {
             return Reach::Nothing.into();
+        };
+        let mut effects = vec![Effect::SaveTalk];
+        match (ask.about, answer) {
+            (_, Err(why)) => capri.answers_not(now, why),
+            (About::Wish(heard), Ok(form)) => effects.extend(self.wished(now, heard, &form)),
+            (About::Question, Ok(answer)) => match SharedString::from(brief::spoken(&answer)) {
+                said if said.is_empty() => {
+                    capri.answers_not(now, "Her model answered nothing.".into());
+                }
+                said => capri.says(now, said),
+            },
         }
-        match answer.map(|answer| SharedString::from(brief::spoken(&answer))) {
-            Ok(said) if !said.is_empty() => {
-                capri.talk.add(now, Words::Said(said.clone()));
-                // In place of what she was to say of its taking long.
-                capri.next = Some(said);
-            }
-            Ok(_) => capri.answers_not(now, "Her model answered nothing.".into()),
-            Err(why) => capri.answers_not(now, why),
-        }
-        vec![Effect::SaveTalk].into()
+        effects.into()
     }
 }
 
@@ -439,8 +542,11 @@ pub(crate) fn phase(model: &Model) -> Option<Phase> {
             Stage::Finishing => Phase::Thinking,
         });
     }
-    if capri.speech.is_some() {
-        return Some(Phase::Speaking);
+    if let Some(speech) = &capri.speech {
+        return Some(match speech.errand {
+            Some(_) => Phase::Telling,
+            None => Phase::Speaking,
+        });
     }
     capri.ask.is_some().then_some(Phase::Thinking)
 }

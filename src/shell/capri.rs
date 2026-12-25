@@ -14,7 +14,7 @@ use std::time::Duration;
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
-use super::chat::{failed, plain_prose, spoken, users_words};
+use super::chat::{failed, passed_on, plain_prose, spoken, users_words};
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE, live_square};
 use super::{Here, here};
 use crate::model::Message;
@@ -128,6 +128,7 @@ fn entry(of: Row) -> View {
         }
         Words::Said(words) => plain_prose(words),
         Words::Failed(why) => failed(why),
+        Words::Told { to, words, went } => passed_on(to, words, went),
     };
     view()
         .w_full()
@@ -192,6 +193,9 @@ fn press() -> impl IntoElement {
                 Some(Phase::Listening) => ("Listening. Press to send", CapriMessage::Pressed),
                 Some(Phase::Thinking) => ("Thinking. Press to stop", CapriMessage::Hushed),
                 Some(Phase::Speaking) => ("Talking. Press to stop", CapriMessage::Hushed),
+                Some(Phase::Telling) => {
+                    ("About to send it. Press to stop it", CapriMessage::Hushed)
+                }
             };
             let send = move || store.dispatch(Message::Capri(message.clone()));
             untracked(|| wide(label, phase, send))

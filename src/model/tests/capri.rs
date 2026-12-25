@@ -11,17 +11,17 @@ use crate::model::settings::Message as SettingsMessage;
 use crate::model::voice::engines::{self, Ready};
 use crate::model::voice::{self, Message as VoiceMessage, News, Stage};
 
-const HOUR: Millis = 60 * 60_000;
+pub(super) const HOUR: Millis = 60 * 60_000;
 
 /// The world with her in it.
-fn with_capri() -> Model {
+pub(super) fn with_capri() -> Model {
     let mut model = model();
     model.settings.capri.on = true;
     model
 }
 
 /// What is to be done with the microphone, and for her, in a line each.
-fn told(effects: &[Effect]) -> Vec<String> {
+pub(super) fn told(effects: &[Effect]) -> Vec<String> {
     let told = effects.iter().filter_map(|effect| match effect {
         Effect::Voice(voice::Order::Start(capture, _)) => Some(format!("start {capture}")),
         Effect::Voice(order) => Some(format!("{order:?}").to_lowercase()),
@@ -36,33 +36,33 @@ fn told(effects: &[Effect]) -> Vec<String> {
     told.collect()
 }
 
-fn capri(model: &mut Model, now: Millis, message: CapriMessage) -> Vec<String> {
+pub(super) fn capri(model: &mut Model, now: Millis, message: CapriMessage) -> Vec<String> {
     told(&update(model, now, Message::Capri(message)).effects)
 }
 
-fn press(model: &mut Model, now: Millis) -> Vec<String> {
+pub(super) fn press(model: &mut Model, now: Millis) -> Vec<String> {
     capri(model, now, CapriMessage::Pressed)
 }
 
-fn answer(model: &mut Model, now: Millis, number: u32, said: &str) -> Vec<String> {
+pub(super) fn answer(model: &mut Model, now: Millis, number: u32, said: &str) -> Vec<String> {
     let said = Ok(said.to_owned());
     capri(model, now, CapriMessage::Answered(number, said))
 }
 
-fn spoken(model: &mut Model, number: u32) -> Vec<String> {
+pub(super) fn spoken(model: &mut Model, number: u32) -> Vec<String> {
     capri(model, 0, CapriMessage::Spoken(number, Ok(())))
 }
 
-fn hear(model: &mut Model, now: Millis, capture: u32, news: News) -> Vec<Effect> {
+pub(super) fn hear(model: &mut Model, now: Millis, capture: u32, news: News) -> Vec<Effect> {
     let heard = VoiceMessage::Heard(vec![(capture, news)]);
     update(model, now, Message::Voice(heard)).effects
 }
 
-fn tick(model: &mut Model, now: Millis) -> Vec<String> {
+pub(super) fn tick(model: &mut Model, now: Millis) -> Vec<String> {
     told(&update(model, now, Message::Voice(VoiceMessage::Ticked)).effects)
 }
 
-fn words(words: &str) -> News {
+pub(super) fn words(words: &str) -> News {
     News::Ended {
         words: words.to_owned(),
         error: None,
@@ -71,7 +71,7 @@ fn words(words: &str) -> News {
 
 /// Says `what` to her as this capture; the prompt of what her model is
 /// asked.
-fn ask(model: &mut Model, now: Millis, capture: u32, what: &str) -> String {
+pub(super) fn ask(model: &mut Model, now: Millis, capture: u32, what: &str) -> String {
     press(model, now);
     hear(model, now, capture, News::Recording);
     press(model, now);
@@ -84,20 +84,21 @@ fn ask(model: &mut Model, now: Millis, capture: u32, what: &str) -> String {
 }
 
 /// All that was said, in a line each.
-fn talk(model: &Model) -> Vec<String> {
+pub(super) fn talk(model: &Model) -> Vec<String> {
     let talk = &model.capri.talk;
     let rows = talk.numbers().map(|number| talk.row(number).unwrap());
     let line = |words: Words| match words {
         Words::Asked(words) => format!("> {words}"),
         Words::Said(words) => words.to_string(),
         Words::Failed(why) => format!("! {why}"),
+        Words::Told { to, words, went } => format!("{to} < {words} ({went:?})"),
     };
     rows.map(|row| line(row.entry.words)).collect()
 }
 
 /// A world that starts at `epoch` with what `model` keeps, whose own did at
 /// `began`, through what is written.
-fn next_run(model: &Model, began: Millis, epoch: Millis) -> Model {
+pub(super) fn next_run(model: &Model, began: Millis, epoch: Millis) -> Model {
     let written = serde_json::to_string(&model.capri.talk.saved(began)).unwrap();
     let kept: SavedTalk = serde_json::from_str(&written).unwrap();
     let mut next = with_capri();

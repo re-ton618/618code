@@ -25,6 +25,8 @@ pub(crate) enum EntryKind {
         text: SharedString,
         /// Where the files are that went with it.
         files: Vec<SharedString>,
+        /// They had Capri pass it on.
+        through_capri: bool,
     },
     /// What the agent thought, and how long; none while it does.
     Thinking {
@@ -60,6 +62,15 @@ pub(crate) enum EntryKind {
 }
 
 impl EntryKind {
+    /// A message the user wrote.
+    pub(super) fn said(text: SharedString, files: Vec<SharedString>) -> Self {
+        Self::User {
+            text,
+            files,
+            through_capri: false,
+        }
+    }
+
     pub(super) fn is_users(&self) -> bool {
         matches!(self, Self::User { .. })
     }

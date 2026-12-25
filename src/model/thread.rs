@@ -2,6 +2,7 @@
 //! user is about to tell it.
 
 mod entries;
+mod passed_on;
 
 use std::collections::BTreeMap;
 
@@ -101,6 +102,8 @@ pub(crate) struct Draft {
     pub(crate) pastes: Vec<Paste>,
     /// The message an arrow brought back, for as long as that is the text.
     pub(crate) recalled: Option<Recalled>,
+    /// The user had Capri pass it on.
+    pub(crate) through_capri: bool,
 }
 
 impl Draft {
@@ -223,6 +226,9 @@ pub(crate) struct Thread {
     /// it: one that ends in its first answer may have written nothing. And when,
     /// by the system's clock as that was then.
     pub(super) began_with: Option<(Millis, Draft)>,
+    /// The messages that came through Capri, by when each was said: the agent
+    /// does not know.
+    pub(super) passed_on: Vec<(Millis, SharedString)>,
     /// The last message, where the agent did not take it: only the app has
     /// it then.
     pub(super) not_taken: Option<Draft>,
@@ -279,6 +285,7 @@ impl Thread {
             next_queued: 0,
             typed: BTreeMap::new(),
             began_with: None,
+            passed_on: Vec::new(),
             not_taken: None,
             limit: None,
             cost: None,
@@ -338,12 +345,17 @@ impl Thread {
         self.forget_taken(&past);
         let known = self.said();
         let changed_at = self.changed_at;
+        let mut passed_on = self.passed_on.clone();
         for past in past {
             match past {
                 Past::Prompt { at, text } => {
                     let typed = self.typed.get(&at).filter(|of| !is_in_file(of));
                     let text = typed.cloned().unwrap_or(text);
+                    let came = passed_on::take(&mut passed_on, at, &text);
                     self.prompted(at, text, Vec::new());
+                    if came {
+                        self.mark_passed_on();
+                    }
                 }
                 Past::Answered {
                     at,
@@ -404,7 +416,7 @@ impl Thread {
             self.titled = true;
         }
         self.not_taken = None;
-        self.conversation.push(at, EntryKind::User { text, files });
+        self.conversation.push(at, EntryKind::said(text, files));
         self.status = Status::Running;
         self.doing = "Starting".into();
         // It may be for one that works.
@@ -423,7 +435,7 @@ impl Thread {
         text: SharedString,
         files: Vec<SharedString>,
     ) {
-        self.conversation.push(at, EntryKind::User { text, files });
+        self.conversation.push(at, EntryKind::said(text, files));
         self.go_on("Working");
     }
 
@@ -475,7 +487,7 @@ impl Thread {
         let first = of_turn.filter(|(_, entry)| entry.kind.is_users()).last();
         let mut entries = first.into_iter().chain(entries());
         entries.find_map(|(_, entry)| match &entry.kind {
-            EntryKind::User { text, files } => Some(Draft {
+            EntryKind::User { text, files, .. } => Some(Draft {
                 text: text.to_string(),
                 files: files.clone(),
                 ..Draft::default()

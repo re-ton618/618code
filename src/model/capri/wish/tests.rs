@@ -1,0 +1,243 @@
+use super::*;
+
+const LOGIN: ThreadId = ThreadId(1);
+const PAGE: ThreadId = ThreadId(2);
+const REDIS: ThreadId = ThreadId(3);
+const OPUS: ThreadId = ThreadId(4);
+const GONE: ThreadId = ThreadId(5);
+
+fn list() -> Vec<Listed> {
+    let of = |id, title: &str, project: &str, status, is_here| Listed {
+        id,
+        title: title.to_owned(),
+        project: project.to_owned(),
+        status,
+        is_here,
+    };
+    let failed = Status::Failed { seen: true };
+    vec![
+        of(LOGIN, "Fix login", "harbor", Status::Running, true),
+        of(
+            PAGE,
+            "Animate the login page",
+            "lattice",
+            Status::Done,
+            true,
+        ),
+        of(REDIS, "Move sessions to Redis", "harbor", failed, true),
+        of(
+            OPUS,
+            "How is Opus gapless?",
+            "618player",
+            Status::Idle,
+            true,
+        ),
+        of(GONE, "Old lattice colors", "lattice", Status::Idle, false),
+    ]
+}
+
+fn open(said: &str, threads: &[ThreadId]) -> Open {
+    Open {
+        said: said.to_owned(),
+        threads: threads.to_vec(),
+        what: false,
+    }
+}
+
+#[test]
+fn only_words_that_pass_something_on_may_be_a_wish() {
+    for said in [
+        "Tell the login one to commit.",
+        "okay, and can you ask Redis if it broke anything",
+        "Let harbor know that I like it.",
+        "Have the login one run the tests.",
+        "Can you have harbor push?",
+        "What's up with opus? And get harbor to push.",
+        "Tell me what's up, then tell login to go on.",
+    ] {
+        assert!(may_be(said), "{said}");
+    }
+    for said in [
+        "What's up?",
+        "Tell me about login.",
+        "What does harbor want?",
+        "Let me know what login does.",
+        "Did login push?",
+        "Do I have anything to do?",
+        "Do you have anything on login?",
+        "Allow it.",
+        "Have they finished?",
+        "",
+    ] {
+        assert!(!may_be(said), "{said}");
+    }
+}
+
+#[test]
+fn the_form_is_one_line_and_anything_else_is_no_wish() {
+    let wish = |threads: &[usize], doubts, asks, message: &str| Form::Wish {
+        threads: threads.to_vec(),
+        doubts,
+        asks,
+        message: message.to_owned(),
+    };
+    for (answer, form) in [
+        ("NO", Form::No),
+        ("", Form::No),
+        ("Sure, I told the login one | run it", Form::No),
+        (
+            "3 | run the  tests",
+            wish(&[2], false, false, "Run the tests"),
+        ),
+        ("`3 | \"Run it.\"`", wish(&[2], false, false, "Run it.")),
+        ("3 + | Run it.", wish(&[2], false, true, "Run it.")),
+        ("? 1 2 | Run it.", wish(&[0, 1], true, false, "Run it.")),
+        ("? | Run it.", wish(&[], true, false, "Run it.")),
+        ("| Run it.", wish(&[], true, false, "Run it.")),
+        ("3 |", wish(&[2], false, false, "")),
+        ("3", wish(&[2], false, false, "")),
+        // There is no such thread.
+        ("9 | Run it.", wish(&[], true, false, "Run it.")),
+        ("1 | Run it.\n2 | Run it.", Form::Several),
+    ] {
+        assert_eq!(read(answer, 5), form, "{answer}");
+    }
+}
+
+#[test]
+fn a_message_has_no_word_that_the_user_did_not_say() {
+    for (message, said) in [
+        ("Run the tests again", "tell login to run the tests again"),
+        (
+            "Did you break anything?",
+            "ask the redis one if it broke anything",
+        ),
+        ("Are you using Redis?", "ask login if it uses redis"),
+        (
+            "I don't want it in bold",
+            "tell login I don't want it in bold",
+        ),
+        ("Don't push", "tell login not to push"),
+        (
+            "Check out the login page",
+            "tell harbor to checkout the log in page",
+        ),
+        ("Fix the 2 tests", "tell login to fix the two tests"),
+        ("Push", "why don't you tell harbor to push"),
+    ] {
+        assert!(is_theirs(message, said), "{message}");
+    }
+    for (message, said) in [
+        ("Run the tests and push", "tell login to run the tests"),
+        ("Delete everything", "what's up with login"),
+        ("Commit", "tell login not to commit"),
+        ("Don't commit", "tell login to commit"),
+        ("Commit", "don't tell login to commit"),
+        // Neither a command nor a file.
+        ("/new", "tell login new"),
+        ("!push", "tell login to push"),
+        ("@push", "tell login to push"),
+        ("", "tell login"),
+    ] {
+        assert!(!is_theirs(message, said), "{message}");
+    }
+}
+
+#[test]
+fn a_message_that_hangs_on_something_says_so() {
+    for (message, said, short) in [
+        ("Push", "if login is done tell it to push", true),
+        (
+            "If you are done push",
+            "if login is done tell it to push",
+            false,
+        ),
+        ("Push", "tell login to push once it's done", true),
+        (
+            "Push once you're done",
+            "tell login to push once it's done",
+            false,
+        ),
+        (
+            "Did you break anything?",
+            "ask login if it broke anything",
+            false,
+        ),
+        ("Push", "tell login to push", false),
+    ] {
+        assert_eq!(is_short_of_an_if(message, said), short, "{said}");
+    }
+}
+
+#[test]
+fn a_thread_is_meant_where_what_was_said_names_it_and_no_other() {
+    let threads = list();
+    let meant = |said: &str, message: &str| super::meant(said, message, &threads, None, None);
+    // Both are about the login.
+    assert_eq!(meant("Tell the login one to push", "Push"), [LOGIN, PAGE]);
+    assert_eq!(meant("Tell the harbor login to push", "Push"), [LOGIN]);
+    assert_eq!(meant("Tell the log in page to push", "Push"), [PAGE]);
+    assert_eq!(
+        meant("Tell the login one that's running to push", "Push"),
+        [LOGIN]
+    );
+    assert_eq!(meant("Tell harbor to push", "Push"), [LOGIN, REDIS]);
+    // One that is out of the way is not in the way either.
+    assert_eq!(meant("Tell lattice to push", "Push"), [PAGE]);
+    assert_eq!(meant("Tell the old colors one to push", "Push"), [GONE]);
+    assert_eq!(meant("Tell the player to push", "Push"), [OPUS]);
+    // What the message is about names no thread.
+    let about = "Tell redis to fix the login page";
+    assert_eq!(meant(about, "Fix the login page"), [REDIS]);
+    let both = "How's opus, and tell redis to push? Is the page done?";
+    assert_eq!(meant(both, "Push"), [REDIS]);
+    assert_eq!(meant("Is redis stuck? Tell it to push", "Push"), [REDIS]);
+    assert_eq!(meant("Tell the one that failed to go on", "Go on"), [REDIS]);
+    assert_eq!(meant("Tell the finished one to push", "Push"), [PAGE]);
+    assert_eq!(meant("Tell the database one to push", "Push"), []);
+    assert_eq!(meant("Tell it to push", "Push"), []);
+    let it = super::meant("Tell it to push", "Push", &threads, None, Some(OPUS));
+    assert_eq!(it, [OPUS]);
+}
+
+#[test]
+fn what_she_asked_is_answered_by_a_name_a_place_or_a_yes() {
+    let threads = list();
+    let two = open("Tell the login one to push", &[LOGIN, PAGE]);
+    let meant =
+        |said: &str, open: &Open| super::meant(said, "Push", &threads, Some(open), Some(REDIS));
+    assert_eq!(meant("The second one.", &two), [PAGE]);
+    assert_eq!(meant("The one in harbor.", &two), [LOGIN]);
+    assert_eq!(meant("No, the page.", &two), [PAGE]);
+    assert_eq!(meant("Hmm.", &two), [LOGIN, PAGE]);
+    let one = open("Tell the database one to push", &[REDIS]);
+    assert_eq!(meant("Yeah.", &one), [REDIS]);
+    for says in [
+        "No.",
+        "Never mind.",
+        "No, forget it.",
+        "What's up?",
+        "How is it?",
+    ] {
+        assert!(is_another(says, &two), "{says}");
+    }
+    for says in ["The second one.", "No, the page.", "Yes, do it."] {
+        assert!(!is_another(says, &two), "{says}");
+    }
+    // What to say may be a question.
+    let what = Open {
+        what: true,
+        ..open("Ask redis something", &[REDIS])
+    };
+    assert!(!is_another("How far are you?", &what));
+    assert!(is_another("Never mind.", &what));
+}
+
+#[test]
+fn it_is_the_thread_that_was_asked_about() {
+    let threads = list();
+    assert_eq!(about("How's redis?", &threads, None), Some(REDIS));
+    assert_eq!(about("Is it done?", &threads, Some(REDIS)), Some(REDIS));
+    assert_eq!(about("What's up?", &threads, Some(REDIS)), None);
+    assert_eq!(about("How's the login?", &threads, Some(REDIS)), None);
+}

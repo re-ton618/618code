@@ -2,6 +2,7 @@ mod agents;
 mod aside;
 mod background;
 mod capri;
+mod capri_acts;
 mod commands;
 mod find;
 mod kept;

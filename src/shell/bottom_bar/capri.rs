@@ -1,5 +1,6 @@
 //! The cell that tells what Capri does, while she does something: that she
-//! listens, thinks or talks. Pressed, she is done listening, or quiet.
+//! listens, thinks or talks, or is about to pass a message on. Pressed, she is
+//! done listening, or quiet.
 
 use nsh_core::prelude::*;
 
@@ -37,6 +38,12 @@ pub(super) fn capri(side: Side, phase: Memo<Option<Phase>>) -> impl IntoElement 
                 Icon::Speaker,
                 "Capri is talking",
                 "Capri is talking. Press to stop",
+                CapriMessage::Hushed,
+            ),
+            Phase::Telling => (
+                Icon::Send,
+                "Capri is about to send your message",
+                "Capri sends your message once she has said it. Press to stop it",
                 CapriMessage::Hushed,
             ),
         };

@@ -588,11 +588,15 @@ impl Model {
         }
         let setup = self.setup(id)?;
         let text = draft.message();
+        let through_capri = draft.through_capri;
         let files = draft.files.clone();
         let thread = self.threads.get_mut(&id)?;
         thread.began_with = Some((now, draft));
         thread.prompted(now, text.clone(), files.clone());
         thread.runs_with(&setup);
+        if through_capri {
+            thread.came_through_capri();
+        }
         thread.runs_on = Some((setup.model.clone(), setup.effort));
         Some(order(id, Command::Prompt { text, files, setup }))
     }
