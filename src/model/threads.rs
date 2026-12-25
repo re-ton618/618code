@@ -609,7 +609,7 @@ impl Model {
 
     /// The thread goes on with `setup`, unless another agent has its
     /// conversation: that is for another thread.
-    fn set_up(&mut self, now: Millis, id: ThreadId, setup: Setup) -> Outcome {
+    pub(super) fn set_up(&mut self, now: Millis, id: ThreadId, setup: Setup) -> Outcome {
         if stays_with(self, id, setup.agent).is_some() {
             return Reach::Nothing.into();
         }
