@@ -42,7 +42,8 @@ pub(crate) struct Told {
     pub(crate) title: Option<String>,
     /// A command ended with this code, where the shell tells: as the marks
     /// of FinalTerm, "133;C" as one begins and "133;D" as it ended. Bash has
-    /// the second again with every prompt.
+    /// the second again with every prompt. Zsh has nothing but that one: any
+    /// but its first is then of a command.
     pub(crate) ended: Option<i32>,
 }
 
@@ -65,6 +66,9 @@ pub(crate) struct Screen {
     in_words: bool,
     /// A command began, and did not end yet.
     runs: bool,
+    /// The shell told that one began, and that one ended, ever.
+    tells_begin: bool,
+    tells_end: bool,
 }
 
 /// A sequence that is read here.
@@ -95,6 +99,8 @@ impl Screen {
             tail: Vec::new(),
             in_words: false,
             runs: false,
+            tells_begin: false,
+            tells_end: false,
         }))
     }
 
@@ -152,9 +158,10 @@ impl Screen {
                     fed = begins;
                     self.give_back();
                 }
-                Sequence::Began => self.runs = true,
+                Sequence::Began => (self.runs, self.tells_begin) = (true, true),
                 Sequence::Ended(code) => {
-                    if std::mem::take(&mut self.runs) {
+                    let prompted = std::mem::replace(&mut self.tells_end, true);
+                    if std::mem::take(&mut self.runs) || (prompted && !self.tells_begin) {
                         told.ended = Some(code);
                     }
                 }
@@ -507,6 +514,12 @@ mod tests {
                 (line(screen, 0), line(screen, 1)),
                 ("$ no".into(), "$ $".into())
             );
+        });
+        // As zsh tells it, with nothing as one begins.
+        in_pieces("\x1b]133;D;0\x07$ ", |screen, told| {
+            assert_eq!(told.ended, None);
+            let told = screen.borrow_mut().feed(b"no\r\n\x1b]133;D;127\x07$ ");
+            assert_eq!(told.ended, Some(127));
         });
         // As fish ends it, and with no code.
         in_pieces("\x1b]133;C\x1b\\\x1b]133;D\x1b\\", |_, told| {

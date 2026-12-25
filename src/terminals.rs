@@ -56,6 +56,10 @@ const BASH_TELLS: [(&str, &str); 2] = [
         r#"{ _ended=$?; printf '\e]133;D;%s\a' "$_ended"; (exit "$_ended") && :; } 2>/dev/null"#,
     ),
 ];
+/// Zsh says so with the mark it puts before a prompt whose line is not empty,
+/// and covers where it is: with the status in front of its own. Nothing tells
+/// that a command begins.
+const ZSH_TELLS: [(&str, &str); 1] = [("PROMPT_EOL_MARK", "%{\x1b]133;D;%?\x07%}%B%S%#%s%b")];
 /// What another terminal the app was started from said of itself.
 const NOT_OURS: [&str; 6] = [
     "TERMINFO",
@@ -385,10 +389,13 @@ fn shell(folder: &str) -> (CommandBuilder, String) {
     for (of, says) in TELLS {
         command.env(of, says);
     }
-    if name == "bash" {
-        for (of, says) in BASH_TELLS {
-            command.env(of, says);
-        }
+    let tells: &[_] = match name.as_str() {
+        "bash" => &BASH_TELLS,
+        "zsh" => &ZSH_TELLS,
+        _ => &[],
+    };
+    for (of, says) in tells {
+        command.env(of, says);
     }
     (command, name)
 }
