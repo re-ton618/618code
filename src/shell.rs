@@ -163,7 +163,8 @@ pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
         attributes.frame = Some(WindowFrameStyle::None);
     }
     attributes.close_on_press = Some(!id.is_main());
-    attributes.min_size = Some(Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))));
+    let least = phone::size(MIN_SIZE.0, 0.0);
+    attributes.min_size = Some(Some(size(px(least), px(MIN_SIZE.1))));
 
     app_window()
         .id(id.name())
