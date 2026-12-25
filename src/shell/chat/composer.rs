@@ -77,7 +77,7 @@ fn makes_room(status: Status, asks: bool, composer: WhileWorking) -> bool {
 
 /// The composer, and before it the room its line takes of the tab while it
 /// opens over the conversation. Both are the tab's own children.
-pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
+pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let Here { store, .. } = here();
     let Composer {
         written,

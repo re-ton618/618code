@@ -18,6 +18,8 @@ pub(crate) struct State {
     /// The one this phone is paired with. Kept.
     pub(crate) paired: Option<Computer>,
     pub(crate) line: Line,
+    /// The version of its app, empty until it told.
+    pub(crate) version: SharedString,
     /// It is being paired, or why the last try came to nothing.
     pub(crate) pairing: Pairing,
 }

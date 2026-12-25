@@ -7,7 +7,7 @@
 
 pub(super) mod approval;
 mod compact;
-mod composer;
+pub(super) mod composer;
 mod conversation;
 mod copy;
 mod empty;
