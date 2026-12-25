@@ -246,7 +246,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         // Whoever runs the threads by now: what was asked is over.
         (Message::Answered(order, answer), _) => {
             let agent = order.agent;
-            let changed = order.ask.changes() && answer.is_ok();
+            // One that was refused may be done in part.
+            let changed = order.ask.changes();
             let effects = model.skills.answered(order, answer);
             if changed {
                 // What can be typed after a slash is not what it was.

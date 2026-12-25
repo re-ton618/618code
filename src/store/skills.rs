@@ -31,7 +31,13 @@ impl Store {
             let mut answer = does(order.ask.clone()).await;
             if let Ok(Told::ToTrash(path)) = &answer {
                 answer = match move_to_trash(path).await {
-                    Ok(_) => does(Ask::List).await,
+                    // It is done, whatever comes of the list.
+                    Ok(_) => does(Ask::List).await.map_err(|why| {
+                        format!(
+                            "The skill was moved to the trash, but what there is now is not \
+                             known. {why}"
+                        )
+                    }),
                     Err(why) => Err(format!(
                         "The trash did not take it, so nothing was removed. {why}"
                     )),

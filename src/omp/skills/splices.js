@@ -7,7 +7,6 @@ import * as path from "node:path";
 import { reconcileYamlConfig } from "@oh-my-pi/pi-coding-agent/config/yaml-reconcile";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 
-export const OFF = "disabledExtensions";
 const SCHEMA =
   "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/src/config/mcp-schema.json";
 
@@ -295,7 +294,10 @@ function yamlRemove(text, key, id) {
     const own = list.flow ? ownLine(text, item) : { from: item.start, to: item.end - 1 };
     if (list.items.length > 1) {
       let [from, to] = own ? [own.from, own.to + 1] : [item.start, item.end];
-      if (!own && at > 0) from = list.items[at - 1].end;
+      // The comment behind the one before it is that one's.
+      const before = own || at === 0 ? "" : text.slice(list.items[at - 1].end, item.start);
+      if (before && !before.includes("#")) from = list.items[at - 1].end;
+      else if (before) from = item.start;
       else if (!own) to = list.items[1].start;
       text = text.slice(0, from) + text.slice(to);
       continue;
@@ -323,11 +325,13 @@ export function editSettings(at, out, into, others) {
     }
     const wanted = structuredClone(now ?? {});
     let text = before;
+    const does = [];
     for (const [key, id] of out) {
       if (!Array.isArray(wanted[key]) || !wanted[key].includes(id)) continue;
       wanted[key] = wanted[key].filter((of) => of !== id);
       if (!wanted[key].length) delete wanted[key];
       text = yamlRemove(text, key, id);
+      does.push(`take ${id} out of ${key}`);
     }
     for (const [key, id] of into) {
       const list = wanted[key];
@@ -340,6 +344,7 @@ export function editSettings(at, out, into, others) {
       }
       wanted[key] = [...(Array.isArray(list) ? list : []), id];
       text = yamlAdd(text, key, id);
+      does.push(`add ${id} to ${key}`);
     }
     if (same(attempt(() => Bun.YAML.parse(text)) ?? {}, wanted)) return text;
     // OMP writes the whole anew, without its comments where it finds no other way.
@@ -347,8 +352,8 @@ export function editSettings(at, out, into, others) {
     const comments = (of) => of.split("#").length;
     if (anew !== undefined && comments(anew) >= comments(before)) return anew;
     throw new Error(
-      `${OFF} is written in ${at} in a way that this cannot change without losing your comments. ` +
-        "Nothing was changed: change it there by hand.",
+      `${at} cannot be changed from here without losing comments in it, so nothing was. ` +
+        `Do it by hand there: ${does.join(", and ")}.`,
     );
   });
 }

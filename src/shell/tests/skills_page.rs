@@ -153,6 +153,25 @@ fn a_skill_goes_to_the_trash_with_a_second_press_that_is_not_of_a_double_one() {
 }
 
 #[test]
+fn a_skill_in_the_trash_is_told_as_moved_though_the_list_fails() {
+    let (mut app, fake) = page();
+    app.on_open_dialog(Vec::new()).unwrap();
+    app.press("label:Look again").unwrap();
+    asked(&mut app, &fake);
+    fake.says(told(&[skill()]));
+    app.wait_for("text:tides").unwrap();
+    app.press("label:Remove tides").unwrap();
+    seconds(&mut app, 1);
+    app.press("label:Remove tides").unwrap();
+    asked(&mut app, &fake);
+    fake.says(json!({ "type": "skills", "trash": "/app/.omp/skills/tides" }));
+    asked(&mut app, &fake);
+    fake.says(json!({ "type": "skills", "error": "It is broken." }));
+    app.wait_for("text:/was moved to the trash.*It is broken/")
+        .unwrap();
+}
+
+#[test]
 fn a_question_goes_as_another_folder_is_looked_at() {
     let (mut app, fake) = page();
     app.type_text("label:Name of the server", "two").unwrap();
@@ -212,8 +231,10 @@ fn a_question_hides_nothing_that_runs_or_is_filled_in() {
     asks(&mut app, "PATH");
     assert_eq!(count(&app, "text:/your variable PATH/"), 1);
     app.press("label:Back").unwrap();
-    asks(&mut app, "hush-hush");
-    assert_eq!(count(&app, "text:/hush/"), 0);
+    // A key in capitals only looks like one.
+    asks(&mut app, "ZQ12_AB34");
+    assert_eq!(count(&app, "text:/ZQ12/"), 0);
+    assert_eq!(count(&app, "text:/the name of a variable is replaced/"), 1);
 }
 
 #[test]

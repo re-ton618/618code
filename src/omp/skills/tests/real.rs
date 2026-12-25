@@ -250,7 +250,15 @@ fn the_real_omp_leaves_no_server_running_that_was_tried_and_tells_what_a_thread_
     check("hangs");
     let started = fs::read_to_string(&pids).unwrap();
     assert!(started.lines().count() >= 2);
-    let left: Vec<_> = started.lines().filter(|pid| is_there(pid)).collect();
+    // One that is killed takes a moment to be gone.
+    let until = Instant::now() + Duration::from_secs(1);
+    let left = loop {
+        let left: Vec<_> = started.lines().filter(|pid| is_there(pid)).collect();
+        if left.is_empty() || Instant::now() >= until {
+            break left;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     for pid in &left {
         let _ = std::process::Command::new("kill")
             .args(["-9", pid])
@@ -376,9 +384,28 @@ fn the_real_omp_keeps_what_is_odd_in_the_files() {
     ] {
         fs::write(&settings, odd).unwrap();
         let refused = turn("named", false).unwrap_err();
-        assert!(refused.contains("by hand"), "{refused}");
+        let what = "by hand there: add skill:named to disabledExtensions";
+        assert!(refused.contains(what), "{refused}");
         assert_eq!(fs::read_to_string(&settings).unwrap(), odd);
     }
+
+    // Another list, and the comment of the one before.
+    let shared = "# mine\nenabledExtensions: &on [skill:named]\nothers: *on\n";
+    fs::write(&settings, shared).unwrap();
+    let refused = turn("named", false).unwrap_err();
+    let what = "take skill:named out of enabledExtensions, and add skill:named";
+    assert!(refused.contains(what), "{refused}");
+    fs::write(
+        &settings,
+        "disabledExtensions: [skill:a, # one\n  skill:linked ]\n",
+    )
+    .unwrap();
+    turn("linked", true).unwrap();
+    assert!(
+        fs::read_to_string(&settings)
+            .unwrap()
+            .contains("[skill:a, # one\n")
+    );
 
     // A link that leads to no file yet is still one after.
     fs::remove_file(&settings).unwrap();

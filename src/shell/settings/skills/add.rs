@@ -333,7 +333,7 @@ fn given_row(form: Form, of: Given, submit: impl Fn() + Copy + 'static) -> View 
                 .child(field("Name", name, of.name, false, submit))
                 .child(field(
                     "Value",
-                    "Its value, kept unseen",
+                    "Unseen, but not with ${ or a leading !",
                     of.value,
                     true,
                     submit,

@@ -33,8 +33,9 @@ import { setCommandConfigValuesEnabled } from "@oh-my-pi/pi-coding-agent/config/
 import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent";
 import { parseFrontmatter } from "@oh-my-pi/pi-utils/frontmatter";
 
-import { OFF, attempt, editServers, editSettings, read, same } from "./splices.js";
+import { attempt, editServers, editSettings, read, same } from "./splices.js";
 
+const OFF = "disabledExtensions";
 const ON = "enabledExtensions";
 const HIDDEN = "\u2022\u2022\u2022";
 /** The most a skill may be: a folder chosen by mistake is not copied. */

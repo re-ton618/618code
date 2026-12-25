@@ -65,7 +65,8 @@ pub(super) fn question(of: Question, asks: Signal<Option<Question>>) -> View {
     let given = server.given.iter();
     let given = given.map(|(name, value)| format!("{sent} {}{}", seen(name), says(value.tell())));
     let given: Vec<_> = given.map(|says| lined(strip(says))).collect();
-    let kept = match (scope, server.given.is_empty()) {
+    let no_values = server.given.is_empty();
+    let kept = match (scope, no_values) {
         (_, true) => format!("It is kept in {file}."),
         (Scope::All, false) => format!("It is kept in {file}, with the values as you typed them."),
         (Scope::Folder, false) => format!(
@@ -107,6 +108,12 @@ pub(super) fn question(of: Question, asks: Signal<Option<Question>>) -> View {
                 ),
         )
         .children(given)
+        .children((!no_values).then(|| {
+            lined(strip(
+                "A value that is the name of a variable is replaced by what that holds, be it one \
+                 of yours or one in a .env file that OMP reads.",
+            ))
+        }))
         .children(filled_in)
         .child(lined(strip(kept)))
         .child(label_column_row("Server").child(does(
@@ -130,20 +137,18 @@ fn says(value: &str) -> String {
     } else if is_filled_in(value) {
         format!(": {}", seen(value))
     } else if names_a_variable(value) {
-        format!(": what your variable {value} holds, or these letters if there is none")
+        format!(": what your variable {value} holds")
     } else {
         format!(": {HIDDEN}")
     }
 }
 
-/// Whether OMP takes the value of a variable in its place, or might where it
-/// has more of them than the app.
+/// Whether there is a variable of this name, whose value OMP takes in its
+/// place. What only looks like a name may be a key, and is not shown.
 fn names_a_variable(value: &str) -> bool {
-    let of = |char: char| char.is_ascii_uppercase() || char.is_ascii_digit() || char == '_';
-    let looks = value.contains('_') && value.chars().all(of);
     // One that is no name cannot be asked for.
     let name = !value.is_empty() && !value.contains(['=', '\0']);
-    looks || (name && env::var_os(value).is_some())
+    name && env::var_os(value).is_some()
 }
 
 fn fills_in(server: &NewServer) -> bool {
