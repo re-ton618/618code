@@ -175,9 +175,9 @@ pub(crate) enum Effect {
     ChooseFolder(projects::Purpose),
     /// Looks up what is checked out in the folders.
     ReadBranches,
-    /// Looks up what is in the project's folder and in the files of it
-    /// that are in sight ([`folders::wanted`]).
-    LookAtFolder(ProjectId),
+    /// Looks up these parts of the project's folder, each by itself, and of
+    /// the files of it that are in sight ([`folders::wanted`]).
+    LookAtFolder(ProjectId, Vec<folders::Part>),
     /// Looks up what is in this folder of the project's.
     ListFolder(ProjectId, SharedString),
     /// Looks up what is in this file.

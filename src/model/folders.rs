@@ -7,9 +7,10 @@
 //! comes to see its tree ([`Model::see_folders`]), as a window gets the
 //! keyboard, and as an agent's tool that may have changed it ends; of what
 //! nothing shows, nothing is read. While it is looked at, or about to be,
-//! all that is asked for in a row becomes one more look. A file that comes
-//! in sight, and a folder that unfolds, waits for none: it is read by
-//! itself.
+//! all that is asked for in a row becomes one more look. Each [`Part`] is
+//! looked at by itself, as `git` may take long: what it is slow to tell holds
+//! back nothing else. A file that comes in sight, and a folder that unfolds,
+//! waits for no look: it is read by itself.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -71,7 +72,31 @@ pub(crate) enum Of {
     Trouble,
 }
 
-/// How far a look at a folder is.
+/// What is looked at by itself of a folder, with the open files that show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Part {
+    /// What is in it.
+    Files,
+    /// How it differs from its last commit.
+    Changes,
+    /// What the last turns changed.
+    Turns,
+}
+
+impl Part {
+    const ALL: [Self; 3] = [Self::Files, Self::Changes, Self::Turns];
+
+    /// The one that has what a tab shows of a file.
+    pub(crate) fn of(view: View) -> Self {
+        match view {
+            View::Text => Self::Files,
+            View::Changes => Self::Changes,
+            View::Turn(_) => Self::Turns,
+        }
+    }
+}
+
+/// How far a look at a part of a folder is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Look {
     #[default]
@@ -105,7 +130,8 @@ struct Folder {
     rows: Rc<[Row]>,
     /// The first line of each page that was in sight.
     first: HashMap<Place, usize>,
-    look: Look,
+    /// By [`Part`].
+    looks: [Look; Part::ALL.len()],
 }
 
 #[derive(Default)]
@@ -135,10 +161,10 @@ pub(crate) enum Message {
     PageScrolled(ProjectId, Place, usize),
     /// Something of the project's folder was read.
     Found(ProjectId, Found),
-    /// The project's folder is being looked at.
-    LookBegan(ProjectId),
-    /// The same as [`Self::Found`], and the last of the look.
-    Looked(ProjectId, Found),
+    /// This part of the project's folder is being looked at.
+    LookBegan(ProjectId, Part),
+    /// The same as [`Self::Found`], and the look at this part is over.
+    Looked(ProjectId, Part, Found),
 }
 
 pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
@@ -183,13 +209,13 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             }
             model.take_found(project, found).into()
         }
-        Message::LookBegan(project) => {
+        Message::LookBegan(project, part) => {
             if let Some(folder) = model.folders.folders.get_mut(&project) {
-                folder.look = Look::UnderWay { again: false };
+                folder.looks[part as usize] = Look::UnderWay { again: false };
             }
             Reach::Nothing.into()
         }
-        Message::Looked(project, found) => {
+        Message::Looked(project, part, found) => {
             if !model.is_folder(project, &found.folder) {
                 return Reach::Nothing.into();
             }
@@ -197,12 +223,12 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             let Some(folder) = model.folders.folders.get_mut(&project) else {
                 return reach.into();
             };
-            let again = folder.look == Look::UnderWay { again: true };
-            folder.look = Look::Rest;
-            let effects = again.then(|| model.look_at(project)).flatten();
+            let look = std::mem::take(&mut folder.looks[part as usize]);
+            let again = look == Look::UnderWay { again: true };
+            let effects = again.then(|| model.folders.look_at(project, &[part]));
             Outcome {
                 reach,
-                effects: effects.into_iter().collect(),
+                effects: effects.flatten().into_iter().collect(),
             }
         }
     }
@@ -342,6 +368,38 @@ impl State {
         self.folders.remove(&project);
     }
 
+    /// Looks at those of the parts that are seen.
+    fn look_at(&mut self, project: ProjectId, parts: &[Part]) -> Option<Effect> {
+        let mut begin = Vec::new();
+        for &part in parts {
+            let shows = |sight| match sight {
+                Sight::Whole => part != Part::Turns,
+                Sight::Turn(_) => part == Part::Turns,
+                Sight::File(id) => {
+                    let open = self.open.get(&id);
+                    open.is_some_and(|open| Part::of(open.view) == part)
+                }
+            };
+            if !self
+                .seen
+                .iter()
+                .any(|&(of, sight)| of == project && shows(sight))
+            {
+                continue;
+            }
+            let look = &mut self.folders.entry(project).or_default().looks[part as usize];
+            match look {
+                Look::Rest => {
+                    *look = Look::Asked;
+                    begin.push(part);
+                }
+                Look::Asked => {}
+                Look::UnderWay { again } => *again = true,
+            }
+        }
+        (!begin.is_empty()).then_some(Effect::LookAtFolder(project, begin))
+    }
+
     /// Takes in what was found. Most looks find nothing new, and then no
     /// one is to hear of it.
     fn take(&mut self, project: ProjectId, found: Found) -> Reach {
@@ -446,20 +504,7 @@ impl Model {
     /// Looks at the project's folder, which may have changed, if it is seen.
     pub(super) fn look_at(&mut self, project: ProjectId) -> Option<Effect> {
         self.hints.folder_changed(project);
-        let State { folders, seen, .. } = &mut self.folders;
-        if !seen.iter().any(|sight| sight.0 == project) {
-            return None;
-        }
-        let look = &mut folders.entry(project).or_default().look;
-        match look {
-            Look::Rest => {
-                *look = Look::Asked;
-                return Some(Effect::LookAtFolder(project));
-            }
-            Look::Asked => {}
-            Look::UnderWay { again } => *again = true,
-        }
-        None
+        self.folders.look_at(project, &Part::ALL)
     }
 }
 

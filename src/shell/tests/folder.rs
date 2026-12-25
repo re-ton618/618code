@@ -3,8 +3,10 @@
 
 use std::fs;
 use std::sync::Arc;
+use std::thread;
+use std::time::Instant;
 
-use nsh_testing::{DragOptions, Headless, MemoryStorage};
+use nsh_testing::{DragOptions, Headless, MemoryStorage, WAIT};
 use serde_json::json;
 
 use super::agents::{result, send};
@@ -39,9 +41,29 @@ fn one_thread_in(folder: &Folder) -> Arc<MemoryStorage> {
     MemoryStorage::new(kept)
 }
 
+/// Waits for what comes of `git`, with the app's clock at the pace of the
+/// real one. The waits of [`Headless`] move it to their end at once and hold
+/// it there: were `git` slower than that, what the app does some time after
+/// it, as to look once more or to save, would never come.
+fn wait_for_git(app: &mut Headless, what: &str, done: impl Fn(&Headless) -> bool) {
+    const STEP: Duration = Duration::from_millis(10);
+    let began = Instant::now();
+    while !done(app) {
+        let texts = || app.screen().texts();
+        assert!(began.elapsed() < WAIT, "{what} never came: {:?}", texts());
+        app.run_for(STEP).unwrap();
+        thread::sleep(STEP);
+    }
+}
+
+/// Waits for what a look at the folder finds.
+fn look_finds(app: &mut Headless, selector: &str) {
+    wait_for_git(app, selector, |app| count(app, selector) > 0);
+}
+
 /// Presses what is there once the folder was read.
 fn press(app: &mut Headless, selector: &str) {
-    app.wait_for(selector).unwrap();
+    look_finds(app, selector);
     app.press(selector).unwrap();
 }
 
@@ -62,7 +84,7 @@ fn a_file_and_its_changes_open_and_follow_it() {
     fs::remove_file(folder.join("notes.txt")).unwrap();
     app.press("label:Hide files and changes").unwrap();
     app.press("label:Show files and changes").unwrap();
-    app.wait_for("label:notes.txt, deleted").unwrap();
+    look_finds(&mut app, "label:notes.txt, deleted");
     app.press("label:Git").unwrap();
     app.wait_for("text:main").unwrap();
     press(&mut app, "label:src/main.rs, modified");
@@ -78,8 +100,8 @@ fn the_files_are_there_while_git_does_not_answer() {
     let files = [("a.txt", "one\n"), ("b.txt", "one\n")];
     let folder = Folder::repository("waits", &files);
     // A filter of the user's, which `git` waits for.
-    let waits = "until [ -e go ]; do sleep 0.02; done; cat";
-    folder.git(&["config", "filter.waits.clean", waits]);
+    let waits = Folder::filter_until("go");
+    folder.git(&["config", "filter.waits.clean", &waits]);
     fs::write(folder.join(".git/info/attributes"), "a.txt filter=waits\n").unwrap();
     fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
     let (mut app, _) = app_in(&folder);
@@ -88,9 +110,14 @@ fn the_files_are_there_while_git_does_not_answer() {
     app.wait_for("text:2 lines").unwrap();
     press(&mut app, "label:b.txt");
     app.wait_for("text:1 line").unwrap();
+    // Nor does it hold back the next look at them.
+    fs::write(folder.join("c.txt"), "one\n").unwrap();
+    app.press("label:Hide files and changes").unwrap();
+    app.press("label:Show files and changes").unwrap();
+    look_finds(&mut app, "label:c.txt");
     assert_eq!(count(&app, "label:a.txt, modified"), 0);
     fs::write(folder.join("go"), "").unwrap();
-    app.wait_for("label:a.txt, modified").unwrap();
+    look_finds(&mut app, "label:a.txt, modified");
 }
 
 #[test]
@@ -147,10 +174,9 @@ fn the_last_turn_has_what_changed_in_it_and_stays_so() {
     let prompt = send(&mut app, &fake, "Tidy up", "Go on");
     app.wait_for("label:This turn").unwrap();
     app.wait_for("text:No changes seen so far.").unwrap();
-    app.wait_until("its beginning is noted", SOON * 5, |_| {
+    wait_for_git(&mut app, "its beginning is noted", |_| {
         storage.entries()[WORK_KEY].contains("\"began\"")
-    })
-    .unwrap();
+    });
     write("b.txt", "one\ntwo\nthree\nfour\n");
     let call = |kind: &str, more: serde_json::Value| {
         let mut said = json!({ "type": kind, "toolCallId": "c1", "toolName": "bash" });
@@ -164,7 +190,7 @@ fn the_last_turn_has_what_changed_in_it_and_stays_so() {
     );
     let ended = json!({ "isError": false, "result": { "content": [] } });
     call("tool_execution_end", ended);
-    app.wait_for("label:b.txt, modified").unwrap();
+    look_finds(&mut app, "label:b.txt, modified");
     assert_eq!(count(&app, "label:a.txt, modified"), 0);
     app.press("label:b.txt, modified").unwrap();
     app.wait_for("text:b.txt \u{b7} last turn").unwrap();
@@ -173,26 +199,25 @@ fn the_last_turn_has_what_changed_in_it_and_stays_so() {
 
     fake.says(result(&prompt));
     app.wait_for("label:Last turn").unwrap();
-    app.wait_until("its end is noted", SOON * 5, |_| {
+    wait_for_git(&mut app, "its end is noted", |_| {
         storage.entries()[WORK_KEY].contains("\"ended\":\"")
-    })
-    .unwrap();
+    });
     // What comes after is not of it.
     write("c.txt", "two\n");
     write("b.txt", "one\n");
     app.press("label:Hide files and changes").unwrap();
     app.press("label:Show files and changes").unwrap();
     app.press("label:All changes").unwrap();
-    app.wait_for("label:c.txt, modified").unwrap();
-    app.wait_for("label:a.txt, modified").unwrap();
+    look_finds(&mut app, "label:c.txt, modified");
+    look_finds(&mut app, "label:a.txt, modified");
     app.press("label:Last turn").unwrap();
-    app.wait_for("label:b.txt, modified").unwrap();
+    look_finds(&mut app, "label:b.txt, modified");
     assert_eq!(count(&app, "label:/, modified$/"), 1);
     seconds(&mut app, 1);
     drop(app);
 
     let mut app = start(Arc::default());
-    app.wait_for("label:b.txt, modified").unwrap();
+    look_finds(&mut app, "label:b.txt, modified");
     assert_eq!(count(&app, "label:/, modified$/"), 1);
     assert!(app.shows("+2"));
 }
@@ -214,10 +239,9 @@ fn all_changes_are_there_while_the_last_turn_is_looked_up() {
     app.press("label:Git").unwrap();
     press(&mut app, "label:Last turn");
     send(&mut app, &fake, "Tidy up", "Go on");
-    app.wait_until("its beginning is noted", SOON * 5, |_| {
+    wait_for_git(&mut app, "its beginning is noted", |_| {
         storage.entries()[WORK_KEY].contains("\"began\"")
-    })
-    .unwrap();
+    });
     // A repository within, with a filter of its own that git waits for.
     let within = folder.join("within");
     fs::create_dir(&within).unwrap();
@@ -225,22 +249,24 @@ fn all_changes_are_there_while_the_last_turn_is_looked_up() {
     fs::write(within.join("b.txt"), "one\n").unwrap();
     folder.git(&["-C", "within", "add", "-A"]);
     folder.git(&["-C", "within", "commit", "-qm", "First"]);
-    let waits = "touch ../waits; until [ -e ../go ]; do sleep 0.02; done; cat";
-    folder.git(&["-C", "within", "config", "filter.waits.clean", waits]);
+    let waits = format!("touch ../waits; {}", Folder::filter_until("../go"));
+    folder.git(&["-C", "within", "config", "filter.waits.clean", &waits]);
     fs::write(within.join(".git/info/attributes"), "b.txt filter=waits\n").unwrap();
     fs::write(within.join("b.txt"), "two\n").unwrap();
+    app.press("label:Hide files and changes").unwrap();
+    app.press("label:Show files and changes").unwrap();
+    wait_for_git(&mut app, "the turn is looked up", |_| {
+        folder.join("waits").exists()
+    });
+    // What changes from here on is in all changes, though that goes on.
     fs::write(folder.join("a.txt"), "two\n").unwrap();
     app.press("label:Hide files and changes").unwrap();
     app.press("label:Show files and changes").unwrap();
-    app.wait_until("the turn is looked up", SOON * 5, |_| {
-        folder.join("waits").exists()
-    })
-    .unwrap();
     app.press("label:All changes").unwrap();
-    app.wait_for("label:a.txt, modified").unwrap();
+    look_finds(&mut app, "label:a.txt, modified");
     app.press("label:This turn").unwrap();
     assert_eq!(count(&app, "label:a.txt, modified"), 0);
     fs::write(folder.join("go"), "").unwrap();
-    app.wait_for("label:a.txt, modified").unwrap();
-    app.wait_for("label:within, added").unwrap();
+    look_finds(&mut app, "label:a.txt, modified");
+    look_finds(&mut app, "label:within, added");
 }

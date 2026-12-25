@@ -59,6 +59,7 @@ use crate::clock::Moment;
 use crate::editors::Editors;
 use crate::instance::Calls;
 use crate::model::conversation::{Entry, EntryKind};
+use crate::model::folders::Part;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::steering::Way;
 use crate::model::tabs::Kind;
@@ -107,8 +108,8 @@ pub(crate) struct Store {
     /// What the agents used, as far as it was read.
     books: Stored<usage::Books>,
     usage_awaited: Stored<bool>,
-    /// When each project's folder was last looked at.
-    looked: Stored<HashMap<ProjectId, Instant>>,
+    /// When each part of a project's folder was last looked at.
+    looked: Stored<HashMap<(ProjectId, Part), Instant>>,
     wakefulness: Stored<background::Wakefulness>,
     telling: Stored<news::Telling>,
     /// Whether the last download of a speech engine still goes on.
@@ -472,7 +473,11 @@ impl Store {
                 Effect::GoOnAfter(thread, wait) => self.go_on_after(thread, wait),
                 Effect::ChooseFolder(purpose) => self.choose_folder(purpose),
                 Effect::ReadBranches => self.read_branches(),
-                Effect::LookAtFolder(project) => self.look_at_folder(project),
+                Effect::LookAtFolder(project, parts) => {
+                    for part in parts {
+                        self.look_at_folder(project, part);
+                    }
+                }
                 Effect::ListFolder(project, path) => self.list_folder(project, path),
                 Effect::ReadFile(file) => self.read_file(file),
                 Effect::ListNames(project, again) => self.list_names(project, again),

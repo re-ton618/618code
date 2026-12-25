@@ -20,7 +20,7 @@ fn reads(model: &mut Model, message: ModelMessage) -> Vec<Effect> {
     effects.retain(|effect| {
         matches!(
             effect,
-            Effect::LookAtFolder(_) | Effect::ListFolder(..) | Effect::ReadFile(_)
+            Effect::LookAtFolder(..) | Effect::ListFolder(..) | Effect::ReadFile(_)
         )
     });
     effects
@@ -30,7 +30,7 @@ fn reads(model: &mut Model, message: ModelMessage) -> Vec<Effect> {
 fn looks(model: &mut Model, message: ModelMessage) -> Vec<ProjectId> {
     let effects = reads(model, message);
     let looks = effects.into_iter().filter_map(|effect| match effect {
-        Effect::LookAtFolder(project) => Some(project),
+        Effect::LookAtFolder(project, _) => Some(project),
         _ => None,
     });
     looks.collect()
@@ -56,11 +56,14 @@ fn nothing(model: &Model, project: ProjectId) -> Found {
     }
 }
 
-/// A look at the folder comes and finds nothing.
+/// A look at all of the folder comes and finds nothing.
 fn looked(model: &mut Model, project: ProjectId) -> Vec<ProjectId> {
-    folders(model, Message::LookBegan(project));
-    let found = nothing(model, project);
-    folders(model, Message::Looked(project, found))
+    let look = |part| {
+        folders(model, Message::LookBegan(project, part));
+        let found = nothing(model, project);
+        folders(model, Message::Looked(project, part, found))
+    };
+    Part::ALL.into_iter().flat_map(look).collect()
 }
 
 /// Calls of the tool, one after another, each reported by itself.
@@ -145,11 +148,17 @@ fn tools_that_end_in_a_row_make_one_look_and_one_more() {
     looked(&mut model, HARBOR);
     // Those that end before it begins are seen by it.
     assert_eq!(calls(&mut model, &edit, 5), [HARBOR]);
-    folders(&mut model, Message::LookBegan(HARBOR));
+    let seen = [Part::Files, Part::Changes];
+    for part in seen {
+        folders(&mut model, Message::LookBegan(HARBOR, part));
+    }
     // Those that end while it is under way are not.
     assert_eq!(calls(&mut model, &edit, 5), []);
-    let found = Message::Looked(HARBOR, nothing(&model, HARBOR));
-    assert_eq!(folders(&mut model, found), [HARBOR]);
+    for part in seen {
+        let found = Message::Looked(HARBOR, part, nothing(&model, HARBOR));
+        let more = reads(&mut model, ModelMessage::Folders(found));
+        assert_eq!(more, [Effect::LookAtFolder(HARBOR, vec![part])]);
+    }
     assert_eq!(looked(&mut model, HARBOR), []);
 
     let read = Tool::Read {
@@ -186,7 +195,7 @@ fn a_file_is_read_as_it_shows_and_not_while_another_hides_it() {
     let mut model = crate::testing::world();
     toggle(&mut model);
     // Though a look is under way, and may take long.
-    folders(&mut model, Message::LookBegan(HARBOR));
+    folders(&mut model, Message::LookBegan(HARBOR, Part::Files));
     let (first, reads_first) = pressed(&mut model, "a.rs");
     assert_eq!(reads_first, [Effect::ReadFile(first)]);
     let (second, _) = pressed(&mut model, "b.rs");
@@ -219,7 +228,7 @@ fn what_is_found_of_a_folder_that_was_removed_is_not_the_next_ones() {
     assert_eq!(model.project(notes).unwrap().name.as_str(), "other");
     model.folders.folders.entry(notes).or_default();
     folders(&mut model, Message::Found(notes, found.clone()));
-    folders(&mut model, Message::Looked(notes, found));
+    folders(&mut model, Message::Looked(notes, Part::Files, found));
     assert!(rows(&model, notes).unwrap().is_empty());
 }
 
@@ -252,7 +261,7 @@ fn drawn(model: &Model) -> Vec<String> {
 fn a_tree_unfolds_and_tells_what_happened_to_its_files() {
     let mut model = crate::testing::world();
     toggle(&mut model);
-    folders(&mut model, Message::LookBegan(HARBOR));
+    folders(&mut model, Message::LookBegan(HARBOR, Part::Files));
     let changed = |path: &'static str, what| Changed {
         path: path.into(),
         was: None,
@@ -277,7 +286,7 @@ fn a_tree_unfolds_and_tells_what_happened_to_its_files() {
     let found = |status: Status| {
         let mut found = listed("", items(&["docs/", "src/", "a.rs", "c.rs"]));
         found.status = Some(Ok(status));
-        ModelMessage::Folders(Message::Looked(HARBOR, found))
+        ModelMessage::Folders(Message::Looked(HARBOR, Part::Files, found))
     };
     update(&mut model, 0, found(status.clone()));
     let folded = ["> docs", "> src", "a.rs M", "b.rs D", "c.rs"];

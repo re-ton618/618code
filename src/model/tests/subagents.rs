@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::{News, Permission, Spent, SubagentOrder, Task};
 use crate::files::Found;
 use crate::model::chrome::{self, Group};
-use crate::model::folders::Message as FolderMessage;
+use crate::model::folders::{Message as FolderMessage, Part};
 use crate::model::settings::{Message as SettingsMessage, RunningSubagents};
 use crate::model::subagents;
 use crate::model::turns;
@@ -285,21 +285,19 @@ fn a_folder_in_sight_is_looked_at_as_one_uses_its_tools() {
         &mut model,
         WindowMessage::SidebarToggled(MAIN, Region::Folder),
     );
-    update(
-        &mut model,
-        0,
-        Message::Folders(FolderMessage::LookBegan(project)),
-    );
+    let seen = [Part::Files, Part::Changes];
     let found = Found {
         folder: model.project(project).unwrap().folder.clone(),
         ..Found::default()
     };
-    update(
-        &mut model,
-        0,
-        Message::Folders(FolderMessage::Looked(project, found)),
-    );
-    assert_eq!(used(&mut model), [Effect::LookAtFolder(project)]);
+    for part in seen {
+        let began = FolderMessage::LookBegan(project, part);
+        update(&mut model, 0, Message::Folders(began));
+        let looked = FolderMessage::Looked(project, part, found.clone());
+        update(&mut model, 0, Message::Folders(looked));
+    }
+    let look = Effect::LookAtFolder(project, seen.into());
+    assert_eq!(used(&mut model), [look]);
 }
 
 #[test]

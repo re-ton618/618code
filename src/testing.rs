@@ -784,6 +784,15 @@ impl Folder {
             .output();
         assert!(done.unwrap().status.success(), "git {args:?}");
     }
+
+    /// A filter for `git` that lets nothing through until there is a file
+    /// `go`, from the root of the repository on. It ends with this process,
+    /// however that ends.
+    #[cfg(unix)]
+    pub(crate) fn filter_until(go: &str) -> String {
+        let test = std::process::id();
+        format!("until [ -e {go} ]; do kill -0 {test} || exit 1; sleep 0.02; done; cat")
+    }
 }
 
 impl Deref for Folder {
