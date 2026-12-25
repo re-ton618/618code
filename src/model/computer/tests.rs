@@ -477,6 +477,23 @@ fn the_files_of_a_message_go_first_and_it_can_be_taken_back_until_then() {
 }
 
 #[test]
+fn a_file_goes_on_its_way_though_a_message_in_another_thread_is_taken_back() {
+    let mut model = there();
+    told(&mut model, [is("thread/2", json!({"status": "running"}))]);
+    let mut sends = |id, file: &str| {
+        let attached = ThreadMessage::Attached(id, vec![file.to_owned().into()]);
+        does(&mut model, attached);
+        send(&mut model, id, "Look.")
+    };
+    assert!(matches!(sends(LOGIN, "/phone/a.png")[..], [Order::Put(..)]));
+    assert_eq!(sends(OPUS, "/phone/b.png"), []);
+    let message = waiting(&model, OPUS)[0].queued.unwrap();
+    let back = ThreadMessage::TakenBack(OPUS, message);
+    assert_eq!(does(&mut model, back), []);
+    assert_eq!(on_its_way(&model), 1);
+}
+
+#[test]
 fn a_message_on_its_way_stays_of_now_as_the_clock_is_set() {
     const LATER: Millis = 3 * 3_600_000;
     let mut model = there();

@@ -235,6 +235,15 @@ impl State {
         }
     }
 
+    /// Takes these off the list. A file that is put there for one is of nothing
+    /// then, and the next may go.
+    fn take_out(&mut self, is: impl FnMut(&mut OnItsWay) -> bool) -> Vec<OnItsWay> {
+        let out: Vec<_> = self.acts.extract_if(.., is).collect();
+        self.puts
+            .take_if(|(_, act, _)| out.iter().any(|of| of.number == *act));
+        out
+    }
+
     pub(super) fn has(&self, id: ThreadId) -> bool {
         self.acts.iter().any(|act| act.thread() == id)
     }
@@ -566,7 +575,7 @@ impl Model {
             return false;
         };
         let is = |act: &mut OnItsWay| act.is_message() && !act.tried && act.thread() == id;
-        let taken: Vec<_> = of.does.acts.extract_if(.., is).collect();
+        let taken = of.does.take_out(is);
         if taken.is_empty() {
             return false;
         }
@@ -575,8 +584,6 @@ impl Model {
             of.does.acts.retain(|act| act.thread() != id);
         }
         of.unkept = true;
-        // Their files are of no act any more.
-        of.does.puts = None;
         self.make_anew(now, id, true);
         self.type_again(id, taken.iter().map(OnItsWay::draft));
         true
@@ -637,10 +644,8 @@ impl Model {
     /// leave the phone yet.
     fn drop_message(&mut self, now: Millis, id: ThreadId, number: u32) {
         if let Some(of) = &mut self.computer {
-            let is =
-                |act: &OnItsWay| !act.tried && act.queued == Some(number) && act.thread() == id;
-            of.does.acts.retain(|act| !is(act));
-            of.does.puts = None;
+            of.does
+                .take_out(|act| !act.tried && act.queued == Some(number) && act.thread() == id);
             of.unkept = true;
             self.make_anew(now, id, true);
         }

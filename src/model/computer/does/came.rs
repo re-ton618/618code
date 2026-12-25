@@ -71,8 +71,7 @@ impl Model {
         let mut refused = vec![act];
         if refused[0].begins.is_some() {
             // What was said after it has no thread to go to.
-            let is = |act: &mut OnItsWay| act.thread() == id;
-            refused.extend(does.acts.extract_if(.., is));
+            refused.extend(does.take_out(|act| act.thread() == id));
         }
         refused.retain(|act| act.text().is_some());
         // What is here of the thread may be what led to that.
