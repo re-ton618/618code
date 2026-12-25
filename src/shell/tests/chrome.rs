@@ -410,8 +410,7 @@ fn a_profile_is_called_what_is_typed_and_never_nothing() {
     app.wait_for("label:Night shift").unwrap();
     // Everything that names it follows.
     app.press("role:tab >> text:Fix login").unwrap();
-    app.wait_for("text:Queue a message for Night shift\u{2026}")
-        .unwrap();
+    app.wait_for("text:Steer Night shift\u{2026}").unwrap();
 
     app.press("role:tab >> text:Settings").unwrap();
     app.clear(field).unwrap();

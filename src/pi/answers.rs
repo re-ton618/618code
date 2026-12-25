@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
+use super::steering::CLEAR;
 use super::{
     COMMANDS, EFFORT, HANDLED, Link, MODEL, PAST, STATE, STOP, commands, history, messages::plain,
     offers,
@@ -58,7 +59,11 @@ impl Link {
                 }
             }
             EFFORT => self.setting = false,
-            STOP => self.stops = self.stops.saturating_sub(1),
+            STOP => {
+                self.stops = self.stops.saturating_sub(1);
+                self.settle(now, tell);
+            }
+            CLEAR => self.cleared(now, data, tell),
             PAST => {
                 self.reads_past = false;
                 self.rests_since = now;
@@ -84,10 +89,20 @@ impl Link {
         if self.left.remove(id) {
             return;
         }
+        if self.steer_answered(now, said, tell) {
+            return;
+        }
         let data = &said["data"];
         let handled = data["disposition"] == "handled";
         if self.sent.as_deref() == Some(id) {
             self.sent = None;
+            if self.steering.stopping {
+                // It began only after the stop.
+                if failed.is_none() && !handled {
+                    self.abort();
+                }
+                return self.settle(now, tell);
+            }
             if std::mem::take(&mut self.late) {
                 if failed.is_none() && !handled {
                     self.abort();

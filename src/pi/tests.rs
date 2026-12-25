@@ -5,6 +5,7 @@ mod extensions;
 mod kept;
 mod replayed;
 mod sessions;
+mod steering;
 
 use std::sync::Arc;
 

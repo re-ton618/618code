@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent::{Command, Event, TurnOutcome};
 use crate::model::field::Message as FieldMessage;
+use crate::model::settings::Sending;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, commands, update};
 
@@ -110,6 +111,7 @@ fn a_paste_opens_in_its_place_or_goes() {
 #[test]
 fn what_waited_comes_back_with_the_pastes_of_each_message() {
     let mut model = crate::testing::world();
+    model.settings.sending = Sending::Queue;
     let texts = ["a", "b", "c"].map(|of| lines(of, 20));
     for (at, text) in texts.iter().enumerate() {
         typed(&mut model, BUSY, &format!("{at}: "));
@@ -215,6 +217,7 @@ fn a_letter_of_the_users_is_never_a_paste() {
 
     // Typed, as a paste that waited comes back.
     let mut model = crate::testing::world();
+    model.settings.sending = Sending::Queue;
     paste(&mut model, BUSY, &log);
     threads(&mut model, ThreadMessage::Sent(BUSY));
     typed(&mut model, BUSY, OWN);

@@ -193,6 +193,8 @@ pub(crate) enum Line {
         id: String,
         text: String,
         files: Vec<String>,
+        /// It is for the turn that runs, if one still does.
+        steers: bool,
     },
 }
 
@@ -457,7 +459,18 @@ fn write(mut stdin: ChildStdin, lines: &Receiver<Line>) {
     for line in lines {
         let mut line = match line {
             Line::Json(line) => line,
-            Line::Prompt { id, text, files } => prompt(&id, text, &files),
+            Line::Prompt {
+                id,
+                text,
+                files,
+                steers,
+            } => {
+                let mut prompt = prompt(&id, text, &files);
+                if steers {
+                    prompt["streamingBehavior"] = "steer".into();
+                }
+                prompt
+            }
         }
         .to_string();
         line.push('\n');
@@ -471,17 +484,14 @@ fn write(mut stdin: ChildStdin, lines: &Receiver<Line>) {
 /// files, which the agent reads itself, are named under it.
 fn prompt(id: &str, mut text: String, files: &[String]) -> Value {
     let mut images = Vec::new();
-    let mut named = Vec::new();
+    let mut others = Vec::new();
     for file in files {
         match image(file) {
             Some(image) => images.push(image),
-            None => named.push(format!("- {file}")),
+            None => others.push(file.as_str()),
         }
     }
-    if !named.is_empty() {
-        let gap = if text.trim().is_empty() { "" } else { "\n\n" };
-        text = format!("{text}{gap}Attached files:\n{}", named.join("\n"));
-    }
+    name(&mut text, &others);
     let mut prompt = json!({ "id": id, "type": "prompt", "message": text });
     if !images.is_empty() {
         prompt["images"] = images.into();
@@ -489,11 +499,40 @@ fn prompt(id: &str, mut text: String, files: &[String]) -> Value {
     prompt
 }
 
-fn image(file: &str) -> Option<Value> {
+/// Names files under a message.
+fn name(text: &mut String, files: &[&str]) {
+    if files.is_empty() {
+        return;
+    }
+    if !text.trim().is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str("Attached files:");
+    for file in files {
+        text.push_str("\n- ");
+        text.push_str(file);
+    }
+}
+
+/// The text of a message as the agent gets it, if its images can be read.
+pub(crate) fn with_files(text: &str, files: &[String]) -> String {
+    let mut text = text.to_owned();
+    let others = files.iter().filter(|file| kind_of(file).is_none());
+    let others: Vec<&str> = others.map(String::as_str).collect();
+    name(&mut text, &others);
+    text
+}
+
+/// Which kind of image the file is, by its name.
+fn kind_of(file: &str) -> Option<&'static str> {
     let extension = Path::new(file).extension()?.to_str()?;
-    let (_, kind) = IMAGES
-        .iter()
-        .find(|(of, _)| extension.eq_ignore_ascii_case(of))?;
+    let mut images = IMAGES.iter();
+    let (_, kind) = images.find(|(of, _)| extension.eq_ignore_ascii_case(of))?;
+    Some(kind)
+}
+
+fn image(file: &str) -> Option<Value> {
+    let kind = kind_of(file)?;
     let bytes = std::fs::read(file)
         .inspect_err(|error| log::warn!("618code: {file} cannot be read: {error}"))
         .ok()?;

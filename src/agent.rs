@@ -6,7 +6,8 @@
 //! [`Agent::permissions`]) and names no agent.
 //!
 //! After a [`Command::Stop`] an agent reports nothing more of the turn it
-//! ended.
+//! ended, unless a message was on its way into that ([`Command::Steer`]): then
+//! the turn ends as the agent says, once it told what became of each.
 
 use std::ops::AddAssign;
 use std::rc::Rc;
@@ -69,6 +70,11 @@ pub(crate) struct RequestId(pub(crate) u32);
 /// A call of a tool. The agent names it, once in a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CallId(pub(crate) u32);
+
+/// A message that is on its way into a turn. The app names it, once in a
+/// thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SteerId(pub(crate) u32);
 
 /// How long the model thinks before it answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
@@ -197,6 +203,17 @@ pub(crate) enum Command {
         files: Vec<SharedString>,
         setup: TurnSetup,
     },
+    /// A message of the user's for the turn that runs, of an agent that can
+    /// take one ([`Ability::Steer`]). What becomes of it is told once:
+    /// [`Event::Steered`] or [`Event::NotSteered`].
+    Steer {
+        message: SteerId,
+        text: SharedString,
+        files: Vec<SharedString>,
+    },
+    /// That message is not to go into the turn, if it is not in it yet. What
+    /// became of it is told as ever.
+    TakeBack(SteerId),
     /// The turn is to end now, whatever it waits for.
     Stop,
     /// The answer to an [`ApprovalRequest`].
@@ -267,6 +284,11 @@ pub(crate) enum Event {
     Slashes(Slashes),
     /// It began a turn by itself: something it left running ended.
     Woke,
+    /// It took the message, which is a part of the turn from here on. After a
+    /// turn that ended it begins one of its own.
+    Steered(SteerId),
+    /// It did not take the message, and will not.
+    NotSteered(SteerId),
     /// What began the turn went to the model in other words, in a message of
     /// this time: a past has it so.
     Reworded {

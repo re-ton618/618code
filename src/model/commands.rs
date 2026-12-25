@@ -12,6 +12,7 @@ use nsh_core::prelude::SharedString;
 
 use super::catalog;
 use super::field::{self, Written};
+use super::steering::Way;
 use super::tabs::{Kind as Tab, Message as TabMessage};
 use super::thread::{Desk, Draft, Thread};
 use super::threads::{self, Message as ThreadMessage};
@@ -210,7 +211,7 @@ impl Model {
                 files,
                 ..Draft::default()
             };
-            return self.send(now, id, draft);
+            return self.send(now, id, draft, Way::Set);
         }
         // As if it were typed there: that opens the menu.
         let written = Written {

@@ -21,6 +21,7 @@ use nsh_core::prelude::SharedString;
 use self::engines::Ready;
 use super::field::{Field, Written, byte_at, units};
 use super::settings::Voice;
+use super::steering::Way;
 use super::tabs::Kind;
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId, select};
 use crate::agent::RequestId;
@@ -77,6 +78,7 @@ struct Sends {
     /// The question that was open as it was sent. The words are no answer to
     /// another, which the user may not have seen.
     answers: Option<RequestId>,
+    way: Way,
 }
 
 #[derive(Debug)]
@@ -528,12 +530,12 @@ impl Model {
             return Vec::new();
         };
         let asks = self.threads.get(&thread).and_then(super::Thread::asks);
-        let sends = capture.sends.map(|sends| sends.answers == asks);
+        let sends = capture.sends.filter(|sends| sends.answers == asks);
         let notice = match error {
             Some(why) => Notice::Failed(why.into()),
             None if words.is_empty() => Notice::Silence(now),
-            None if sends == Some(true) => {
-                return vec![Effect::SendSoon(thread)];
+            None if let Some(Sends { way, .. }) = sends => {
+                return vec![Effect::SendSoon(thread, way)];
             }
             None if capture.long => Notice::Long,
             None => return Vec::new(),
@@ -545,12 +547,12 @@ impl Model {
     /// The thread's message is to be sent: whether it waits for words that
     /// are still to come, and what is to be done for them. One that does not
     /// listen yet is given up.
-    pub(super) fn send_waits(&mut self, thread: ThreadId) -> (bool, Vec<Effect>) {
+    pub(super) fn send_waits(&mut self, thread: ThreadId, way: Way) -> (bool, Vec<Effect>) {
         let answers = self.threads.get(&thread).and_then(super::Thread::asks);
         let mut captures = self.voice.captures.iter_mut();
         match captures.find(|of| of.thread == thread) {
             Some(capture) if capture.stage != Stage::Starting => {
-                capture.sends = Some(Sends { answers });
+                capture.sends = Some(Sends { answers, way });
                 (true, self.finish(thread))
             }
             Some(_) => (false, self.hush(thread)),

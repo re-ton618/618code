@@ -21,7 +21,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent::{
-    Ability, Agent, Command, Millis, Order, Permission, Refused, Report, Slashes, ThreadId,
+    Ability, Agent, Command, Event, Millis, Order, Permission, Refused, Report, Slashes, ThreadId,
     TurnSetup,
 };
 use crate::model::catalog::Catalog;
@@ -185,8 +185,17 @@ impl Agents {
         match agent {
             Some(Agent::Omp) => self.omp.order(now, order, reports),
             Some(Agent::Pi) => self.pi.order(now, order, reports),
-            // One that was told nothing yet has nothing to stop or to leave.
-            None => {}
+            // One that was told nothing yet has nothing to stop or to leave,
+            // nor a turn that could take a message.
+            None => {
+                if let Command::Steer { message, .. } = order.command {
+                    reports.push(Report {
+                        thread,
+                        at: now,
+                        event: Event::NotSteered(message),
+                    });
+                }
+            }
         }
     }
 

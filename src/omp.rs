@@ -25,6 +25,7 @@ pub(crate) mod process;
 mod reading;
 pub(crate) mod sessions;
 pub(crate) mod sound;
+mod steering;
 mod subagents;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,7 @@ use self::asking::{Asked, Awaited};
 use self::calls::{Called, called};
 use self::local::{Local, Room};
 use self::process::{Ends, Frame, Line, Pipe, Programs};
+use self::steering::Steering;
 use self::subagents::{Moment, Subagents};
 use crate::agent::{
     Ability, Agent, Command, Event, Millis, Order, Permission, Report, RequestId, Spent, ThreadId,
@@ -134,6 +136,8 @@ struct Link {
     /// The message that is to be sent once all that is settled.
     waiting: Option<Message>,
     turn: Option<Turn>,
+    /// What was sent for that turn while it runs.
+    steering: Steering,
     /// The command that turn is of, where it is one.
     local: Option<Local>,
     /// It made room, and is asked how much.
@@ -214,6 +218,7 @@ impl Omp {
                         link.calls.clear();
                         link.complaint = None;
                         link.turn = Some(Turn::Prompted(id.clone()));
+                        link.steering = Steering::new(false);
                         let text = commands::worded(&text);
                         link.local = Local::of(&text);
                         link.waiting = Some(Message {
@@ -227,9 +232,26 @@ impl Omp {
                     Err(why) => tell(Event::TurnEnded(TurnOutcome::Failed(why.into()))),
                 }
             }
+            Command::Steer {
+                message,
+                text,
+                files,
+            } => match self.links.get_mut(&thread) {
+                Some(link) => {
+                    let text = commands::worded(&text);
+                    let files = files.iter().map(ToString::to_string).collect();
+                    link.steer(message, text, files, &mut self.numbers, &mut tell);
+                }
+                None => tell(Event::NotSteered(message)),
+            },
+            Command::TakeBack(message) => {
+                if let Some(link) = self.links.get_mut(&thread) {
+                    link.take_back(now, message, &mut tell);
+                }
+            }
             Command::Stop => {
                 if let Some(link) = self.links.get_mut(&thread) {
-                    link.stop(now);
+                    link.stop(now, &mut tell);
                 }
             }
             Command::Decide { request, decision } => {
@@ -258,7 +280,7 @@ impl Omp {
             }
             Command::Leave => {
                 if let Some(link) = self.links.get_mut(&thread) {
-                    link.stop(now);
+                    link.stop(now, &mut tell);
                 }
                 self.links.remove(&thread);
                 self.subagents.remove(&thread);
@@ -298,7 +320,7 @@ impl Omp {
                 }
             }
             Frame::Gone(complaint) => {
-                let link = self.links.remove(&thread).expect("it was there");
+                let mut link = self.links.remove(&thread).expect("it was there");
                 if link.pipe.is_none() {
                     // It was to end, for one with another setup to begin.
                     let why = "The thread's permission changed, which ended it.";
@@ -306,13 +328,19 @@ impl Omp {
                     self.follow(now, thread, link, &mut tell);
                     return;
                 }
-                let why = SharedString::from(link.complaint.unwrap_or(complaint));
+                let why = SharedString::from(link.complaint.take().unwrap_or(complaint));
                 subagents.gone(&TurnOutcome::Failed(why.clone()), &mut tell);
                 if link.wants_past || link.past.is_some() {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if link.turn.is_some() {
-                    tell(Event::TurnEnded(TurnOutcome::Failed(why)));
+                    let outcome = if link.steering.stopping {
+                        TurnOutcome::Stopped
+                    } else {
+                        TurnOutcome::Failed(why)
+                    };
+                    link.gives_up(&mut tell);
+                    tell(Event::TurnEnded(outcome));
                 }
             }
         }
@@ -417,6 +445,7 @@ impl Omp {
             muted: false,
             waiting: None,
             turn: None,
+            steering: Steering::default(),
             local: None,
             room: None,
             wants_past: false,
@@ -431,12 +460,19 @@ impl Omp {
 
     /// Begins the process that `ended` gave way to, with what that was still
     /// to do.
-    fn follow(&mut self, now: Millis, thread: ThreadId, ended: Link, tell: &mut impl FnMut(Event)) {
-        match self.start(now, thread, ended.setup) {
+    fn follow(
+        &mut self,
+        now: Millis,
+        thread: ThreadId,
+        mut ended: Link,
+        tell: &mut impl FnMut(Event),
+    ) {
+        match self.start(now, thread, ended.setup.clone()) {
             Ok(link) => {
                 let link = Link {
                     waiting: ended.waiting,
                     turn: ended.turn,
+                    steering: ended.steering,
                     local: ended.local,
                     wants_past: ended.wants_past,
                     ..link
@@ -449,6 +485,7 @@ impl Omp {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if ended.turn.is_some() {
+                    ended.gives_up(tell);
                     tell(Event::TurnEnded(TurnOutcome::Failed(why)));
                 }
             }
@@ -528,7 +565,7 @@ impl Link {
             self.send(json!({ "id": PAST, "type": "get_entries" }));
         }
         let Some(Message { setup, .. }) = &self.waiting else {
-            return;
+            return self.send_steers();
         };
         let (model, effort) = (setup.model.clone(), setup.effort);
         // With none named it runs OMP's own.
@@ -552,22 +589,36 @@ impl Link {
                 id: message.id,
                 text: message.text,
                 files: message.files,
+                steers: false,
             });
+            self.send_steers();
         }
     }
 
-    fn stop(&mut self, now: Millis) {
-        if self.turn.take().is_none() {
+    fn stop(&mut self, now: Millis, tell: &mut impl FnMut(Event)) {
+        if self.turn.is_none() {
             return;
         }
-        self.asked.clear();
-        (self.local, self.room) = (None, None);
-        self.rests_since = now;
-        // One that was not sent has nothing to be stopped.
-        if self.waiting.take().is_none() {
+        if self.steering.stopping {
+            // Once more: it ends without waiting for OMP to say so.
+            self.steering = Steering::default();
             self.muted = true;
-            self.send(json!({ "id": STOP, "type": "abort" }));
+        } else if self.stops_later() {
+            return;
+        } else {
+            let told = self.gives_up(tell);
+            // One that was not sent has nothing to be stopped.
+            if self.waiting.take().is_none() {
+                self.muted = true;
+                self.send(json!({ "id": STOP, "type": "abort" }));
+            }
+            if told {
+                tell(Event::TurnEnded(TurnOutcome::Stopped));
+            }
         }
+        self.asked.clear();
+        (self.turn, self.local, self.room) = (None, None, None);
+        self.rests_since = now;
     }
 
     /// Takes in what it said.
@@ -606,16 +657,22 @@ impl Link {
                 if self.turn.is_none() {
                     self.calls.clear();
                     self.turn = Some(Turn::Own);
+                    self.steering = Steering::new(true);
                     tell(Event::Woke);
                 }
                 return;
             }
             // What is still said between two turns is of none.
             _ if self.turn.is_none() => return,
+            "message_end" if self.steered(&said["message"], tell) => return,
+            "message_update" | "message_end" | "tool_execution_start" => self.wakes(tell),
             _ => {}
         }
         match kind {
             "prompt_result" => {
+                if self.steer_over(now, &said["id"], said["status"] == "aborted", tell) {
+                    return;
+                }
                 let ours = matches!(&self.turn, Some(Turn::Prompted(id)) if said["id"] == **id);
                 if ours {
                     self.busy = said["sessionSettled"] == false;
@@ -633,7 +690,13 @@ impl Link {
             "agent_end" => {
                 if matches!(self.turn, Some(Turn::Own)) && said["yielded"] != false {
                     let last = said["messages"].as_array().and_then(|all| all.last());
-                    let outcome = last.map_or(TurnOutcome::Finished, outcome);
+                    let outcome = match (last, self.complaint.take()) {
+                        // It was not answered.
+                        (Some(last), Some(why)) if last["role"] == "user" => {
+                            TurnOutcome::Failed(why.into())
+                        }
+                        (last, _) => last.map_or(TurnOutcome::Finished, outcome),
+                    };
                     self.end(now, outcome, tell);
                 }
             }
@@ -668,6 +731,8 @@ impl Link {
                 let to = said["to"].as_str().unwrap_or("another model");
                 tell(Event::Doing(format!("Going on with {to}").into()));
             }
+            // The stop is not what came of it.
+            "tool_execution_end" if self.steering.stopping && said["isError"] == true => {}
             "tool_execution_start"
             | "tool_execution_update"
             | "tool_stream_update"
@@ -682,7 +747,7 @@ impl Link {
     }
 
     fn end(&mut self, now: Millis, outcome: TurnOutcome, tell: &mut impl FnMut(Event)) {
-        if self.ends_later(&outcome) {
+        if self.ends_later(&outcome) || self.ends_after_steers(&outcome, tell) {
             return;
         }
         (self.turn, self.local) = (None, None);
@@ -735,7 +800,7 @@ impl Link {
                     }
                 }
             }
-            STOP => self.muted = false,
+            STOP => self.stopped(now, tell),
             ROOM => self.room_told(now, data, tell),
             PAST => {
                 if !self.past_told(now, failed.is_none(), data, epoch, numbers, tell) {
@@ -750,6 +815,7 @@ impl Link {
             _ => {
                 let ours = matches!(&self.turn, Some(Turn::Prompted(prompt)) if prompt == id);
                 if !ours {
+                    self.steer_answered(now, said, tell);
                     return;
                 }
                 // A failure is told again as the prompt's result, which then

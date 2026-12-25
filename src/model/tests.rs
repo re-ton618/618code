@@ -18,7 +18,7 @@ use super::keybinds::Action;
 use super::layout_text::encode;
 use super::projects::{Message as ProjectMessage, Purpose};
 use super::saved::Work;
-use super::settings::ProfileId;
+use super::settings::{ProfileId, Sending};
 use super::tabs::Message as TabMessage;
 use super::thread::{Draft, Known, UNTITLED};
 use super::threads::Message as ThreadMessage;
@@ -246,7 +246,7 @@ fn unseen(model: &mut Model, mut outcome: Outcome) -> Outcome {
                 let written = update(model, 2_000, Message::Field(written));
                 outcome.effects.extend(unseen(model, written).effects);
             }
-            Effect::SendSoon(thread) => {
+            Effect::SendSoon(thread, _) => {
                 let sent = threads(model, ThreadMessage::Sent(thread));
                 outcome.effects.extend(sent.effects);
             }
@@ -265,6 +265,7 @@ fn say_to(model: &mut Model, thread: ThreadId, text: &str) -> Outcome {
 #[test]
 fn messages_of_a_running_turn_wait_for_its_end_one_by_one() {
     let mut model = model();
+    model.settings.sending = Sending::Queue;
     for text in ["First", "Second", "Third"] {
         assert!(orders(&say_to(&mut model, LOGIN, text)).is_empty());
     }
@@ -283,6 +284,7 @@ fn messages_of_a_running_turn_wait_for_its_end_one_by_one() {
 #[test]
 fn a_stop_ends_the_turn_at_once_and_gives_back_what_waited() {
     let mut model = model();
+    model.settings.sending = Sending::Queue;
     let call = CallId(9_000);
     report(
         &mut model,

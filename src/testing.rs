@@ -2,6 +2,8 @@
 //! state one can be in, and a stand-in for OMP that says what a test has it
 //! say.
 
+pub(crate) mod replay;
+
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fs;

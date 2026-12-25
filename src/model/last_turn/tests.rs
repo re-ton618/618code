@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::{CallId, Event, News, Report};
 use crate::git::{Changed, What};
 use crate::model::folders::{Message as FolderMessage, wanted};
-use crate::model::settings::Settings;
+use crate::model::settings::{Sending, Settings};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::{Message as WindowMessage, Page, Region, Since};
@@ -106,6 +106,7 @@ fn after_a_turn(thread: ThreadId) -> Model {
 #[test]
 fn a_turn_is_noted_as_it_begins_and_ends_and_the_next_one_takes_its_place() {
     let mut model = after_a_turn(NOTES);
+    model.settings.sending = Sending::Queue;
     assert_eq!(trees(&model, NOTES), ("a".into(), Some("b".into())));
     let place = places(&model);
     let told_of = |model: &Model| told(model, NOTES).unwrap();
@@ -141,6 +142,7 @@ fn a_turn_is_noted_as_it_begins_and_ends_and_the_next_one_takes_its_place() {
 #[test]
 fn a_message_that_waited_begins_a_turn_as_the_one_before_ends() {
     let mut model = world();
+    model.settings.sending = Sending::Queue;
     let first = one_note(send(&mut model, NOTES));
     is_noted(&mut model, &first, Ok("a"));
     assert_eq!(send(&mut model, NOTES), []);

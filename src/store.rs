@@ -58,6 +58,7 @@ use crate::editors::Editors;
 use crate::instance::Calls;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::projects::{Message as ProjectMessage, Purpose};
+use crate::model::steering::Way;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
@@ -494,7 +495,7 @@ impl Store {
                 }
                 Effect::FocusSearch(window) => self.search(window).focus(),
                 Effect::FocusComposer(thread) => self.focus_composer(thread),
-                Effect::SendSoon(thread) => self.send_soon(thread),
+                Effect::SendSoon(thread, way) => self.send_soon(thread, way),
                 Effect::Voice(order) => self.order_voice(order),
                 Effect::Capri(order) => self.order_capri(order),
                 Effect::OpenSetup(thread) => {
@@ -541,11 +542,15 @@ impl Store {
         });
     }
 
-    fn send_soon(&self, thread: ThreadId) {
+    fn send_soon(&self, thread: ThreadId, way: Way) {
         let store = *self;
+        let sent = match way {
+            Way::Set => ThreadMessage::Sent(thread),
+            Way::Other => ThreadMessage::SentOther(thread),
+        };
         spawn(async move {
             timer(Duration::ZERO).await;
-            store.dispatch(Message::Threads(ThreadMessage::Sent(thread)));
+            store.dispatch(Message::Threads(sent));
         });
     }
 

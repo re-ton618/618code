@@ -125,6 +125,8 @@ actions! {
     TabRight "Move tab right" Tabs ["third+right", "third+right", "third+l"];
     ToNewWindow "Move tab to a new window" Tabs
         ["mod+shift+n", "mod+shift+n", "mod+shift+n"];
+    SendOther "Send the other way: steer or queue" Threads
+        ["mod+enter", "mod+enter", "mod+enter"];
 }
 
 impl Action {

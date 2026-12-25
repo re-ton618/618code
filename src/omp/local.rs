@@ -11,7 +11,7 @@
 use serde_json::{Value, json};
 
 use super::{Link, ROOM};
-use crate::agent::{Event, MadeRoom, Millis, TurnOutcome, command_in};
+use crate::agent::{Event, MadeRoom, Millis, SKILLS, TurnOutcome, command_in};
 
 /// The commands that go on after they are answered.
 const LONG: [&str; 2] = ["compact", "handoff"];
@@ -49,6 +49,13 @@ impl Local {
             made: None,
             reworded: false,
         })
+    }
+
+    /// Whether OMP carries it out itself, as far as is known: a skill, and
+    /// what became a message, is for the agent.
+    pub(super) fn is_own(&self) -> bool {
+        let (name, _) = command_in(&self.text);
+        !self.reworded && !name.starts_with(SKILLS)
     }
 }
 

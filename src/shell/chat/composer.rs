@@ -12,6 +12,10 @@
 //! typing alone opens it. A message sent leaves it open while it keeps the
 //! keyboard. While one speaks a message it is open too: a microphone never
 //! listens unseen ([`voice`]).
+//!
+//! What is typed while the thread works can go into the turn that runs, or wait
+//! for its end ([`crate::model::steering`]). The cell that sends does what a
+//! mere Enter does; one before it sends the other way.
 
 mod field;
 mod hints;
@@ -30,15 +34,17 @@ use self::strips::{attached, queue};
 use super::compact::{self, compact};
 use super::menus;
 use crate::model::hints as offered;
+use crate::model::keybinds::Action;
 use crate::model::select;
-use crate::model::settings::WhileWorking;
+use crate::model::settings::{Sending, WhileWorking};
+use crate::model::steering;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, Status, ThreadId, commands, subagents, voice as speech};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
+use crate::model::{Message, Model, Status, ThreadId, commands, subagents, voice as speech};
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, keys};
 use crate::shell::{Here, here};
 use crate::store::Composer;
 use crate::theme::CHROME_BORDER_WIDTH;
-use crate::ui::{Icon, Tone, chrome_button, strip};
+use crate::ui::{Icon, Tone, chrome_button, hint, strip};
 
 /// The cells under the field.
 const CELLS_HEIGHT: f32 = 38.0;
@@ -172,6 +178,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .flex_shrink_0()
                         .child(attach_cell(thread))
                         .child(voice::mic_cell(thread))
+                        .child(other_cell(thread))
                         // Under the cell that sends.
                         .child(view().w(px(BAR_CELL_WIDTH)).flex_shrink_0()),
                 ),
@@ -275,7 +282,44 @@ fn attach_cell(thread: ThreadId) -> impl IntoElement {
 enum Sends {
     Nothing,
     Message,
+    /// To a thread that works.
+    While(Sending),
     Stop,
+}
+
+/// Whether there is something to send in the thread.
+fn can_send(model: &Model, thread: ThreadId) -> bool {
+    model.can_send(thread) || speech::can_send(model, thread)
+}
+
+/// How a message to a thread that works goes, and what the cell that sends it
+/// so says of that.
+const fn told(way: Sending) -> (Icon, &'static str, &'static str) {
+    match way {
+        Sending::Steer => (Icon::Steer, "Steer", "Send it into the turn that runs"),
+        Sending::Queue => (Icon::Queue, "Queue", "Send it once the turn ends"),
+    }
+}
+
+/// Sends what is typed the other way than a mere Enter does, where there are
+/// two.
+fn other_cell(thread: ThreadId) -> impl IntoElement {
+    let Here { store, .. } = here();
+    let Composer { written, .. } = store.composer(thread);
+    let other = store.select(move |model| {
+        let ways = steering::ways(model, thread);
+        ways.get(1).copied().filter(|_| can_send(model, thread))
+    });
+    let pressed = store.select(|model| keys(model, Action::SendOther));
+    dynamic(move || {
+        let (icon, label, does) = told(other.get()?);
+        let send = move || {
+            store.dispatch(Message::Threads(ThreadMessage::SentOther(thread)));
+            written.set(false);
+        };
+        let says = move || SharedString::from(format!("{does} \u{b7} {}", pressed.get()));
+        Some(cell(icon, label, Tone::Quiet, send).tooltip(hint(says)))
+    })
 }
 
 /// Sends what is typed; stops the turn that runs while nothing is, unless
@@ -284,8 +328,10 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer { written, .. } = store.composer(thread);
     let sends = store.select(move |model| {
-        if model.can_send(thread) || speech::can_send(model, thread) {
-            Sends::Message
+        if can_send(model, thread) {
+            let ways = steering::ways(model, thread);
+            ways.first()
+                .map_or(Sends::Message, |way| Sends::While(*way))
         } else if model
             .threads
             .get(&thread)
@@ -301,15 +347,23 @@ fn send_cell(thread: ThreadId) -> impl IntoElement {
         let (icon, label, tone) = match sends {
             Sends::Nothing => (Icon::Send, "Send", Tone::Quiet),
             Sends::Message => (Icon::Send, "Send", Tone::Accent),
+            Sends::While(way) => {
+                let (icon, label, _) = told(way);
+                (icon, label, Tone::Accent)
+            }
             Sends::Stop => (Icon::Stop, "Stop", Tone::Danger),
         };
-        cell(icon, label, tone, move || {
+        let cell = cell(icon, label, tone, move || {
             store.dispatch(Message::Threads(match sends {
                 Sends::Stop => ThreadMessage::Stopped(thread),
-                Sends::Message | Sends::Nothing => ThreadMessage::Sent(thread),
+                _ => ThreadMessage::Sent(thread),
             }));
             written.set(false);
-        })
+        });
+        match sends {
+            Sends::While(way) => cell.tooltip(hint(format!("{} \u{b7} Enter", told(way).2))),
+            _ => cell,
+        }
         .into_element()
     })
 }

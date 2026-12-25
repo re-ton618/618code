@@ -41,6 +41,7 @@ fn typed(model: &Model, thread: ThreadId) -> &str {
 #[test]
 fn a_new_thread_takes_the_place_of_the_one_it_is_like() {
     let mut model = model();
+    model.settings.sending = Sending::Queue;
     threads(&mut model, ThreadMessage::EffortChosen(LOGIN, Effort::High));
     threads(
         &mut model,

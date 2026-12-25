@@ -1,19 +1,23 @@
 //! Layout: which sidebars this window has, how a composer is while its
-//! thread works, and how tool calls show.
+//! thread works and which way what it sends goes then, and how tool calls
+//! show.
 
 use nsh_core::prelude::*;
 
 use crate::model::keybinds::Action;
-use crate::model::settings::{Message as SettingsMessage, ToolDensity, WhileWorking};
+use crate::model::settings::{Message as SettingsMessage, Sending, ToolDensity, WhileWorking};
 use crate::model::windows::Region;
 use crate::model::{Message, select};
+use crate::shell::parts::keys;
 use crate::shell::{Here, here};
-use crate::ui::{choice, label_column_row, section_title};
+use crate::ui::{choice, label_column_row, section_title, strip};
 
 pub(super) fn page() -> View {
     let Here { store, window } = here();
     let composer = store.select(|model| model.settings.composer);
     let tools = store.select(|model| model.settings.tools);
+    let sending = store.select(|model| model.settings.sending);
+    let other = store.select(|model| keys(model, Action::SendOther));
     let shown = move |name, region, action| {
         let shows = store.select(move |model| select::shows_sidebar(model, window, region));
         label_column_row(name).children([("Shown", true), ("Hidden", false)].map(
@@ -55,4 +59,21 @@ pub(super) fn page() -> View {
                 )
             })),
         )
+        .child(
+            label_column_row("While it works").children(Sending::ALL.map(|of| {
+                choice(
+                    of.label(),
+                    move || sending.get() == of,
+                    move || send(SettingsMessage::SendingChosen(of)),
+                )
+            })),
+        )
+        .child(strip(move || {
+            let other = other.get();
+            SharedString::from(format!(
+                "A message to a thread that works goes into the turn that runs (steer), or waits \
+                 for the end of it (queue). {other} sends one the other way. Commands, and \
+                 messages after you changed the model, effort or permission, always wait."
+            ))
+        }))
 }

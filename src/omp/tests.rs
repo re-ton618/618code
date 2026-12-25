@@ -2,7 +2,9 @@
 //! which is as OMP 19.8 says it.
 
 mod local;
+mod replayed;
 mod sessions;
+mod steering;
 mod subagents;
 
 use std::sync::Arc;
@@ -177,6 +179,7 @@ fn a_message_goes_out_once_its_process_is_ready_and_its_result_ends_the_turn() {
         id: id.clone(),
         text,
         files,
+        steers: false,
     };
     assert_eq!(told, [sent]);
 

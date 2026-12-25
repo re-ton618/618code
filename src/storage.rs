@@ -12,7 +12,7 @@ use crate::model::capri::talk::Talk;
 use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
-    Alerts, Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Server, Settings,
+    Alerts, Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Sending, Server, Settings,
     ToolDensity, Voice, WhenClosed, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
@@ -48,6 +48,7 @@ struct SavedSettings {
     #[serde(default = "yes")]
     stay_awake: bool,
     alerts: Alerts,
+    sending: Sending,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -166,6 +167,7 @@ pub(crate) fn load_settings() -> Settings {
         when_closed: saved.when_closed,
         stay_awake: saved.stay_awake,
         alerts: saved.alerts,
+        sending: saved.sending,
     }
 }
 
@@ -214,6 +216,7 @@ pub(crate) fn save_settings(settings: &Settings) {
             when_closed: settings.when_closed,
             stay_awake: settings.stay_awake,
             alerts: settings.alerts,
+            sending: settings.sending,
         },
     );
 }

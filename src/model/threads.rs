@@ -5,6 +5,7 @@ use nsh_core::prelude::SharedString;
 
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
+use super::steering::Way;
 use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
 use super::thread::{Desk, Draft, Known, Setup, Thread};
@@ -35,14 +36,22 @@ pub(crate) enum Message {
     /// The file at this place is not.
     Detached(ThreadId, usize),
     /// What is typed goes to the agent: now, as the answer it waits for, or
-    /// once its turn ends. A command of the app's own is carried out.
+    /// into the turn that runs or after it, as Settings has it. A command of
+    /// the app's own is carried out.
     Sent(ThreadId),
+    /// The same, but the other way where a turn runs ([`super::steering`]).
+    SentOther(ThreadId),
     /// The same, with this in place of what is typed, which stays: a
     /// starting point of an empty thread, or what a turn that failed was
     /// told.
     Prompted(ThreadId, Draft),
     /// The queued message of this number is not to be sent.
     Unqueued(ThreadId, u32),
+    /// It is to go into the turn that runs.
+    QueuedSteered(ThreadId, u32),
+    /// The message of this number, which is on its way into the turn, is not
+    /// to be sent after all.
+    TakenBack(ThreadId, u32),
     Stopped(ThreadId),
     Decided {
         thread: ThreadId,
@@ -113,45 +122,17 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             }
             vec![Effect::SaveWork]
         }
-        Message::Sent(id) => {
-            // The app's own are not for the agent, and need not wait.
-            if model.can_send(id)
-                && let Some((name, rest)) = commands::own(model, id)
-            {
-                if let Some(desk) = model.desk_mut(id) {
-                    desk.draft.files = desk.draft.take().files;
-                }
-                return model.run(now, id, &name, &rest).into();
-            }
-            let (waits, mut effects) = model.send_waits(id);
-            if waits {
-                return effects.into();
-            }
-            if !model.can_send(id) {
-                return if effects.is_empty() {
-                    Reach::Nothing.into()
-                } else {
-                    effects.into()
-                };
-            }
-            if let Some(effect) = model.tell(id) {
-                effects.push(effect);
-                return effects.into();
-            }
-            let Some(desk) = model.desk_mut(id) else {
-                return Reach::Nothing.into();
-            };
-            let draft = desk.draft.take();
-            effects.extend(model.send(now, id, draft));
-            effects
-        }
-        Message::Prompted(id, draft) => model.send(now, id, draft),
+        Message::Sent(id) => return model.sent(now, id, Way::Set),
+        Message::SentOther(id) => return model.sent(now, id, Way::Other),
+        Message::Prompted(id, draft) => model.send(now, id, draft, Way::Set),
         Message::Unqueued(id, number) => {
             if let Some(thread) = model.threads.get_mut(&id) {
                 thread.queue.retain(|queued| queued.id != number);
             }
             Vec::new()
         }
+        Message::QueuedSteered(id, number) => model.steer_queued(now, id, number),
+        Message::TakenBack(id, number) => model.take_back(id, number),
         Message::Stopped(id) => model.stop(now, id),
         Message::Decided {
             thread: id,
@@ -238,6 +219,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::Archived(id) => {
             let mut effects = model.stop(now, id);
+            // Nobody waits for what was on its way.
+            effects.extend(model.stop(now, id));
             let Some(thread) = model.threads.get_mut(&id) else {
                 return Reach::Nothing.into();
             };
@@ -281,6 +264,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 continue;
             }
             Event::ModelNamed(selector) => {
+                if let Some((runs_on, _)) = of.runs_on.as_mut().filter(|(of, _)| of.is_empty()) {
+                    runs_on.clone_from(&selector);
+                }
                 if of.desk.setup.model.is_empty() {
                     of.desk.setup.model = selector;
                     reach = Reach::Model;
@@ -314,6 +300,22 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
+            // Of these it is told after the end of a turn too.
+            Event::Steered(message) => {
+                if of.steered(at, message) {
+                    reach = Reach::Model;
+                    effects.push(Effect::SaveWork);
+                }
+                continue;
+            }
+            Event::NotSteered(message) => {
+                of.not_steered(message);
+                of.stopped();
+                reach = Reach::Model;
+                effects.push(Effect::SaveWork);
+                effects.extend(model.go_on(at, thread));
+                continue;
+            }
             // They may work on while the thread's own agent rests.
             Event::Subagent { name, news } => {
                 if news == News::Used {
@@ -345,9 +347,11 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                         effects.push(Effect::AskUsage);
                     }
                 }
-                if finished {
+                // What was sent after a stop goes on after it.
+                let stopped = ended && of.stopped();
+                if finished || stopped {
                     effects.extend(model.go_on(at, thread));
-                } else if ended {
+                } else if ended && !of.stopping {
                     of.unqueue_all();
                 }
                 if changes {
@@ -420,8 +424,49 @@ impl Model {
         })
     }
 
-    pub(super) fn send(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Vec<Effect> {
+    /// What is typed for the thread is to go this way, where a turn runs.
+    fn sent(&mut self, now: Millis, id: ThreadId, way: Way) -> Outcome {
+        // The app's own are not for the agent, and need not wait.
+        if self.can_send(id)
+            && let Some((name, rest)) = commands::own(self, id)
+        {
+            if let Some(desk) = self.desk_mut(id) {
+                desk.draft.files = desk.draft.take().files;
+            }
+            return self.run(now, id, &name, &rest).into();
+        }
+        let (waits, mut effects) = self.send_waits(id, way);
+        if waits {
+            return effects.into();
+        }
+        if !self.can_send(id) {
+            return if effects.is_empty() {
+                Reach::Nothing.into()
+            } else {
+                effects.into()
+            };
+        }
+        if let Some(effect) = self.tell(id) {
+            effects.push(effect);
+            return effects.into();
+        }
+        let Some(desk) = self.desk_mut(id) else {
+            return Reach::Nothing.into();
+        };
+        let draft = desk.draft.take();
+        effects.extend(self.send(now, id, draft, way));
+        effects.into()
+    }
+
+    pub(super) fn send(
+        &mut self,
+        now: Millis,
+        id: ThreadId,
+        draft: Draft,
+        way: Way,
+    ) -> Vec<Effect> {
         let mut effects = Vec::new();
+        let steers = self.steers(id, &draft, way);
         let Some(thread) = self.threads.get_mut(&id) else {
             return effects;
         };
@@ -437,6 +482,8 @@ impl Model {
                 thread.replied(request, text.clone());
                 effects.push(order(id, Command::Reply { request, text }));
             }
+        } else if steers {
+            effects.extend(self.steer(now, id, draft));
         } else {
             thread.enqueue(draft);
             effects.extend(self.go_on(now, id));
@@ -452,6 +499,7 @@ impl Model {
         let thread = self.threads.get_mut(&id)?;
         thread.prompted(now, text.clone(), files.clone());
         thread.runs_with = Some(setup.permission);
+        thread.runs_on = Some((setup.model.clone(), setup.effort));
         Some(order(id, Command::Prompt { text, files, setup }))
     }
 
@@ -505,6 +553,9 @@ impl Model {
     /// Ends the thread's turn at once; what the agent still tells of it is
     /// passed over. What waited to be sent goes back to the composer:
     /// nothing runs after a stop, and nothing typed is lost.
+    ///
+    /// Only where a message is on its way into the turn it ends once the agent
+    /// told whether it has that; or at once as well, stopped once more.
     pub(super) fn stop(&mut self, now: Millis, id: ThreadId) -> Vec<Effect> {
         self.keep_words(id);
         let Some(thread) = self.threads.get_mut(&id) else {
@@ -513,7 +564,15 @@ impl Model {
         if !thread.status.in_turn() {
             return Vec::new();
         }
+        if !thread.stopping && !thread.steered.is_empty() {
+            thread.stopping = true;
+            thread.doing = "Stopping".into();
+            thread.unqueue_all();
+            return vec![order(id, Command::Stop), Effect::SaveWork];
+        }
+        thread.stopping = false;
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
+        thread.type_again();
         let project = thread.desk.project;
         let mut effects = if let Some(parent) = &thread.parent {
             let (of, stop) = (parent.thread, parent.order(SubagentOrder::Stop));

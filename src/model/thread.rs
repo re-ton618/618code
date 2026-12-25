@@ -12,6 +12,7 @@ use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, Entry
 use super::pasted::Paste;
 use super::recall::Recalled;
 use super::settings::{Profile, ProfileId, Settings};
+use super::steering::Steered;
 use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
@@ -185,7 +186,14 @@ pub(crate) struct Thread {
     /// The permission its agent was last given, if it was told anything yet.
     /// Another takes a new process.
     pub(super) runs_with: Option<Permission>,
+    /// The model and the effort of the last message.
+    pub(super) runs_on: Option<(SharedString, Effort)>,
     pub(crate) queue: Vec<Queued>,
+    /// What is on its way into the turn that runs, as it was sent.
+    pub(crate) steered: Vec<Steered>,
+    /// The user stopped the turn while something was: it ends once the agent
+    /// told what became of that.
+    pub(super) stopping: bool,
     next_queued: u32,
     /// The messages that went to the model in other words, by when: the
     /// agent keeps only those.
@@ -223,7 +231,10 @@ impl Thread {
             muted: false,
             desk,
             runs_with: None,
+            runs_on: None,
             queue: Vec::new(),
+            steered: Vec::new(),
+            stopping: false,
             next_queued: 0,
             typed: BTreeMap::new(),
             not_taken: None,
@@ -251,7 +262,10 @@ impl Thread {
 
     /// Nothing of its own keeps what waits to be sent.
     pub(crate) fn can_go_on(&self) -> bool {
-        !self.status.in_turn() && self.known != Known::Reading
+        !self.status.in_turn()
+            && self.known != Known::Reading
+            && self.steered.is_empty()
+            && !self.stopping
     }
 
     /// Takes in what was said before this run of the app.
@@ -336,28 +350,64 @@ impl Thread {
         self.changed_at = at;
     }
 
-    pub(super) fn enqueue(&mut self, draft: Draft) {
+    /// The user's message is a part of the turn that goes on.
+    pub(super) fn said_meanwhile(
+        &mut self,
+        at: Millis,
+        text: SharedString,
+        files: Vec<SharedString>,
+    ) {
+        self.conversation.push(at, EntryKind::User { text, files });
+        self.go_on("Working");
+    }
+
+    /// Gives a message that is to be sent its number.
+    pub(super) fn number(&mut self, draft: Draft) -> Queued {
         self.next_queued += 1;
-        self.queue.push(Queued {
+        Queued {
             id: self.next_queued,
             draft,
-        });
+        }
+    }
+
+    pub(super) fn enqueue(&mut self, draft: Draft) {
+        let queued = self.number(draft);
+        self.queue.push(queued);
     }
 
     /// What waited to be sent goes back to the composer, before what is
     /// typed there.
     pub(super) fn unqueue_all(&mut self) {
-        if self.queue.is_empty() {
+        let waited = std::mem::take(&mut self.queue);
+        self.type_before(waited);
+    }
+
+    /// The same for what was on its way into the turn.
+    pub(super) fn type_again(&mut self) {
+        let steered = std::mem::take(&mut self.steered);
+        let wanted = steered.into_iter().filter(|of| !of.taken_back);
+        self.type_before(wanted.map(|of| of.message).collect());
+    }
+
+    fn type_before(&mut self, messages: Vec<Queued>) {
+        if messages.is_empty() {
             return;
         }
         let typed = std::mem::take(&mut self.desk.draft);
-        let waited = self.queue.drain(..).map(|queued| queued.draft);
-        self.desk.draft = Draft::join(waited, typed);
+        let messages = messages.into_iter().map(|message| message.draft);
+        self.desk.draft = Draft::join(messages, typed);
     }
 
-    /// What the user said last, to be sent again.
+    /// What the user began the last turn with, to be sent again. What they
+    /// said while it went on is known to the agent.
     pub(super) fn last_message(&self) -> Option<Draft> {
-        let mut entries = self.conversation.iter().rev();
+        let entries = || self.conversation.iter().rev();
+        let is_end = |entry: &Entry| matches!(entry.kind, EntryKind::TurnEnd { .. });
+        let of_turn = entries()
+            .skip_while(|(_, entry)| is_end(entry))
+            .take_while(|(_, entry)| !is_end(entry));
+        let first = of_turn.filter(|(_, entry)| entry.kind.is_users()).last();
+        let mut entries = first.into_iter().chain(entries());
         entries.find_map(|(_, entry)| match &entry.kind {
             EntryKind::User { text, files } => Some(Draft {
                 text: text.to_string(),
@@ -440,6 +490,9 @@ impl Thread {
     /// It is at `doing`, but while something else it asked still waits for
     /// the user: that is what it does then.
     fn go_on(&mut self, doing: impl Into<SharedString>) {
+        if self.stopping {
+            return;
+        }
         let awaited = self
             .awaited()
             .and_then(|entry| self.conversation.get(entry))
@@ -567,6 +620,8 @@ impl Thread {
             | Event::Remembered(_)
             | Event::Slashes(_)
             | Event::Woke
+            | Event::Steered(_)
+            | Event::NotSteered(_)
             | Event::Subagent { .. } => {
                 return Reach::Nothing;
             }

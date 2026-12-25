@@ -64,7 +64,7 @@ impl Thread {
     }
 
     /// Something else begins: the thought or the message before it is whole.
-    pub(super) fn close_text(&mut self, at: Millis) {
+    pub(in crate::model) fn close_text(&mut self, at: Millis) {
         let open = |kind: &EntryKind| {
             matches!(
                 kind,

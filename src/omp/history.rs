@@ -14,6 +14,19 @@ use crate::agent::{CallId, Event, MadeRoom, Millis, Past, TurnOutcome};
 pub(super) const SUMMARY: &str = "compactionSummary";
 const SUMMED_UP: &str = "compaction";
 
+/// What OMP notes beside the messages: that a tool begins to run, and what came
+/// of one that was left running.
+const NOTED: &str = "custom";
+const BEGAN: &str = "tool_execution_start";
+const CAME: &str = "job_result";
+
+/// What a tool that printed nothing says as it is stopped.
+const ABORTED: &str = "[aborted]";
+
+/// How soon after a turn's last word something has to come to be a part of it:
+/// OMP adds what waits for that in a few milliseconds, and else goes to rest.
+const AT_ONCE: Millis = 50;
+
 /// What a conversation tells.
 pub(super) struct Told {
     pub(super) past: Vec<Past>,
@@ -40,27 +53,53 @@ pub(super) fn past<'a>(
     let mut rested = false;
     let mut woken = None;
     let mut calls = Vec::new();
+    // When each began to run, and those of the turn that were left running.
+    let mut ran_from: HashMap<&str, Millis> = HashMap::new();
+    let mut left: HashMap<&str, CallId> = HashMap::new();
     let mut at = 0;
-    for message in messages {
+    let messages: Vec<&Value> = messages.into_iter().collect();
+    for (place, &message) in messages.iter().enumerate() {
         at = time(message).map_or(at, |time| time - epoch);
         let mut event = |at, event| past.push(Past::Event { at, event });
         let role = match message["type"].as_str() {
             Some("custom_message") => Some("custom"),
             Some(SUMMED_UP) => Some(SUMMARY),
+            Some(NOTED) => message["customType"].as_str(),
             _ => message["role"].as_str(),
         };
         match role {
+            Some(BEGAN) => {
+                let id = message["data"]["toolCallId"].as_str().unwrap_or_default();
+                ran_from.insert(id, at);
+            }
+            // Of the turn that left it running, while that goes on.
+            Some(CAME) if !rested => {
+                let id = message["data"]["toolCallId"].as_str().unwrap_or_default();
+                if let Some(call) = left.remove(id) {
+                    let output = tools::output(&message["data"]["result"]);
+                    event(at, Event::ToolOutput { call, output });
+                }
+            }
             // What an agent says in the user's place is not the user's; a
             // skill the user asked for is.
             Some(role @ ("user" | "custom"))
                 if message["attribution"] != "agent"
                     && (role == "user" || message["customType"] == "skill-prompt") =>
             {
-                // What is said while it works ends nothing.
-                if message["steering"] != true
-                    && let Some((at, outcome)) = ending.take()
-                {
-                    event(at, Event::TurnEnded(outcome));
+                // What is said while it works ends nothing. A skill has no mark
+                // for that, but came before the thing ahead of it was done.
+                let in_turn = |(ended, _): &(Millis, _)| at < *ended || (at == *ended && !rested);
+                let steers = message["steering"] == true
+                    || (role == "custom" && ending.as_ref().is_some_and(in_turn));
+                let ended = ending.take();
+                let mut until = at;
+                if let Some((ended, outcome)) = ended {
+                    if steers {
+                        until = at.max(ended);
+                    } else {
+                        event(ended, Event::TurnEnded(outcome));
+                        left.clear();
+                    }
                 }
                 let mut text = match message["details"]["prompt"].as_str() {
                     Some(typed) => typed.to_owned(),
@@ -77,7 +116,7 @@ pub(super) fn past<'a>(
                     at,
                     text: text.into(),
                 });
-                ending = Some((at, TurnOutcome::Stopped));
+                ending = Some((until, TurnOutcome::Stopped));
                 (rested, woken) = (false, None);
             }
             // Whether the user asked for it is not kept: it is of the turn
@@ -102,7 +141,13 @@ pub(super) fn past<'a>(
             // word. OMP's own reminders are of the role `developer`: they
             // come before it is done.
             Some("custom" | "user") if rested && message["steering"] != true => {
-                woken.get_or_insert(at);
+                // What was there as it finished kept it going.
+                let at_once = |(ended, _): &(Millis, _)| at - ended < AT_ONCE;
+                if woken.is_none() && ending.as_ref().is_some_and(at_once) {
+                    rested = false;
+                } else {
+                    woken.get_or_insert(at);
+                }
             }
             Some("assistant") => {
                 // What woke it may have waited a while for it to begin.
@@ -111,6 +156,7 @@ pub(super) fn past<'a>(
                 {
                     event(ended, Event::TurnEnded(outcome));
                     event(at, Event::Woke);
+                    left.clear();
                 }
                 for block in message["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {
@@ -145,7 +191,10 @@ pub(super) fn past<'a>(
                     event(at, Event::Spent(spent));
                 }
                 let took = message["duration"].as_f64().unwrap_or_default();
-                ending = Some((at + took as Millis, outcome(message)));
+                // One that was cut off has only when that was.
+                let done = message["completedAt"].as_i64().map(|done| done - epoch);
+                let done = done.unwrap_or(at + took as Millis);
+                ending = Some((done, outcome(message)));
                 rested = message["stopReason"] != "toolUse";
             }
             Some("toolResult") => {
@@ -169,12 +218,25 @@ pub(super) fn past<'a>(
                 if let Some(tool) = tools::known(&tool, &message["details"], folder) {
                     event(at, Event::ToolChanged { call, tool });
                 }
-                let output = tools::output(message);
-                event(at, Event::ToolOutput { call, output });
+                let mut output = tools::output(message);
                 let succeeded = message["isError"] != true;
+                if !succeeded && is_cut_off(message, &messages[place + 1..]) {
+                    if output == ABORTED {
+                        output.clear();
+                    }
+                    event(at, Event::ToolOutput { call, output });
+                    continue;
+                }
+                event(at, Event::ToolOutput { call, output });
                 // How long it ran, without the time it waited to be allowed.
                 let ran = message["details"]["wallTimeMs"].as_f64();
-                let until = ran.map_or(at, |ran| began + ran as Millis);
+                let id = message["toolCallId"].as_str().unwrap_or_default();
+                let ran = ran.map(|ran| ran as Millis);
+                let ran = ran.or_else(|| Some(at - ran_from.get(id)?));
+                let until = ran.map_or(at, |ran| began + ran);
+                if message["details"]["async"]["state"] == "running" {
+                    left.insert(id, call);
+                }
                 event(until, Event::ToolEnded { call, succeeded });
                 // OMP adds what lacks after it was cut off, once it is
                 // back: a call that failed with nothing more to tell. That
@@ -211,12 +273,22 @@ pub(super) fn past<'a>(
     }
 }
 
+/// Whether the turn was stopped while the call ran that `result` is of: only
+/// other results, and what the user said meanwhile, come before OMP says so.
+fn is_cut_off(result: &Value, after: &[&Value]) -> bool {
+    let known = result["details"].as_object();
+    let next = after.iter().find(|message| message["role"] == "assistant");
+    known.is_some_and(serde_json::Map::is_empty)
+        && next.is_some_and(|message| message["stopReason"] == "aborted")
+}
+
 /// What an entry of a transcript is to [`past`], if anything: the message in
 /// it, or itself where it is what woke the agent, or a summary.
 pub(super) fn message(entry: &Value) -> Option<&Value> {
     match entry["type"].as_str() {
         Some("message") => Some(&entry["message"]),
         Some("custom_message" | SUMMED_UP) => Some(entry),
+        Some(NOTED) if [BEGAN, CAME].iter().any(|of| entry["customType"] == **of) => Some(entry),
         _ => None,
     }
 }

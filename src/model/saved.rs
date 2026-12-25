@@ -167,9 +167,12 @@ impl Model {
                 setup,
                 project,
             } = &thread.desk;
-            // It would be gone with the app.
-            let not_taken = thread.not_taken.iter().cloned();
-            let draft = Draft::join(not_taken, draft.clone());
+            // They would be gone with the app.
+            let steered = thread.steered.iter().filter(|of| !of.taken_back);
+            let waiting = steered.map(|of| &of.message).chain(&thread.queue);
+            let waiting = waiting.map(|message| &message.draft);
+            let unsent = thread.not_taken.iter().chain(waiting).cloned();
+            let draft = Draft::join(unsent, draft.clone());
             SavedThread {
                 id: thread.id.0,
                 title: thread.title.to_string(),

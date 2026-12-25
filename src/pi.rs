@@ -30,6 +30,7 @@ mod history;
 mod messages;
 pub(crate) mod offers;
 pub(crate) mod sessions;
+mod steering;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -43,6 +44,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use self::asking::Asked;
 use self::messages::{asked, made_room, outcome, plain, spent, spent_on};
+use self::steering::Steering;
 use crate::agent::{
     Ability, Agent, CallId, Command, Effort, Event, Millis, Order, Permission, Report, RequestId,
     Spent, ThreadId, Tool, TurnOutcome, TurnSetup, command_in,
@@ -122,6 +124,8 @@ struct Link {
     /// It works on something, whoever began that.
     runs: bool,
     turn: Option<Turn>,
+    /// What was sent for that turn while it runs.
+    steering: Steering,
     /// It is to be asked for the past, or was.
     wants_past: bool,
     reads_past: bool,
@@ -210,6 +214,7 @@ impl Pi {
                 match self.link(now, thread, &setup) {
                     Ok(link) => {
                         link.calls.clear();
+                        link.steering = Steering::default();
                         link.turn = Some(Turn {
                             prompt: Some(id.clone()),
                             typed: text.to_string(),
@@ -231,9 +236,26 @@ impl Pi {
                     }
                 }
             }
+            Command::Steer {
+                message,
+                text,
+                files,
+            } => match self.links.get_mut(&thread) {
+                Some(link) => {
+                    let files = files.iter().map(ToString::to_string).collect();
+                    let numbers = &mut self.numbers;
+                    link.steer(message, text.to_string(), files, numbers, &mut tell);
+                }
+                None => tell(Event::NotSteered(message)),
+            },
+            Command::TakeBack(message) => {
+                if let Some(link) = self.links.get_mut(&thread) {
+                    link.take_back(now, message, &mut tell);
+                }
+            }
             Command::Stop => {
                 if let Some(link) = self.links.get_mut(&thread) {
-                    link.stop(now);
+                    link.stop(now, &mut tell);
                 }
             }
             Command::Reply { request, text } => {
@@ -245,7 +267,7 @@ impl Pi {
             Command::Decide { .. } | Command::Subagent { .. } => {}
             Command::Leave => {
                 if let Some(mut link) = self.links.remove(&thread) {
-                    link.stop(now);
+                    link.stop(now, &mut tell);
                 }
             }
         }
@@ -271,7 +293,7 @@ impl Pi {
                 link.said(now, &said, self.epoch, &mut self.numbers, &mut tell);
             }
             Frame::Gone(complaint) => {
-                let link = self.links.remove(&thread).expect("it was there");
+                let mut link = self.links.remove(&thread).expect("it was there");
                 let why = SharedString::from(plain(&complaint));
                 if link.wants_past || link.reads_past {
                     tell(Event::Remembered(Err(why.clone())));
@@ -280,7 +302,13 @@ impl Pi {
                     if link.waiting.is_some() || (link.sent.is_some() && !link.runs) {
                         tell(Event::NotTaken);
                     }
-                    tell(Event::TurnEnded(TurnOutcome::Failed(why)));
+                    let outcome = if link.steering.stopping {
+                        TurnOutcome::Stopped
+                    } else {
+                        TurnOutcome::Failed(why)
+                    };
+                    link.gives_up(&mut tell);
+                    tell(Event::TurnEnded(outcome));
                 }
             }
         }
@@ -358,6 +386,7 @@ impl Pi {
             left: HashSet::new(),
             runs: false,
             turn: None,
+            steering: Steering::default(),
             wants_past: false,
             reads_past: false,
             blank: Some(String::new()),
@@ -390,7 +419,7 @@ impl Link {
 
     /// What it says now is of a turn that was stopped.
     fn is_muted(&self) -> bool {
-        self.stops > 0 || self.late
+        (self.stops > 0 && !self.steering.stopping) || self.late
     }
 
     /// A command of an extension may ask and tell something now: that of the
@@ -418,7 +447,7 @@ impl Link {
             self.send(json!({ "id": PAST, "type": "get_entries" }));
         }
         let Some(message) = self.waiting.take() else {
-            return;
+            return self.send_steers();
         };
         // With no model named it runs Pi's own.
         if !message.model.is_empty() && message.model != self.model {
@@ -448,18 +477,30 @@ impl Link {
                 id: message.id,
                 text: message.text,
                 files: message.files,
+                steers: false,
             });
+            self.send_steers();
         }
     }
 
-    fn stop(&mut self, now: Millis) {
+    fn stop(&mut self, now: Millis, tell: &mut impl FnMut(Event)) {
+        let again = self.steering.stopping;
+        if again {
+            // Once more: it ends without waiting for Pi to say so.
+            self.steering = Steering::default();
+        } else if self.stops_later() {
+            return;
+        }
         let Some(turn) = self.turn.take() else {
             return;
         };
         self.cancel_all();
         self.rests_since = now;
+        if self.gives_up(tell) {
+            tell(Event::TurnEnded(TurnOutcome::Stopped));
+        }
         // One that was not sent has nothing to be stopped.
-        if self.waiting.take().is_some() {
+        if again || self.waiting.take().is_some() {
             return;
         }
         self.abort();
@@ -556,17 +597,17 @@ impl Link {
             "message_end" => {
                 let message = &said["message"];
                 match message["role"].as_str() {
+                    Some("user") if turn.given || turn.prompt.is_none() => {
+                        self.steered(message, epoch, tell);
+                    }
                     Some("user") => {
                         let given = asked(&message["content"]);
                         // The names of files go under what was typed.
                         let same = given.strip_prefix(&turn.typed).is_some_and(|more| {
                             more.is_empty() || more.trim_start().starts_with("Attached files:")
                         });
-                        if !std::mem::replace(&mut turn.given, true)
-                            && turn.prompt.is_some()
-                            && !same
-                            && let Some(at) = message["timestamp"].as_i64()
-                        {
+                        turn.given = true;
+                        if !same && let Some(at) = message["timestamp"].as_i64() {
                             tell(Event::Reworded { at: at - epoch });
                         }
                     }
@@ -591,6 +632,8 @@ impl Link {
                     _ => {}
                 }
             }
+            // The stop is not what came of it.
+            "tool_execution_end" if self.steering.stopping && said["isError"] == true => {}
             // What a script calls is told by what the script prints: a past
             // does not have what came of each.
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end"
@@ -622,6 +665,9 @@ impl Link {
     }
 
     fn end(&mut self, now: Millis, outcome: TurnOutcome, tell: &mut impl FnMut(Event)) {
+        if self.ends_after_steers(&outcome, tell) {
+            return;
+        }
         self.turn = None;
         self.cancel_all();
         self.rests_since = now;

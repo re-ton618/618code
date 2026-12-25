@@ -99,7 +99,10 @@ fn messages(thread: &Thread) -> impl Iterator<Item = Cow<'_, str>> {
         EntryKind::User { text, .. } => Some(Cow::Borrowed(text.as_str())),
         _ => None,
     });
-    let waiting = thread.queue.iter().map(|queued| queued.draft.whole());
+    let steered = thread.steered.iter().map(|of| &of.message);
+    let mut waiting: Vec<_> = steered.chain(&thread.queue).collect();
+    waiting.sort_by_key(|message| message.id);
+    let waiting = waiting.into_iter().map(|message| message.draft.whole());
     said.chain(waiting).filter(|text| !text.trim().is_empty())
 }
 

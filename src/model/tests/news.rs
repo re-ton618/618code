@@ -185,6 +185,7 @@ fn a_turn_the_user_stopped_or_that_goes_on_is_no_news() {
     world.does(Message::Threads(ThreadMessage::Stopped(LOGIN)));
     assert!(world.after(60_000).is_empty());
 
+    world.model.settings.sending = crate::model::settings::Sending::Queue;
     // A message waits for the end of the turn.
     say(&mut world.model, LOGIN, "Go on");
     say(&mut world.model, LOGIN, "And then this");

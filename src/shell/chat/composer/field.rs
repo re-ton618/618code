@@ -5,6 +5,8 @@ use nsh_core::prelude::*;
 
 use crate::model::field::{Field, Message as FieldMessage};
 use crate::model::select;
+use crate::model::settings::Sending;
+use crate::model::steering;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
 use crate::model::{Message, Status, ThreadId};
@@ -41,22 +43,22 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
             return format!("Tell {} something\u{2026}", handed.title);
         }
         let name = select::called(model, thread);
+        let answers = select::status(model, thread) == Status::AwaitsAnswer;
+        let way = steering::ways(model, thread).first().copied();
         if narrow.get() {
-            let short = match select::status(model, thread) {
-                Status::AwaitsAnswer => "Answer\u{2026}",
-                Status::Running | Status::AwaitsApproval => "Queue a message\u{2026}",
-                Status::Idle | Status::Done | Status::Failed { .. } => "Message\u{2026}",
+            let short = match way {
+                _ if answers => "Answer\u{2026}",
+                Some(Sending::Steer) => "Steer\u{2026}",
+                Some(Sending::Queue) => "Queue a message\u{2026}",
+                None => "Message\u{2026}",
             };
             return short.to_owned();
         }
-        match select::status(model, thread) {
-            Status::AwaitsAnswer => format!("Answer {name}\u{2026}"),
-            Status::Running | Status::AwaitsApproval => {
-                format!("Queue a message for {name}\u{2026}")
-            }
-            Status::Idle | Status::Done | Status::Failed { .. } => {
-                format!("Message {name}\u{2026}")
-            }
+        match way {
+            _ if answers => format!("Answer {name}\u{2026}"),
+            Some(Sending::Steer) => format!("Steer {name}\u{2026}"),
+            Some(Sending::Queue) => format!("Queue a message for {name}\u{2026}"),
+            None => format!("Message {name}\u{2026}"),
         }
     });
     // What is offered for what is typed goes by the caret, and so does what

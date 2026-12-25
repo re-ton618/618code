@@ -6,9 +6,10 @@ use nsh_core::prelude::*;
 
 use super::pastes;
 use crate::format;
-use crate::model::thread::{Draft, Queued};
+use crate::model::steering;
+use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::{Message, ThreadId};
+use crate::model::{Message, Model, ThreadId};
 use crate::shell::chat::compact::one_line;
 use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here};
@@ -20,34 +21,111 @@ pub(super) const STRIP_HEIGHT: f32 = 28.0;
 pub(super) const STRIP_TEXT_SIZE: f32 = 11.0;
 pub(super) const STRIP_GAP: f32 = 8.0;
 const TAG_SIZE: f32 = 9.0;
-/// "NEXT" and "THEN" take the same room, with what is around them.
-const TAG_WIDTH: f32 = 46.0;
+/// All tags take the same room, with what is around them.
+const TAG_WIDTH: f32 = 50.0;
 const TAG_SPACING: f32 = 0.8;
 pub(super) const REMOVE_ICON_SIZE: f32 = 10.0;
 /// The most messages that show waiting; the rest scroll.
 const MOST_QUEUED: f32 = 4.0;
 const FILE_WIDTH: f32 = 180.0;
 
-/// The messages that wait for the turn to end, the next one first.
+/// A message that is sent, and not said yet.
+#[derive(Clone, PartialEq)]
+struct Waits {
+    number: u32,
+    says: SharedString,
+    how: How,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// It is on its way into the turn that runs, or is to be taken back.
+    Steers { taken_back: bool },
+    /// It waits for its end. It is the `next` one, and could go into the turn.
+    Queued { next: bool, can_steer: bool },
+}
+
+fn waiting(model: &Model, thread: ThreadId) -> Vec<Waits> {
+    let Some(of) = model.threads.get(&thread) else {
+        return Vec::new();
+    };
+    let steered = of.steered.iter().map(|steered| Waits {
+        number: steered.message.id,
+        says: says(&steered.message.draft),
+        how: How::Steers {
+            taken_back: steered.taken_back,
+        },
+    });
+    let queued = of.queue.iter().enumerate().map(|(at, queued)| Waits {
+        number: queued.id,
+        says: says(&queued.draft),
+        how: How::Queued {
+            next: at == 0,
+            can_steer: steering::queued_can_steer(model, thread, queued.id),
+        },
+    });
+    steered.chain(queued).collect()
+}
+
+/// The messages on their way into the turn, and those that wait for its end,
+/// the next one first.
 pub(super) fn queue(thread: ThreadId) -> AnyElement {
     let Here { store, .. } = here();
-    let waiting = store.select(move |model| {
-        model
-            .threads
-            .get(&thread)
-            .map(|thread| {
-                let row = |queued: &Queued| (queued.id, says(&queued.draft));
-                thread.queue.iter().map(row).collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    });
+    let waiting = store.select(move |model| waiting(model, thread));
     let some = computed(move || waiting.with(|waiting| !waiting.is_empty()));
-    let row = move |queued: ReadSignal<(u32, SharedString)>, at: ReadSignal<usize>| {
-        let unqueue = move || {
-            let (id, _) = queued.get_untracked();
-            store.dispatch(Message::Threads(ThreadMessage::Unqueued(thread, id)));
+    let row = move |waits: ReadSignal<Waits>, _: ReadSignal<usize>| {
+        let how = computed(move || waits.get().how);
+        let send = move |message| store.dispatch(Message::Threads(message));
+        let cell = |icon, label, tone, on_press: Box<dyn Fn()>| {
+            chrome_button(icon, REMOVE_ICON_SIZE, label, tone, on_press)
+                .w(px(BAR_CELL_WIDTH))
+                .border_l_1()
+                .border_color(move || theme().border)
         };
-        let tag = move || if at.get() == 0 { "NEXT" } else { "THEN" };
+        let tag = move || match how.get() {
+            How::Steers { .. } => "STEER",
+            How::Queued { next: true, .. } => "NEXT",
+            How::Queued { next: false, .. } => "THEN",
+        };
+        let number = waits.get_untracked().number;
+        let cells = move || {
+            let how = how.get();
+            let cells: Vec<AnyElement> = match how {
+                How::Steers { taken_back } => {
+                    let where_it_is = if taken_back {
+                        "Taking it back"
+                    } else {
+                        "On its way"
+                    };
+                    let told = text(where_it_is)
+                        .text_size(px(STRIP_TEXT_SIZE))
+                        .number_of_lines(1)
+                        .flex_shrink_0()
+                        .px(px(PADDING_X))
+                        .text_color(tokens::text_faint);
+                    let take_back = move || send(ThreadMessage::TakenBack(thread, number));
+                    let back = cell(Icon::Close, "Take back", Tone::Danger, Box::new(take_back));
+                    vec![told.into_element(), back.into_element()]
+                }
+                How::Queued { can_steer, .. } => {
+                    let steer = can_steer.then(|| {
+                        let steer = move || send(ThreadMessage::QueuedSteered(thread, number));
+                        cell(Icon::Steer, "Steer now", Tone::Quiet, Box::new(steer))
+                            .tooltip(hint("Send it into the turn that runs"))
+                            .into_element()
+                    });
+                    let unqueue = move || send(ThreadMessage::Unqueued(thread, number));
+                    let remove = cell(Icon::Close, "Remove", Tone::Danger, Box::new(unqueue));
+                    steer.into_iter().chain([remove.into_element()]).collect()
+                }
+            };
+            view()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .flex_shrink_0()
+                .children(cells)
+        };
         view()
             .w_full()
             .h(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
@@ -65,33 +143,22 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                     .text_color(tokens::text_faint),
             )
             .child(
-                text(move || queued.get().1)
+                text(move || waits.get().says)
                     .flex_1()
                     .min_w(px(0.0))
                     .text_size(px(STRIP_TEXT_SIZE))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground)
-                    .tooltip(hint(move || queued.get().1)),
+                    .tooltip(hint(move || waits.get().says)),
             )
-            .child(
-                chrome_button(
-                    Icon::Close,
-                    REMOVE_ICON_SIZE,
-                    "Remove",
-                    Tone::Danger,
-                    unqueue,
-                )
-                .w(px(BAR_CELL_WIDTH))
-                .border_l_1()
-                .border_color(move || theme().border),
-            )
+            .child(dynamic(cells))
     };
     when(some, move || {
         scroll()
             .w_full()
             .flex_shrink_0()
             .max_h(px(MOST_QUEUED * (STRIP_HEIGHT + CHROME_BORDER_WIDTH)))
-            .child(each(waiting, |(id, _): &(u32, SharedString)| *id, row))
+            .child(each(waiting, |waits: &Waits| waits.number, row))
     })
     .into_element()
 }

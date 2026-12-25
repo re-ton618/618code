@@ -210,10 +210,12 @@ pub(super) fn past(
     past
 }
 
-/// Whether nothing but other results come before the turn is cut off.
+/// Whether nothing but other results, and what the user said meanwhile, come
+/// before the turn is cut off.
 fn is_cut_off(after: &[&Value]) -> bool {
     let mut messages = after.iter().map(|entry| &entry["message"]);
-    let next = messages.find(|message| message["role"] != "toolResult");
+    let next =
+        messages.find(|message| message["role"] != "toolResult" && message["role"] != "user");
     next.is_some_and(|message| message["stopReason"] == "aborted")
 }
 

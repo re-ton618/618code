@@ -11,11 +11,11 @@ use crate::storage::{LAYOUT_KEY, SETTINGS_KEY};
 
 /// The app with the tabs of these threads open, the first in front.
 pub(super) fn open(threads: &[u32]) -> Headless {
-    open_with(threads, "compact")
+    open_with(threads, "")
 }
 
-/// The same, with composers that are so while their threads work.
-fn open_with(threads: &[u32], composer: &str) -> Headless {
+/// The same, with these `settings`.
+fn open_with(threads: &[u32], settings: &str) -> Headless {
     let tabs: Vec<_> = threads.iter().map(|id| format!("thread-{id}")).collect();
     let layout = format!(
         r#"{{"windows":[{{"id":0,"layout":"h(t({}))","focus":"{}","sidebar":{{"shown":false,"share":0.18}}}}]}}"#,
@@ -23,7 +23,7 @@ fn open_with(threads: &[u32], composer: &str) -> Headless {
             .replacen(&tabs[0], &format!("{}*", tabs[0]), 1),
         tabs[0],
     );
-    let settings = format!(r#"{{"working_composer":"{composer}"}}"#);
+    let settings = format!("{{{settings}}}");
     start(MemoryStorage::new([
         (LAYOUT_KEY.to_owned(), layout),
         (SETTINGS_KEY.to_owned(), settings),
@@ -99,10 +99,11 @@ fn a_chat_goes_on_in_a_window_of_its_own() {
 #[test]
 fn messages_queue_in_either_composer_and_can_be_taken_out() {
     for composer in ["compact", "full"] {
-        let mut app = open_with(&[1], composer);
+        let settings = format!(r#""working_composer":"{composer}","sending":"queue""#);
+        let mut app = open_with(&[1], &settings);
         for text in ["Then the docs", "Then the changelog"] {
             app.type_text("label:Message", text).unwrap();
-            app.press("label:Send").unwrap();
+            app.press("label:Queue").unwrap();
             app.wait_for(&format!("text:{text}")).unwrap();
         }
         // The field is empty again: the cell stops the turn.
@@ -123,6 +124,28 @@ fn messages_queue_in_either_composer_and_can_be_taken_out() {
             "{composer}"
         );
     }
+}
+
+#[test]
+fn a_message_to_a_thread_that_works_goes_either_way() {
+    let mut app = open(&[1]);
+    // Nothing is typed: there is only the stop.
+    app.wait_for("label:Stop").unwrap();
+    assert_eq!(count(&app, "label:Queue") + count(&app, "label:Steer"), 0);
+    app.type_text("label:Message", "Then the docs").unwrap();
+    app.wait_for("label:Steer").unwrap();
+    app.press("label:Queue").unwrap();
+    app.wait_for("text:NEXT").unwrap();
+    app.type_text("label:Message", "Then the changelog")
+        .unwrap();
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:THEN").unwrap();
+    assert_eq!(count(&app, "label:Steer now"), 2);
+
+    // A command is for the agent itself, and waits.
+    app.type_text("label:Message", "/compact").unwrap();
+    app.wait_for("label:Queue").unwrap();
+    assert_eq!(count(&app, "label:Steer"), 0);
 }
 
 #[test]
@@ -154,7 +177,7 @@ fn a_composer_makes_room_while_its_thread_works_and_opens_when_used() {
     // the keyboard. Left, it folds to the line that tells what waits.
     app.type_text("label:Message", "And the docs").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
-    assert!(bounds(&app, "label:Send").size.height.0 > small);
+    assert!(bounds(&app, "label:Steer").size.height.0 > small);
     app.submit("label:Message").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
     assert!(
@@ -183,7 +206,7 @@ fn a_composer_never_opens_over_the_answers_of_an_approval() {
     let small = bounds(&app, "label:Stop").size.height;
     app.type_text("label:Message", "And then the MP3s").unwrap();
     seconds(&mut app, 1);
-    assert!(bounds(&app, "label:Send").size.height > small);
+    assert!(bounds(&app, "label:Steer").size.height > small);
     // A press there reaches the cell: nothing is over it.
     app.press("label:Allow once").unwrap();
     gone(&mut app, "label:Allow once");
@@ -191,7 +214,7 @@ fn a_composer_never_opens_over_the_answers_of_an_approval() {
 
 #[test]
 fn a_composer_that_is_always_whole_leaves_the_conversation_to_say_it_works() {
-    let mut app = open_with(&[1], "full");
+    let mut app = open_with(&[1], r#""working_composer":"full""#);
     app.wait_for("label:Stop").unwrap();
     let whole = bounds(&app, "label:Stop").size.height;
     app.wait_for("label:Working").unwrap();

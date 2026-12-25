@@ -139,6 +139,28 @@ impl WhenClosed {
     }
 }
 
+/// What becomes of a message to a thread that works ([`super::steering`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Sending {
+    /// It goes into the turn that runs, where the agent can take it.
+    #[default]
+    Steer,
+    /// It goes out after it.
+    Queue,
+}
+
+impl Sending {
+    pub(crate) const ALL: [Self; 2] = [Self::Steer, Self::Queue];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Steer => "Steer",
+            Self::Queue => "Queue",
+        }
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -256,6 +278,7 @@ pub(crate) struct Settings {
     /// The computer does not go to sleep while an agent works.
     pub(crate) stay_awake: bool,
     pub(crate) alerts: Alerts,
+    pub(crate) sending: Sending,
 }
 
 impl Default for Settings {
@@ -282,6 +305,7 @@ impl Default for Settings {
             when_closed: WhenClosed::default(),
             stay_awake: true,
             alerts: Alerts::default(),
+            sending: Sending::default(),
         }
     }
 }
@@ -324,6 +348,7 @@ pub(crate) enum Message {
     WhenClosedChosen(WhenClosed),
     StayAwakeChosen(bool),
     AlertsChosen(Alerts),
+    SendingChosen(Sending),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -431,6 +456,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::AlertsChosen(alerts) => {
             settings.alerts = alerts;
+            vec![Effect::SaveSettings]
+        }
+        Message::SendingChosen(sending) => {
+            settings.sending = sending;
             vec![Effect::SaveSettings]
         }
     };

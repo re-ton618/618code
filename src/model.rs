@@ -53,6 +53,7 @@ pub(crate) mod saved;
 pub(crate) mod search;
 pub(crate) mod select;
 pub(crate) mod settings;
+pub(crate) mod steering;
 pub(crate) mod subagents;
 pub(crate) mod tabs;
 pub(crate) mod terminals;
@@ -206,9 +207,9 @@ pub(crate) enum Effect {
     FocusSearch(WindowId),
     /// Gives the keyboard to the composer of the thread.
     FocusComposer(ThreadId),
-    /// Says [`threads::Message::Sent`] of the thread once its field shows
-    /// what is in the draft: it would not hear that it is empty again.
-    SendSoon(ThreadId),
+    /// Sends the thread's message this way once its field shows what is in
+    /// the draft: it would not hear that it is empty again.
+    SendSoon(ThreadId, steering::Way),
     /// Tells what hears the microphone.
     Voice(voice::Order),
     /// Tells what thinks and speaks for Capri.

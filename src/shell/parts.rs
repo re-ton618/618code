@@ -3,7 +3,8 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::model::Status;
+use crate::model::keybinds::{APPLE, Action, OS};
+use crate::model::{Model, Status};
 use crate::theme as tokens;
 use crate::ui::Icon;
 
@@ -23,6 +24,12 @@ pub(super) const STRIP_HEIGHT: f32 = 32.0;
 /// The room of a status mark, and the square in it of a thread that works.
 pub(super) const MARK_SIZE: f32 = 12.0;
 const SQUARE_SIZE: f32 = 6.0;
+
+/// The keys of `action`, as they are written.
+pub(super) fn keys(model: &Model, action: Action) -> SharedString {
+    let keys = model.settings.keybinds.keystroke(action);
+    keys.map_or_else(SharedString::default, |keys| keys.label(OS, APPLE).into())
+}
 
 /// The mark of a thread's status, as wide for each so that titles line up:
 /// a live square while it runs, a warning while it waits for the user, a

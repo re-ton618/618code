@@ -266,6 +266,13 @@ fn tell(to: &mut String, model: &Model, now: Millis, thread: &Thread) {
             let _ = writeln!(to, "- {}", subagents::task_line(model, id));
         }
     }
+    if !thread.steered.is_empty() {
+        let _ = writeln!(
+            to,
+            "{} messages of his are on their way into what it does now.",
+            thread.steered.len()
+        );
+    }
     if !thread.queue.is_empty() {
         let _ = writeln!(
             to,
