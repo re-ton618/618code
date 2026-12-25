@@ -39,6 +39,7 @@ mod open_tab;
 mod parts;
 mod settings;
 mod sidebar;
+mod stuck;
 mod tab_strip;
 mod terminals;
 #[cfg(test)]
@@ -50,6 +51,7 @@ mod usage;
 mod window_frame;
 mod workspace;
 
+pub(crate) use stuck::stuck;
 pub(crate) use tray::tray;
 
 use nsh_base::{ResizablePanelElement, h_resizable, resizable_panel, theme};

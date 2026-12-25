@@ -15,6 +15,7 @@ pub(super) fn page() -> View {
     let send = move |message| store.dispatch(Message::Settings(message));
     let when_closed = store.select(|model| model.settings.when_closed);
     let stay_awake = store.select(|model| model.settings.stay_awake);
+    let unreached = store.peek(|model| model.background.unreached);
     let page = view()
         .w_full()
         .child(section_title("When the window closes"))
@@ -26,10 +27,17 @@ pub(super) fn page() -> View {
             )
         })))
         .child(
-            strip(format!(
-                "Without a window, agents and terminals go on. The tray icon opens it again, and \
-                 so does starting {TITLE}. Quit in the File menu ends it all."
-            ))
+            strip(if unreached {
+                format!(
+                    "Nothing could open the window again here, as the folder {TITLE} keeps its \
+                     data in does not allow it: it quits with its window."
+                )
+            } else {
+                format!(
+                    "Without a window, agents and terminals go on. The tray icon opens it again, \
+                     and so does starting {TITLE}. Quit in the File menu ends it all."
+                )
+            })
             .border_b_1()
             .border_color(move || nsh_base::theme().border),
         );

@@ -29,11 +29,11 @@ pub(super) fn leaving() -> impl IntoElement {
     let open = computed(move || own.state().is_some());
     dynamic(move || {
         let asks = asks.get().filter(|_| open.get());
-        asks.map(|asks| panel(asks).into_element())
+        asks.map(|asks| question(asks).into_element())
     })
 }
 
-fn panel(asks: Asks) -> impl IntoElement {
+fn question(asks: Asks) -> impl IntoElement {
     let Here { store, .. } = here();
     let answer = move |choice| {
         store.dispatch(Message::Background(BackgroundMessage::Answered(choice)));
@@ -62,48 +62,59 @@ fn panel(asks: Asks) -> impl IntoElement {
                 cell(accent_button("Quit", quit)),
             ],
         };
-        view()
+        let cells = cells.into_iter().map(IntoElement::into_element).collect();
+        panel(title, move || says(asks, at_work.get()), cells)
             .w(move || px(width.get()))
             .max_h(move || px(height.get()))
-            .bg(move || theme().popover)
-            .border_1()
-            .border_color(move || theme().border)
-            .child(
-                view()
-                    .w_full()
-                    .p(px(PADDING))
-                    .gap(px(GAP))
-                    .child(
-                        text(title)
-                            .text_size(px(TITLE_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(move || theme().foreground),
-                    )
-                    .child(
-                        text(move || says(asks, at_work.get()))
-                            .text_size(px(TEXT_SIZE))
-                            .line_height(nsh_core::LineHeight::Multiple(1.5))
-                            .text_color(move || theme().muted_foreground),
-                    ),
-            )
-            .child(
-                view()
-                    .w_full()
-                    .h(px(ROW_HEIGHT))
-                    .flex_shrink_0()
-                    .flex_row()
-                    .border_t_1()
-                    .border_color(move || theme().border)
-                    .child(view().flex_1())
-                    .children(cells),
-            )
     };
     window_panel(title, stay, (MAX_WIDTH, MAX_HEIGHT), body)
 }
 
+/// The panel of a question: what is asked, what `says` more of it, and a row
+/// of the `cells` that answer it.
+pub(super) fn panel(
+    title: &'static str,
+    says: impl Fn() -> SharedString + 'static,
+    cells: Vec<AnyElement>,
+) -> View {
+    view()
+        .bg(move || theme().popover)
+        .border_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .w_full()
+                .p(px(PADDING))
+                .gap(px(GAP))
+                .child(
+                    text(title)
+                        .text_size(px(TITLE_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(says)
+                        .text_size(px(TEXT_SIZE))
+                        .line_height(nsh_core::LineHeight::Multiple(1.5))
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .flex_shrink_0()
+                .flex_row()
+                .border_t_1()
+                .border_color(move || theme().border)
+                .child(view().flex_1())
+                .children(cells),
+        )
+}
+
 /// A cell of the row, with its left edge. The keyboard begins on one, so its
 /// ring is inside it, clear of what is beside it.
-fn cell(button: ButtonElement) -> ButtonElement {
+pub(super) fn cell(button: ButtonElement) -> ButtonElement {
     edged(button).focus_visible(|s| s.outline_offset(px(-1.0)))
 }
 

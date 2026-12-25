@@ -1,5 +1,6 @@
 //! The app without a window: as the main one closes, all of them go and the
-//! app goes on, unless the user set it otherwise. The windows are kept as
+//! app goes on, unless the user set it otherwise or nothing could bring it
+//! back. The windows are kept as
 //! they were and are made anew as something is to be in front again: the
 //! tray's icon, a later start of the app, or whatever else brings a window
 //! there ([`super::update`]).
@@ -14,6 +15,9 @@ use super::{Effect, Millis, Model, Outcome, Reach, Status, WindowId, subagents};
 pub(crate) struct State {
     /// The windows are closed, and the app goes on.
     pub(super) away: bool,
+    /// No later start of the app can reach this one: without a window it
+    /// could not be had back.
+    pub(crate) unreached: bool,
     /// What the user is asked, and in which window.
     asks: Option<(WindowId, Asks)>,
 }
@@ -52,6 +56,7 @@ pub(crate) enum Choice {
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
+        Message::Closing if model.background.unreached => model.quit(Some(WindowId::MAIN)),
         Message::Closing => match model.settings.when_closed {
             WhenClosed::GoOn => model.leave(),
             WhenClosed::Ask => {
@@ -84,10 +89,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 impl Model {
     /// The windows close, and the app goes on without them.
     fn leave(&mut self) -> Vec<Effect> {
-        self.background = State {
-            away: true,
-            asks: None,
-        };
+        self.background.away = true;
+        self.background.asks = None;
         self.opening = None;
         self.windows.has_keyboard(None);
         self.terminals.leave_all();

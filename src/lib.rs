@@ -49,33 +49,45 @@ pub(crate) struct Computer {
 }
 
 /// The app's root, as the last run left it. Where one runs on the same data
-/// already, that one opens its window and this one ends.
+/// already, that one opens its window and this one ends, or is asked about
+/// if the other hangs.
 #[component]
 pub fn App() -> impl IntoElement {
     // Before anything is read: what the one before it keeps last is there
     // once that is gone.
-    let claim = match data_dir() {
-        Some(data) => {
-            let claim = instance::claim(&data);
-            if awake::CAN && matches!(claim, instance::Claim::Ours(_)) {
-                omp::power::leave_to_app(&data);
-            }
-            claim
-        }
-        None => instance::Claim::Ours(tokio::sync::mpsc::unbounded_channel().1),
+    let Some(data) = data_dir() else {
+        return begin(instance::Ours::unreached()).into_element();
     };
-    let calls = match claim {
-        instance::Claim::Ours(calls) => calls,
+    match instance::claim(&data) {
+        instance::Claim::Ours(ours) => begin(ours).into_element(),
         instance::Claim::Theirs => {
             quit();
-            return view().into_element();
+            view().into_element()
         }
         instance::Claim::Stuck => {
             log::error!("618code: it runs already, and does not answer");
-            quit();
-            return view().into_element();
+            let ours = stored(None);
+            let taken = signal(false);
+            let stuck = move || {
+                shell::stuck(data.clone(), move |of| {
+                    ours.replace(Some(of));
+                    taken.set(true);
+                })
+            };
+            when(taken, move || ours.replace(None).map(begin))
+                .otherwise(stuck)
+                .into_element()
         }
-    };
+    }
+}
+
+/// The app, once its data is its own.
+fn begin(ours: instance::Ours) -> impl IntoElement {
+    if awake::CAN
+        && let Some(data) = data_dir()
+    {
+        omp::power::leave_to_app(&data);
+    }
     let layout = storage::load_layout();
     let epoch = store::Store::epoch();
     let mut model = model::Model::new(
@@ -85,6 +97,7 @@ pub fn App() -> impl IntoElement {
         layout.as_ref(),
     );
     model.capri.talk = storage::load_talk(epoch);
+    model.background.unreached = !ours.reached;
     root(
         model,
         epoch,
@@ -98,9 +111,8 @@ pub fn App() -> impl IntoElement {
                 data: data_dir(),
             },
         },
-        calls,
+        ours.calls,
     )
-    .into_element()
 }
 
 /// The store, which draws the app in its theme, and a window for each that

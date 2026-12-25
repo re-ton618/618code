@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! <data folder>/running/        only the user can go in
-//!     lock                      held by the app that runs
+//!     lock                      held by the app that runs, with its pid
 //!     socket                    what it can be told over
 //! ```
 //!
@@ -24,14 +24,15 @@
 //! < {"ok":false,"error":"unknown variant `dance`, expected `open`"}
 //! ```
 //!
-//! An app that ends answers nothing, so who asks knows that nobody took it
-//! in.
+//! A line has a megabyte at the most. An app that ends answers nothing, so
+//! who asks knows that nobody took it in. One that hangs answers nothing
+//! either: the user is asked whether to end it ([`end`]).
 //!
 //! Windows has the lock and no socket: there the tray's icon is the way back
 //! to a window.
 
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -50,6 +51,13 @@ const SOCKET: &str = "socket";
 /// about to end, and how often it looks.
 const PATIENCE: Duration = Duration::from_secs(15);
 const AGAIN: Duration = Duration::from_millis(100);
+/// How long one that was told to end has to do so by itself, and then how
+/// long the system may take to end it.
+const LEAVES: Duration = Duration::from_secs(3);
+const ENDS: Duration = Duration::from_secs(5);
+/// The longest line that is read, in bytes.
+#[cfg(unix)]
+const LONGEST: u64 = 1024 * 1024;
 /// How long an answer may take.
 #[cfg(unix)]
 const ANSWERS: Duration = Duration::from_secs(5);
@@ -68,6 +76,16 @@ struct Answer {
     ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+impl Answer {
+    #[cfg(unix)]
+    fn refused(why: &dyn std::fmt::Display) -> Self {
+        Self {
+            ok: false,
+            error: Some(why.to_string()),
+        }
+    }
 }
 
 /// Something the app was asked for. Dropped, it goes without an answer.
@@ -90,10 +108,29 @@ impl Call {
 /// What the app hears of later ones.
 pub(crate) type Calls = UnboundedReceiver<Call>;
 
+/// The data folder is this app's, until its process ends.
+pub(crate) struct Ours {
+    pub(crate) calls: Calls,
+    /// A later start can have it open its window. Else that would find no
+    /// app, or one it cannot talk to.
+    pub(crate) reached: bool,
+}
+
+impl Ours {
+    /// It could not be made sure of. That is no reason not to start: nothing
+    /// can be kept there either.
+    pub(crate) fn unreached() -> Self {
+        let (_, calls) = unbounded_channel();
+        Self {
+            calls,
+            reached: false,
+        }
+    }
+}
+
 /// Whose the data folder is.
 pub(crate) enum Claim {
-    /// This app's, until its process ends.
-    Ours(Calls),
+    Ours(Ours),
     /// That of one that runs, which opens its window.
     Theirs,
     /// That of one that runs and does not answer.
@@ -107,7 +144,16 @@ static HELD: OnceLock<File> = OnceLock::new();
 /// Takes the data folder `data` for this process or, where another app has
 /// it, has that one open its window. It waits for one that is about to end.
 pub(crate) fn claim(data: &Path) -> Claim {
-    let (claim, lock) = claim_within(data, PATIENCE);
+    keep(claim_within(data, PATIENCE, true))
+}
+
+/// Ends the app that has the data folder and hangs, and takes it. It waits
+/// for that.
+pub(crate) fn end(data: &Path) -> Claim {
+    keep(end_first(data))
+}
+
+fn keep((claim, lock): (Claim, Option<File>)) -> Claim {
     if let Some(lock) = lock {
         // A second app in one process would have found it locked.
         let _ = HELD.set(lock);
@@ -115,41 +161,82 @@ pub(crate) fn claim(data: &Path) -> Claim {
     claim
 }
 
-fn claim_within(data: &Path, patience: Duration) -> (Claim, Option<File>) {
+/// Tries for as long as `patience` and, where it `asks`, has the one that
+/// has the folder open its window.
+fn claim_within(data: &Path, patience: Duration, asks: bool) -> (Claim, Option<File>) {
     let folder = data.join(FOLDER);
-    let (tell, calls) = unbounded_channel();
     let lock = match open_lock(&folder) {
         Ok(lock) => lock,
-        // Nothing can be kept there either. It is no reason not to start.
         Err(error) => {
             log::error!("618code: {} cannot be locked: {error}", folder.display());
-            return (Claim::Ours(calls), None);
+            return (Claim::Ours(Ours::unreached()), None);
         }
     };
     let began = Instant::now();
     loop {
         match lock.try_lock() {
             Ok(()) => {
-                if let Err(error) = listen(&folder, tell) {
+                let (tell, calls) = unbounded_channel();
+                let listens = sign(&lock).and_then(|()| listen(&folder, tell));
+                if let Err(error) = &listens {
                     log::error!("618code: a later start cannot reach this one: {error}");
                 }
-                return (Claim::Ours(calls), Some(lock));
+                let reached = listens.is_ok();
+                return (Claim::Ours(Ours { calls, reached }), Some(lock));
             }
             Err(TryLockError::Error(error)) => {
                 log::error!("618code: {} cannot be locked: {error}", folder.display());
-                return (Claim::Ours(calls), None);
+                return (Claim::Ours(Ours::unreached()), None);
             }
             Err(TryLockError::WouldBlock) => {}
         }
-        match ask(&folder, &Request::Open) {
-            Ok(()) => return (Claim::Theirs, None),
-            Err(error) => log::debug!("618code: the one that runs does not answer: {error}"),
+        if asks {
+            match ask(&folder, &Request::Open) {
+                Ok(()) => return (Claim::Theirs, None),
+                Err(error) => log::debug!("618code: the one that runs does not answer: {error}"),
+            }
         }
         if began.elapsed() >= patience {
             return (Claim::Stuck, None);
         }
         std::thread::sleep(AGAIN);
     }
+}
+
+/// Writes in the lock whose it is.
+fn sign(mut lock: &File) -> io::Result<()> {
+    lock.set_len(0)?;
+    write!(lock, "{}", std::process::id())
+}
+
+/// It is told to end, which has it save what it can, and is ended where it
+/// does not hear that.
+#[cfg(unix)]
+fn end_first(data: &Path) -> (Claim, Option<File>) {
+    use rustix::process::{Pid, Signal, kill_process};
+    for (signal, patience) in [(Signal::TERM, LEAVES), (Signal::KILL, ENDS)] {
+        // Read anew: another may have the folder by now.
+        let pid = fs::read_to_string(data.join(FOLDER).join(LOCK))
+            .ok()
+            .and_then(|pid| Pid::from_raw(pid.parse().ok()?));
+        let Some(pid) = pid.filter(|pid| pid.as_raw_nonzero().get() > 1) else {
+            log::error!("618code: nothing tells which process has the data folder");
+            break;
+        };
+        if let Err(error) = kill_process(pid, signal) {
+            log::warn!("618code: the one that runs cannot be ended: {error}");
+        }
+        let taken = claim_within(data, patience, false);
+        if !matches!(taken.0, Claim::Stuck) {
+            return taken;
+        }
+    }
+    (Claim::Stuck, None)
+}
+
+#[cfg(not(unix))]
+fn end_first(_: &Path) -> (Claim, Option<File>) {
+    (Claim::Stuck, None)
 }
 
 fn open_lock(folder: &Path) -> io::Result<File> {
@@ -222,9 +309,19 @@ fn listen(_: &Path, _: UnboundedSender<Call>) -> io::Result<()> {
 /// the app does not answer any more.
 #[cfg(unix)]
 fn hear(stream: &std::os::unix::net::UnixStream, tell: &UnboundedSender<Call>) -> io::Result<()> {
-    use std::io::{BufRead, BufReader};
-    for line in BufReader::new(stream).lines() {
-        let answer = match serde_json::from_str(&line?) {
+    let mut lines = io::BufReader::new(stream);
+    loop {
+        let line = match read_line(&mut lines) {
+            // Where the next one begins nobody knows.
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return say(stream, &Answer::refused(&error));
+            }
+            line => line?,
+        };
+        if line.is_empty() {
+            return Ok(());
+        }
+        let answer = match serde_json::from_str(&line) {
             Ok(request) => {
                 let (answer, answered) = oneshot::channel();
                 if tell.send(Call { request, answer }).is_err() {
@@ -235,25 +332,32 @@ fn hear(stream: &std::os::unix::net::UnixStream, tell: &UnboundedSender<Call>) -
                     Err(_) => return Ok(()),
                 }
             }
-            Err(error) => Answer {
-                ok: false,
-                error: Some(error.to_string()),
-            },
+            Err(error) => Answer::refused(&error),
         };
         say(stream, &answer)?;
     }
-    Ok(())
+}
+
+/// The next line, with its end; empty as there is none.
+#[cfg(unix)]
+fn read_line(from: &mut impl BufRead) -> io::Result<String> {
+    use std::io::Read;
+    let mut line = String::new();
+    let read = from.take(LONGEST).read_line(&mut line)?;
+    if read as u64 == LONGEST && !line.ends_with('\n') {
+        let why = "the line is too long";
+        return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+    }
+    Ok(line)
 }
 
 /// Asks the app that has the folder, and waits until it did that.
 #[cfg(unix)]
 fn ask(folder: &Path, request: &Request) -> io::Result<()> {
-    use std::io::{BufRead, BufReader};
     let stream = std::os::unix::net::UnixStream::connect(folder.join(SOCKET))?;
     stream.set_read_timeout(Some(ANSWERS))?;
     say(&stream, request)?;
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line)?;
+    let line = read_line(&mut io::BufReader::new(&stream))?;
     let answer: Answer = serde_json::from_str(&line)?;
     match answer.error {
         _ if answer.ok => Ok(()),
@@ -269,7 +373,6 @@ fn ask(_: &Path, _: &Request) -> io::Result<()> {
 /// Writes `what` as a line of its own.
 #[cfg(unix)]
 fn say(mut stream: &std::os::unix::net::UnixStream, what: &impl Serialize) -> io::Result<()> {
-    use std::io::Write;
     let mut line = serde_json::to_vec(what)?;
     line.push(b'\n');
     stream.write_all(&line)
@@ -277,7 +380,7 @@ fn say(mut stream: &std::os::unix::net::UnixStream, what: &impl Serialize) -> io
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::BufReader;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixStream;
 
@@ -288,8 +391,15 @@ mod tests {
 
     /// The app that has the folder, for as long as the lock is there.
     fn first(data: &Path) -> (Calls, File) {
-        match claim_within(data, SHORT) {
-            (Claim::Ours(calls), Some(lock)) => (calls, lock),
+        ours(claim_within(data, SHORT, true))
+    }
+
+    fn ours(claimed: (Claim, Option<File>)) -> (Calls, File) {
+        match claimed {
+            (Claim::Ours(Ours { calls, reached }), Some(lock)) => {
+                assert!(reached);
+                (calls, lock)
+            }
             _ => panic!("nobody else has it"),
         }
     }
@@ -301,7 +411,7 @@ mod tests {
         let (mut others, _other_lock) = first(&other);
         let later = std::thread::spawn({
             let data = data.to_path_buf();
-            move || claim_within(&data, PATIENCE)
+            move || claim_within(&data, PATIENCE, true)
         });
         let call = calls.blocking_recv().unwrap();
         assert_eq!(call.request, Request::Open);
@@ -319,15 +429,13 @@ mod tests {
         let (calls, lock) = first(&data);
         // It takes nothing in any more, and has the folder yet.
         drop(calls);
-        assert!(matches!(claim_within(&data, SHORT), (Claim::Stuck, None)));
+        let again = claim_within(&data, SHORT, true);
+        assert!(matches!(again, (Claim::Stuck, None)));
         let ends = std::thread::spawn(move || {
             std::thread::sleep(SHORT);
             drop(lock);
         });
-        let (mut calls, _lock) = match claim_within(&data, PATIENCE) {
-            (Claim::Ours(calls), Some(lock)) => (calls, lock),
-            _ => panic!("the first one ended"),
-        };
+        let (mut calls, _lock) = ours(claim_within(&data, PATIENCE, true));
         ends.join().unwrap();
 
         // The socket is its own from now on.
@@ -349,5 +457,54 @@ mod tests {
         stream.write_all(b"{\"do\":\"open\"}\n").unwrap();
         calls.blocking_recv().unwrap().done();
         assert_eq!(answers.next().unwrap().unwrap(), r#"{"ok":true}"#);
+    }
+
+    #[test]
+    fn a_line_without_an_end_is_refused_before_it_is_all_there() {
+        let mut endless = io::BufReader::new(io::repeat(b'a'));
+        let refused = read_line(&mut endless).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        let mut last = io::BufReader::new(&b"one\ntwo"[..]);
+        let lines = [(); 3].map(|()| read_line(&mut last).unwrap());
+        assert_eq!(lines, ["one\n", "two", ""]);
+    }
+
+    #[test]
+    fn one_that_cannot_be_reached_knows() {
+        let data = Folder::new("instance-deep", &[]);
+        // No socket has a path as long as this.
+        let deep = data.join("d".repeat(120));
+        let (claim, lock) = claim_within(&deep, SHORT, true);
+        assert!(matches!(claim, Claim::Ours(Ours { reached: false, .. })));
+        assert!(lock.is_some());
+    }
+
+    #[test]
+    fn one_that_hangs_is_ended_by_the_pid_in_its_lock() {
+        let data = Folder::new("instance-hangs", &[]);
+        let (calls, lock) = first(&data);
+        drop(calls);
+        // This process has the lock for one that does not hear that it is
+        // to end.
+        let deaf = "trap '' TERM; echo; while :; do sleep 0.1; done";
+        let mut hangs = std::process::Command::new("sh")
+            .args(["-c", deaf])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        let mut out = BufReader::new(hangs.stdout.take().unwrap());
+        out.read_line(&mut said).unwrap();
+        lock.set_len(0).unwrap();
+        fs::write(data.join(FOLDER).join(LOCK), hangs.id().to_string()).unwrap();
+        let ends = std::thread::spawn(move || {
+            let ended = hangs.wait().unwrap();
+            drop(lock);
+            ended
+        });
+        ours(end_first(&data));
+        assert!(!ends.join().unwrap().success());
+        let pid = fs::read_to_string(data.join(FOLDER).join(LOCK)).unwrap();
+        assert_eq!(pid, std::process::id().to_string());
     }
 }

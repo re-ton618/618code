@@ -5,7 +5,7 @@ use crate::agent::News as SubagentNews;
 use crate::model::background::{
     Asks, Choice, Message as BackgroundMessage, asks, at_work, keeps_awake, windows as open_windows,
 };
-use crate::model::settings::Message as SettingsMessage;
+use crate::model::settings::{Message as SettingsMessage, WhenClosed};
 use crate::model::terminals::{self, Message as TerminalMessage, TerminalId};
 use crate::model::voice::{Message as VoiceMessage, News, Order, Stage, stage};
 
@@ -135,4 +135,21 @@ fn a_thread_that_waits_for_the_user_lets_the_computer_sleep() {
     let off = SettingsMessage::StayAwakeChosen(false);
     update(&mut model, 0, Message::Settings(off));
     assert!(!keeps_awake(&model));
+}
+
+#[test]
+fn one_that_nothing_could_bring_back_quits_with_its_window() {
+    for chosen in WhenClosed::ALL {
+        let mut model = model();
+        model.settings.when_closed = chosen;
+        model.background.unreached = true;
+        assert_eq!(send(&mut model, BackgroundMessage::Closing), []);
+        assert_eq!(asks(&model, MAIN), Some(Asks::Quitting));
+        assert_eq!(open_windows(&model), [MAIN]);
+        for thread in model.threads.keys().copied().collect::<Vec<_>>() {
+            settle(&mut model, thread);
+        }
+        let closed = send(&mut model, BackgroundMessage::Closing);
+        assert_eq!(closed, [Effect::Quit]);
+    }
 }
