@@ -103,6 +103,8 @@ pub(crate) enum Message {
         /// Something of it runs on behind the shell.
         left: bool,
     },
+    /// Its shell waits for another line, and never began it.
+    RunRefused(TerminalId),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -199,6 +201,7 @@ fn told(model: &mut Model, message: Message) -> Outcome {
         Message::Over(id) => return model.run_is_over(id),
         Message::RunTyped(id, tells) => state.run_typed(id, tells),
         Message::RunEnded { id, code, left } => state.run_ended(id, code, left),
+        Message::RunRefused(id) => state.run_refused(id),
         _ => false,
     };
     if news { Reach::Model } else { Reach::Nothing }.into()

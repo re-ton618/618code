@@ -458,7 +458,16 @@ fn tells_when_ready(name: &str, path: &str) -> Option<Vec<String>> {
     let args: Vec<&str> = match name {
         // One at login reads other files, and takes none by a name.
         "bash" if !cfg!(target_vendor = "apple") => {
-            vec!["--norc", "--noprofile", "-c", BASH_STARTS, path, BASH_READY]
+            // With `-p` it does not read the user's file for scripts.
+            vec![
+                "--norc",
+                "--noprofile",
+                "-p",
+                "-c",
+                BASH_STARTS,
+                path,
+                BASH_READY,
+            ]
         }
         "fish" if cfg!(target_vendor = "apple") => vec!["-l", "-C", FISH_READY],
         "fish" => vec!["-C", FISH_READY],

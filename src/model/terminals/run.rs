@@ -104,6 +104,18 @@ impl State {
         over
     }
 
+    pub(super) fn run_refused(&mut self, id: TerminalId) -> bool {
+        let runs = self.run_in(id).is_some_and(|run| run.how == How::Runs);
+        if runs {
+            self.finish_run(id, None);
+            if let Some(run) = self.run_in(id) {
+                let why = "The shell did not take it. Its terminal shows why.";
+                run.how = How::Failed(why.into());
+            }
+        }
+        runs
+    }
+
     /// Something else is known of what the terminal has: with nothing in it
     /// after something ran, the command is over.
     pub(super) fn run_looked_at(&mut self, id: TerminalId) -> bool {

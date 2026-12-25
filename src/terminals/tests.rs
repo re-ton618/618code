@@ -154,12 +154,15 @@ fn the_users_own_command_at_the_prompt_is_told_how_the_last_one_ended() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_bash_for_a_run_tells_that_it_is_ready_only_after_its_files() {
-    let asks = "PROMPT_COMMAND=true\nread -e -p 'Install? ' answer\necho \"got $answer\"\n";
-    let home = Folder::new("bash-ready", &[(".bashrc", asks)]);
+    let asks = "echo \"env ${OF_ENV-none}\"\nPROMPT_COMMAND=true\nread -e -p 'Install? ' answer\necho \"got $answer\"\n";
+    let files = [(".bashrc", asks), ("env", "export OF_ENV=read\n")];
+    let home = Folder::new("bash-ready", &files);
     let output = Output::new(|| {});
     let mut command = CommandBuilder::new("bash");
     command.args(tells_when_ready("bash", "bash").unwrap());
     command.env("HOME", &*home);
+    // It is for scripts, and no terminal reads it.
+    command.env("BASH_ENV", home.join("env"));
     for (of, says) in BASH_TELLS {
         command.env(of, says);
     }
@@ -173,7 +176,9 @@ fn a_bash_for_a_run_tells_that_it_is_ready_only_after_its_files() {
         });
         std::mem::take(&mut said)
     };
-    assert!(!says("Install? ").contains("133;"));
+    let asked = says("Install? ");
+    assert!(!asked.contains("133;"), "{asked:?}");
+    assert!(asked.contains("env none"), "{asked:?}");
     types(&started, "no");
     let ready = says("133;D;0\u{7}");
     assert!(ready.contains("got no\r\n"), "{ready:?}");

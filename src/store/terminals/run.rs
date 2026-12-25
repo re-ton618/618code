@@ -16,10 +16,19 @@ pub(super) struct Run {
     /// The jobs the shell's own files had left as it was typed.
     before: Vec<u32>,
     typed: bool,
+    /// The shell wrote something since.
+    answered: bool,
     /// What it ended with.
     code: Option<i32>,
     /// The jobs it left behind the shell, which run on.
     left: Vec<u32>,
+}
+
+impl Run {
+    /// The shell wrote something.
+    pub(super) fn note_output(&mut self) {
+        self.answered |= self.typed;
+    }
 }
 
 impl Held {
@@ -44,6 +53,7 @@ impl Store {
             command: Some(command.to_owned()),
             before: Vec::new(),
             typed: false,
+            answered: false,
             code: None,
             left: Vec::new(),
         };
@@ -117,6 +127,22 @@ impl Store {
         if let Some(shell) = shell {
             self.look_what_is_left(id, shell, false);
         }
+    }
+
+    /// Whether the shell of the terminal, which is quiet, waits for a line of
+    /// the user's though the command was typed and did not end: it was none to
+    /// the shell, or is not whole.
+    pub(super) fn is_run_refused(&self, id: TerminalId) -> bool {
+        self.terminals.with(|terminals| {
+            let held = terminals.held.get(&id);
+            held.is_some_and(|held| {
+                let run = held.run.as_ref();
+                let is_open = run.is_some_and(|run| run.answered && run.code.is_none());
+                let screen = held.screen.borrow();
+                let at_prompt = screen.has_prompted() && screen.takes_lines();
+                is_open && !held.runs && at_prompt && !screen.is_in_command()
+            })
+        })
     }
 
     /// Looks what is left of the commands that ended.

@@ -163,6 +163,9 @@ impl Store {
                     };
                     let taken = held.output.take(SLICE);
                     held.writes = true;
+                    if let Some(run) = &mut held.run {
+                        run.note_output();
+                    }
                     let told = held.screen.borrow_mut().feed(&taken.bytes);
                     if !told.reply.is_empty() {
                         held.shell.write(told.reply);
@@ -334,6 +337,9 @@ impl Store {
                 tell(store, TerminalMessage::Looked(looked));
             }
             for id in settled {
+                if store.is_run_refused(id) {
+                    tell(store, TerminalMessage::RunRefused(id));
+                }
                 tell(store, TerminalMessage::Settled(id));
             }
         });

@@ -268,3 +268,39 @@ fn a_command_of_several_lines_is_refused() {
     seconds(&mut app, 1);
     assert!(storage.entries()[WORK_KEY].contains(r#""command":"npm start""#));
 }
+
+#[test]
+fn a_command_the_shell_does_not_take_has_failed() {
+    let (mut app, fake) = given(&MemoryStorage::new(None));
+    *fake.shell_name.lock().unwrap() = "fish";
+    app.press(RUN).unwrap();
+    app.wait_for(STOP).unwrap();
+    let shell = fake.shell(0);
+    shell.output.put(READY);
+    is_typed(&mut app, &shell);
+    // It tells of no command that began, and none that ended.
+    shell
+        .output
+        .put(b"cargo run\r\nfish: Unexpected ')'\r\n$ \x1b[?2004h");
+    app.wait_for(RUN).unwrap();
+    app.hover(RUN).unwrap();
+    let says = "text:The shell did not take it. Its terminal shows why.\n\
+                Run it again \u{b7} harbor";
+    app.wait_for(says).unwrap();
+}
+
+#[test]
+fn a_command_that_edits_lines_itself_was_taken() {
+    let (mut app, fake) = given(&MemoryStorage::new(None));
+    // It does not tell that a command begins.
+    *fake.shell_name.lock().unwrap() = "zsh";
+    app.press(RUN).unwrap();
+    app.wait_for(STOP).unwrap();
+    let shell = fake.shell(0);
+    shell.output.put(READY);
+    is_typed(&mut app, &shell);
+    *shell.foreground.lock().unwrap() = Foreground::Program(Some("python3".to_owned()));
+    shell.output.put(b"cargo run\r\n\x1b[?2004l>>> \x1b[?2004h");
+    seconds(&mut app, 5);
+    assert_eq!(app.screen().count(STOP).unwrap(), 1);
+}
