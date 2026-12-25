@@ -37,6 +37,7 @@ use nsh_core::prelude::SharedString;
 
 use super::capri::Finish;
 use super::conversation::{Answer, EntryKind};
+use super::settings::Settings;
 use super::spending::REACHED;
 use super::subagents::{self, Busy};
 use super::tabs::Kind as Tab;
@@ -212,6 +213,7 @@ pub(super) fn mind(model: &mut Model, now: Millis) -> Vec<Effect> {
     }
     effects.extend(model.sound(now));
     effects.extend(model.have_told(now));
+    effects.extend(model.check_untold(now));
     let she_waits = model.capri.waits_to_tell();
     effects.extend(model.news.wake(now, she_waits));
     effects
@@ -270,20 +272,6 @@ impl State {
         for told in self.of(threads) {
             told.to_say = None;
         }
-    }
-
-    /// Whether a sound is made, or is about to be as a thread needs the user:
-    /// what finished is not told over it, nor before it.
-    pub(super) fn is_heard(&self, now: Millis) -> bool {
-        let is_urgent = |news: News| news.kind > Kind::Finished;
-        self.sounded.is_some_and(|(_, at)| now - at < SOUNDS)
-            || self
-                .told
-                .values()
-                .any(|told| told.to_sound && is_urgent(told.news))
-            || self.waits.values().any(|waiting| {
-                is_urgent(waiting.news) && waiting.due > now && waiting.due - now <= GOES_ON
-            })
     }
 
     /// Asks to be called as the next of what waits is due. What waits for
@@ -490,7 +478,7 @@ impl Model {
         let told = || self.news.told.iter();
         let is_due = told().any(|(_, told)| told.to_say.is_some_and(|at| at <= now));
         let quiet = self.capri.rests() && !self.voice.hears();
-        if !is_due || !quiet || self.news.is_heard(now) {
+        if !is_due || !quiet || is_heard(self, now) {
             return Vec::new();
         }
         let of = told().filter(|(_, told)| told.to_say.is_some());
@@ -588,9 +576,24 @@ pub(crate) fn is_muted(model: &Model, id: ThreadId) -> bool {
     model.threads.get(&id).is_some_and(|thread| thread.muted)
 }
 
-/// Whether Capri tells of what finished, in place of the sound.
-fn she_tells(model: &Model) -> bool {
-    model.settings.capri.on && model.settings.capri.tells
+/// Whether Capri tells of what finished, in place of the sound: not where
+/// nobody would hear her.
+pub(super) fn she_tells(model: &Model) -> bool {
+    let Settings { capri, volume, .. } = &model.settings;
+    capri.on && capri.tells && *volume > 0
+}
+
+/// Whether a sound is made, or is to be as a thread needs the user: what
+/// finished is not told over it, nor before it.
+pub(super) fn is_heard(model: &Model, now: Millis) -> bool {
+    let state = &model.news;
+    let is_urgent = |news: News| news.kind > Kind::Finished;
+    let is_here = |id: &ThreadId| model.threads.get(id).is_some_and(|of| of.aside.is_none());
+    let mut waits = state.waits.iter().filter(|(id, _)| is_here(id));
+    let mut told = state.told.values();
+    state.sounded.is_some_and(|(_, at)| now - at < SOUNDS)
+        || told.any(|told| told.to_sound && is_urgent(told.news))
+        || waits.any(|(_, waiting)| is_urgent(waiting.news) && waiting.due - now <= GOES_ON)
 }
 
 /// Whether Capri is still to tell that the thread finished with this turn: it
@@ -601,7 +604,10 @@ pub(super) fn has_finished(model: &Model, (id, entry): Finish) -> bool {
         entry: Some(entry),
     };
     let told = model.news.told.get(&id);
-    she_tells(model) && told.is_some_and(|told| told.news == news)
+    // It may be at its limit by now, which is told of in place of that.
+    let thread = model.threads.get(&id).and_then(news_of);
+    let is_so = thread.is_none_or(|now| now == news);
+    she_tells(model) && is_so && told.is_some_and(|told| told.news == news)
 }
 
 /// Whether news of the thread are the user's to hear.

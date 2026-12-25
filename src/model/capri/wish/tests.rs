@@ -41,6 +41,7 @@ fn open(said: &str, threads: &[ThreadId]) -> Open {
         said: said.to_owned(),
         threads: threads.to_vec(),
         what: false,
+        read_out: true,
     }
 }
 
@@ -55,7 +56,7 @@ fn only_words_that_pass_something_on_may_be_a_wish() {
         "What's up with opus? And get harbor to push.",
         "Tell me what's up, then tell login to go on.",
     ] {
-        assert!(may_be(said), "{said}");
+        assert!(tells(said) == Some(Tells::Plainly), "{said}");
     }
     for said in [
         "What's up?",
@@ -69,7 +70,7 @@ fn only_words_that_pass_something_on_may_be_a_wish() {
         "Have they finished?",
         "",
     ] {
-        assert!(!may_be(said), "{said}");
+        assert!(tells(said).is_none(), "{said}");
     }
 }
 
@@ -125,7 +126,7 @@ fn a_message_has_no_word_that_the_user_did_not_say() {
         ("Fix the 2 tests", "tell login to fix the two tests"),
         ("Push", "why don't you tell harbor to push"),
     ] {
-        assert!(is_theirs(message, said), "{message}");
+        assert!(is_theirs(message, said, ""), "{message}");
     }
     for (message, said) in [
         ("Run the tests and push", "tell login to run the tests"),
@@ -139,7 +140,7 @@ fn a_message_has_no_word_that_the_user_did_not_say() {
         ("@push", "tell login to push"),
         ("", "tell login"),
     ] {
-        assert!(!is_theirs(message, said), "{message}");
+        assert!(!is_theirs(message, said, ""), "{message}");
     }
 }
 
@@ -172,14 +173,14 @@ fn a_message_that_hangs_on_something_says_so() {
 #[test]
 fn a_thread_is_meant_where_what_was_said_names_it_and_no_other() {
     let threads = list();
-    let meant = |said: &str, message: &str| super::meant(said, message, &threads, None, None);
+    let meant = |said: &str, message: &str| super::named(said, message, &threads, None);
     // Both are about the login.
     assert_eq!(meant("Tell the login one to push", "Push"), [LOGIN, PAGE]);
     assert_eq!(meant("Tell the harbor login to push", "Push"), [LOGIN]);
     assert_eq!(meant("Tell the log in page to push", "Push"), [PAGE]);
     assert_eq!(
         meant("Tell the login one that's running to push", "Push"),
-        [LOGIN]
+        [LOGIN, PAGE]
     );
     assert_eq!(meant("Tell harbor to push", "Push"), [LOGIN, REDIS]);
     // One that is out of the way is not in the way either.
@@ -191,9 +192,9 @@ fn a_thread_is_meant_where_what_was_said_names_it_and_no_other() {
     assert_eq!(meant(about, "Fix the login page"), [REDIS]);
     let both = "How's opus, and tell redis to push? Is the page done?";
     assert_eq!(meant(both, "Push"), [REDIS]);
-    assert_eq!(meant("Is redis stuck? Tell it to push", "Push"), [REDIS]);
-    assert_eq!(meant("Tell the one that failed to go on", "Go on"), [REDIS]);
-    assert_eq!(meant("Tell the finished one to push", "Push"), [PAGE]);
+    // Neither by the talk nor by how it is: she asks.
+    assert_eq!(meant("Is redis stuck? Tell it to push", "Push"), []);
+    assert_eq!(meant("Tell the one that failed to go on", "Go on"), []);
     assert_eq!(meant("Tell the database one to push", "Push"), []);
     let twice = meant(
         "Have the redis one to run the redis tests",
@@ -211,22 +212,27 @@ fn a_thread_is_meant_where_what_was_said_names_it_and_no_other() {
     // What it is not is no name of it.
     assert_eq!(meant("Tell the harbor one, not login, to push", "Push"), []);
     assert_eq!(meant("Tell it to push", "Push"), []);
-    let it = super::meant("Tell it to push", "Push", &threads, None, Some(OPUS));
-    assert_eq!(it, [OPUS]);
 }
 
 #[test]
-fn what_she_asked_is_answered_by_a_name_a_place_or_a_yes() {
+fn what_she_asked_is_answered_by_a_name_or_a_place() {
     let threads = list();
     let two = open("Tell the login one to push", &[LOGIN, PAGE]);
-    let meant =
-        |said: &str, open: &Open| super::meant(said, "Push", &threads, Some(open), Some(REDIS));
-    assert_eq!(meant("The second one.", &two), [PAGE]);
-    assert_eq!(meant("The one in harbor.", &two), [LOGIN]);
-    assert_eq!(meant("No, the page.", &two), [PAGE]);
-    assert_eq!(meant("Hmm.", &two), [LOGIN, PAGE]);
-    let one = open("Tell the database one to push", &[REDIS]);
-    assert_eq!(meant("Yeah.", &one), [REDIS]);
+    let named = |said: &str| super::named(said, "Push", &threads, Some(&two));
+    assert_eq!(named("The one in harbor."), [LOGIN]);
+    assert_eq!(named("No, the page."), [PAGE]);
+    assert_eq!(named("Redis."), [REDIS]);
+    assert_eq!(named("Not the login."), []);
+    assert_eq!(named("The second one."), []);
+    assert_eq!(placed("The second one.", &two), Some(PAGE));
+    assert_eq!(placed("The last one.", &two), Some(PAGE));
+    assert_eq!(placed("The third one.", &two), None);
+    assert_eq!(placed("Hmm.", &two), None);
+    let unread = Open {
+        read_out: false,
+        ..two.clone()
+    };
+    assert_eq!(placed("The second one.", &unread), None);
     for says in [
         "No.",
         "Never mind.",
@@ -251,15 +257,6 @@ fn what_she_asked_is_answered_by_a_name_a_place_or_a_yes() {
 }
 
 #[test]
-fn it_is_the_thread_that_was_asked_about() {
-    let threads = list();
-    assert_eq!(about("How's redis?", &threads, None), Some(REDIS));
-    assert_eq!(about("Is it done?", &threads, Some(REDIS)), Some(REDIS));
-    assert_eq!(about("What's up?", &threads, Some(REDIS)), None);
-    assert_eq!(about("How's the login?", &threads, Some(REDIS)), None);
-}
-
-#[test]
 fn a_wish_that_is_only_told_of_is_none() {
     for said in [
         "Anna said I should tell the chart axis one to commit.",
@@ -276,7 +273,7 @@ fn a_wish_that_is_only_told_of_is_none() {
         "Don't tell the chart axis one to commit.",
         "Did you tell login to push?",
     ] {
-        assert!(!may_be(said), "{said}");
+        assert!(tells(said).is_none(), "{said}");
     }
     for said in [
         "Redis failed, so tell it to retry.",
@@ -289,7 +286,7 @@ fn a_wish_that_is_only_told_of_is_none() {
         "Go ahead and tell login to commit.",
         "Never mind that, tell login to commit.",
     ] {
-        assert!(may_be(said), "{said}");
+        assert!(tells(said) == Some(Tells::Plainly), "{said}");
     }
 }
 
@@ -359,7 +356,20 @@ fn a_message_keeps_what_changes_it() {
     }
 }
 
+#[test]
+fn a_message_may_have_the_threads_name_where_it_was_said() {
+    let said = "Can you get the checkout test one to run ten times?";
+    let theirs = |message| is_theirs(message, said, "Flaky checkout test");
+    assert!(theirs("Run the checkout test ten times"));
+    assert!(!theirs("Ten times the checkout test run"));
+    assert!(!is_theirs(
+        "Run the checkout test ten times",
+        said,
+        "Fix login"
+    ));
+}
+
 /// Whether the message has all that the user's words need of it.
 fn is_whole(message: &str, said: &str) -> bool {
-    is_theirs(message, said) && !is_short_of_an_if(message, said)
+    is_theirs(message, said, "") && !is_short_of_an_if(message, said)
 }

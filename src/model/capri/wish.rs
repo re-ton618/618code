@@ -10,19 +10,25 @@
 //! what is no such wish is then asked with all of that, and what is answered
 //! there is spoken and never sent.
 //!
-//! Nor is the form taken at its word. The thread has to be the one that the
-//! user's words name, and the only one ([`meant`]). The message has to be made
-//! of the user's words, with all that changes it ([`words`]), so no title can
-//! add any. Else nothing is sent, and she asks.
+//! Nor is the form taken at its word. The message has to be made of the user's
+//! words, with all that changes it ([`words`]), so no title can add any. And
+//! the thread has to be the one that they name in this very sentence, and the
+//! only one ([`meant`]). Any other, such as an "it", is only what her model
+//! makes of the talk: there she says which and what, and it goes once they
+//! said yes and no more ([`is_yes`]).
 
 mod meant;
 mod words;
 
 use std::fmt::Write;
 
-pub(super) use self::meant::{about, is_name, is_word_of, meant, says_of, speaks_of};
+use nsh_core::prelude::SharedString;
+
+pub(super) use self::meant::{
+    asks_of_another, is_name, is_word_of, named, placed, says_of, speaks_of,
+};
 use self::words::{HEADS, PASSES, words as words_in};
-pub(super) use self::words::{is_short_of_an_if, is_small, is_theirs, same};
+pub(super) use self::words::{has_more, is_short_of_an_if, is_small, is_theirs, same};
 use super::brief::sentence;
 use crate::model::{Status, ThreadId};
 
@@ -33,8 +39,14 @@ const BEFORE: [&str; 13] = [
 ];
 /// Whom such a word is about where it is no wish.
 const NOT_A_THREAD: [&str; 8] = ["me", "us", "i", "you", "we", "they", "any", "there"];
-/// Who has one of these before it only tells what somebody else wants.
-const REPORTS: [&str; 18] = [
+/// Who has one of these before it only tells what somebody else wants. In the
+/// part of the sentence before, it may be either: "login says it's done, tell
+/// it to push".
+const REPORTS: [&str; 22] = [
+    "wrote",
+    "writes",
+    "reads",
+    "according",
     "says",
     "said",
     "wants",
@@ -83,13 +95,22 @@ const ASKS: [&str; 16] = [
     "did", "does", "do", "has",
 ];
 
-/// The clauses of `text`, by their words.
-fn clauses(text: &str) -> Vec<Vec<String>> {
+/// The clauses of `text`, by their words, and whether each may belong to what
+/// somebody else said: that is in one before it that it goes on from.
+fn clauses(text: &str) -> Vec<(Vec<String>, bool)> {
     let mut clauses = Vec::new();
-    for part in text.split(['.', ',', '?', '!', ';', ':', '\u{2013}', '\u{2014}']) {
-        let words = words_in(part);
-        let parts = words.split(|word| JOINS.contains(&&**word));
-        clauses.extend(parts.filter(|of| !of.is_empty()).map(<[String]>::to_vec));
+    for sentence in text.split(['.', '?', '!', ';']) {
+        let mut reported = false;
+        for part in sentence.split([',', ':', '\u{2013}', '\u{2014}']) {
+            let words = words_in(part);
+            for (at, clause) in words.split(|word| JOINS.contains(&&**word)).enumerate() {
+                reported &= at == 0;
+                if !clause.is_empty() {
+                    clauses.push((clause.to_vec(), reported));
+                }
+                reported |= clause.iter().any(|word| REPORTS.contains(&&**word));
+            }
+        }
     }
     clauses
 }
@@ -106,21 +127,80 @@ fn sentence_ends(text: &str, commas: bool) -> Vec<usize> {
     ends
 }
 
-/// Whether what the user said may have her pass a message on: it tells her to
-/// do so, and not that somebody should, did or wants it. Where it does not,
-/// nothing can be sent, whatever her model makes of it.
-pub(super) fn may_be(said: &str) -> bool {
-    clauses(said).iter().any(|clause| {
-        (0..clause.len()).any(|at| {
-            let word = clause[at].as_str();
+/// Whether what the user said has her pass a message on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Tells {
+    /// It may, or it is only told what somebody else said.
+    Perhaps,
+    Plainly,
+}
+
+/// Whether what the user `said` tells her to pass something on, and not that
+/// somebody should, did or wants it. Where it does not, nothing can be sent,
+/// whatever her model makes of it.
+pub(super) fn tells(said: &str) -> Option<Tells> {
+    let clauses = clauses(said);
+    let all = clauses.iter().filter_map(|(clause, reported)| {
+        let is_it = |at: &usize| {
+            let word = clause[*at].as_str();
             let before = at.checked_sub(1).map(|at| clause[at].as_str());
             let is_head =
                 HEADS.contains(&word) && before.is_none_or(|before| BEFORE.contains(&before));
             let next = clause.get(at + 1).map(String::as_str);
             let is_whom = next.is_none_or(|next| !NOT_A_THREAD.contains(&next));
-            (is_head || PASSES.contains(&word)) && is_whom && tells_her(&clause[..at])
+            (is_head || PASSES.contains(&word)) && is_whom && tells_her(&clause[..*at])
+        };
+        let at = (0..clause.len()).find(is_it)?;
+        let is_would = clause[..at].ends_with(&["would".to_owned(), "you".to_owned()]);
+        Some(if *reported || is_would {
+            Tells::Perhaps
+        } else {
+            Tells::Plainly
         })
-    })
+    });
+    all.min()
+}
+
+/// Whether the user may take it that something was passed on, where her model
+/// says that they did not want that.
+pub(super) fn sounds_like_one(said: &str) -> bool {
+    let passes = |word: &String| PASSES.contains(&&**word);
+    tells(said).is_some() && words_in(said).iter().any(passes)
+}
+
+/// What is a yes to what she asked, and what may be beside one.
+const YES: [&str; 12] = [
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "sure",
+    "do it",
+    "do that",
+    "go ahead",
+    "go for it",
+    "send it",
+    "send that",
+    "please do",
+];
+const BESIDE: [&str; 5] = ["please", "okay", "ok", "thanks", "thank you"];
+
+/// Whether what the user `said` is a yes and no more.
+pub(super) fn is_yes(said: &str) -> bool {
+    let words = words_in(said);
+    let mut rest = &words[..];
+    let mut is_yes = false;
+    while !rest.is_empty() {
+        let begins =
+            |of: &&&str| rest.join(" ").starts_with(&format!("{of} ")) || rest.join(" ") == **of;
+        let yes = YES.iter().find(begins);
+        let Some(of) = yes.or_else(|| BESIDE.iter().find(begins)) else {
+            return false;
+        };
+        is_yes |= yes.is_some();
+        rest = &rest[of.split(' ').count()..];
+    }
+    is_yes && !said.contains('?')
 }
 
 /// Whether what comes `before` a word in its clause leaves that a thing she
@@ -169,6 +249,17 @@ pub(super) struct Open {
     pub(super) threads: Vec<ThreadId>,
     /// It was asked what to say, and not to whom.
     pub(super) what: bool,
+    /// She read out the names of all of them, in this order.
+    pub(super) read_out: bool,
+}
+
+/// Something of the talk that tells what the user means by "it".
+#[derive(Debug, Clone)]
+pub(super) enum Before {
+    /// What they said.
+    Asked(SharedString),
+    /// She told them that this one finished.
+    Finished(ThreadId),
 }
 
 /// The form, for what the user `said` now.
@@ -176,7 +267,7 @@ pub(super) fn prompt(
     said: &str,
     threads: &[Listed],
     open: Option<&Open>,
-    it: Option<ThreadId>,
+    before: &[Before],
 ) -> String {
     let number = |id: &ThreadId| {
         let at = threads.iter().position(|of| of.id == *id);
@@ -196,16 +287,27 @@ pub(super) fn prompt(
             of.status.label().to_lowercase()
         );
     }
-    if let Some(it) = it.as_ref().and_then(number) {
-        let _ = writeln!(to, "You two spoke of thread {it} last: that is \"it\".");
+    if !before.is_empty() {
+        to.push_str(
+            "\nWhat was said before, the last at the end. It is over, and only tells you which \
+             thread he means where he does not name it, as with \"it\":\n",
+        );
+    }
+    for of in before {
+        let _ = match of {
+            Before::Asked(said) => writeln!(to, "- He: \"{said}\""),
+            Before::Finished(id) => match number(id) {
+                Some(number) => writeln!(to, "- You told him that thread {number} is done."),
+                None => Ok(()),
+            },
+        };
     }
     if let Some(open) = open {
         let numbers: Vec<_> = open.threads.iter().filter_map(number).collect();
-        let _ = writeln!(to, "\nJust before he said: \"{}\"", open.said);
+        let _ = writeln!(to, "\nOf this you asked him back: \"{}\"", open.said);
         let asked = match (open.what, &numbers[..]) {
             (true, _) => "You asked him what to say. What he says now is that message.".to_owned(),
             (_, []) => "You asked him which thread he means.".to_owned(),
-            (_, [one]) => format!("You asked him if he means thread {one}."),
             (_, some) => format!("You asked him which one he means: {}.", some.join(" or ")),
         };
         let _ = writeln!(
@@ -236,7 +338,7 @@ pub(super) fn prompt(
          ? 3 5 | the message\n\
          He does, and may mean 3 or 5, or means more than one: \"everyone\", \"all but login\", \
          \"login and chart\". With no number if none of them is what he means: never take \
-         another one for it.\n\
+         another one for it. \"It\" is what he spoke of last, be it a thread or not.\n\
          3 + | the message\n\
          The same with a +, if he also asks you something in the same breath, before or after: \
          \"what is chart doing, and tell login to commit\". What he asks you is no part of the \
@@ -337,13 +439,13 @@ pub(super) fn is_another(says: &str, open: &Open) -> bool {
 
 /// The words of the user's that the message is made of: of what they say now
 /// or, where that only told which thread, of what they said before.
-pub(super) fn source(said: &str, open: Option<&Open>, message: &str) -> String {
+pub(super) fn source(said: &str, open: Option<&Open>, message: &str, title: &str) -> String {
     let Some(open) = open else {
         return said.to_owned();
     };
     let both = format!("{} {said}", open.said);
     let mut of = [said.to_owned(), open.said.clone()].into_iter();
-    of.find(|of| is_theirs(message, of)).unwrap_or(both)
+    of.find(|of| is_theirs(message, of, title)).unwrap_or(both)
 }
 
 #[cfg(test)]

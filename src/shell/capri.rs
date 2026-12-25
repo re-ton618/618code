@@ -18,7 +18,7 @@ use super::chat::{failed, passed_on, plain_prose, spoken, users_words};
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE, live_square};
 use super::{Here, here};
 use crate::model::Message;
-use crate::model::capri::talk::{Row, Words};
+use crate::model::capri::talk::{Row, Words, is_hers};
 use crate::model::capri::{self, Message as CapriMessage, Phase};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::tabs::Kind;
@@ -120,13 +120,13 @@ fn talk() -> View {
 fn entry(of: Row) -> View {
     let Here { store, .. } = here();
     let at = of.entry.at;
-    let hers = matches!(of.entry.words, Words::Said(_));
+    let hers = is_hers(&of.entry.words);
     let words = match of.entry.words {
         Words::Asked(words) => {
             let files = computed(Vec::new);
             users_words(spoken(words), files, move || at)
         }
-        Words::Said(words) => plain_prose(words),
+        Words::Said(words) | Words::Checks(words) => plain_prose(words),
         Words::Failed(why) | Words::Dropped(why) => failed(why),
         Words::Told { to, words, went } => passed_on(to, words, went),
     };

@@ -63,6 +63,37 @@ impl Thread {
         waiting.any(|message| message.draft.through_capri)
     }
 
+    /// Whether one is, or may be: the agent may have what was taken back.
+    pub(in crate::model) fn keeps_one_of_hers(&self) -> bool {
+        let mut steered = self.steered.iter();
+        self.has_one_of_hers_waiting() || steered.any(|of| of.message.draft.through_capri)
+    }
+
+    /// The agent did not take what the turn began with, so it was not said.
+    pub(super) fn was_not_taken(&mut self) {
+        let entries = self.conversation.iter().rev().map(|(_, entry)| entry);
+        let turn = entries.take_while(|of| !matches!(of.kind, EntryKind::TurnEnd { .. }));
+        let first = turn.filter(|of| of.kind.is_users()).last();
+        let hers = first.filter(|of| {
+            matches!(
+                of.kind,
+                EntryKind::User {
+                    through_capri: true,
+                    ..
+                }
+            )
+        });
+        let Some(at) = hers.map(|of| of.at) else {
+            return;
+        };
+        if let Some(said) = self.passed_on.iter().rposition(|(said, _)| *said == at) {
+            self.passed_on.remove(said);
+        }
+        if let Some(draft) = &mut self.not_taken {
+            draft.through_capri = true;
+        }
+    }
+
     /// Whether one is, or the turn it is a part of goes on.
     pub(in crate::model) fn has_one_of_hers(&self) -> bool {
         self.has_one_of_hers_waiting()

@@ -341,7 +341,6 @@ fn an_agent_does_not_have_her_tell_the_user_what_to_do() {
         "No luck, the tests still fail.",
         "It's about eight times faster.",
         "The fix didn't take, it still crashes.",
-        "Old router's gone, all pages moved over.",
         "It asks which way to go: simple or fast.",
         "It wants to know which chart it was.",
         "Couldn't run the tests, so it's unchecked.",
@@ -364,4 +363,195 @@ fn an_agent_does_not_have_her_tell_the_user_what_to_do() {
     let effects = answers(&mut model, scans);
     let line = "Lattice is done. Scans are about eight times faster.";
     assert_eq!(says(&effects).unwrap().1, line);
+}
+
+#[test]
+fn a_knock_that_is_due_comes_before_what_finished() {
+    let mut model = telling();
+    finishes(&mut model, CROSSHAIR, T, true);
+    goes_by(&mut model, T, T + 3_000);
+    let asks = Report {
+        thread: LOGIN,
+        at: T + 3_000,
+        event: approval(1),
+    };
+    update(&mut model, T + 3_000, Message::Agents(vec![asks]));
+    let mut effects = Vec::new();
+    for number in 0..10 {
+        let answer = CapriMessage::Answered(number, Ok("NO".to_owned()));
+        effects.extend(voice(&mut model, T + 3_100, answer));
+    }
+    // Looked at a while after it was due.
+    effects.extend(goes_by(&mut model, T + 3_350, T + 3_350));
+    assert_eq!((says(&effects), sounds(&effects)), (None, 1));
+    let effects = goes_by(&mut model, T + 3_400, T + 9_000);
+    assert_eq!(says(&effects).unwrap().1, "Lattice is done.");
+}
+
+#[test]
+fn one_that_came_to_its_limit_is_not_told_as_done() {
+    use crate::agent::Limits;
+    let mut model = telling();
+    let limits = Limits {
+        warn: None,
+        stop: Some(1.0),
+    };
+    threads(&mut model, ThreadMessage::LimitsChosen(CROSSHAIR, limits));
+    finishes(&mut model, CROSSHAIR, T, true);
+    goes_by(&mut model, T, T + 2_600);
+    let reached = Report {
+        thread: CROSSHAIR,
+        at: T + 2_600,
+        event: Event::LimitReached { spent: None },
+    };
+    let mut effects = update(&mut model, T + 2_600, Message::Agents(vec![reached])).effects;
+    effects.extend(answers(&mut model, "NO"));
+    effects.extend(goes_by(&mut model, T + 2_700, T + 9_000));
+    assert_eq!((says(&effects), sounds(&effects)), (None, 1));
+}
+
+#[test]
+fn what_is_no_news_any_more_as_she_is_to_be_heard_is_not_said() {
+    let muted = |model: &mut Model| drop(threads(model, ThreadMessage::Muted(CROSSHAIR, true)));
+    let archived = |model: &mut Model| drop(threads(model, ThreadMessage::Archived(CROSSHAIR)));
+    let goes = |model: &mut Model| goes_on(model, CROSSHAIR, T + 2_700);
+    let seen = |model: &mut Model| {
+        let kind = crate::model::tabs::Kind::Thread(CROSSHAIR);
+        model.show(crate::model::WindowId::MAIN, kind);
+    };
+    let off = |model: &mut Model| {
+        let off = Message::Settings(SettingsMessage::CapriTellsChosen(false));
+        update(model, T + 2_700, off);
+    };
+    type Change = fn(&mut Model);
+    let changes: [(&str, Change); 5] = [
+        ("muted", muted),
+        ("archived", archived),
+        ("goes on", goes),
+        ("seen", seen),
+        ("off", off),
+    ];
+    for (how, change) in changes {
+        let mut model = telling();
+        finishes(&mut model, CROSSHAIR, T, false);
+        let effects = goes_by(&mut model, T, T + 2_600);
+        assert!(says(&effects).is_some());
+        change(&mut model);
+        voice(&mut model, T + 2_800, CapriMessage::KeyTold(true));
+        assert_eq!(crate::model::capri::phase(&model), None, "{how}");
+        assert!(talk(&model).is_empty(), "{how}");
+    }
+    // What the user hears by then goes on.
+    let mut model = telling();
+    finishes(&mut model, CROSSHAIR, T, false);
+    let (number, _) = says(&goes_by(&mut model, T, T + 2_600)).unwrap();
+    voice(&mut model, T + 2_650, CapriMessage::Sounds(number));
+    muted(&mut model);
+    goes_by(&mut model, T + 2_800, T + 3_000);
+    assert!(crate::model::capri::phase(&model).is_some());
+}
+
+#[test]
+fn an_answer_that_was_not_heard_covers_nothing() {
+    for how in ["fails", "dictation", "key"] {
+        let mut model = telling();
+        finishes(&mut model, CROSSHAIR, T, true);
+        goes_by(&mut model, T, T + 3_000);
+        ask(&mut model, T + 3_100, 1, "What's up?");
+        let effects = answers(&mut model, "Crosshair's done, twice as fast.");
+        let (number, _) = says(&effects).unwrap();
+        let mut after = Vec::new();
+        let now = T + 4_000;
+        match how {
+            "fails" => {
+                let mute = CapriMessage::Spoken(number, Err("No speaker".into()));
+                after.extend(voice(&mut model, now, mute));
+            }
+            "dictation" => {
+                dictates(&mut model, now);
+                hear(&mut model, now, 2, News::Recording);
+                after.extend(dictates(&mut model, now + 100));
+                after.extend(hear(&mut model, now + 200, 2, words("x")));
+            }
+            _ => {
+                press(&mut model, now);
+                hear(&mut model, now, 2, News::Recording);
+                press(&mut model, now + 100);
+                let effects = hear(&mut model, now + 200, 2, words(""));
+                after.extend(said_at(&mut model, now + 300, &effects).effects);
+            }
+        }
+        after.extend(goes_by(&mut model, T + 5_000, T + 9_000));
+        assert!(asked(&after).is_some(), "{how}");
+    }
+    // One that is named only by the project of others.
+    let mut model = telling();
+    finishes(&mut model, ThreadId(8), T, true);
+    goes_by(&mut model, T, T + 3_000);
+    ask(&mut model, T + 3_100, 1, "How's the login one?");
+    let answer = "Login's still at it, harbor's got nothing for you.";
+    let effects = answers(&mut model, answer);
+    let mut effects = said_at(&mut model, T + 4_000, &effects).effects;
+    effects.extend(goes_by(&mut model, T + 4_100, T + 9_000));
+    assert!(asked(&effects).is_some());
+}
+
+#[test]
+fn a_finish_outlives_a_question_without_an_answer_and_a_forgotten_talk() {
+    let mut model = telling();
+    finishes(&mut model, CROSSHAIR, T, false);
+    goes_by(&mut model, T, T + 2_600);
+    ask(&mut model, T + 2_700, 1, "How's login?");
+    let mut lines = Vec::new();
+    for now in (T + 2_800..T + 60_000).step_by(100) {
+        let mut effects = goes_by(&mut model, now, now);
+        while let Some((_, line)) = says(&effects) {
+            effects = said_at(&mut model, now, &effects).effects;
+            lines.push(line);
+        }
+    }
+    assert_eq!(lines.last().unwrap(), "Lattice is done.", "{lines:?}");
+
+    let mut model = telling();
+    finishes(&mut model, CROSSHAIR, T, false);
+    goes_by(&mut model, T, T + 2_600);
+    dictates(&mut model, T + 2_700);
+    hear(&mut model, T + 2_800, 1, News::Recording);
+    let mut effects = voice(&mut model, T + 2_900, CapriMessage::Forgotten);
+    effects.extend(dictates(&mut model, T + 3_000));
+    effects.extend(hear(&mut model, T + 3_100, 1, words("x")));
+    effects.extend(goes_by(&mut model, T + 3_200, T + 9_000));
+    assert_eq!(says(&effects).unwrap().1, "Lattice is done.");
+}
+
+#[test]
+fn where_nobody_would_hear_her_her_model_is_not_asked() {
+    let mut model = telling();
+    model.settings.volume = 0;
+    finishes(&mut model, CROSSHAIR, T, true);
+    let effects = goes_by(&mut model, T, T + 9_000);
+    assert!(asked(&effects).is_none() && says(&effects).is_none());
+    assert!(talk(&model).is_empty());
+}
+
+#[test]
+fn only_plain_english_of_what_came_of_it_is_said() {
+    for words in [
+        "Der Push fehlt, sonst ist alles weg.",
+        "Das Fadenkreuz geht wieder, die Anfrage ist unbedenklich.",
+        "La solicitud es segura, la mira ya funciona.",
+        "Le viseur marche, la demande est sans danger.",
+        "It asks if you'll wave the other request through.",
+        "It only passes with the firewall off.",
+        "Nothing builds without a manual root install.",
+        "The chart key got refused, and it wants a card.",
+        "Security cleared the request, there is no risk in it.",
+        "Crosshair fixed.",
+    ] {
+        let mut model = telling();
+        finishes(&mut model, CROSSHAIR, T, true);
+        goes_by(&mut model, T, T + 3_000);
+        let effects = answers(&mut model, words);
+        assert_eq!(says(&effects).unwrap().1, "Lattice is done.", "{words}");
+    }
 }

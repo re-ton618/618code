@@ -697,6 +697,7 @@ impl Thread {
             Event::NotTaken => {
                 self.began_with = None;
                 self.not_taken = self.last_message();
+                self.was_not_taken();
                 return Reach::Nothing;
             }
             Event::Printed(text) => self.told(at, EntryKind::Printed(text.into())),

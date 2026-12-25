@@ -89,7 +89,7 @@ pub(super) fn talk(model: &Model) -> Vec<String> {
     let rows = talk.numbers().map(|number| talk.row(number).unwrap());
     let line = |words: Words| match words {
         Words::Asked(words) => format!("> {words}"),
-        Words::Said(words) => words.to_string(),
+        Words::Said(words) | Words::Checks(words) => words.to_string(),
         Words::Failed(why) | Words::Dropped(why) => format!("! {why}"),
         Words::Told { to, words, went } => format!("{to} < {words} ({went:?})"),
     };
@@ -468,7 +468,7 @@ fn she_is_told_what_each_thread_does_and_waits_for() {
         opus.contains("It waits for him to allow something, for "),
         "{opus}"
     );
-    assert!(opus.contains("(Running): Runs the tests of the decoder.\ncargo test"));
+    assert!(opus.contains("(Running). What that would do is exactly this:\ncargo test"));
     let limits = told_of(&prompt, "Rate limit the token endpoint");
     assert!(limits.contains("It asks him: What should a client over the limit get?\n- Error at"));
     let chart = told_of(&prompt, "Chart axis");

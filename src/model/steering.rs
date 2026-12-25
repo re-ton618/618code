@@ -155,7 +155,9 @@ impl Thread {
             let message = of.message();
             if let Some(found) = of.found_in(&message, &prompts, &self.typed) {
                 prompts.remove(found);
+                // What Capri was told since is no part of what was typed.
                 let queued = self.queue.iter_mut().map(|of| &mut of.draft);
+                let queued = queued.filter(|draft| !draft.through_capri);
                 let mut drafts = queued.chain([&mut self.desk.draft]);
                 drafts.any(|draft| draft.take_out(&message, &of.files));
             }

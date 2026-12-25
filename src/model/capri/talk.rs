@@ -42,6 +42,9 @@ pub(crate) enum Words<T = SharedString> {
     Asked(T),
     /// Hers.
     Said(T),
+    /// What she asks of a message that the user wants passed on: to whom, in
+    /// what words, or if she shall.
+    Checks(T),
     /// Why the question before it got no answer.
     Failed(T),
     /// Why the wish before it came to nothing: the user cut her off before
@@ -69,6 +72,7 @@ impl<T> Words<T> {
         match self {
             Self::Asked(words) => Words::Asked(of(words)),
             Self::Said(words) => Words::Said(of(words)),
+            Self::Checks(words) => Words::Checks(of(words)),
             Self::Failed(why) => Words::Failed(of(why)),
             Self::Dropped(why) => Words::Dropped(of(why)),
             Self::Told { to, words, went } => Words::Told {
@@ -123,6 +127,11 @@ struct SavedEntry {
 }
 
 impl Readable for SavedEntry {}
+
+/// Whether she said it.
+pub(crate) fn is_hers<T>(words: &Words<T>) -> bool {
+    matches!(words, Words::Said(_) | Words::Checks(_))
+}
 
 /// Where the talk begins that ends before `end`.
 fn begins(entries: &[Entry], end: usize) -> usize {
@@ -224,6 +233,15 @@ impl Talk {
         self.gone += many as u32;
     }
 
+    /// What the user said since `from`, before what they say now.
+    pub(super) fn asked_since(&self, from: Millis) -> impl Iterator<Item = (Millis, SharedString)> {
+        let late = self.before().iter().filter(move |of| of.at >= from);
+        late.filter_map(|of| match &of.words {
+            Words::Asked(said) => Some((of.at, said.clone())),
+            _ => None,
+        })
+    }
+
     /// Whether the last thing before the user spoke now was a message that
     /// they stopped.
     pub(super) fn was_stopped(&self) -> bool {
@@ -278,7 +296,7 @@ impl Talk {
         Some(Row {
             entry: entry.clone(),
             begins: before.is_none_or(|before| is_over(before.at, entry.at)),
-            after_hers: before.is_some_and(|of| matches!(of.words, Words::Said(_))),
+            after_hers: before.is_some_and(|of| is_hers(&of.words)),
         })
     }
 }
@@ -304,6 +322,10 @@ fn last(entries: &[Entry], exchanges: usize) -> Vec<&Entry> {
                 false
             }
             Words::Said(_) => !std::mem::take(&mut answers),
+            Words::Checks(_) => {
+                answers = false;
+                false
+            }
             _ => false,
         };
         all.push((entry, by_herself));

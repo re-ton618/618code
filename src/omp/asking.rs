@@ -222,13 +222,15 @@ impl Link {
         let mut lines = title.lines();
         let name = lines.next().unwrap_or_default();
         let name = name.strip_prefix("Allow tool: ").unwrap_or(name);
-        let mut reason = "";
-        let mut about = Vec::new();
-        for line in lines {
-            match line.strip_prefix("Reason: ") {
-                Some(says) => reason = says,
-                None => about.push(line),
-            }
+        // OMP's own reason stands before what the call is about. Any line of
+        // that may look like one: a command can have it in it.
+        let mut about: Vec<&str> = lines.collect();
+        let origin = about.first().is_some_and(|of| of.starts_with("Origin: "));
+        let at = usize::from(origin);
+        let says = about.get(at).and_then(|of| of.strip_prefix("Reason: "));
+        let mut reason = says.unwrap_or_default();
+        if says.is_some() {
+            about.remove(at);
         }
         if name == "task" && reason.is_empty() {
             // OMP gives them full access, whatever the thread has.

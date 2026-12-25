@@ -202,8 +202,9 @@ fn hangs(word: &str) -> bool {
 
 /// Where each word of `message` that says something is in `said`, in the same
 /// order; none where one is not. A part of it that begins with a condition may
-/// come before the rest or after it.
-fn places(message: &[String], said: &[String]) -> Option<Vec<usize>> {
+/// come before the rest or after it. A word of the thread's `title` may be
+/// where that is named: "get the checkout test to run twice".
+fn places(message: &[String], said: &[String], title: &[String]) -> Option<Vec<usize>> {
     let find = |at: usize, from: usize, to: usize| -> Option<(usize, usize)> {
         let two = message.get(at..at + 2).map(<[String]>::concat);
         (from..to).find_map(|place| {
@@ -230,6 +231,11 @@ fn places(message: &[String], said: &[String]) -> Option<Vec<usize>> {
             continue;
         }
         let first = places.first().copied();
+        let is_name = |first| title.contains(word) && find(at, 0, first).is_some();
+        if find(at, from, to).is_none() && first.is_some_and(is_name) {
+            at += 1;
+            continue;
+        }
         let found = find(at, from, to).or_else(|| {
             // Once.
             let first = first.filter(|_| turns && to == said.len())?;
@@ -262,10 +268,11 @@ fn about_it<'a>(text: &str, said: &'a [String], places: &[usize]) -> &'a [String
 /// form and in their order, and of small ones. What changes a message is not
 /// left out: that it is only for some, or not, or how many. And it is no
 /// command, which begins with a mark.
-pub(in crate::model::capri) fn is_theirs(message: &str, text: &str) -> bool {
+pub(in crate::model::capri) fn is_theirs(message: &str, text: &str, title: &str) -> bool {
     let plain = message.chars().next().is_some_and(char::is_alphanumeric);
     let (message, said) = (words(message), words(text));
-    let Some(places) = places(&message, &said).filter(|_| plain) else {
+    let places = places(&message, &said, &words(title));
+    let Some(places) = places.filter(|_| plain) else {
         return false;
     };
     let first = places.iter().copied().min().unwrap_or(said.len());
@@ -292,11 +299,22 @@ pub(in crate::model::capri) fn is_theirs(message: &str, text: &str) -> bool {
     !refused && kept && count(part) == count(&message)
 }
 
+/// Whether the user's `answer` to which thread they mean has something that
+/// changes the message too, and is not in it: "login, and only the form". The
+/// thread may be called after such a word.
+pub(in crate::model::capri) fn has_more(message: &str, answer: &str, title: &str) -> bool {
+    let (message, title) = (words(message), words(title));
+    let changes =
+        |word: &String| KEPT.contains(&&**word) || hangs(word) || is_not(word) || is_number(word);
+    let mut answer = words(answer).into_iter().filter(changes);
+    answer.any(|word| !message.contains(&word) && !title.contains(&word))
+}
+
 /// Whether the user `said` on what the message hangs, and it does not have
 /// that: "if it is done, tell it to push".
 pub(in crate::model::capri) fn is_short_of_an_if(message: &str, text: &str) -> bool {
     let (message, said) = (words(message), words(text));
-    let places = places(&message, &said).unwrap_or_default();
+    let places = places(&message, &said, &[]).unwrap_or_default();
     let first = places.iter().copied().min().unwrap_or(said.len());
     let to = passes_at(&said, first).unwrap_or_default();
     // "Ask it if it is done" asks, and hangs on nothing.

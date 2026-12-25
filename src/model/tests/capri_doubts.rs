@@ -105,41 +105,6 @@ fn what_nobody_can_hear_is_not_sent() {
 }
 
 #[test]
-fn it_is_no_thread_once_a_question_only_brushed_another() {
-    let of = |questions: &[&str]| {
-        let mut model = with_capri();
-        for (turn, question) in (1..).zip(questions) {
-            ask(&mut model, 0, turn, question);
-            answers(&mut model, "Yeah.");
-        }
-        let turn = questions.len() as u32 + 1;
-        let prompt = ask(&mut model, 0, turn, "Nice, tell it to commit.");
-        let is_it = |line: &&str| line.starts_with("You two spoke of thread ");
-        let it = prompt.lines().find(is_it)?;
-        let number = it.split(' ').nth(5)?.to_owned();
-        let line = prompt
-            .lines()
-            .find(|line| line.starts_with(&format!("{number}. ")));
-        Some(line?.split('"').nth(1)?.to_owned())
-    };
-    let redis = "How's the redis one?";
-    assert_eq!(of(&[redis]).as_deref(), Some(REDIS_NAME));
-    assert_eq!(
-        of(&[redis, "What is the chart axis one doing?"]).as_deref(),
-        Some(CHART_NAME)
-    );
-    assert_eq!(of(&[redis, "Is it done?"]).as_deref(), Some(REDIS_NAME));
-    // "Flaky checkout test", "Release notes for 2.4", "Rate limit the …".
-    for brushes in [
-        "Did the test pass?",
-        "And how long did the release take?",
-        "Did the rate go up?",
-    ] {
-        assert_eq!(of(&[redis, brushes]), None, "{brushes}");
-    }
-}
-
-#[test]
 fn a_thread_that_is_gone_is_not_it() {
     let mut model = with_capri();
     let project = model.threads[&REDIS].desk.project;

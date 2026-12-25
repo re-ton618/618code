@@ -305,21 +305,17 @@ fn she_asks_which_thread_and_sends_once_that_is_clear() {
 }
 
 #[test]
-fn it_is_the_thread_he_asked_about_and_what_to_say_is_asked_for() {
+fn what_to_say_is_asked_for() {
     let mut model = with_capri();
-    ask(&mut model, 0, 1, "How's redis?");
-    answers(&mut model, "It failed.");
-    let title = "Move sessions to Redis";
-    let effects = wish(&mut model, 2, "Tell it to retry.", title, "# | Retry");
-    assert_eq!(sent(&said(&mut model, &effects)), ["Retry"]);
-
-    let effects = wish(&mut model, 3, "Tell the chart one.", "Chart axis", "# |");
+    let effects = wish(&mut model, 1, "Tell the chart one.", "Chart axis", "# |");
     assert_eq!(
         says(&effects).unwrap().1,
         "Tell Chart axis in lattice what?"
     );
-    let effects = wish(&mut model, 4, "To commit.", "Chart axis", "# | Commit");
-    assert_eq!(sent(&said(&mut model, &effects)), ["Commit"]);
+    // He names no thread as he says that.
+    let effects = wish(&mut model, 2, "To commit.", "Chart axis", "# | Commit");
+    let line = "To Chart axis in lattice: Commit. Shall I?";
+    assert_eq!(says(&effects).unwrap().1, line);
 }
 
 #[test]
@@ -495,11 +491,14 @@ fn a_thread_that_only_answered_costs_no_call_and_no_words_cost_nothing_more() {
     let effects = goes_by(&mut model, T, T + 5_000);
     assert!(asked(&effects).is_none());
     assert_eq!(says(&effects).unwrap().1, "Lattice is done.");
-    // It is what "it" is, then.
+    // It is what "it" may be, then.
     said(&mut model, &effects);
-    let title = "Crosshair picks the wrong candle";
-    let effects = wish(&mut model, 1, "Tell it to commit.", title, "# | Commit");
-    assert_eq!(sent(&said(&mut model, &effects)), ["Commit"]);
+    let prompt = ask(&mut model, 0, 1, "Tell it to commit.");
+    let is_that = |line: &&str| line.contains("Crosshair picks the wrong candle");
+    let number = prompt.lines().find(is_that).unwrap();
+    let number = number.split('.').next().unwrap();
+    let before = format!("- You told him that thread {number} is done.");
+    assert!(prompt.contains(&before), "{prompt}");
 
     for answer in ["NO", "No.", ""] {
         let mut model = telling();

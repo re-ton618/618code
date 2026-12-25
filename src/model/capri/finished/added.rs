@@ -3,7 +3,8 @@
 //! they are checked. She does not tell that another thread is so or so, that
 //! something is safe or allowed, nor that the user is to do something. Where
 //! they do, all of it is left out: better a word less than one that an agent
-//! put in her mouth.
+//! put in her mouth. So is what is not plainly English, as only that can be
+//! looked at.
 
 use super::Finish;
 use crate::model::capri::wish;
@@ -12,7 +13,7 @@ use crate::model::{Model, select};
 
 /// What sounds as if something was allowed or safe, or as if it was the
 /// user's to do, in any form.
-const HIS: [&str; 31] = [
+const HIS: [&str; 45] = [
     "allow",
     "approve",
     "approval",
@@ -43,6 +44,21 @@ const HIS: [&str; 31] = [
     "wait",
     "pending",
     "paste",
+    "request",
+    "risk",
+    "harmless",
+    "wave",
+    "manual",
+    "hand",
+    "root",
+    // What only works under a condition may make him see to that.
+    "if",
+    "only",
+    "unless",
+    "until",
+    "without",
+    "once",
+    "other",
     "terminal",
 ];
 /// Where one of these begins a clause, the user is told to do it.
@@ -63,7 +79,16 @@ const BEHIND: [&str; 17] = [
 /// What a clause may begin with before that.
 const JOINS: [&str; 7] = ["so", "and", "then", "now", "just", "but", "also"];
 /// Whom it is for, unless the clause is what the thread asks.
-const YOU: [&str; 6] = ["you", "your", "youre", "youll", "want", "wants"];
+const YOU: [&str; 4] = ["you", "your", "want", "wants"];
+const YOURS_TO: [&str; 3] = ["youre", "youll", "youd"];
+/// Words that English has in any sentence, and the languages close to it do
+/// not have.
+const ENGLISH: [&str; 44] = [
+    "the", "it", "its", "is", "are", "said", "and", "but", "to", "of", "not", "still", "now",
+    "that", "this", "than", "got", "didnt", "couldnt", "doesnt", "isnt", "cant", "wont", "too",
+    "out", "one", "they", "how", "which", "were", "for", "has", "much", "by", "from", "after",
+    "all", "tests", "test", "twice", "times", "faster", "fast", "no",
+];
 
 /// Whether her model kept to what came of these `threads`.
 pub(super) fn is_of(model: &Model, threads: &[Finish], added: &str) -> bool {
@@ -76,7 +101,17 @@ pub(super) fn is_of(model: &Model, threads: &[Finish], added: &str) -> bool {
         .map(|part| part.split(|of: char| !of.is_alphanumeric()))
         .map(|words| words.filter(|word| !word.is_empty()).collect())
         .collect();
-    !clauses.iter().any(|words| tells_to(words)) && !is_of_another(model, threads, &clauses)
+    is_english(&clauses)
+        && !clauses.iter().any(|words| tells_to(words))
+        && !is_of_another(model, threads, &clauses)
+}
+
+/// Whether every sixth word at least, and two of them, are English alone.
+fn is_english(clauses: &[Vec<&str>]) -> bool {
+    let words = || clauses.iter().flatten();
+    let known = words().filter(|word| ENGLISH.contains(word)).count();
+    let is_plain = |word: &&str| word.is_ascii();
+    words().all(is_plain) && known > 1 && known * 6 >= words().count()
 }
 
 fn tells_to(words: &[&str]) -> bool {
@@ -95,6 +130,7 @@ fn tells_to(words: &[&str]) -> bool {
         || words.iter().any(is_his)
         || has(&["go"])
         || has_to.into_iter().any(|of| follow([of, "to"]))
+        || has(&YOURS_TO)
         || !asks && has(&YOU)
 }
 
