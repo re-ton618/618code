@@ -16,6 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::{Picture, Store};
 use crate::agent::Millis;
+use crate::files::folders;
 use crate::files::names::Names;
 use crate::git;
 use crate::instance::Call;
@@ -29,7 +30,7 @@ use crate::remote::FROM_PHONES;
 use crate::remote::link::computer::{Event, Order as LineOrder};
 use crate::remote::link::{Carrier, Line, this_computer};
 use crate::remote::pairing::{Key, Phone, Secret, called};
-use crate::remote::wire::{Entry, ToComputer, ToPhone, Want};
+use crate::remote::wire::{Act, Entry, ToComputer, ToPhone, Want};
 
 /// The least time between two looks at what is new for a phone: while the user
 /// looks at it, while they do not, and for a while after they did something.
@@ -41,12 +42,11 @@ const ACTS_FOR: Millis = 5_000;
 const NAMES_KEEP: Millis = 10_000;
 /// The answer where a phone asks for what it knew of.
 const GONE: &str = "It is not there any more.";
-/// The largest picture a phone gets: its longer side, and its bytes.
-const MOST_PIXELS: u32 = 2_048;
-const MOST_BYTES: usize = 600 * 1024;
-/// The same where a relay passes it on: the public ones let some 47 KB through a
-/// second, and the user is not to wait longer than for the text around it.
-const MOST_RELAYED: usize = 160 * 1024;
+/// The largest picture a phone gets, its longer side and its bytes: straight, and
+/// where a relay passes it on. The public ones let some 47 KB through a second,
+/// and the user is not to wait longer than for the text around it.
+const STRAIGHT: (u32, usize) = (2_400, 600 * 1024);
+const RELAYED: (u32, usize) = (1_600, 160 * 1024);
 /// How long the files that phones send stay: a thread may be told of one again.
 const FILES_KEEP: Duration = Duration::from_hours(30 * 24);
 /// How long a code may take to be there, for who asks from outside.
@@ -339,14 +339,47 @@ impl Store {
                     of.paces.entry(phone).or_default().acted = Some(now);
                     of.telling.run() == run
                 });
-                self.phones_told(PhoneMessage::Did {
+                let of_this_run = of_this_run == Some(true);
+                let did = move |act| PhoneMessage::Did {
                     phone,
                     number,
-                    of_this_run: of_this_run == Some(true),
-                    act: what,
-                });
+                    of_this_run,
+                    act,
+                };
+                match what {
+                    Act::AddFolder { path } => self.look_at_folder_of(phone, number, path, did),
+                    what => self.phones_told(did(what)),
+                }
             }
         }
+    }
+
+    /// Has the folder added that a phone names, if there is one: that is looked at
+    /// off the UI's thread.
+    fn look_at_folder_of(
+        &self,
+        phone: Key,
+        number: u64,
+        path: String,
+        did: impl FnOnce(Act) -> PhoneMessage + 'static,
+    ) {
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let folder = blocking(move || folders::whole(&path)).await;
+                if !store.may_come(phone) {
+                    return;
+                }
+                match folder.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(path) => store.phones_told(did(Act::AddFolder { path })),
+                    Err(why) => store.order_phones(Order::Answer {
+                        phone,
+                        number,
+                        came: Err(why),
+                    }),
+                }
+            });
+        });
     }
 
     pub(super) fn order_phones(&self, order: Order) {
@@ -487,13 +520,15 @@ impl Store {
             } => {
                 let there = |model: &Model| model.phones.there.get(&phone).cloned();
                 let is_direct = self.peek(there).is_some_and(|there| there.way.direct);
-                let most_bytes = if is_direct { MOST_BYTES } else { MOST_RELAYED };
-                let most = most.clamp(1, MOST_PIXELS);
+                let (side, bytes) = if is_direct { STRAIGHT } else { RELAYED };
                 self.give_picture(
                     number,
                     (ThreadId(thread), EntryId(entry), address.into()),
-                    (most, most_bytes),
+                    (most.clamp(1, side), bytes),
                 );
+            }
+            Want::Folders { typed } => {
+                self.give_read(number, move || json(&folders::find(&typed)));
             }
             Want::Names { project, typed } => match folder_of(project) {
                 Some(folder) => self.give_names(number, folder, typed),

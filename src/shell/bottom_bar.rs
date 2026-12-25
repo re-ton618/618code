@@ -20,7 +20,7 @@ mod overview;
 mod run;
 mod subagents;
 mod terminals;
-mod usage;
+pub(super) mod usage;
 mod voice;
 
 use nsh_base::theme;

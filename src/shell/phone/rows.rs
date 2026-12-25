@@ -19,8 +19,8 @@ const ICON_SIZE: f32 = 14.0;
 /// The wide cell at the bottom, its line included.
 const WIDE_HEIGHT: f32 = 56.0;
 const WIDE_ICON_SIZE: f32 = 16.0;
-/// What a row's value has of it at the most.
-const VALUE_SHARE: f32 = 0.66;
+/// What a row's name has of it at the most beside a value.
+const NAME_SHARE: f32 = 0.6;
 const VALUE_LINE_HEIGHT: f32 = 1.3;
 const NOTE_LINE_HEIGHT: f32 = 1.45;
 
@@ -64,11 +64,19 @@ fn name_of(name: impl IntoReactive<SharedString>) -> Text {
         .number_of_lines(2)
 }
 
+/// The same beside a value, which has the rest of the row.
+fn name_beside(name: impl IntoReactive<SharedString>) -> Text {
+    name_of(name)
+        .flex_grow(0.0)
+        .flex_shrink(0.0)
+        .basis(auto())
+        .max_w(relative(NAME_SHARE))
+}
+
 fn value_of(value: Memo<SharedString>) -> Text {
     text(move || value.get())
-        .flex_shrink(1.0)
+        .flex_1()
         .min_w(px(0.0))
-        .max_w(relative(VALUE_SHARE))
         .text_size(px(SMALL_SIZE))
         .line_height(LineHeight::Multiple(VALUE_LINE_HEIGHT))
         .number_of_lines(2)
@@ -79,20 +87,35 @@ fn value_of(value: Memo<SharedString>) -> Text {
 
 /// A row that only tells.
 pub(super) fn tells(name: &'static str, value: Memo<SharedString>) -> View {
-    row!(view()).child(name_of(name)).child(value_of(value))
+    row!(view()).child(name_beside(name)).child(value_of(value))
 }
 
 /// A row that opens what its value is chosen from.
 pub(super) fn opens(
-    name: &'static str,
+    name: impl Into<SharedString>,
     value: Memo<SharedString>,
     on_press: impl Fn() + 'static,
 ) -> ButtonElement {
+    opens_in(name, value, || theme().muted_foreground, on_press)
+}
+
+/// The same with its value in this color.
+pub(super) fn opens_in(
+    name: impl Into<SharedString>,
+    value: Memo<SharedString>,
+    color: impl Fn() -> AdaptiveColor + 'static,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
+    let name: SharedString = name.into();
+    let called = name.clone();
     pressable!(row!(button()), card)
-        .accessibility_label(move || SharedString::from(format!("{name}: {}", value.get())))
+        .accessibility_label(move || match value.get() {
+            value if value.is_empty() => called.clone(),
+            value => format!("{called}: {value}").into(),
+        })
         .on_press(on_press)
-        .child(name_of(name))
-        .child(value_of(value))
+        .child(name_beside(name))
+        .child(value_of(value).text_color(color))
         .child(
             Icon::ChevronRight
                 .view(ICON_SIZE)
@@ -168,9 +191,10 @@ fn said(says: impl IntoReactive<SharedString>, color: fn() -> AdaptiveColor) -> 
 /// What a page is mostly for, across its bottom, where the thumb is.
 pub(super) fn wide(
     icon: Option<Icon>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_press: impl Fn() + 'static,
 ) -> ButtonElement {
+    let label: SharedString = label.into();
     let cell = button()
         .w_full()
         .min_h(px(WIDE_HEIGHT))
@@ -183,7 +207,7 @@ pub(super) fn wide(
         .border_t_1()
         .border_color(move || theme().border);
     pressable!(cell, background)
-        .accessibility_label(label)
+        .accessibility_label(label.clone())
         .on_press(on_press)
         .children(icon.map(|icon| {
             icon.view(WIDE_ICON_SIZE)

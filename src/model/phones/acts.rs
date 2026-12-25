@@ -7,6 +7,7 @@
 //! for the user, and nothing is changed.
 
 use super::super::aside::{self, Message as AsideMessage};
+use super::super::projects::{self, Purpose};
 use super::super::settings::ProfileId;
 use super::super::steering::{self, Way};
 use super::super::thread::{Desk, Draft, Known, Setup, Thread};
@@ -23,8 +24,9 @@ const NOTHING: &str = "There is nothing to send.";
 const ANSWERED: &str = "This was answered already, or is not asked any more.";
 const SENT: &str = "This message was sent already.";
 
-/// The thread it began, if it did, and what is to be done.
-type Done = Result<(Option<ThreadId>, Vec<Effect>), String>;
+/// The number of the thread it began or of the folder it added, if it did, and
+/// what is to be done.
+type Done = Result<(Option<u32>, Vec<Effect>), String>;
 
 /// Does what the user wants, who saw `of_this_run` as they did it, or the app
 /// before it was started anew.
@@ -137,6 +139,7 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
             let id = known(model, thread)?;
             told(model, now, Message::Muted(id, muted))
         }
+        Act::AddFolder { path } => return Ok(add_folder(model, now, path)),
         Act::ReadAgain { thread } => {
             let id = known(model, thread)?;
             match model.threads[&id].known {
@@ -266,7 +269,17 @@ fn start(
         return Err(why);
     }
     model.recent.insert(0, id);
-    Ok((Some(id), model.write_to(now, id, draft, Way::Set)))
+    Ok((Some(id.0), model.write_to(now, id, draft, Way::Set)))
+}
+
+/// The folder is in the list, whether it was before or not. That it is there was
+/// looked at by who heard the act.
+fn add_folder(model: &mut Model, now: Millis, path: String) -> (Option<u32>, Vec<Effect>) {
+    let chosen = projects::Message::Chosen(path.clone(), Purpose::List);
+    let effects = projects::update(model, now, chosen).effects;
+    let mut projects = model.projects.iter();
+    let added = projects.find(|project| project.folder == *path);
+    (added.map(|project| project.id.0), effects)
 }
 
 /// The agents that never ask have one permission only.

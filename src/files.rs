@@ -4,6 +4,7 @@
 //! All of it is looked up off the UI's thread. What needs no `git` that may
 //! take long ([`find`]) does not wait for what does ([`compare`]).
 
+pub(crate) mod folders;
 pub(crate) mod names;
 
 use std::borrow::Cow;

@@ -16,7 +16,7 @@ use crate::instance::{Asker, Call};
 use crate::model::phones::CODE_HOLDS;
 use crate::remote::link::computer::{Event, Order};
 use crate::remote::pairing::{Code, Computer, Key, Place};
-use crate::remote::wire::{Act, Entry, ToComputer, ToPhone, Want};
+use crate::remote::wire::{Act, Entry, Folders, ToComputer, ToPhone, Want};
 use crate::storage::PHONES_KEY;
 use crate::testing::{Fake, Folder};
 
@@ -258,6 +258,45 @@ fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file
     let small = image::load_from_memory(&small).unwrap();
     assert_eq!((small.width(), small.height()), (100, 67));
     assert_eq!(asks("a"), Err("not a picture".to_owned()));
+}
+
+#[test]
+fn a_phone_looks_for_a_folder_and_has_it_added_unless_it_is_none() {
+    let mut desk = Desk::paired("line-folders", RESTING);
+    let within = Folder::new("line-folders-of", &[("orchard/a", ""), ("notes", "")]);
+    let path = |name: &str| within.join(name).to_string_lossy().into_owned();
+    let typed = path("orch");
+    let found = desk.wants(Want::Folders { typed }).unwrap();
+    let found: Folders = serde_json::from_slice(&found).unwrap();
+    assert_eq!((&*found.found[0].name, found.folder), ("orchard", None));
+
+    let mut adds = |number, name: &str| {
+        desk.told();
+        let path = path(name);
+        let what = Act::AddFolder { path };
+        desk.says(ToComputer::Do {
+            number,
+            run: 0,
+            what,
+        });
+        for _ in 0..500 {
+            let came = desk.told().into_iter().find_map(|told| match told {
+                ToPhone::Done { came, .. } => Some(came),
+                _ => None,
+            });
+            if let Some(came) = came {
+                return came;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+            desk.app.run_for(FRAME).unwrap();
+        }
+        panic!("it is not answered");
+    };
+    assert_eq!(adds(901, "orchard"), Ok(Some(4)));
+    assert_eq!(adds(902, "orchard/"), Ok(Some(4)));
+    assert!(adds(903, "notes").unwrap_err().contains("is a file"));
+    assert!(adds(904, "none").unwrap_err().contains("no folder"));
+    desk.app.wait_for("text:ORCHARD").unwrap();
 }
 
 #[test]

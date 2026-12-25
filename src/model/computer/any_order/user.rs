@@ -242,7 +242,13 @@ impl Both {
                 self.note(|| "earlier is wanted".into());
                 self.at_phone(ModelMessage::Computer(Message::EarlierWanted(id)));
             }
-            (12..15, _, Some(id)) => self.acts(true, id),
+            (12, Some(id), _) if self.phone.threads.contains_key(&id) => {
+                let folder = format!("/nowhere/{}", self.dice.below(4));
+                self.note(|| format!("on the phone {folder} is added for {}", id.0));
+                let chosen = ProjectMessage::Chosen(folder, Purpose::Thread(id));
+                self.at_phone(ModelMessage::Projects(chosen));
+            }
+            (13..16, _, Some(id)) => self.acts(true, id),
             (_, Some(id), _) if self.phone.threads.contains_key(&id) => self.acts(true, id),
             _ => {}
         }

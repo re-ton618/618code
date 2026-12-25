@@ -163,12 +163,14 @@ impl Phone {
         }
     }
 
-    /// Finds out in which network it is, and says whether that is another. On
-    /// Android iroh does not see that by itself.
+    /// Finds out in which network it is, and says whether that is another. That it
+    /// is in none for a moment is no other. On Android iroh does not see that by
+    /// itself.
     pub(super) async fn looks_around(&mut self) -> bool {
-        let before = std::mem::replace(&mut self.is_at, is_at());
-        let moved = self.is_at != before;
+        let now = is_at();
+        let moved = now != self.is_at && now.iter().any(Option::is_some);
         if moved {
+            self.is_at = now;
             for relay in &self.asks {
                 let url = relay.url.clone();
                 self.endpoint.insert_relay(url, Arc::clone(relay)).await;

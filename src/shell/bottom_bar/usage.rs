@@ -8,6 +8,7 @@
 //! when they start over.
 
 use nsh_base::theme;
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::Side;
@@ -17,7 +18,7 @@ use crate::model::ThreadId;
 use crate::model::chrome::{self, Limit, NEARLY_USED};
 use crate::model::pace::Early;
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, INFO_WIDTH};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::theme as tokens;
 use crate::ui::{Icon, Popup, bar_popup, chrome_cell, hint, progress, section_title, strip};
 
@@ -34,8 +35,13 @@ const EARLY_ROW_HEIGHT: f32 = 64.0;
 const PADDING: f32 = 10.0;
 const GAP: f32 = 6.0;
 const TEXT_SIZE: f32 = 11.0;
+const LINE_HEIGHT: f32 = 1.35;
 /// The share's column: "100%" stands still as it counts.
 const SHARE_WIDTH: f32 = 32.0;
+/// The same as a page on a phone.
+const PHONE_ROW_HEIGHT: f32 = 62.0;
+const PHONE_PADDING_Y: f32 = 12.0;
+const PHONE_SHARE_WIDTH: f32 = 42.0;
 const HOUR: Millis = 3_600_000;
 
 /// The cell, in words while there is `room` for them and the thread has
@@ -104,29 +110,8 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
         );
     }
     let clock = here().store.clock();
-    let says = computed(move || {
-        limit.with(|limit| {
-            let Limit {
-                provider,
-                window,
-                early,
-            } = limit.as_ref()?;
-            let name = window.models.first().unwrap_or(provider);
-            let lasts = &window.lasts;
-            let under = match (early, window.resets_at) {
-                // There is no room for all of it, which the tooltip has.
-                (Some(Early::By(..HOUR)), _) => "Runs out early".to_owned(),
-                (Some(Early::By(early)), _) => {
-                    format!("Runs out {} early", format::ago(*early))
-                }
-                (Some(Early::WithinTheHour), _) => "Runs out within 1h".to_owned(),
-                (None, Some(at)) => format!("{lasts} \u{b7} {}", format::left(at - clock.get())),
-                (None, None) => lasts.to_string(),
-            };
-            Some((name.to_string(), percent(window.used), under))
-        })
-    });
-    let part = move |read: fn(&(String, String, String)) -> &String| {
+    let says = computed(move || limit.with(|limit| Some(words(limit.as_ref()?, clock.get()))));
+    let part = move |read: fn(&[String; 3]) -> &String| {
         text(move || {
             says.with(|says| {
                 let part = says.as_ref().map(|says| read(says).clone());
@@ -149,21 +134,42 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
                 .flex_row()
                 .gap(px(SHARE_GAP))
                 .child(
-                    over(part(|(name, ..)| name))
+                    over(part(|[name, ..]| name))
                         .flex_shrink(1.0)
                         .min_w(px(0.0)),
                 )
                 .child(
-                    over(part(|(_, share, _)| share))
+                    over(part(|[_, share, _]| share))
                         .flex_shrink_0()
                         .tabular_nums(),
                 ),
         )
         .child(
-            part(|(.., under)| under)
+            part(|[.., under]| under)
                 .text_size(px(LASTS_TEXT_SIZE))
                 .text_color(move || theme().muted_foreground),
         )
+}
+
+/// Whose limit it is, how much of it is used, and how it goes on, in the few
+/// words there is room for.
+pub(in crate::shell) fn words(limit: &Limit, now: Millis) -> [String; 3] {
+    let Limit {
+        provider,
+        window,
+        early,
+    } = limit;
+    let name = window.models.first().unwrap_or(provider);
+    let lasts = &window.lasts;
+    let under = match (early, window.resets_at) {
+        // There is no room for all of it, which the tooltip has.
+        (Some(Early::By(..HOUR)), _) => "Runs out early".to_owned(),
+        (Some(Early::By(early)), _) => format!("Runs out {} early", format::ago(*early)),
+        (Some(Early::WithinTheHour), _) => "Runs out within 1h".to_owned(),
+        (None, Some(at)) => format!("{lasts} \u{b7} {}", format::left(at - now)),
+        (None, None) => lasts.to_string(),
+    };
+    [name.to_string(), percent(window.used), under]
 }
 
 fn runs_out(early: Early) -> String {
@@ -180,7 +186,8 @@ fn percent(used: f32) -> String {
     format!("{}%", (used * 100.0).round())
 }
 
-fn limits() -> impl IntoElement {
+/// All limits of all providers, in the popup or as a page of a phone.
+pub(in crate::shell) fn limits() -> View {
     let Here { store, .. } = here();
     let count = store.select(|model| model.offers.usage.len());
     let none = computed(move || count.get() == 0);
@@ -225,19 +232,24 @@ fn limit(window: Memo<Option<UsageWindow>>, early: Memo<Option<Early>>) -> View 
     let used =
         computed(move || window.with(|window| window.as_ref().map_or(0.0, |window| window.used)));
     let nearly = computed(move || used.get() >= NEARLY_USED);
-    let line = |says: Text| says.text_size(px(TEXT_SIZE)).number_of_lines(1);
+    let line = |says: Text| {
+        says.text_size(px(phone::size(TEXT_SIZE, phone::SMALL_SIZE)))
+            .line_height(LineHeight::Multiple(LINE_HEIGHT))
+            .number_of_lines(1)
+    };
     view()
         .w_full()
-        .h(move || {
+        .min_h(move || {
             px(if early.get().is_some() {
-                EARLY_ROW_HEIGHT
+                phone::size(EARLY_ROW_HEIGHT, PHONE_ROW_HEIGHT)
             } else {
-                ROW_HEIGHT
+                phone::size(ROW_HEIGHT, PHONE_ROW_HEIGHT)
             })
         })
+        .py(px(phone::size(0.0, PHONE_PADDING_Y)))
         .justify_center()
         .gap(px(GAP))
-        .px(px(PADDING))
+        .px(px(phone::size(PADDING, phone::PADDING)))
         .child(
             view()
                 .w_full()
@@ -272,7 +284,7 @@ fn limit(window: Memo<Option<UsageWindow>>, early: Memo<Option<Early>>) -> View 
                 )
                 .child(
                     line(text(move || SharedString::from(percent(used.get()))))
-                        .w(px(SHARE_WIDTH + PADDING))
+                        .min_w(px(phone::size(SHARE_WIDTH, PHONE_SHARE_WIDTH) + PADDING))
                         .flex_shrink_0()
                         .text_right()
                         .tabular_nums()

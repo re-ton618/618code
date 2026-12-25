@@ -27,7 +27,7 @@ use crate::model::hints::{self, Message as HintMessage, There};
 use crate::model::{Effect, EntryId, Message, ProjectId, ThreadId, select};
 use crate::pictures::{self, Found};
 use crate::remote::link::phone::{Event, Order as LineOrder};
-use crate::remote::wire::{SPEAKS, ToComputer, Want};
+use crate::remote::wire::{Folders, SPEAKS, ToComputer, Want};
 use crate::{device, storage};
 
 /// How long the app is in the background before it lets go of the line, where
@@ -46,7 +46,7 @@ const TYPED: Duration = Duration::from_millis(150);
 
 /// The longer side of a picture as it is asked for, at the most: that of the
 /// screen of a phone, about.
-const MOST_PIXELS: u32 = 1_600;
+const MOST_PIXELS: u32 = 2_400;
 
 type Answer = Result<Vec<u8>, String>;
 
@@ -256,6 +256,12 @@ impl Store {
                 None => Err(AWAY.to_owned()),
             }
         }
+    }
+
+    /// The folders of the computer that fit what is typed of a path.
+    pub(crate) async fn folders_there(self, typed: String) -> Result<Folders, String> {
+        let told = self.ask_computer(Want::Folders { typed }).await?;
+        serde_json::from_slice(&told).map_err(|error| error.to_string())
     }
 
     pub(super) fn order_computer(&self, order: Order) {

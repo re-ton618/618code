@@ -18,10 +18,13 @@
 
 mod bar;
 mod composer;
+mod folder;
+mod limit;
 mod link;
 mod list;
 pub(super) mod menu;
 mod new;
+mod over;
 mod pair;
 mod picture;
 mod rows;
@@ -153,6 +156,8 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
     let here = here();
     let sheet = menu::Sheet::new();
     provide_context(sheet);
+    let over = over::Over::new();
+    provide_context(over);
     // Where the list was scrolled to: its page is made anew each time.
     let scrolled = stored(0.0f32);
     let shown = here.store.select(move |model| page(model, id));
@@ -205,6 +210,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
                     let shown = shown.get();
                     untracked(|| {
                         sheet.close();
+                        over.close();
                         match shown {
                             Page::Link => link::page(),
                             Page::Pair => pair::page(),
@@ -218,6 +224,7 @@ pub(super) fn screen(id: WindowId) -> impl IntoElement {
                 })),
         )
         .child(picture::picture())
+        .child(over.view())
         .child(sheet.view())
 }
 

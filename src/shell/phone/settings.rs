@@ -7,6 +7,7 @@ use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::*;
 
 use super::bar::{State, back_cell, bar, computers_name, state, title};
+use super::limit;
 use super::menu::{self, choice};
 use super::rows::{does, note, opens, pick, section, tells, warning};
 use crate::model::chrome::{Category, Message as ChromeMessage};
@@ -98,6 +99,7 @@ fn computer() -> View {
             move || way.get().is_some(),
             move || tells("Data since the start", data),
         ))
+        .child(limit::of_all())
         .child(
             when(sure, move || {
                 view()

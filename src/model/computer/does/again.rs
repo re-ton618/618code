@@ -82,8 +82,8 @@ impl Model {
                 aside::update(self, now, message);
                 return;
             }
-            // They are typed.
-            Act::TypedAgain { .. } | Act::Unknown => return,
+            // They are typed; and what is no thread's changes none.
+            Act::TypedAgain { .. } | Act::AddFolder { .. } | Act::Unknown => return,
             Act::Stop { .. } => ThreadMessage::Stopped(id),
             Act::Decide {
                 request, decision, ..
