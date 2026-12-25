@@ -12,6 +12,7 @@ use super::talk::{self, GOES_ON, IN_MIND, KEPT, Words};
 use crate::TITLE;
 use crate::agent::{Agent, StepState, Tool, TurnOutcome};
 use crate::format;
+use crate::model::aside::{self, Shelf};
 use crate::model::conversation::{Answer, CallState, Entry, EntryId, EntryKind, ToolCall};
 use crate::model::thread::Known;
 use crate::model::voice::engines;
@@ -22,8 +23,8 @@ const RECENT: Millis = 12 * 60 * 60_000;
 /// The most threads she is told of, and the most that are read for her.
 const THREADS: usize = 12;
 const READ: usize = 4;
-/// And of the archived ones, by name.
-const PUT_AWAY: usize = 6;
+/// And of those the user put out of the way, by name.
+const PUT_AWAY: usize = 20;
 /// How many turns that ended she is told of, of each.
 const TURNS: usize = 3;
 /// How much of the turn under way: what was said, and what was done.
@@ -182,6 +183,11 @@ fn about_her(to: &mut String, model: &Model) {
          Closing the app changes nothing of that. What is older you cannot look up: he can, in \
          your tab.\n\
          You cannot yet speak up by yourself or pass anything on to a thread.\n\
+         Threads he settled, snoozed or archived are out of his way because he wants them to be, \
+         so you get no more than their names. A settled one comes back by itself once something \
+         new happens in it. A snoozed one comes back at the time he picked, or sooner if it needs \
+         him or fails. An archived one comes back only if he restores it. He finds them all at the \
+         end of the sidebar.\n\
          </you>",
         settings.volume,
         MOST / 1_000,
@@ -269,20 +275,40 @@ fn tell(to: &mut String, model: &Model, now: Millis, thread: &Thread) {
     to.push_str("</thread>\n");
 }
 
-/// The archived threads that were at work lately. She is asked about one
-/// by its name all the same, and would take another for it.
+/// What the user put out of the way: the settled and the snoozed threads,
+/// and those archived lately, the last first. She is asked about one by its
+/// name all the same, and would take another for it.
 fn put_away(to: &mut String, model: &Model, now: Millis) {
-    let of_user = |of: &&Thread| of.archived && of.parent.is_none() && of.begun();
-    let mut all: Vec<_> = model.threads.values().filter(of_user).collect();
-    all.retain(|thread| now - thread.changed_at < RECENT);
-    all.sort_by_key(|thread| Reverse(thread.changed_at));
-    for thread in all.into_iter().take(PUT_AWAY) {
+    let mut all: Vec<_> = Shelf::ALL
+        .into_iter()
+        .flat_map(|shelf| aside::on_shelf(model, shelf).map(move |thread| (shelf, thread)))
+        .filter(|(_, thread)| thread.begun())
+        .collect();
+    let lately = |thread: &Thread| now - thread.aside_at < RECENT;
+    all.retain(|&(shelf, thread)| shelf != Shelf::Archived || lately(thread));
+    all.sort_by_key(|(_, thread)| Reverse(thread.aside_at));
+    for (shelf, thread) in all.into_iter().take(PUT_AWAY) {
         let (project, _) = select::works_in(model, thread.id);
+        let how = match shelf {
+            Shelf::Archived => "He archived it: it does nothing and asks nothing any more.",
+            Shelf::Settled => {
+                "He settled it: he is done with it, and you know no more of it than that."
+            }
+            Shelf::Snoozed => {
+                "He snoozed it until a time he picked, and you know no more of it than that."
+            }
+        };
+        // What it asks later brings it back.
+        let asks = if thread.status.awaits_user() {
+            " What it had asked him before that still waits for his answer."
+        } else {
+            ""
+        };
         let _ = writeln!(
             to,
             "<thread title=\"{}\" project=\"{project}\">\n\
-             He archived it: it does nothing and asks nothing any more. Tell of it only if he \
-             asks about it.\n</thread>",
+             {how}{asks} Tell of it only if he asks about this one, never when he asks what is up \
+             or who needs him.\n</thread>",
             thread.title
         );
     }

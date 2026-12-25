@@ -40,11 +40,13 @@ mod parts;
 mod run_command;
 mod settings;
 mod sidebar;
+mod snooze;
 mod stuck;
 mod tab_strip;
 mod terminals;
 #[cfg(test)]
 mod tests;
+mod thread_menu;
 mod top_bar;
 mod tray;
 mod usage;
@@ -215,7 +217,9 @@ fn root(id: WindowId) -> impl IntoElement {
         .child(terminals::panel());
     #[cfg(not(target_os = "macos"))]
     let root = root.child(window_frame::resize_edges());
-    root.child(open_tab::open_tab()).child(leaving::leaving())
+    root.child(open_tab::open_tab())
+        .child(leaving::leaving())
+        .child(snooze::picker())
 }
 
 /// The workspace between the sidebars that are shown. A drag in the gap

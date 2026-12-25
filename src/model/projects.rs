@@ -4,7 +4,7 @@ use nsh_core::prelude::SharedString;
 
 use super::settings::ProfileId;
 use super::tabs::Kind;
-use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId};
+use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ProjectId(pub(crate) u32);
@@ -139,7 +139,13 @@ pub(crate) fn command_line(typed: &str) -> Option<SharedString> {
     is_one.then(|| typed.replace(char::is_control, " ").into())
 }
 
-/// Whether no thread is listed under the project.
+/// How many threads go with the project as it is removed: archived ones.
+pub(crate) fn archived(model: &Model, id: ProjectId) -> usize {
+    let of = |thread: &&Thread| thread.archived && thread.desk.project == id;
+    model.threads.values().filter(of).count()
+}
+
+/// Whether every thread of the project is archived.
 pub(crate) fn can_remove(model: &Model, id: ProjectId) -> bool {
     let mut listed = model.threads.values().filter(|thread| !thread.archived);
     !listed.any(|thread| thread.desk.project == id)

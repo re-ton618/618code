@@ -12,11 +12,11 @@ use super::{count, gone, seconds};
 use crate::format;
 
 /// When the tests' clock begins, in seconds.
-const BEGAN: u64 = 1_800_000_000;
-const HOUR: u64 = 3_600;
+pub(super) const BEGAN: u64 = 1_800_000_000;
+pub(super) const HOUR: u64 = 3_600;
 
 /// Has the system's clock say that it is this many seconds after that.
-fn set(app: &mut Headless, seconds: u64) {
+pub(super) fn set(app: &mut Headless, seconds: u64) {
     let at = UNIX_EPOCH + Duration::from_secs(seconds);
     app.set_system_time(at).unwrap();
 }

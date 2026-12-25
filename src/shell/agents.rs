@@ -21,6 +21,7 @@ use nsh_core::prelude::*;
 use super::chat::approval;
 use super::parts::{MARK_SIZE, changed_lines, doing_color, quiet_color, status_mark};
 use super::{Here, here};
+use crate::model::aside;
 use crate::model::chrome::{self, Asks, Group};
 use crate::model::select::{self, ThreadLine};
 use crate::model::tabs::Kind;
@@ -71,7 +72,15 @@ pub(super) fn agents() -> impl IntoElement {
     let Here { store, .. } = here();
     let width = signal(CHANGES_FROM);
     let columns = computed(move || Columns::of(width.get()));
-    let none = store.select(|model| model.threads.values().all(|thread| thread.archived));
+    let none = store.select(|model| {
+        let none = Group::ALL.map(|of| chrome::group(model, of).is_empty());
+        let says = if aside::all_are(model) {
+            "Every thread is out of the way. The sidebar has them at its end."
+        } else {
+            "No threads yet"
+        };
+        none.iter().all(|none| *none).then_some(says)
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -79,7 +88,7 @@ pub(super) fn agents() -> impl IntoElement {
         .role(AccessibilityRole::List)
         .label("All threads")
         .child(titles(columns))
-        .child(when(none, || strip("No threads yet")))
+        .child(dynamic(move || none.get().map(strip)))
         .child(
             scroll()
                 .flex_1()

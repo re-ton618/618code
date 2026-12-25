@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
 
+use super::aside::Aside;
 use super::conversation::{Answer, CallState, Conversation, Entry, EntryId, EntryKind, ToolCall};
 use super::pasted::Paste;
 use super::recall::Recalled;
@@ -194,6 +195,9 @@ pub(crate) struct Thread {
     /// How its tab is looked at: kept here, it goes with the thread to
     /// another pane or window, and stays while no tab shows it.
     pub(crate) view: chat::View,
+    /// Why it is out of the way, and when it was put or archived there.
+    pub(crate) aside: Option<Aside>,
+    pub(super) aside_at: Millis,
 }
 
 impl Thread {
@@ -222,6 +226,8 @@ impl Thread {
             not_taken: None,
             conversation: Conversation::default(),
             view: chat::View::default(),
+            aside: None,
+            aside_at: now,
         }
     }
 

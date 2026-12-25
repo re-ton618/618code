@@ -2,6 +2,7 @@
 //! microphone, her model and her voice, and what she is told.
 
 use super::*;
+use crate::model::aside::Message as AsideMessage;
 use crate::model::capri::talk::{GOES_ON, KEPT, SavedTalk, Talk, Words};
 use crate::model::capri::{
     Cue, GIVES_UP, MOST, Message as CapriMessage, Order, PATIENCE, Phase, phase,
@@ -501,6 +502,30 @@ fn she_knows_by_name_what_was_archived_lately() {
     // Not for ever.
     let prompt = ask(&mut model, 13 * HOUR, 2, "And now?");
     assert!(!prompt.contains("Fix login"), "{prompt}");
+}
+
+#[test]
+fn what_is_out_of_the_way_is_no_business_of_hers() {
+    let mut model = with_capri();
+    let put = |model: &mut Model, message| {
+        update(model, 0, Message::Aside(message));
+    };
+    put(&mut model, AsideMessage::Settled(LOGIN));
+    put(&mut model, AsideMessage::Snoozed(OPUS, HOUR));
+    let prompt = ask(&mut model, 0, 1, "What's up?");
+    // Asked for one of them, she once told of the next best thread as if it
+    // were that: she knows their names, and that alone.
+    let login = told_of(&prompt, "Fix login");
+    assert!(login.contains("He settled it: ") && !login.contains("Agent:"));
+    let opus = told_of(&prompt, "Gapless playback of Opus");
+    assert!(opus.contains("He snoozed it ") && !opus.contains("cargo test"));
+    assert!(opus.contains("still waits for his answer") && !login.contains("still waits"));
+    // Nor are they counted.
+    assert!(prompt.contains("(3 other threads are not listed here.)"));
+    put(&mut model, AsideMessage::Due(HOUR));
+    let prompt = ask(&mut model, 0, 2, "And now?");
+    assert!(told_of(&prompt, "Gapless playback of Opus").contains("cargo test"));
+    assert!(!told_of(&prompt, "Fix login").contains("Agent:"));
 }
 
 #[test]

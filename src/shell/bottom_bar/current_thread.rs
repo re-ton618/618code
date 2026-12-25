@@ -4,6 +4,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
+use crate::model::aside;
 use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::{Status, ThreadId};
@@ -99,7 +100,7 @@ pub(super) fn current_thread(
 fn recent(popup: Popup, current: Memo<Option<ThreadId>>) -> impl IntoElement {
     let Here { store, .. } = here();
     let threads: Vec<ThreadId> =
-        store.peek(|model| model.recent.iter().take(MOST_RECENT).copied().collect());
+        store.peek(|model| aside::recent(model).take(MOST_RECENT).collect());
     view()
         .w_full()
         .child(section_title("Recent threads"))

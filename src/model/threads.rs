@@ -3,14 +3,13 @@
 
 use nsh_core::prelude::SharedString;
 
-use super::catalog;
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
 use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
-use super::{chat, commands, select};
+use super::{aside, catalog, chat, commands, select};
 use crate::agent::{
     Ability, Agent, Command, Decision, Effort, Event, News, Order, Permission, Report, RequestId,
     SubagentOrder, TurnOutcome, TurnSetup,
@@ -163,7 +162,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if !thread.decided(request, decision) {
                 return Reach::Nothing.into();
             }
-            vec![order(id, Command::Decide { request, decision })]
+            let mut effects = vec![order(id, Command::Decide { request, decision })];
+            effects.extend(thread.hears(aside::News::Said));
+            effects
         }
         Message::Replied {
             thread: id,
@@ -176,7 +177,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if !thread.replied(request, text.clone()) {
                 return Reach::Nothing.into();
             }
-            vec![order(id, Command::Reply { request, text })]
+            let mut effects = vec![order(id, Command::Reply { request, text })];
+            effects.extend(thread.hears(aside::News::Said));
+            effects
         }
         Message::ProfileChosen(target, id) => {
             // The other's profile is for another thread.
@@ -237,6 +240,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 return Reach::Nothing.into();
             };
             thread.archived = true;
+            thread.aside = None;
+            thread.aside_at = now;
             model.recent.retain(|&other| other != id);
             effects.extend(model.close_everywhere(Kind::Thread(id)));
             effects.extend(model.drop_subagents(id));
@@ -293,6 +298,7 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
             Event::Woke => {
                 if !of.status.in_turn() {
                     of.woke(at);
+                    effects.extend(of.hears(aside::News::Goes));
                     reach = Reach::Model;
                 }
                 continue;
@@ -319,7 +325,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 let project = of.desk.project;
                 let changes =
                     matches!(event, Event::ToolEnded { call, .. } if of.changes_files(call));
+                let news = aside::News::of(&event);
                 reach = reach.max(of.apply(at, event));
+                effects.extend(news.and_then(|news| of.hears(news)));
                 if ended {
                     effects.extend([Effect::SaveWork, Effect::ReadBranches]);
                     if of.desk.setup.agent.can(Ability::Limits) {
@@ -408,6 +416,7 @@ impl Model {
         };
         // The end of the list is what the user now wants to see.
         thread.view.scroll = chat::Scroll::default();
+        thread.hears(aside::News::Said);
         effects.push(Effect::SaveWork);
         if thread.known != Known::Reading && thread.status == Status::AwaitsAnswer {
             // The files stay for the next message.

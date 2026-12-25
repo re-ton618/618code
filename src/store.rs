@@ -19,6 +19,7 @@
 //! again as one of them starts over. While they are used it asks every few
 //! minutes.
 
+mod aside;
 mod background;
 mod capri;
 mod commands;
@@ -257,6 +258,7 @@ impl Store {
             store.tidy_voice();
             store.tidy_capri();
             store.look_at_terminals();
+            store.end_snoozes();
         });
         spawn(store.hear(hears));
         store.run_voice(hears_voice);
@@ -275,7 +277,7 @@ impl Store {
     }
 
     /// Now, in milliseconds of the system's clock: when the app starts, as
-    /// it is called then.
+    /// it is called then. What is to be at a time of day goes by it.
     pub(crate) fn epoch() -> Millis {
         nsh_core::time::unix_ms() as Millis
     }

@@ -26,7 +26,7 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
-mod aside;
+pub(crate) mod aside;
 pub(crate) mod background;
 pub(crate) mod capri;
 pub(crate) mod catalog;
@@ -109,6 +109,7 @@ pub(crate) struct Model {
     pub(crate) opening: Option<input::Opening>,
     pub(crate) background: background::State,
     pub(crate) search: search::State,
+    pub(crate) aside: aside::State,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -151,6 +152,7 @@ pub(crate) enum Message {
     ClockSet(Millis),
     Find(find::Message),
     Search(search::Message),
+    Aside(aside::Message),
 }
 
 /// What an update asks the store to do.
@@ -318,6 +320,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::ClockSet(by) => model.clock_set(by),
         Message::Find(message) => find::update(model, message),
         Message::Search(message) => search::update(model, message),
+        Message::Aside(message) => aside::update(model, now, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -391,6 +394,7 @@ impl Model {
             opening: None,
             background: background::State::default(),
             search: search::State::default(),
+            aside: aside::State::default(),
         };
         model.look_at_focused();
         model

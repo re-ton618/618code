@@ -2,13 +2,17 @@
 //! the user now ([`chrome::Group`]). What waits for the user is to be seen
 //! from across the room: its row is tinted and says what it asks or, while
 //! its project is folded away, is counted in the project's header. (Its
-//! frame, its width and whether it shows are [`super`]'s.)
+//! frame, its width and whether it shows are [`super`]'s.) What is out of
+//! the way comes after all projects ([`aside`]).
 
-use nsh_base::{button, theme};
+mod aside;
+
+use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
 use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, quiet_color, status_mark};
 use super::run_command::{self, run_command};
+use super::thread_menu::thread_menu;
 use super::{Here, here};
 use crate::model::chrome::{self, Message as ChromeMessage, Section};
 use crate::model::keybinds::Action;
@@ -16,13 +20,12 @@ use crate::model::projects::{self, Message as ProjectMessage, Purpose};
 use crate::model::select::{self, ThreadLine};
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
-use crate::model::windows::Message as WindowMessage;
 use crate::model::{Message, ProjectId, Status, ThreadId};
 use crate::store::Store;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{
-    Icon, Popup, Tone, accent_button, anchored_popup, caption, chrome_button, hint, menu_divider,
-    menu_row, pressable, strip, subject_menu, tag,
+    Icon, Popup, Tone, accent_button, anchored_popup, caption, chrome_button, hint, menu_row,
+    pressable, strip, subject_menu, tag,
 };
 
 const PADDING: f32 = 10.0;
@@ -42,18 +45,31 @@ pub(super) fn sidebar() -> impl IntoElement {
     let Here { store, window } = here();
     let sections = store.select(move |model| chrome::sections(model, window));
     let empty = store.select(|model| model.projects.is_empty());
-    let none = computed(move || sections.with(Vec::is_empty) && !empty.get());
+    let shelves = store.select(move |model| aside::shelves(model, window));
+    let none = computed(move || {
+        sections.with(Vec::is_empty) && shelves.with(Vec::is_empty) && !empty.get()
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(header())
         .child(when(none, || strip("No threads found.")))
         .child(when(empty, no_folders))
-        .child(scroll().flex_1().min_h(px(0.0)).child(each(
-            sections,
-            |section: &Section| section.project,
-            |section, _| project(section),
-        )))
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(each(
+                    sections,
+                    |section: &Section| section.project,
+                    |section, _| project(section),
+                ))
+                .child(each(
+                    shelves,
+                    |shelf| *shelf,
+                    |shelf, _| aside::shelf(shelf.get_untracked()),
+                )),
+        )
 }
 
 /// Where to begin: agents work in folders.
@@ -170,7 +186,12 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
             .child(menu_row("Add a folder\u{2026}", move || add_folder(store)));
         // Its threads would have nowhere to work.
         if store.peek(|model| projects::can_remove(model, id)) {
-            rows.child(menu_row("Remove this folder", move || {
+            let label = match store.peek(|model| projects::archived(model, id)) {
+                0 => "Remove this folder".to_owned(),
+                1 => "Remove this folder and 1 archived thread".to_owned(),
+                count => format!("Remove this folder and {count} archived threads"),
+            };
+            rows.child(menu_row(label, move || {
                 store.dispatch(Message::Projects(ProjectMessage::Removed(id)));
             }))
         } else {
@@ -201,45 +222,11 @@ fn project_header(id: ProjectId, section: ReadSignal<Section>) -> View {
     let name = computed(move || section.with(|section| section.name.clone()));
     let folded = computed(move || section.with(|section| section.folded));
     let waiting = computed(move || section.with(|section| section.waiting));
-    let chevron = move |icon: Icon| {
-        icon.view(CHEVRON_SIZE)
-            .text_color(tokens::text_faint)
-            .group_hover(|s| s.text_color(move || theme().foreground))
-    };
-    let fold = button()
-        .group()
-        .flex_1()
-        .min_w(px(0.0))
-        .h_full()
-        .flex_row()
-        .items_center()
-        .gap(px(MARK_GAP))
-        .px(px(PADDING));
-    let fold = pressable!(fold, background)
-        .accessibility_label(move || {
-            let what = if folded.get() { "Expand" } else { "Collapse" };
-            SharedString::from(format!("{what} {}", name.get()))
-        })
-        .on_press(move || store.dispatch(Message::Chrome(ChromeMessage::ProjectPressed(id))))
-        .child(
-            view()
-                .w(px(MARK_SIZE))
-                .flex_shrink_0()
-                .items_center()
-                .child(
-                    when(folded, move || chevron(Icon::ChevronRight))
-                        .otherwise(move || chevron(Icon::ChevronDown)),
-                ),
-        )
-        .child(
-            tag(move || SharedString::from(name.get().to_uppercase()))
-                .flex_1()
-                .min_w(px(0.0)),
-        )
-        .child(when(
-            move || waiting.get() > 0,
-            move || waiting_count(waiting),
-        ));
+    let press = move || store.dispatch(Message::Chrome(ChromeMessage::ProjectPressed(id)));
+    let fold = fold_cell(folded, name, press).child(when(
+        move || waiting.get() > 0,
+        move || waiting_count(waiting),
+    ));
     view()
         .w_full()
         .h(px(HEADER_HEIGHT))
@@ -266,6 +253,50 @@ fn project_header(id: ProjectId, section: ReadSignal<Section>) -> View {
             .w(px(HEADER_HEIGHT))
             .border_l_1()
             .border_color(border),
+        )
+}
+
+/// The cell of a header that folds what is under it away: a chevron, then
+/// what is there.
+fn fold_cell(
+    folded: Memo<bool>,
+    name: Memo<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
+    let chevron = move |icon: Icon| {
+        icon.view(CHEVRON_SIZE)
+            .text_color(tokens::text_faint)
+            .group_hover(|s| s.text_color(move || theme().foreground))
+    };
+    let fold = button()
+        .group()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .flex_row()
+        .items_center()
+        .gap(px(MARK_GAP))
+        .px(px(PADDING));
+    pressable!(fold, background)
+        .accessibility_label(move || {
+            let what = if folded.get() { "Expand" } else { "Collapse" };
+            SharedString::from(format!("{what} {}", name.get()))
+        })
+        .on_press(on_press)
+        .child(
+            view()
+                .w(px(MARK_SIZE))
+                .flex_shrink_0()
+                .items_center()
+                .child(
+                    when(folded, move || chevron(Icon::ChevronRight))
+                        .otherwise(move || chevron(Icon::ChevronDown)),
+                ),
+        )
+        .child(
+            tag(move || SharedString::from(name.get().to_uppercase()))
+                .flex_1()
+                .min_w(px(0.0)),
         )
 }
 
@@ -363,29 +394,5 @@ fn row(id: ThreadId) -> impl IntoElement {
                 )
                 .child(said),
         );
-    subject_menu(row, move |rows| {
-        let threads = move |message| here.dispatch(Message::Threads(message));
-        let runs = status.get_untracked().in_turn();
-        let rows = rows
-            .child(menu_row("Open", move || here.show(kind)))
-            .child(menu_row("Open beside", move || {
-                here.open_aside(kind, Placement::Right);
-            }))
-            .child(menu_row("Move to new window", move || {
-                // It is open somewhere first: only a tab moves.
-                here.show(kind);
-                here.dispatch(Message::Windows(WindowMessage::Moved(kind, None)));
-            }))
-            .child(menu_divider());
-        let rows = if runs {
-            rows.child(menu_row("Stop", move || {
-                threads(ThreadMessage::Stopped(id));
-            }))
-        } else {
-            rows
-        };
-        rows.child(menu_row("Archive", move || {
-            threads(ThreadMessage::Archived(id));
-        }))
-    })
+    subject_menu(row, thread_menu(here, id))
 }

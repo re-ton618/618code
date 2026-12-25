@@ -5,6 +5,9 @@
 //! was told by the system's clock is as far from the start as that one says:
 //! what was before the app ran, when a limit starts over, and the times that
 //! an agent gave to messages, by which it is known what was typed there.
+//!
+//! Until when a thread is snoozed ([`super::aside`]) is kept in the system's
+//! time itself, as it is a time of day: it stays that as the clock is set.
 
 use super::{Millis, Model, Outcome};
 
@@ -13,6 +16,7 @@ impl Model {
     pub(super) fn clock_set(&mut self, by: Millis) -> Outcome {
         for thread in self.threads.values_mut() {
             thread.changed_at = moved(thread.changed_at, by);
+            thread.aside_at = moved(thread.aside_at, by);
             thread.conversation.clock_set(by);
             let typed = std::mem::take(&mut thread.typed);
             thread.typed = typed.into_iter().map(|(at, of)| (at - by, of)).collect();

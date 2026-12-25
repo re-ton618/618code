@@ -55,6 +55,9 @@ pub(crate) enum Icon {
     ChevronUp,
     /// Filled, as what stops it is.
     Play,
+    /// An arrow that turns back: what was put away is there again.
+    Restore,
+    ChevronLeft,
 }
 
 impl Icon {
@@ -101,6 +104,8 @@ impl Icon {
             Self::Speaker => r#"<path d="M3 9v6h4l6 5V4L7 9zM19 8v8"/>"#,
             Self::ChevronUp => r#"<path d="m6 15 6-6 6 6"/>"#,
             Self::Play => r#"<path d="M6 4v16l14-8z" fill="currentColor"/>"#,
+            Self::Restore => r#"<path d="M9 4 4 9l5 5M4 9h16v11H9"/>"#,
+            Self::ChevronLeft => r#"<path d="m15 6-6 6 6 6"/>"#,
         }
     }
 

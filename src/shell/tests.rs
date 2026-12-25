@@ -3,6 +3,7 @@
 //! look needs a real host (`scripts/headless.sh`).
 
 mod agents;
+mod aside;
 mod background;
 mod capri;
 mod chat;

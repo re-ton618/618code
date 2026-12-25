@@ -115,6 +115,11 @@ pub(crate) fn search(model: &Model, window: WindowId) -> &str {
         .map_or("", String::as_str)
 }
 
+/// The same as titles are searched for it, while something is.
+pub(super) fn query(model: &Model, window: WindowId) -> Option<String> {
+    searches(model, window).then(|| search(model, window).to_lowercase())
+}
+
 /// Whether something is searched for in `window`.
 pub(crate) fn searches(model: &Model, window: WindowId) -> bool {
     !search(model, window).trim().is_empty()
@@ -123,10 +128,9 @@ pub(crate) fn searches(model: &Model, window: WindowId) -> bool {
 /// The threads whose title or project has every word of the window's
 /// search, the last used first; none while nothing is searched for.
 pub(crate) fn found(model: &Model, window: WindowId) -> Vec<ThreadId> {
-    if !searches(model, window) {
+    let Some(query) = query(model, window) else {
         return Vec::new();
-    }
-    let query = search(model, window).to_lowercase();
+    };
     model
         .recent
         .iter()
@@ -136,7 +140,7 @@ pub(crate) fn found(model: &Model, window: WindowId) -> Vec<ThreadId> {
 }
 
 /// Whether the thread has every word of `query`, which is in lower case.
-fn matches(model: &Model, id: ThreadId, query: &str) -> bool {
+pub(super) fn matches(model: &Model, id: ThreadId, query: &str) -> bool {
     let Some(thread) = model.threads.get(&id) else {
         return false;
     };
@@ -164,7 +168,7 @@ pub(crate) struct Section {
 /// something is searched for, the ones found, folded away or not: by their
 /// titles, or by what was said in them.
 pub(crate) fn sections(model: &Model, window: WindowId) -> Vec<Section> {
-    let query = searches(model, window).then(|| search(model, window).to_lowercase());
+    let query = query(model, window);
     select::by_project(model)
         .into_iter()
         .filter_map(|(id, mut threads)| {

@@ -2,19 +2,20 @@
 //! that fill on hover as the bars' cells do.
 
 use nsh_base::{
-    ContextMenuElement, MenuElement, MenuItemElement, MenuSeparatorElement, context_menu, menu,
-    menu_item, menu_separator, theme,
+    ContextMenuElement, MenuElement, MenuItemElement, MenuSeparatorElement, SubmenuElement,
+    context_menu, menu, menu_item, menu_separator, submenu, theme,
 };
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use super::tag;
+use super::{Icon, tag};
 use crate::theme as tokens;
 
 /// A menu row, and the menu's inset above and below its rows.
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_PADDING: f32 = 10.0;
 const ROW_TEXT_SIZE: f32 = 11.0;
+const CHEVRON_SIZE: f32 = 10.0;
 const TITLE_HEIGHT: f32 = 24.0;
 const TITLE_TEXT_SIZE: f32 = 9.0;
 const MENU_PADDING: f32 = 4.0;
@@ -60,6 +61,21 @@ pub(crate) fn menu_choice(
                     }
                 }),
         )
+}
+
+/// A row that opens a menu of its own beside it, of the rows `rows` gives.
+pub(crate) fn menu_more(
+    label: impl Into<SharedString>,
+    rows: impl Fn(MenuRows) -> MenuRows + 'static,
+) -> SubmenuElement {
+    let opens = menu_row(label, || {}).child(view().flex_1()).child(
+        Icon::ChevronRight
+            .view(CHEVRON_SIZE)
+            .text_color(move || theme().muted_foreground),
+    );
+    submenu()
+        .trigger(opens)
+        .child(dynamic(move || untracked(|| rows(MenuRows(Vec::new())).0)))
 }
 
 /// What the rows after it are, as a quiet uppercase tag.

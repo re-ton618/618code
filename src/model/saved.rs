@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::aside::Aside;
 use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
 use super::projects::{Project, ProjectId};
@@ -63,6 +64,12 @@ struct SavedThread {
     /// The one that has the conversation.
     #[serde(default)]
     agent: Agent,
+    #[serde(default)]
+    aside: Option<Aside>,
+    /// When it was put out of the way or archived, by the system's clock;
+    /// none in saves of before that was kept.
+    #[serde(default)]
+    aside_at: Option<i64>,
 }
 
 impl Work {
@@ -110,6 +117,9 @@ impl Work {
             thread.title = text(&saved.title);
             thread.context_used = saved.context_used;
             thread.archived = saved.archived;
+            // It may have ended while the app was closed.
+            thread.aside = saved.aside.filter(|of| !of.is_over(epoch));
+            thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
             thread.session = saved.session.as_deref().map(text);
@@ -171,6 +181,8 @@ impl Model {
                     .collect(),
                 last_turn: self.last_turns.saved(thread.id, epoch),
                 agent: setup.agent,
+                aside: thread.aside,
+                aside_at: Some(thread.aside_at + epoch),
             }
         });
         Work {

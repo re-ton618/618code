@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 use super::parts::{BAR_ICON_SIZE, STRIP_HEIGHT};
 use super::{Here, here};
 use crate::model::Message;
+use crate::model::aside;
 use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
@@ -55,10 +56,8 @@ fn rows(here: Here, beside: Option<Kind>) -> Vec<AnyElement> {
         }));
     };
     let (profiles, recent) = store.peek(|model| {
-        let recent: Vec<(Kind, SharedString)> = model
-            .recent
-            .iter()
-            .map(|&thread| Kind::Thread(thread))
+        let recent: Vec<(Kind, SharedString)> = aside::recent(model)
+            .map(Kind::Thread)
             .filter(|&kind| model.windows.window_of(kind) != Some(window))
             .take(MOST_RECENT)
             .map(|kind| (kind, select::tab_title(model, kind)))
