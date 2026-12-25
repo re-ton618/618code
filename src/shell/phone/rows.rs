@@ -3,6 +3,7 @@
 //! system's text; each has the line under it.
 
 use nsh_base::{ButtonElement, button, theme};
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::{PADDING, SMALL_SIZE, TEXT_SIZE};
@@ -20,6 +21,7 @@ const WIDE_HEIGHT: f32 = 56.0;
 const WIDE_ICON_SIZE: f32 = 16.0;
 /// What a row's value has of it at the most.
 const VALUE_SHARE: f32 = 0.66;
+const VALUE_LINE_HEIGHT: f32 = 1.3;
 const NOTE_LINE_HEIGHT: f32 = 1.45;
 
 /// The name of what the rows after it are of.
@@ -68,6 +70,7 @@ fn value_of(value: Memo<SharedString>) -> Text {
         .min_w(px(0.0))
         .max_w(relative(VALUE_SHARE))
         .text_size(px(SMALL_SIZE))
+        .line_height(LineHeight::Multiple(VALUE_LINE_HEIGHT))
         .number_of_lines(2)
         .text_right()
         .tabular_nums()
@@ -157,7 +160,7 @@ fn said(says: impl IntoReactive<SharedString>, color: fn() -> AdaptiveColor) -> 
         .child(
             text(says)
                 .text_size(px(SMALL_SIZE))
-                .line_height(nsh_core::LineHeight::Multiple(NOTE_LINE_HEIGHT))
+                .line_height(LineHeight::Multiple(NOTE_LINE_HEIGHT))
                 .text_color(color),
         )
 }
