@@ -263,7 +263,8 @@ fn the_first_run_goes_from_a_folder_to_a_thread_that_is_kept() {
     fake.is_ready("acme/one");
     seconds(&mut app, 1);
     assert!(storage.entries()[WORK_KEY].contains(r#""session":"s-1""#));
-    app.press_window_close("main").unwrap();
+    app.quit_request().unwrap();
+    app.press("label:Quit").unwrap();
     assert!(app.quit());
 
     // The next run has it, and asks for what was said as its tab shows.

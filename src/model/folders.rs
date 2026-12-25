@@ -384,20 +384,22 @@ impl Model {
     /// sidebar of a window shows or goes to another thread, and a file, as
     /// its tab shows.
     pub(super) fn see_folders(&mut self) -> Vec<Effect> {
-        let trees = self.windows.iter().filter_map(|window| {
+        // Without a window nothing is.
+        let there = !self.background.away;
+        let windows = || self.windows.iter().filter(move |_| there);
+        let trees = windows().filter_map(|window| {
             let shown = window.sidebar(Region::Folder).is_shown();
             let whole = shown.then(|| project(self, window.id)).flatten()?;
             Some((whole, Sight::Whole))
         });
-        let turns = self.windows.iter().filter_map(|window| {
+        let turns = windows().filter_map(|window| {
             let shown = window.sidebar(Region::Folder).is_shown()
                 && (window.page, window.since) == (Page::Git, Since::Turn);
             let thread = select::current(self, window.id).filter(|_| shown)?;
             Some((self.desk(thread)?.project, Sight::Turn(thread)))
         });
         let files = self.folders.open.iter().filter_map(|(&id, open)| {
-            let mut windows = self.windows.iter();
-            let shown = windows.any(|window| window.tabs.shows(Kind::File(id)));
+            let shown = windows().any(|window| window.tabs.shows(Kind::File(id)));
             shown.then_some((open.project, Sight::File(id)))
         });
         let mut seen: Vec<_> = trees.chain(turns).chain(files).collect();

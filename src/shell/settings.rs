@@ -4,6 +4,7 @@
 
 mod about;
 mod appearance;
+mod background;
 mod capri;
 mod keybinds;
 mod layout;
@@ -58,6 +59,7 @@ pub(super) fn settings() -> impl IntoElement {
                 Category::Capri => capri::page(),
                 Category::Keybinds => keybinds::page(),
                 Category::About => about::page(),
+                Category::Background => background::page(),
             });
             scroll().flex_1().min_h(px(0.0)).child(page).into_element()
         }));

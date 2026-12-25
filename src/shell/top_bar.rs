@@ -16,6 +16,7 @@ use nsh_core::prelude::*;
 use self::search::{Place, search};
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH};
 use super::{DEFAULT_SIZE, Here, here};
+use crate::model::background::Message as BackgroundMessage;
 use crate::model::keybinds::Action;
 use crate::model::settings::{Message as SettingsMessage, WhileWorking};
 use crate::model::tabs::Kind;
@@ -199,7 +200,8 @@ fn file_rows(here: Here) -> Vec<AnyElement> {
     rows.push(menu_row("Settings", move || here.show(Kind::Settings)).into_element());
     rows.push(menu_row("Capri", move || here.show(Kind::Capri)).into_element());
     rows.push(menu_divider().into_element());
-    rows.push(menu_row("Quit", move || store.close()).into_element());
+    let quit = Message::Background(BackgroundMessage::Quitting(Some(window)));
+    rows.push(menu_row("Quit", move || store.dispatch(quit.clone())).into_element());
     rows
 }
 

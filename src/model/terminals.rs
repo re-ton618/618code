@@ -218,6 +218,11 @@ impl State {
     pub(super) fn leave(&mut self, window: WindowId) {
         self.shown.remove(&window);
     }
+
+    /// So are all of them. What fails from now on is seen by nobody.
+    pub(super) fn leave_all(&mut self) {
+        self.shown.clear();
+    }
 }
 
 impl Model {

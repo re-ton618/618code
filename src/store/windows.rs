@@ -35,6 +35,17 @@ impl Store {
     /// The window is open: `opened` reaches it.
     pub(crate) fn opened(&self, window: WindowId, opened: WindowRef) {
         self.handles(window).window.replace(Some(opened));
+        // Closed with a pane that filled it, it opens so: its dock area is
+        // another one, and there on the next frame.
+        let zoomed = self.peek(|model| model.windows.get(window)?.tabs.zoomed());
+        if zoomed.is_some() {
+            let store = *self;
+            request_animation_frame(move |_| {
+                if let Some(dock) = store.dock(window).api::<DockAreaApi>() {
+                    dock.toggle_zoom(zoomed);
+                }
+            });
+        }
     }
 
     /// The handle of the window's dock area.

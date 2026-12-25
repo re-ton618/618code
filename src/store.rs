@@ -18,6 +18,7 @@
 //! app at rest only tells the time, once a second, and asks for the limits
 //! again as one of them starts over.
 
+mod background;
 mod capri;
 mod commands;
 mod editors;
@@ -49,6 +50,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use crate::agent::{Agent, Millis, Order, Report};
 use crate::agents::{Agents, Heard, Reached};
 use crate::editors::Editors;
+use crate::instance::Calls;
 use crate::ledger::Places;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::projects::{Message as ProjectMessage, Purpose};
@@ -173,9 +175,9 @@ pub(crate) fn store() -> Store {
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
     /// the agents, which are `reached` so, what they offer, and looks which
-    /// `editors` there are. Its terminals run `shells`, and what the agents
-    /// used is read in `places`. The app started at `epoch`, by which `model`
-    /// counts its times too.
+    /// `editors` there are. Its terminals run `shells`, what the agents used
+    /// is read in `places`, and `calls` are what later starts of the app ask
+    /// for. The app started at `epoch`, by which `model` counts its times too.
     pub(crate) fn new(
         model: Model,
         epoch: Millis,
@@ -183,6 +185,7 @@ impl Store {
         editors: Arc<dyn Editors>,
         shells: Arc<dyn Shells>,
         places: Places,
+        calls: Calls,
     ) -> Self {
         theme::apply(model.settings.theme);
         let (heard, hears) = unbounded_channel();
@@ -229,6 +232,7 @@ impl Store {
         store.run_voice(hears_voice);
         store.run_capri(hears_capri);
         store.run_terminals(wrote);
+        store.run_background(calls);
         for agent in Agent::ALL {
             store.ask_offers(agent);
         }
@@ -458,6 +462,7 @@ impl Store {
                 Effect::SaveTalk => self.save_soon(|unsaved| unsaved.talk = true),
                 Effect::NoteTurn(note) => self.note_turn(note),
                 Effect::ForgetTurn(place) => self.forget_turn(&place),
+                Effect::Quit => self.quit(),
             }
         }
     }
@@ -598,16 +603,6 @@ impl Store {
                 storage::save_talk(&model.capri.talk, self.epoch);
             }
         });
-    }
-
-    /// The main window is about to close, and the app with it: what waits
-    /// to be saved is, before the other windows go and give their tabs up.
-    pub(crate) fn close(&self) {
-        if !self.closing.replace(true) {
-            self.save();
-            self.close_usage();
-            nsh_core::element::desktop::quit();
-        }
     }
 
     /// An extra window was closed.

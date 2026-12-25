@@ -176,7 +176,7 @@ fn the_key_that_quits_is_the_programs_while_a_terminal_is_in_front() {
     app.press_key("ctrl+`").unwrap();
     gone(&mut app, HIDES);
     app.quit_request().unwrap();
-    assert!(app.quit());
+    app.wait_for("text:Quit and stop the agents?").unwrap();
 }
 
 #[test]

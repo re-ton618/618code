@@ -114,6 +114,30 @@ impl RunningSubagents {
     }
 }
 
+/// What becomes of the app as its main window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum WhenClosed {
+    /// It goes on without a window ([`super::background`]).
+    #[default]
+    GoOn,
+    /// The user is asked each time.
+    Ask,
+    Quit,
+}
+
+impl WhenClosed {
+    pub(crate) const ALL: [Self; 3] = [Self::GoOn, Self::Ask, Self::Quit];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::GoOn => "Keep running",
+            Self::Ask => "Ask",
+            Self::Quit => "Quit",
+        }
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -184,6 +208,7 @@ pub(crate) struct Settings {
     pub(crate) editor: Option<SharedString>,
     pub(crate) voice: Voice,
     pub(crate) capri: Capri,
+    pub(crate) when_closed: WhenClosed,
 }
 
 impl Default for Settings {
@@ -207,6 +232,7 @@ impl Default for Settings {
             editor: None,
             voice: Voice::default(),
             capri: Capri::default(),
+            when_closed: WhenClosed::default(),
         }
     }
 }
@@ -246,6 +272,7 @@ pub(crate) enum Message {
     CapriTurned(bool),
     /// The model she thinks with.
     CapriModelChosen(SharedString),
+    WhenClosedChosen(WhenClosed),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -341,6 +368,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::CapriModelChosen(model) => {
             settings.capri.model = model;
+            vec![Effect::SaveSettings]
+        }
+        Message::WhenClosedChosen(of) => {
+            settings.when_closed = of;
             vec![Effect::SaveSettings]
         }
     };

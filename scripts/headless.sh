@@ -4,6 +4,9 @@
 # has no session bus, or its file dialogs would open on the desktop. The
 # agents it runs are real, and so are the folders they are given.
 #
+# BUS=address gives it a session bus of your own, for the tray: one without
+# service folders, or what it asks for is started on the desktop.
+#
 #   scripts/headless.sh start [WxH]    builds, then starts the compositor and
 #                                      the app in it (1280x800 without a size)
 #   scripts/headless.sh shot FILE      a screenshot of all of it, as PNG
@@ -17,6 +20,7 @@
 #   scripts/headless.sh hover X Y
 #   scripts/headless.sh msg ...        anything else, as swaymsg takes it
 #   scripts/headless.sh restart        the app again, with what it kept
+#   scripts/headless.sh again          starts it a second time beside the first
 #   scripts/headless.sh stop
 #
 # Needs sway, grim, xkbcli and python3. Several may run at once, each with a RUN of its
@@ -32,13 +36,17 @@ session() { # shellcheck disable=SC1091
 }
 
 app() {
+  start "$dir/app.log" &
+  echo $! >"$dir/app.pid"
+}
+
+start() { # LOG: the app, in a process group of its own
   session
   WAYLAND_DISPLAY=$WAYLAND_DISPLAY SWAYSOCK=$SWAYSOCK GDK_BACKEND=wayland \
     XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" \
     XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state" DISPLAY= \
-    GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
-    setsid "$binary" >"$dir/app.log" 2>&1 &
-  echo $! >"$dir/app.pid"
+    GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS="${BUS:-unix:path=/nonexistent}" \
+    exec setsid "$binary" >"$1" 2>&1
 }
 
 input() { # commands of scripts/input.py
@@ -83,6 +91,7 @@ CONF
     sleep "${WAIT:-2}"
     ;;
   restart) end app; app; sleep "${WAIT:-2}" ;;
+  again) (start "$dir/again.log") ;;
   stop) end app; end input; end sway ;;
   shot) session; WAYLAND_DISPLAY=$WAYLAND_DISPLAY grim "$2" ;;
   key) input "key $2" ;;
@@ -100,5 +109,5 @@ CONF
     sleep 0.8
     ;;
   msg) session; shift; swaymsg -s "$SWAYSOCK" -- "$@" ;;
-  *) sed -n '2,23p' "$0"; exit 2 ;;
+  *) sed -n '2,27p' "$0"; exit 2 ;;
 esac

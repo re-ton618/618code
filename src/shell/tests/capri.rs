@@ -104,7 +104,8 @@ fn an_answer_that_comes_while_her_tab_is_closed_is_there_and_kept() {
     app.wait_for("text:All quiet.").unwrap();
 
     // Closed at once: what waits to be saved still is.
-    app.press_window_close("main").unwrap();
+    app.quit_request().unwrap();
+    app.press("label:Quit").unwrap();
     assert!(app.quit());
     let mut app = start_on(storage, Arc::default(), false);
     app.wait_for("text:What's up?").unwrap();

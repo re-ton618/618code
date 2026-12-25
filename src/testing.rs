@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, Weak};
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
+use tokio::sync::mpsc::unbounded_channel;
 
 use crate::agent::{
     Agent, ApprovalRequest, CallId, Change, Decision, DiffLine, Effort, Event, FileDiff, Millis,
@@ -788,7 +789,8 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
         omp: fake.clone(),
         pi: fake.pi.clone().unwrap_or_else(missing),
     };
-    crate::root(model, epoch, reached, fake.clone(), fake, places)
+    let (_, calls) = unbounded_channel();
+    crate::root(model, epoch, reached, fake.clone(), fake, places, calls)
 }
 
 /// The words for a decision, as OMP offers them.

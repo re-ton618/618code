@@ -33,6 +33,7 @@ mod chat;
 mod file;
 mod folder;
 mod keys;
+mod leaving;
 mod model_list;
 mod open_tab;
 mod parts;
@@ -43,10 +44,13 @@ mod terminals;
 #[cfg(test)]
 mod tests;
 mod top_bar;
+mod tray;
 mod usage;
 #[cfg(not(target_os = "macos"))]
 mod window_frame;
 mod workspace;
+
+pub(crate) use tray::tray;
 
 use nsh_base::{ResizablePanelElement, h_resizable, resizable_panel, theme};
 use nsh_core::desktop::{WindowAttributes, WindowFrameStyle};
@@ -54,6 +58,7 @@ use nsh_core::element::desktop::{current_window, window as app_window};
 use nsh_core::prelude::*;
 
 use crate::TITLE;
+use crate::model::background::Message as BackgroundMessage;
 use crate::model::select;
 use crate::model::tabs::Kind;
 use crate::model::windows::{Message as WindowMessage, Region, Sidebar};
@@ -125,8 +130,8 @@ impl Here {
     }
 }
 
-/// The window of `id`. The main one takes the app with it as it closes;
-/// another gives its tabs back.
+/// The window of `id`. As the main one is closed the model says what becomes
+/// of the app; another gives its tabs back.
 pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
     let title = store.select(move |model| match select::focused(model, id) {
         Some(kind) if !id.is_main() => format!("{} \u{b7} {TITLE}", select::tab_title(model, kind)),
@@ -146,6 +151,7 @@ pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
     {
         attributes.frame = Some(WindowFrameStyle::None);
     }
+    attributes.close_on_press = Some(!id.is_main());
     attributes.min_size = Some(Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))));
 
     app_window()
@@ -158,7 +164,7 @@ pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
         .attributes(attributes)
         .on_close_press(move |_| {
             if id.is_main() {
-                store.close();
+                store.dispatch(Message::Background(BackgroundMessage::Closing));
             }
         })
         .on_open_change(move |change| {
@@ -206,7 +212,7 @@ fn root(id: WindowId) -> impl IntoElement {
         .child(terminals::panel());
     #[cfg(not(target_os = "macos"))]
     let root = root.child(window_frame::resize_edges());
-    root.child(open_tab::open_tab())
+    root.child(open_tab::open_tab()).child(leaving::leaving())
 }
 
 /// The workspace between the sidebars that are shown. A drag in the gap

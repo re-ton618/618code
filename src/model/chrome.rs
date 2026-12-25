@@ -37,11 +37,12 @@ pub(crate) enum Category {
     Capri,
     Keybinds,
     About,
+    Background,
 }
 
 impl Category {
     /// Every page, in the order the column lists them.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Appearance,
         Self::Layout,
         Self::Profiles,
@@ -49,6 +50,7 @@ impl Category {
         Self::Voice,
         Self::Capri,
         Self::Keybinds,
+        Self::Background,
         Self::About,
     ];
 
@@ -62,6 +64,7 @@ impl Category {
             Self::Capri => "Capri",
             Self::Keybinds => "Keybinds",
             Self::About => "About",
+            Self::Background => "Background",
         }
     }
 }

@@ -9,6 +9,7 @@ mod editors;
 mod files;
 mod format;
 mod git;
+mod instance;
 mod ledger;
 mod model;
 mod omp;
@@ -26,6 +27,7 @@ mod ui;
 
 use std::sync::Arc;
 
+use nsh_core::element::desktop::quit;
 use nsh_core::prelude::*;
 
 /// What the app is called.
@@ -36,9 +38,28 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// The app's root, as the last run left it.
+/// The app's root, as the last run left it. Where one runs on the same data
+/// already, that one opens its window and this one ends.
 #[component]
 pub fn App() -> impl IntoElement {
+    // Before anything is read: what the one before it keeps last is there
+    // once that is gone.
+    let claim = match data_dir() {
+        Some(data) => instance::claim(&data),
+        None => instance::Claim::Ours(tokio::sync::mpsc::unbounded_channel().1),
+    };
+    let calls = match claim {
+        instance::Claim::Ours(calls) => calls,
+        instance::Claim::Theirs => {
+            quit();
+            return view().into_element();
+        }
+        instance::Claim::Stuck => {
+            log::error!("618code: it runs already, and does not answer");
+            quit();
+            return view().into_element();
+        }
+    };
     let layout = storage::load_layout();
     let epoch = store::Store::epoch();
     let mut model = model::Model::new(
@@ -58,7 +79,9 @@ pub fn App() -> impl IntoElement {
             home: std::env::home_dir(),
             data: data_dir(),
         },
+        calls,
     )
+    .into_element()
 }
 
 /// The store, which draws the app in its theme, and a window for each that
@@ -71,18 +94,14 @@ fn root(
     editors: Arc<dyn editors::Editors>,
     shells: Arc<dyn terminals::Shells>,
     places: ledger::Places,
+    calls: instance::Calls,
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, epoch, reached, editors, shells, places);
+    let store = store::Store::new(model, epoch, reached, editors, shells, places, calls);
     provide_context(store);
-    let windows = store.select(|model| {
-        model
-            .windows
-            .iter()
-            .map(|window| window.id)
-            .collect::<Vec<_>>()
-    });
+    shell::tray(store);
+    let windows = store.select(model::background::windows);
     each(
         windows,
         |window| *window,

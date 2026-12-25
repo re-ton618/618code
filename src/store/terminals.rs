@@ -12,12 +12,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nsh_base::TerminalSize;
-use nsh_core::element::desktop::{cancel_quit_request, on_app_quit, on_quit_request, quit};
+use nsh_core::element::desktop::{cancel_quit_request, on_app_quit, on_quit_request};
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{FRAME, Store};
 use crate::format;
+use crate::model::background::Message as BackgroundMessage;
 use crate::model::keybinds::APPLE;
 use crate::model::tabs::Kind;
 use crate::model::terminals::{self, Message as TerminalMessage, TerminalId};
@@ -120,7 +121,7 @@ impl Store {
                     store.type_into(id, CTRL_Q);
                     cancel_quit_request();
                 }
-                None => quit(),
+                None => store.dispatch(Message::Background(BackgroundMessage::Quitting(None))),
             }
         });
     }

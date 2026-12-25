@@ -26,6 +26,7 @@
 //! selects, and one variant of [`Message`] here. What the views keep of
 //! their own is in [`chat`], and in [`chrome`] for what is around it.
 
+pub(crate) mod background;
 pub(crate) mod capri;
 pub(crate) mod catalog;
 pub(crate) mod chat;
@@ -101,6 +102,7 @@ pub(crate) struct Model {
     pub(crate) last_turns: last_turn::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
+    pub(crate) background: background::State,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -125,6 +127,7 @@ pub(crate) enum Message {
     Terminals(terminals::Message),
     Usage(usage::Message),
     LastTurn(last_turn::Message),
+    Background(background::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -172,7 +175,8 @@ pub(crate) enum Effect {
     VoiceEngines(voice::engines::Task),
     /// Opens the folder or the file at the path in the editor.
     OpenIn(Editor, SharedString),
-    /// Brings the window to the front.
+    /// Brings the window to the front. Where none is open, all of them are
+    /// again.
     FocusWindow(WindowId),
     /// Gives the keyboard to the pane of the window that shows the tab.
     FocusPane(WindowId, Kind),
@@ -221,6 +225,8 @@ pub(crate) enum Effect {
     NoteTurn(last_turn::Note),
     /// Deletes what was noted in this place.
     ForgetTurn(SharedString),
+    /// Ends the app.
+    Quit,
 }
 
 /// Who is to hear of an update.
@@ -281,6 +287,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Terminals(message) => terminals::update(model, message),
         Message::Usage(message) => usage::update(model, now, message),
         Message::LastTurn(message) => last_turn::update(model, message),
+        Message::Background(message) => background::update(model, now, message),
         Message::Key {
             window,
             action,
@@ -293,6 +300,11 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             outcome.reach = Reach::Model;
             outcome.effects.extend(effects);
         }
+    }
+    let to_front = |effect: &Effect| matches!(effect, Effect::FocusWindow(_));
+    if model.background.away && outcome.effects.iter().any(to_front) {
+        model.come_back();
+        outcome.reach = Reach::Model;
     }
     if outcome.reach == Reach::Model {
         model.look_at_focused();
@@ -350,6 +362,7 @@ impl Model {
             usage: usage::State::default(),
             last_turns: work.last_turns(epoch),
             opening: None,
+            background: background::State::default(),
         };
         model.look_at_focused();
         model

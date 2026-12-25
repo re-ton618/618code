@@ -3,6 +3,7 @@
 //! look needs a real host (`scripts/headless.sh`).
 
 mod agents;
+mod background;
 mod capri;
 mod chat;
 mod chrome;
@@ -104,9 +105,14 @@ fn the_windows_of_the_last_run_open_again() {
     seconds(&mut app, 1);
     assert!(storage.entries()[LAYOUT_KEY].contains("h(t(thread-1*))"));
 
-    // Closed at the main window, the app goes with all of its windows, and
-    // the tabs stay where they are.
+    // Closed at the main window, all of them go, and the tabs stay where
+    // they are: as they are back, and in the next run.
     app.press_window_close("main").unwrap();
+    assert!(app.window_ids().unwrap().is_empty());
+    app.reopen().unwrap();
+    assert_eq!(app.window_ids().unwrap(), ["main", "window-1"]);
+    app.quit_request().unwrap();
+    app.press("label:Quit").unwrap();
     assert!(app.quit());
     let mut app = start(storage);
     assert_eq!(app.window_ids().unwrap(), ["main", "window-1"]);

@@ -4,7 +4,8 @@
 //!
 //! The main window is always there. Another is made by a tab that leaves
 //! its window and goes with its last tab; closed, it gives its tabs back to
-//! the main one.
+//! the main one. As the main one closes the app quits, or goes on without
+//! any of them ([`super::background`]).
 
 use nsh_base::dock::DockNode;
 use nsh_core::element::Placement;
@@ -462,7 +463,7 @@ impl Windows {
         self.focused
     }
 
-    fn has_keyboard(&mut self, window: Option<WindowId>) -> Reach {
+    pub(super) fn has_keyboard(&mut self, window: Option<WindowId>) -> Reach {
         if self.focused == window {
             return Reach::Nothing;
         }

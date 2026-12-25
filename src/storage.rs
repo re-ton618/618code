@@ -13,7 +13,7 @@ use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
     Capri, FIRST_VOLUME, Profile, ProfileId, RunningSubagents, Server, Settings, ToolDensity,
-    Voice, WhileWorking,
+    Voice, WhenClosed, WhileWorking,
 };
 use crate::model::windows::SavedLayout;
 use crate::theme;
@@ -44,6 +44,7 @@ struct SavedSettings {
     editor: Option<String>,
     voice: SavedVoice,
     capri: SavedCapri,
+    when_closed: WhenClosed,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -159,6 +160,7 @@ pub(crate) fn load_settings() -> Settings {
             on: saved.capri.on,
             model: saved.capri.model.into(),
         },
+        when_closed: saved.when_closed,
     }
 }
 
@@ -199,6 +201,7 @@ pub(crate) fn save_settings(settings: &Settings) {
                 on: settings.capri.on,
                 model: settings.capri.model.to_string(),
             },
+            when_closed: settings.when_closed,
         },
     );
 }
@@ -258,6 +261,12 @@ mod tests {
         assert!(saved.voice.on);
         assert_eq!(saved.voice.language, "en");
         assert!(saved.voice.server.is_none());
+    }
+
+    #[test]
+    fn a_save_from_before_the_background_goes_on() {
+        let saved: SavedSettings = serde_json::from_str(r#"{"theme":"dark-modern"}"#).unwrap();
+        assert_eq!(saved.when_closed, WhenClosed::GoOn);
     }
 
     #[test]
