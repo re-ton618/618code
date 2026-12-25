@@ -45,8 +45,8 @@ pub(super) fn section() -> View {
         .child(strip(move || {
             let key = key.get();
             SharedString::from(format!(
-                "First is leftmost. In a narrow window words give way first, then whole cells, but \
-                 never the microphone's. {key} opens the terminals while their cell is hidden too; \
+                "First is leftmost. In a narrow window the changed lines and some words give way \
+                 first, then whole cells, but never the microphone's. {key} opens the terminals while their cell is hidden too; \
                  it comes back to say why one could not start. Usage limits are only asked for \
                  while they are shown."
             ))

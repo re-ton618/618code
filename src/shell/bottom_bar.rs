@@ -49,7 +49,8 @@ const LEAST_THREAD: f32 = 80.0;
 const MOST_THREAD: f32 = 400.0;
 /// The folder's cell where the bar is narrow.
 const NARROW_FOLDER: f32 = 84.0;
-/// From this width of the bar on there is room for what the thread changed.
+/// From this width of the bar on there is room for what the thread changed,
+/// whatever else it has.
 const CHANGES_FROM: f32 = 900.0;
 
 /// Where a cell is: before the threads at work, which take the room that is
@@ -106,6 +107,8 @@ struct There {
     changes: bool,
     context: bool,
     usage: bool,
+    /// The user hid something, which made room for the rest.
+    fewer: bool,
 }
 
 impl Cells {
@@ -120,8 +123,8 @@ impl Cells {
     /// button. The way to the terminals stays: nothing else tells of one, and
     /// what runs is among them. So does the microphone's, for which the
     /// narrowest bar takes from the threads at work: it is there for a
-    /// moment. The changed lines go at a width of their own; without the
-    /// threads at work they stay wherever there is room.
+    /// moment. The changed lines go at a width of their own; where the user hid
+    /// something they stay wherever there is room.
     fn of(width: f32, lined_up: Option<f32>, there: There) -> Self {
         let part = |there, width| if there { width } else { 0.0 };
         let wanted = lined_up.map_or(THREAD_WIDTH, |to| to.clamp(LEAST_THREAD, MOST_THREAD));
@@ -164,8 +167,8 @@ impl Cells {
         left -= folder.unwrap_or_default();
         let thread = wanted.min(left).max(least_thread);
         left -= thread;
-        // What is to spare is the threads', where they are shown.
-        let to_spare = !there.at_work && left >= figures::CHANGES_WIDTH;
+        // Else what is to spare is the threads'.
+        let to_spare = there.fewer && left >= figures::CHANGES_WIDTH;
         let changes = there.changes && (width >= CHANGES_FROM || to_spare);
         left -= part(changes && width < CHANGES_FROM, figures::CHANGES_WIDTH);
         // One that only asks for a command takes what is to spare.
@@ -273,6 +276,7 @@ fn items(bar: Bar, width: Signal<f32>) -> View {
             changes: bar.shows(Item::Changes),
             context: bar.shows(Item::Context),
             usage: bar.shows(Item::Usage),
+            fewer: bar.items().any(|(_, shown)| !shown),
         };
         let lined_up = sidebar.and_then(|sidebar| lined_up(&bar, sidebar));
         Cells::of(width, lined_up, there)
@@ -394,6 +398,7 @@ mod tests {
         changes: true,
         context: true,
         usage: true,
+        fewer: false,
     };
 
     /// With an editor or not, terminals or not, subagents or not, the
@@ -421,6 +426,7 @@ mod tests {
                 changes: of & 16 != 0,
                 context: of & 32 != 0,
                 usage: of & 64 != 0,
+                fewer: of != 127,
                 ..there
             })
         })
@@ -499,6 +505,11 @@ mod tests {
                     let whole = !there.folder || cells.folder == Some(INFO_WIDTH);
                     assert!(!cells.usage || words && whole, "{}", says());
                     assert!(!there.subagents || !cells.spoken || whole, "{}", says());
+                    // The changed lines go only where there is no room.
+                    let room = left(width, there, cells)
+                        >= part(there.at_work, ENOUGH_MIDDLE) + figures::CHANGES_WIDTH + 0.01;
+                    let gone = there.changes && !cells.changes;
+                    assert!(!(there.fewer && gone && room), "{}", says());
                     let editor = !there.editor || cells.editor;
                     assert!(cells.folder.is_none() || editor, "{}", says());
                     let run = there.run != Some(true) || cells.run;

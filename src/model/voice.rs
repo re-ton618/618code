@@ -23,6 +23,7 @@ use super::field::{Field, Written, byte_at, units};
 use super::settings::Voice;
 use super::steering::Way;
 use super::tabs::Kind;
+use super::terminals;
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, WindowId, select};
 use crate::agent::RequestId;
 
@@ -639,13 +640,16 @@ pub(crate) fn strip(model: &Model, thread: ThreadId) -> Option<Strip> {
 }
 
 /// The thread the microphone is open for, unless its composer is in sight in
-/// `window`, whose workspace shows one pane at a time if it is `narrow`.
+/// `window`, whose workspace shows one pane at a time if it is `narrow`. Under
+/// a terminal nothing of the workspace is: that lies over it.
 pub(crate) fn listens_unseen(model: &Model, window: WindowId, narrow: bool) -> Option<ThreadId> {
     let thread = model.voice.listens()?;
     let kind = Kind::Thread(thread);
-    let in_sight = model.windows.get(window).is_some_and(|of| {
-        let alone = narrow || of.tabs.zoomed().is_some();
-        select::focused(model, window) == Some(kind) || (!alone && of.tabs.shows(kind))
-    });
+    let covered = terminals::shown(model, window).is_some();
+    let in_sight = !covered
+        && model.windows.get(window).is_some_and(|of| {
+            let alone = narrow || of.tabs.zoomed().is_some();
+            select::focused(model, window) == Some(kind) || (!alone && of.tabs.shows(kind))
+        });
     (!in_sight).then_some(thread)
 }

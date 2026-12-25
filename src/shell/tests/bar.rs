@@ -89,6 +89,18 @@ fn laid_out(app: &Headless, order: &[&str]) -> Vec<(&'static str, f32, f32)> {
         .collect()
 }
 
+/// The agent changes some lines of a file.
+fn change(fake: &Fake) {
+    fake.says(json!({
+        "type": "tool_execution_start", "toolCallId": "a", "toolName": "edit",
+        "args": { "path": "a.rs" },
+    }));
+    fake.says(json!({
+        "type": "tool_execution_end", "toolCallId": "a", "toolName": "edit",
+        "result": { "details": { "diff": "+1|one\n-2|two" } },
+    }));
+}
+
 /// Shuffles by a rule of its own, so that a set that fails does so again.
 fn shuffled(seed: &mut u32) -> Vec<&'static str> {
     let mut next = |below: usize| {
@@ -113,14 +125,7 @@ fn in_any_order_and_with_any_set_the_cells_follow_each_other_within_the_bar() {
         let (mut app, fake) = started(&kept(&order, hidden));
         send(&mut app, &fake, AUDIO, "Hand it on");
         fake.says(lifecycle("Reader", "started"));
-        fake.says(
-            json!({ "type": "tool_execution_start", "toolCallId": "a", "toolName": "edit",
-            "args": { "path": "a.rs" } }),
-        );
-        fake.says(
-            json!({ "type": "tool_execution_end", "toolCallId": "a", "toolName": "edit",
-            "result": { "details": { "diff": "+1|one\n-2|two" } } }),
-        );
+        change(&fake);
         listen(&mut app, &fake);
         app.press("role:tab >> text:Agents").unwrap();
         app.wait_for(&cell("Listening elsewhere")).unwrap();
@@ -216,6 +221,53 @@ fn a_thread_at_work_has_its_title_where_the_bar_has_it_nowhere_else() {
     assert_eq!(count(&app, title), 0);
     let (app, _) = started(&kept(&[], &["thread"]));
     assert_eq!(count(&app, title), 1);
+}
+
+#[test]
+fn an_open_microphone_is_told_of_under_a_terminal_in_a_window_of_any_height() {
+    let (mut app, fake) = started(&MemoryStorage::new(None));
+    send(&mut app, &fake, AUDIO, "Go on");
+    listen(&mut app, &fake);
+    let microphone = cell("Listening elsewhere");
+    assert!(!shows(&app, "Listening elsewhere"));
+    // The message box is in the tab in front, and the terminal over that.
+    app.press_key("ctrl+`").unwrap();
+    app.wait_for(&microphone).unwrap();
+    let windows = [
+        (560.0, 360.0),
+        (700.0, 450.0),
+        (1280.0, 500.0),
+        (700.0, 900.0),
+    ];
+    for (width, height) in windows {
+        app.set_viewport(size(px(width), px(height))).unwrap();
+        seconds(&mut app, 1);
+        let panel = bounds(&app, "label:Terminal >> nth=0");
+        let (top, tall) = (panel.origin.y.0, panel.size.height.0);
+        assert!(top >= 8.0 && tall >= 290.0, "{width}x{height}: {panel:?}");
+        let bar = bounds(&app, OF_THE_BAR).origin.y.0;
+        assert!(top + tall + 8.0 <= bar, "{width}x{height}: {panel:?}");
+        let cell = bounds(&app, &microphone);
+        assert!(cell.origin.y.0 >= bar, "{width}x{height}: {cell:?}");
+        assert!(cell.origin.x.0 + cell.size.width.0 <= width - 8.0);
+    }
+    app.press_key("ctrl+`").unwrap();
+    gone(&mut app, &microphone);
+}
+
+#[test]
+fn hiding_items_makes_room_for_the_changed_lines_in_half_a_screen() {
+    let shown = |hidden: &[&str]| {
+        let (mut app, fake) = started(&kept(&[], hidden));
+        tiled(&mut app, 1440.0);
+        send(&mut app, &fake, AUDIO, "Change it");
+        change(&fake);
+        app.wait_for(&cell("Changed lines")).unwrap();
+        tiled(&mut app, 700.0);
+        shows(&app, "Changed lines")
+    };
+    assert!(!shown(&[]));
+    assert!(shown(&["thread", "folder", "editor"]));
 }
 
 #[test]

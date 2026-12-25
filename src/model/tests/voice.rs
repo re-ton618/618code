@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::model::field::{Field, Message as FieldMessage};
+use crate::model::terminals::Message as TerminalMessage;
 use crate::model::voice::engines::{self, Ready};
 use crate::model::voice::{
     self, MOST, Message as VoiceMessage, News, Order, Stage, Strip, listens_unseen, stage, strip,
@@ -238,6 +239,18 @@ fn a_split_pane_is_in_sight_unless_one_pane_shows_alone() {
     assert_eq!(listens_unseen(&model, MAIN, true), Some(LOGIN));
     key(&mut model, MAIN, Action::Zoom);
     assert_eq!(listens_unseen(&model, MAIN, false), Some(LOGIN));
+}
+
+#[test]
+fn a_composer_under_a_terminal_is_out_of_sight() {
+    let mut model = model();
+    listen(&mut model, LOGIN, 1);
+    assert_eq!(listens_unseen(&model, MAIN, false), None);
+    let toggle = Message::Terminals(TerminalMessage::Toggled(MAIN));
+    update(&mut model, 0, toggle.clone());
+    assert_eq!(listens_unseen(&model, MAIN, false), Some(LOGIN));
+    update(&mut model, 0, toggle);
+    assert_eq!(listens_unseen(&model, MAIN, false), None);
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! The panel a window shows a terminal in: in its middle, over everything
-//! else, with a cell for each terminal there is along its top. It is there to
-//! have a look, or to type a command, and then out of the way again: a press
-//! outside it hides it, and what runs in it goes on.
+//! but the bar at the bottom, which tells of an open microphone, with a cell
+//! for each terminal there is along its top. It is there to have a look, or to
+//! type a command, and then out of the way again: a press outside it hides it,
+//! and what runs in it goes on.
 //!
 //! Escape is not among what hides it: that belongs to the program.
 
@@ -12,8 +13,8 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use self::screen::screen;
-use super::parts::{BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, square};
-use super::{Here, WINDOW_PADDING, here};
+use super::parts::{BAR_HEIGHT, BAR_ICON_SIZE, MARK_SIZE, STRIP_HEIGHT, square};
+use super::{Here, REGION_GAP, WINDOW_PADDING, here};
 use crate::model::Message;
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::terminals::{self, Line, Mark, Message as TerminalMessage, TerminalId};
@@ -57,7 +58,6 @@ fn over() -> View {
         .left(zero)
         .right(zero)
         .items_center()
-        .justify_center()
         .on_layout(move |frame: &Bounds<Points>| {
             room.set((frame.size.width.0, frame.size.height.0));
         })
@@ -77,7 +77,8 @@ fn over() -> View {
         .child(
             view()
                 .w(move || px(fit(room.get().0, SHARE.0, LEAST.0)))
-                .h(move || px(fit(room.get().1, SHARE.1, LEAST.1)))
+                .mt(move || px(down(room.get().1).0))
+                .h(move || px(down(room.get().1).1))
                 .bg(move || theme().background)
                 .border_1()
                 .border_color(move || theme().border)
@@ -93,6 +94,15 @@ fn over() -> View {
 fn fit(room: f32, share: f32, least: f32) -> f32 {
     let most = (room - 2.0 * WINDOW_PADDING).max(0.0);
     (room * share).max(least).min(most)
+}
+
+/// Where the panel begins in a window this tall, and how tall it is: in its
+/// middle, or higher where it would come over the bar at the bottom.
+fn down(room: f32) -> (f32, f32) {
+    let end = room - WINDOW_PADDING - BAR_HEIGHT - REGION_GAP;
+    let height = fit(room, SHARE.1, LEAST.1).min((end - WINDOW_PADDING).max(0.0));
+    let top = ((room - height) / 2.0).min(end - height);
+    (top.max(0.0), height)
 }
 
 /// Why the last one did not start, where another is shown.
@@ -305,11 +315,12 @@ mod tests {
     #[test]
     fn the_panel_is_large_enough_and_stays_in_any_window() {
         let across = |room| fit(room, SHARE.0, LEAST.0);
-        let down = |room| fit(room, SHARE.1, LEAST.1);
-        assert_eq!((across(2000.0), down(1500.0)), (1400.0, 930.0));
+        assert_eq!((across(2000.0), down(1500.0)), (1400.0, (285.0, 930.0)));
         // Half a screen, and the smallest window there is.
-        assert_eq!((across(700.0), down(900.0)), (684.0, 558.0));
-        assert_eq!((across(560.0), down(360.0)), (544.0, 344.0));
-        assert_eq!(across(0.0), 0.0);
+        assert_eq!((across(700.0), down(900.0)), (684.0, (171.0, 558.0)));
+        assert_eq!((across(560.0), down(360.0)), (544.0, (8.0, 296.0)));
+        // A low one: it is as tall as it is to be, but higher.
+        assert_eq!(down(500.0), (24.0, 420.0));
+        assert_eq!((across(0.0), down(0.0)), (0.0, (0.0, 0.0)));
     }
 }
