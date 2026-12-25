@@ -151,7 +151,7 @@ fn the_computer_is_told_of_while_it_is_not_there_and_is_forgotten_by_a_second_pr
         model.computer = Some(paired(Line::Away { since: 0, why }));
     });
     app.wait_for("text:/^Offline since/").unwrap();
-    app.wait_for("text:/^The network has no way to it\\. 618code has to run there/")
+    app.wait_for("text:/^The network has no way to it\\. What you do here reaches it/")
         .unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Forget this computer\u{2026}").unwrap();

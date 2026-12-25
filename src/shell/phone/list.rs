@@ -136,7 +136,7 @@ fn whats_wrong(model: &Model) -> Option<Trouble> {
                 1 => "What you did reaches it once it is back.".to_owned(),
                 count => format!("The {count} things you did reach it once it is back."),
             };
-            let says = format!("{why}. 618code has to run there. {told}");
+            let says = format!("{why}. {told}");
             Some(Trouble::Says(says.into()))
         }
         _ => unkept::told(model).map(Trouble::Says),
