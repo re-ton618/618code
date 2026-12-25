@@ -8,6 +8,9 @@
 //! ([`Model::make_anew`]). But one that the computer may have done already is part of
 //! what it tells: that waits then until it says so.
 
+mod again;
+mod came;
+
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::SharedString;
@@ -16,12 +19,10 @@ use serde::{Deserialize, Serialize};
 use super::{OWN_THREADS, Order};
 use crate::agent::RequestId;
 use crate::model::aim::Aim;
-use crate::model::aside::{self, Message as AsideMessage};
-use crate::model::conversation::Conversation;
+use crate::model::aside::Message as AsideMessage;
 use crate::model::steering::Way;
-use crate::model::tabs::{Kind, Message as TabMessage};
-use crate::model::thread::{Draft, Known, Setup, Status, Thread};
-use crate::model::threads::{self, Message as ThreadMessage};
+use crate::model::thread::Draft;
+use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Effect, EntryId, Millis, Model, Reach, ThreadId};
 use crate::readable::Readable;
 use crate::remote::wire::{Act, ToComputer};
@@ -505,96 +506,6 @@ impl Model {
         (entry, queued.filter(|_| entry.is_none()))
     }
 
-    /// Does once more on the copy what is on its way in the thread.
-    pub(super) fn do_again(&mut self, now: Millis, id: ThreadId) {
-        let Some(of) = &mut self.computer else {
-            return;
-        };
-        let acts = of.does.acts.iter().enumerate();
-        let acts: Vec<_> = acts
-            .filter(|(_, act)| act.thread() == id)
-            .map(|(at, act)| (at, act.clone()))
-            .collect();
-        if acts.is_empty() {
-            return;
-        }
-        of.does.again = true;
-        // How far one read, and what is typed since, is not of that.
-        let kept = self.threads.get(&id);
-        let kept = kept.map(|of| (of.view.scroll, of.desk.draft.clone()));
-        for (at, act) in acts {
-            let length = self.threads.get(&id).map(|of| of.conversation.len());
-            self.do_act(now, id, &act);
-            if act.is_message() {
-                let shows = self.shows_since(id, length.unwrap_or_default());
-                let acts = self.computer.as_mut().map(|of| &mut of.does.acts);
-                if let Some(act) = acts.and_then(|acts| acts.get_mut(at)) {
-                    (act.entry, act.queued) = shows;
-                }
-            }
-        }
-        if let (Some(thread), Some(kept)) = (self.threads.get_mut(&id), kept) {
-            (thread.view.scroll, thread.desk.draft) = kept;
-        }
-        if let Some(of) = &mut self.computer {
-            of.does.again = false;
-        }
-    }
-
-    /// What it is for the store to do was done as the user did it.
-    fn do_act(&mut self, now: Millis, id: ThreadId, act: &OnItsWay) {
-        let message = match &act.act {
-            Act::Start { .. } => {
-                self.send(now, id, act.draft(), Way::Set, Aim::Message);
-                return;
-            }
-            Act::Send { other_way, .. } => {
-                let way = if *other_way { Way::Other } else { Way::Set };
-                self.send(now, id, act.draft(), way, Aim::Message);
-                return;
-            }
-            Act::SetUp { setup, .. } => {
-                let setup: Setup = super::takes::setup(setup.clone());
-                if let Some(thread) = self.threads.get_mut(&id) {
-                    thread.limits_are(setup.limits);
-                    thread.desk.setup = setup;
-                }
-                return;
-            }
-            Act::Settle { .. } | Act::Snooze { .. } | Act::BringBack { .. } => {
-                let seen = aside::seen(self, id);
-                let message = match act.act {
-                    Act::Snooze { until, .. } => AsideMessage::Snoozed(id, until, seen),
-                    Act::BringBack { .. } => AsideMessage::BroughtBack(id),
-                    _ => AsideMessage::Settled(id, seen),
-                };
-                aside::update(self, now, message);
-                return;
-            }
-            Act::Stop { .. } => ThreadMessage::Stopped(id),
-            Act::Decide {
-                request, decision, ..
-            } => ThreadMessage::Decided {
-                thread: id,
-                request: RequestId(*request),
-                decision: (*decision).into(),
-            },
-            Act::Reply { request, text, .. } => ThreadMessage::Replied {
-                thread: id,
-                request: RequestId(*request),
-                text: text.clone().into(),
-            },
-            Act::Unqueue { message, .. } => ThreadMessage::Unqueued(id, *message),
-            Act::SteerQueued { message, .. } => ThreadMessage::QueuedSteered(id, *message),
-            Act::TakeBack { message, .. } => ThreadMessage::TakenBack(id, *message),
-            Act::PutLimitAway { .. } => ThreadMessage::LimitPutAway(id),
-            Act::Archive { .. } => ThreadMessage::Archived(id),
-            Act::Mute { muted, .. } => ThreadMessage::Muted(id, *muted),
-            Act::ReadAgain { .. } => ThreadMessage::ReadAgain(id),
-        };
-        threads::update(self, now, message);
-    }
-
     /// The user stopped the thread before its messages left the phone: they are
     /// typed again. Whether there were any.
     fn take_back_messages(&mut self, now: Millis, id: ThreadId) -> bool {
@@ -633,131 +544,6 @@ impl Model {
             of.unkept = true;
             self.make_anew(now, id, true);
         }
-    }
-
-    /// A file of a message is on the computer, or could not be put there.
-    pub(super) fn file_is_put(
-        &mut self,
-        now: Millis,
-        number: u64,
-        put: Result<String, String>,
-    ) -> Vec<Effect> {
-        let Some(of) = &mut self.computer else {
-            return Vec::new();
-        };
-        let Some((_, act, file)) = of.does.puts.take_if(|(of, ..)| *of == number) else {
-            return Vec::new();
-        };
-        let mut acts = of.does.acts.iter_mut();
-        let Some(of_file) = acts.find(|of| of.number == act) else {
-            return Vec::new();
-        };
-        match put {
-            Ok(there) => {
-                of_file.files[file].there = Some(there);
-                of.unkept = true;
-            }
-            Err(why) => {
-                of_file.tries += 1;
-                if of_file.tries >= TRIES {
-                    let why = format!("A file could not be sent. {why}");
-                    return self.is_done(now, act, Err(why));
-                }
-            }
-        }
-        Vec::new()
-    }
-
-    /// The computer did it, and told all that is new by it; or did not, and why.
-    pub(super) fn is_done(
-        &mut self,
-        now: Millis,
-        number: u64,
-        came: Result<Option<u32>, String>,
-    ) -> Vec<Effect> {
-        let Some(of) = &mut self.computer else {
-            return Vec::new();
-        };
-        let does = &mut of.does;
-        let Some(at) = does.acts.iter().position(|act| act.number == number) else {
-            return Vec::new();
-        };
-        let act = does.acts.remove(at);
-        let id = act.thread();
-        of.unkept = true;
-        let why = match (came, act.begins) {
-            (Ok(Some(begun)), Some(_)) => return self.begun_there(now, id, ThreadId(begun)),
-            (Ok(_), _) => return self.make_anew(now, id, false),
-            (Err(why), _) => why,
-        };
-        does.refused.insert(id, why.into());
-        let mut refused = vec![act];
-        if refused[0].begins.is_some() {
-            // What was said after it has no thread to go to.
-            let is = |act: &mut OnItsWay| act.thread() == id;
-            refused.extend(does.acts.extract_if(.., is));
-        }
-        refused.retain(|act| act.text().is_some());
-        // What is here of the thread may be what led to that.
-        of.open_anew(id);
-        let mut effects = self.make_anew(now, id, false);
-        self.type_again(id, &refused);
-        effects.push(Effect::SaveWork);
-        effects
-    }
-
-    /// The thread that began here as `own` is `id` on the computer: its page goes
-    /// over to that one, with what is typed.
-    fn begun_there(&mut self, now: Millis, own: ThreadId, id: ThreadId) -> Vec<Effect> {
-        let Some(mut begun) = self.threads.remove(&own) else {
-            return Vec::new();
-        };
-        match self.threads.remove(&id) {
-            Some(there) if !there.conversation.is_empty() => {
-                begun.conversation = there.conversation;
-            }
-            _ => {}
-        }
-        begun.id = id;
-        if let Some(of) = &mut self.computer {
-            for act in &mut of.does.acts {
-                if act.thread() == own {
-                    act.is_for(id);
-                }
-            }
-            of.lengths.insert(id, begun.conversation.len() as u32);
-        }
-        begun.known = Known::Whole;
-        self.threads.insert(id, begun);
-        self.recent.retain(|of| *of != id);
-        for of in self.recent.iter_mut().filter(|of| **of == own) {
-            *of = id;
-        }
-        let (old, new) = (Kind::Thread(own), Kind::Thread(id));
-        let mut effects = Vec::new();
-        if let Some(window) = self.windows.window_of(old) {
-            effects.extend(self.arrange(window, TabMessage::Replace { old, new }));
-            if self.field.of(own).focused {
-                effects.push(Effect::FocusComposer(id));
-            }
-        }
-        effects.extend(self.make_anew(now, id, false));
-        effects.push(Effect::SaveWork);
-        effects
-    }
-}
-
-impl Thread {
-    /// Nothing was said in it: what was is typed again.
-    pub(super) fn is_empty_again(&mut self) {
-        self.conversation = Conversation::after(&self.conversation);
-        self.title = crate::model::thread::UNTITLED.into();
-        (self.status, self.doing) = (Status::Idle, "No messages yet".into());
-        self.known = Known::Whole;
-        self.turn_began = None;
-        self.queue.clear();
-        self.steered.clear();
-        self.began_with = None;
     }
 }
 
