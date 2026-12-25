@@ -276,10 +276,11 @@ pub(crate) fn steered(model: &Model, id: ThreadId) -> usize {
     model.threads.get(&id).map_or(0, |of| of.steered.len())
 }
 
-/// Nothing goes on in the thread itself, and nothing waits to be sent.
+/// Nothing goes on in the thread itself, and nothing waits to be sent, but for
+/// the user to let it cost more.
 fn is_at_rest(thread: &Thread) -> bool {
     !thread.status.in_turn()
-        && thread.queue.is_empty()
+        && (thread.queue.is_empty() || thread.is_at_limit())
         && thread.steered.is_empty()
         && !thread.stopping
 }

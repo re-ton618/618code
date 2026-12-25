@@ -303,7 +303,7 @@ impl Link {
     fn begins_anew(&mut self, ended: TurnOutcome, tell: &mut impl FnMut(Event)) {
         self.calls.clear();
         self.asked.clear();
-        (self.local, self.complaint) = (None, None);
+        (self.local, self.complaint, self.capped) = (None, None, None);
         tell(Event::TurnEnded(ended));
     }
 

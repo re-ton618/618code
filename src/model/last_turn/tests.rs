@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::{CallId, Event, News, Report};
+use crate::agent::{CallId, Event, Limits, News, Report};
 use crate::git::{Changed, What};
 use crate::model::folders::{Message as FolderMessage, wanted};
 use crate::model::settings::{Sending, Settings};
@@ -496,4 +496,38 @@ fn an_agent_that_wakes_before_anything_was_noted_begins_anew() {
     let end = one_note(finish(&mut model, NOTES));
     is_noted(&mut model, &end, Ok("c"));
     assert_eq!(trees(&model, NOTES), ("b".into(), Some("c".into())));
+}
+
+#[test]
+fn a_message_that_was_refused_leaves_the_last_turn_as_it_was() {
+    let mut model = after_a_turn(NOTES);
+    let limits = Limits {
+        warn: None,
+        stop: Some(1.0),
+    };
+    model.desk_mut(NOTES).unwrap().setup.limits = limits;
+    let before = (trees(&model, NOTES), places(&model));
+    let note = one_note(send(&mut model, NOTES));
+    let refused = vec![Event::NotTaken, Event::LimitReached { spent: None }];
+    assert_eq!(
+        tell(&mut model, NOTES, refused),
+        [Effect::ForgetTurn(note.place)]
+    );
+    assert_eq!((trees(&model, NOTES), places(&model)), before);
+
+    // One that is taken takes its place once it ended.
+    let raised = ThreadMessage::LimitsChosen(
+        NOTES,
+        Limits {
+            stop: Some(2.0),
+            ..limits
+        },
+    );
+    let note = one_note(asks(&mut model, ModelMessage::Threads(raised)));
+    is_noted(&mut model, &note, Ok("c"));
+    let effects = finish(&mut model, NOTES);
+    let [Effect::ForgetTurn(gone), Effect::NoteTurn(ended)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert!(before.1.contains(gone) && ended.place == note.place);
 }

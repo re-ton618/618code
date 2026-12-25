@@ -301,10 +301,26 @@ fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<Thread
 }
 
 /// The thread, where what is typed in it may be a command: not for one that
-/// works for another, nor where it is the answer to a question.
+/// works for another, nor where it is the answer to a question. A question of
+/// the user's own is none, and the thread is to hear nothing of it.
 fn commanded(model: &Model, thread: ThreadId) -> Option<&Thread> {
     let of = model.threads.get(&thread)?;
-    (of.parent.is_none() && of.status != Status::AwaitsAnswer).then_some(of)
+    let answers = || of.status == Status::AwaitsAnswer && !asks_on_side(&of.desk.draft);
+    (of.parent.is_none() && !answers()).then_some(of)
+}
+
+fn asks_on_side(draft: &Draft) -> bool {
+    command_in(draft.whole().trim_start()).0 == ASIDE
+}
+
+/// What is asked where every message is a question on the side: the command
+/// for one need not stand before it.
+pub(super) fn asked(mut draft: Draft) -> Draft {
+    let (name, rest) = command_in(draft.text.trim_start());
+    if name == ASIDE {
+        draft.text = rest.trim_start().to_owned();
+    }
+    draft
 }
 
 /// The command of the app's own that is typed in the thread, and what

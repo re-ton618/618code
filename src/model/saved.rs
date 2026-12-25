@@ -96,6 +96,9 @@ struct SavedThread {
     /// When turns ended because of them, by the system's clock.
     #[serde(default)]
     limited: Vec<i64>,
+    /// What it cost as it came to the last.
+    #[serde(default)]
+    cost: Option<f64>,
 }
 
 fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(saved: D) -> Result<Option<T>, D::Error> {
@@ -165,6 +168,7 @@ impl Work {
             thread.aside_at = saved.aside_at.unwrap_or(saved.changed_at) - epoch;
             thread.muted = saved.muted;
             thread.limit = saved.limit;
+            thread.cost = saved.cost;
             thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
             let typed = saved.typed.iter();
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
@@ -220,6 +224,7 @@ impl Model {
                 permission: setup.permission,
                 limits: setup.limits,
                 limit: thread.limit,
+                cost: thread.cost,
                 limited: thread.limited.iter().map(|at| at + epoch).collect(),
                 session: thread.session.as_ref().map(ToString::to_string),
                 changed_at: thread.changed_at + epoch,

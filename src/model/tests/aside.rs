@@ -5,6 +5,7 @@ use crate::model::aside::{self, Aside, Message as AsideMessage, Shelf};
 use crate::model::chrome::{self, Group};
 use crate::model::last_turn::{self, Message as TurnMessage, Note};
 use crate::model::search::Message as SearchMessage;
+use crate::model::side_questions;
 use crate::model::subagents;
 use crate::search::Hit;
 
@@ -435,4 +436,14 @@ fn a_message_found_in_one_that_is_settled_is_read_where_it_is() {
         assert_eq!(select::focused(&model, MAIN), Some(tab(RESTING)));
         assert_eq!(is_listed(&model, RESTING), is_archived);
     }
+}
+
+#[test]
+fn the_tab_of_the_questions_about_it_closes_too() {
+    let mut model = model();
+    threads(&mut model, ThreadMessage::AskOnSide(NOTES));
+    let side = side_questions::of(&model, NOTES).unwrap();
+    assert!(model.windows.window_of(Kind::Thread(side)).is_some());
+    settle(&mut model, NOTES);
+    assert!(model.windows.window_of(Kind::Thread(side)).is_none());
 }

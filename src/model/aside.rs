@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::tabs::Kind;
 use super::thread::{Known, Thread};
 use super::{Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId, WindowId};
-use super::{chrome, subagents};
+use super::{chrome, side_questions, subagents};
 use crate::agent::{Event, TurnOutcome};
 
 /// The most threads a shelf lists: a search finds the others.
@@ -207,7 +207,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
 }
 
 impl Model {
-    /// Its tabs close, and those of its subagents: they are a part of it.
+    /// Its tabs close, and those of its subagents and of the questions about
+    /// it: they are a part of it.
     fn put_aside(&mut self, now: Millis, id: ThreadId, why: Aside, seen: Seen) -> Outcome {
         let can = |thread: &&mut Thread| {
             thread.parent.is_none() && !thread.archived && !seen.is_past(thread)
@@ -219,7 +220,10 @@ impl Model {
         thread.aside = Some(why);
         thread.aside_at = now;
         let mut effects = vec![Effect::SaveWork];
-        for of in subagents::of(self, id) {
+        for of in subagents::of(self, id)
+            .into_iter()
+            .chain(side_questions::of(self, id))
+        {
             effects.extend(self.close_everywhere(Kind::Thread(of)));
         }
         effects.extend(self.close_everywhere(Kind::Thread(id)));

@@ -5,7 +5,8 @@
 //! has of that, which is not what its subagents took: each of those has a file
 //! of its own. A process is given up at rest and another goes on, so the limit
 //! would move away with each. What they took is added up before, and the
-//! process is given that much less.
+//! process is given that much less. One that ran inside a step of its thread is
+//! in the session's file too, with the result of that step.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -15,6 +16,7 @@ use nsh_core::prelude::SharedString;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::Link;
 use crate::agent::{Event, Limits, News, TurnOutcome};
 
 /// What a notice about it is from.
@@ -50,6 +52,11 @@ pub(super) fn warns(notice: &Value) -> bool {
     notice["source"] == SOURCE && notice["level"] == "warning"
 }
 
+/// Whether it says that nothing more is sent, as the thread took all it may.
+pub(super) fn stops(notice: &Value) -> bool {
+    notice["source"] == SOURCE && notice["level"] == "error"
+}
+
 /// What the user is told in place of `why`, where that is the limit: OMP tells
 /// of its own options, and of less than was taken.
 fn plain(why: SharedString) -> SharedString {
@@ -60,25 +67,66 @@ fn plain(why: SharedString) -> SharedString {
     }
 }
 
-/// Tells `event` of a thread with these limits. An end that is the limit's is
-/// a stop, and so it is among what OMP keeps. `taken`, the message was sent to
-/// the model at all; OMP keeps none that was not.
-pub(super) fn told(event: Event, limits: Limits, taken: bool, tell: &mut impl FnMut(Event)) {
-    let is_limit = |event: &Event| {
-        let failed =
-            matches!(event, Event::TurnEnded(TurnOutcome::Failed(why)) if why.contains(REACHED));
-        failed && limits.stop.is_some()
-    };
-    match event {
-        event if is_limit(&event) => {
-            if !taken {
-                tell(Event::NotTaken);
-            }
-            tell(Event::LimitReached);
-            tell(Event::TurnEnded(TurnOutcome::Stopped));
+/// What is to be known of a process for what it says of its limits.
+#[derive(Clone, Copy)]
+pub(super) struct Of {
+    limits: Limits,
+    /// What was taken off them.
+    before: f64,
+    /// The last message was sent to the model at all. OMP keeps none that was
+    /// not.
+    taken: bool,
+}
+
+impl Link {
+    pub(super) fn spending(&self) -> Of {
+        Of {
+            limits: self.setup.limits,
+            before: self.spent_before,
+            taken: self.taken,
         }
-        Event::Side(of) if is_limit(&of) => {
-            tell(Event::LimitReached);
+    }
+}
+
+/// What the thread took, as OMP says where the limit is reached.
+fn spent_in(why: &str, before: f64) -> Option<f64> {
+    let (_, amount) = why.split_once("spent $")?;
+    let amount = amount.split(' ').next()?.replace(',', "");
+    Some(amount.parse::<f64>().ok()? + before)
+}
+
+/// Tells `event` of a thread with such a process. An end that is the limit's is
+/// a stop, and so it is among what OMP keeps.
+pub(super) fn told(event: Event, of: Of, tell: &mut impl FnMut(Event)) {
+    let Of {
+        limits,
+        before,
+        taken,
+    } = of;
+    let reached = |event: &Event| match event {
+        Event::TurnEnded(TurnOutcome::Failed(why))
+            if limits.stop.is_some() && why.contains(REACHED) =>
+        {
+            let spent = spent_in(why, before);
+            Some(Event::LimitReached { spent })
+        }
+        _ => None,
+    };
+    if let Some(reached) = reached(&event) {
+        if taken {
+            tell(reached);
+            tell(Event::TurnEnded(TurnOutcome::Stopped));
+        } else {
+            tell(Event::NotTaken);
+            tell(reached);
+        }
+        return;
+    }
+    match event {
+        Event::Side(of) => {
+            if let Some(reached) = reached(&of) {
+                tell(reached);
+            }
             tell(Event::Side(Box::new(plainly(*of))));
         }
         Event::Subagent {
@@ -102,18 +150,39 @@ pub(super) fn plainly(event: Event) -> Event {
     }
 }
 
-/// What the subagents of `session` took, in dollars, those of subagents too.
-/// It reads all their files in `sessions`.
+/// What the subagents of `session` took and its own file has not, in dollars,
+/// those of subagents too. It reads all their files in `sessions`, and that one.
 pub(super) fn of_subagents(sessions: &Path, session: &str) -> f64 {
-    let ends = format!("_{session}");
-    let folders = fs::read_dir(sessions).into_iter().flatten().flatten();
-    let kept = folders.filter_map(|folder| fs::read_dir(folder.path()).ok());
-    let own = kept.flatten().flatten().map(|entry| entry.path());
-    let own = own.filter(|path| {
-        let name = path.file_name().and_then(|name| name.to_str());
-        name.is_some_and(|name| name.ends_with(&ends))
+    let folder = format!("_{session}");
+    let file = format!("{folder}.jsonl");
+    let projects = fs::read_dir(sessions).into_iter().flatten().flatten();
+    let kept = projects.filter_map(|project| fs::read_dir(project.path()).ok());
+    let spent = kept.flatten().flatten().map(|entry| {
+        let name = entry.file_name();
+        match name.to_str() {
+            Some(name) if name.ends_with(&folder) => in_folder(&entry.path()),
+            Some(name) if name.ends_with(&file) => -inside(&entry.path()),
+            _ => 0.0,
+        }
     });
-    own.map(|folder| in_folder(&folder)).sum()
+    spent.sum::<f64>().max(0.0)
+}
+
+/// What of a session's own file its subagents took.
+fn inside(path: &Path) -> f64 {
+    let mut spent = 0.0;
+    each_line(path, |line| {
+        if !std::str::from_utf8(line).is_ok_and(|line| line.contains(r#""task""#)) {
+            return;
+        }
+        let entry: Value = serde_json::from_slice(line).unwrap_or_default();
+        let message = &entry["message"];
+        if message["role"] == "toolResult" && message["toolName"] == "task" {
+            let cost = &message["details"]["usage"]["cost"]["total"];
+            spent += cost.as_f64().unwrap_or_default();
+        }
+    });
+    spent
 }
 
 fn in_folder(folder: &Path) -> f64 {
@@ -153,21 +222,26 @@ struct Cost {
 }
 
 fn in_file(path: &Path) -> f64 {
-    let Ok(file) = File::open(path) else {
-        return 0.0;
-    };
-    let mut file = BufReader::new(file);
-    let (mut line, mut spent) = (Vec::new(), 0.0);
-    loop {
-        line.clear();
-        if !matches!(file.read_until(b'\n', &mut line), Ok(1..)) {
-            return spent;
-        }
+    let mut spent = 0.0;
+    each_line(path, |line| {
         // One that cannot be read took nothing that is known.
-        if let Ok(Entry { message, usage }) = serde_json::from_slice(&line) {
+        if let Ok(Entry { message, usage }) = serde_json::from_slice(line) {
             let usage = usage.or(message.and_then(|of| of.usage));
             spent += usage.and_then(|of| of.cost).map_or(0.0, |cost| cost.total);
         }
+    });
+    spent
+}
+
+fn each_line(path: &Path, mut read: impl FnMut(&[u8])) {
+    let Ok(file) = File::open(path) else {
+        return;
+    };
+    let mut file = BufReader::new(file);
+    let mut line = Vec::new();
+    while matches!(file.read_until(b'\n', &mut line), Ok(1..)) {
+        read(&line);
+        line.clear();
     }
 }
 
@@ -192,6 +266,30 @@ mod tests {
         let sessions = Folder::new("spending", &files.map(|file| (file, &lines[..])));
         assert_eq!(of_subagents(&sessions, "one"), 1.5);
         assert_eq!(of_subagents(&sessions, "none"), 0.0);
+    }
+
+    #[test]
+    fn what_a_session_has_of_its_subagents_counts_once() {
+        let spent = |total: f64| {
+            format!(
+                r#"{{"type":"message","message":{{"role":"assistant","usage":{{"cost":{{"total":{total}}}}}}}}}"#
+            )
+        };
+        let result = |tool: &str, total: f64| {
+            format!(
+                r#"{{"type":"message","message":{{"role":"toolResult","toolName":"{tool}","details":{{"usage":{{"cost":{{"total":{total}}}}}}}}}}}"#
+            )
+        };
+        let own = [spent(4.0), result("task", 0.25), result("other", 9.0)].join("\n");
+        let sessions = Folder::new(
+            "spending-inside",
+            &[
+                ("-app/2026_one.jsonl", &own),
+                ("-app/2026_one/Inside.jsonl", &spent(0.25)),
+                ("-app/2026_one/Behind.jsonl", &spent(0.5)),
+            ],
+        );
+        assert_eq!(of_subagents(&sessions, "one"), 0.5);
     }
 
     #[test]

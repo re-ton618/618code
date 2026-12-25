@@ -1,7 +1,7 @@
 //! What the `618code` command asks of threads, and what it cannot do.
 
 use super::*;
-use crate::agent::{News, Permission, Slash, Slashes, SteerId};
+use crate::agent::{Limits, News, Permission, Slash, Slashes, SteerId};
 use crate::instance::Asker;
 use crate::instance::said::{Outcome as Ended, State, Went, Why};
 use crate::model::aside::{Aside, Message as AsideMessage, Seen};
@@ -10,12 +10,15 @@ use crate::model::outside::{
     Letter, Message as OutsideMessage, Time, find, keeps_waiting, line, list, one, refusal,
     steered, went, whole,
 };
+use crate::model::side_questions;
 use crate::model::subagents::Busy;
 
 const TIME: Time = Time {
     epoch: 1_800_000_000_000,
     now: 0,
 };
+/// It rests.
+const NOTES: ThreadId = ThreadId(12);
 /// Finished, and not looked at yet.
 const CHART: ThreadId = ThreadId(3);
 
@@ -403,4 +406,51 @@ fn a_thread_out_of_the_way_is_marked_and_is_back_as_it_is_told_something() {
         assert!(matches!(orders(&sent)[..], [Command::Prompt { .. }]));
         assert_eq!(model.threads[&id].aside, None::<Aside>);
     }
+}
+
+#[test]
+fn the_questions_about_a_thread_are_none_and_nobody_waits_for_one_at_its_limit() {
+    let mut model = model();
+    let before = list(&model, TIME, true).len();
+    threads(&mut model, ThreadMessage::AskOnSide(LOGIN));
+    let side = side_questions::of(&model, LOGIN).unwrap();
+    assert_eq!(list(&model, TIME, true).len(), before);
+    let none = find(&model, &side.0.to_string()).unwrap_err();
+    assert_eq!(none.why, Why::NoThread);
+    assert_eq!(
+        refused(&mut model, side, &letter("Go on")),
+        Some(Why::NoThread)
+    );
+
+    // What is asked there is nothing to wait for.
+    let ended = |outcome| vec![Event::TurnEnded(outcome)];
+    report(&mut model, LOGIN, ended(TurnOutcome::Finished));
+    let asked = is_awaited(&model, LOGIN);
+    let past = Event::Side(Box::new(Event::Remembered(Ok(Vec::new()))));
+    report(&mut model, LOGIN, [past]);
+    let draft = Draft {
+        text: "Why?".to_owned(),
+        ..Draft::default()
+    };
+    threads(&mut model, ThreadMessage::Prompted(side, draft));
+    assert!(model.threads[&side].status.in_turn());
+    assert_eq!(is_awaited(&model, LOGIN), asked);
+
+    let limits = Limits {
+        warn: None,
+        stop: Some(1.0),
+    };
+    threads(&mut model, ThreadMessage::LimitsChosen(NOTES, limits));
+    send(&mut model, NOTES, letter("Go on"));
+    assert!(is_awaited(&model, NOTES));
+    report(
+        &mut model,
+        NOTES,
+        [Event::NotTaken, Event::LimitReached { spent: None }],
+    );
+    assert!(!is_awaited(&model, NOTES), "only the user lets it go on");
+    let told = line(&model, TIME, NOTES).unwrap();
+    assert_eq!((told.state, told.queued), (State::Idle, 1));
+    assert_eq!(told.outcome, Some(Ended::Failed));
+    assert_eq!(told.doing, "Reached its spending limit");
 }

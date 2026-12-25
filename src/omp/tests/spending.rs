@@ -36,6 +36,10 @@ fn capped(id: &str) -> Value {
 
 const STOPPED: Event = Event::TurnEnded(TurnOutcome::Stopped);
 
+fn reached(spent: f64) -> Event {
+    Event::LimitReached { spent: Some(spent) }
+}
+
 #[test]
 fn the_limit_stops_a_turn_and_takes_no_message() {
     let (mut bench, id) = Bench::prompted(limited(None));
@@ -50,13 +54,13 @@ fn the_limit_stops_a_turn_and_takes_no_message() {
                    threshold (--warn-cost / session.warnCost).";
     assert_eq!(bench.says(notice("warning", warning)), [Event::LimitNear]);
     assert!(bench.says(notice("error", CAP)).is_empty());
-    assert_eq!(bench.says(capped(&id)), [Event::LimitReached, STOPPED]);
+    assert_eq!(bench.says(capped(&id)), [reached(0.0048), STOPPED]);
 
     // The next one is not even begun with.
     bench.prompt(limited(None));
     let id = Fake::prompt(&bench.fake.told()).expect("it is prompted");
     bench.says(notice("error", CAP));
-    let told = [Event::NotTaken, Event::LimitReached, STOPPED];
+    let told = [Event::NotTaken, reached(0.0048)];
     assert_eq!(bench.says(capped(&id)), told);
 }
 
@@ -94,8 +98,8 @@ fn a_question_on_the_side_that_is_refused_tells_of_the_limit_too() {
         json!({ "type": "btw_record", "record": record })
     };
     assert!(bench.says(record("running")).is_empty());
-    let [reached, ended] = <[Event; 2]>::try_from(bench.says(record("error"))).unwrap();
-    assert_eq!(reached, Event::LimitReached);
+    let [told, ended] = <[Event; 2]>::try_from(bench.says(record("error"))).unwrap();
+    assert_eq!(told, reached(0.0048));
     let plain = |event: &Event| match event {
         Event::TurnEnded(TurnOutcome::Failed(why)) => !why.contains("--max-cost"),
         _ => false,
@@ -120,5 +124,47 @@ fn a_process_that_goes_on_is_given_what_the_subagents_left_of_the_limit() {
     assert!(args.contains("--session-id kept --warn-cost 0.000001 --max-cost 3.500000"));
     bench.fake.is_ready("acme/one");
     bench.events();
-    assert!(Fake::prompt(&bench.fake.told()).is_some());
+    let id = Fake::prompt(&bench.fake.told()).expect("it is prompted");
+    // What it says it spent is without them.
+    bench.says(json!({ "type": "agent_start" }));
+    assert_eq!(bench.says(capped(&id))[0], reached(1.5048));
+}
+
+/// As it is when a subagent was the one to spend the last of it: OMP wakes the
+/// thread's agent, and has no prompt to end.
+#[test]
+fn the_limit_stops_a_turn_the_agent_began_by_itself() {
+    for role in ["custom", "toolResult", "user"] {
+        let (mut bench, id) = Bench::prompted(limited(None));
+        bench.says(json!({ "type": "agent_start" }));
+        bench.says(result(&id, "completed"));
+        assert_eq!(bench.says(json!({ "type": "agent_start" })), [Event::Woke]);
+        assert!(bench.says(notice("error", CAP)).is_empty());
+        let end = |role: &str| {
+            json!({
+                "type": "agent_end", "yielded": true, "isTerminal": true,
+                "messages": [{ "role": role, "content": "Background job done." }],
+            })
+        };
+        assert_eq!(bench.says(end(role)), [reached(0.0048), STOPPED], "{role}");
+        // The next one has nothing of it.
+        bench.says(json!({ "type": "agent_start" }));
+        let finished = Event::TurnEnded(TurnOutcome::Finished);
+        assert_eq!(bench.says(end("custom")), [finished], "{role}");
+    }
+}
+
+/// Something beside the conversation was refused as the answer was whole.
+#[test]
+fn an_answer_that_is_whole_is_no_stop() {
+    let (mut bench, id) = Bench::prompted(limited(None));
+    bench.says(json!({ "type": "agent_start" }));
+    bench.says(result(&id, "completed"));
+    bench.says(json!({ "type": "agent_start" }));
+    bench.says(notice("error", CAP));
+    let events = bench.says(json!({
+        "type": "agent_end", "yielded": true,
+        "messages": [{ "role": "assistant", "stopReason": "stop", "content": "Done." }],
+    }));
+    assert_eq!(events, [Event::TurnEnded(TurnOutcome::Finished)]);
 }

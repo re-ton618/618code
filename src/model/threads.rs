@@ -306,22 +306,21 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 continue;
             }
-            Event::LimitNear | Event::LimitReached => {
-                of.came_to(match event {
-                    Event::LimitNear => CameTo::Warning,
-                    _ => CameTo::Limit,
-                });
-                if of.limit == Some(CameTo::Limit) {
-                    if of.status.in_turn() {
-                        of.limited.push(at);
-                    } else {
-                        of.waits_at_limit();
-                    }
-                    // It waits for the user from now on.
-                    effects.extend(of.hears(aside::News::Needs));
+            // Of a limit that is not so any more it is no news.
+            Event::LimitNear => {
+                if !of.limits_moved() {
+                    of.came_to(CameTo::Warning);
+                    reach = Reach::Model;
+                    effects.push(Effect::SaveWork);
                 }
+                continue;
+            }
+            Event::LimitReached { spent } => {
+                effects.extend(of.limit_reached(at, spent));
                 reach = Reach::Model;
                 effects.push(Effect::SaveWork);
+                // One that was refused may go out by now.
+                effects.extend(model.go_on(at, thread));
                 continue;
             }
             Event::Woke => {
@@ -396,7 +395,8 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 }
                 // What was sent after a stop goes on after it.
                 let stopped = ended && of.stopped();
-                if finished || stopped {
+                let outgrew = ended && std::mem::take(&mut of.outgrew);
+                if finished || stopped || outgrew {
                     effects.extend(model.go_on(at, thread));
                 } else if ended && !of.stopping && of.limit != Some(CameTo::Limit) {
                     // At its limit they wait until it may cost more.
@@ -462,15 +462,15 @@ impl Model {
     pub(crate) fn can_send(&self, id: ThreadId) -> bool {
         self.threads.get(&id).is_some_and(|thread| {
             let draft = &thread.desk.draft;
-            if thread.status == Status::AwaitsAnswer {
+            let can = if thread.status == Status::AwaitsAnswer {
                 !draft.text.trim().is_empty()
             } else {
                 !draft.is_empty()
                     && (thread.parent.is_none()
                         || thread.is_side_questions()
                         || thread.status.in_turn())
-                    && commands::refusal(self, id).is_none()
-            }
+            };
+            can && commands::refusal(self, id).is_none()
         })
     }
 
@@ -503,8 +503,13 @@ impl Model {
         let Some(desk) = self.desk_mut(id) else {
             return Reach::Nothing.into();
         };
-        let draft = desk.draft.take();
-        effects.extend(self.send(now, id, draft, way));
+        let mut draft = desk.draft.take();
+        if self.threads.get(&id).is_some_and(Thread::is_side_questions) {
+            draft = commands::asked(draft);
+        }
+        if !draft.is_empty() {
+            effects.extend(self.send(now, id, draft, way));
+        }
         effects.into()
     }
 
@@ -552,7 +557,7 @@ impl Model {
     fn prompt(&mut self, now: Millis, id: ThreadId, draft: Draft) -> Option<Effect> {
         let of = self.threads.get(&id)?;
         if let (true, Some(about)) = (of.is_side_questions(), of.works_for()) {
-            let command = self.ask(id, &draft)?;
+            let command = self.ask(now, id, &draft)?;
             let thread = self.threads.get_mut(&id)?;
             thread.prompted(now, draft.message(), draft.files);
             return Some(order(about, command));
@@ -562,10 +567,7 @@ impl Model {
         let files = draft.files;
         let thread = self.threads.get_mut(&id)?;
         thread.prompted(now, text.clone(), files.clone());
-        let runs_with = Some((setup.permission, setup.limits));
-        // Another takes another process.
-        thread.allowed_always &= thread.runs_with == runs_with;
-        thread.runs_with = runs_with;
+        thread.runs_with(&setup);
         thread.runs_on = Some((setup.model.clone(), setup.effort));
         Some(order(id, Command::Prompt { text, files, setup }))
     }
@@ -601,7 +603,7 @@ impl Model {
         // One that reads what was asked on the side is given that permission too.
         let setup = self.runs_as(about.unwrap_or(id))?;
         let runs = self.threads.get_mut(&about.unwrap_or(id))?;
-        runs.runs_with = Some((setup.permission, setup.limits));
+        runs.runs_with(&setup);
         let thread = self.threads.get_mut(&id)?;
         thread.known = Known::Reading;
         if let Some(about) = about {
@@ -619,6 +621,10 @@ impl Model {
         // A wait may end after the thread was archived.
         if thread.archived || thread.queue.is_empty() || !thread.can_go_on() {
             return None;
+        }
+        // What was asked before could not be read, and would come after it.
+        if thread.is_side_questions() && thread.known != Known::Whole {
+            return self.read(id);
         }
         let chosen = thread.desk.setup.kept_to();
         let ends_them = thread.runs_with.is_some_and(|given| given != chosen);

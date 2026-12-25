@@ -7,11 +7,12 @@
 //! figures. There is one for a thread, whose agent keeps what was asked and
 //! answered: it is read again as the tab first shows. One question is answered
 //! at a time, and what is asked meanwhile waits for that. It is answered with
-//! what the thread runs with, and is no reason to change that.
+//! what the thread runs with: a new permission waits for the next message, and
+//! new limits for the end of what goes on.
 
 use nsh_core::prelude::SharedString;
 
-use super::subagents::Parent;
+use super::subagents::{self, Busy, Parent};
 use super::tabs::{Kind, Message as TabMessage};
 use super::thread::{Desk, Draft, Known, Thread};
 use super::{Effect, Millis, Model, Reach, ThreadId};
@@ -86,7 +87,12 @@ impl Model {
         };
         let reach = match event {
             Event::Remembered(past) if thread.known == Known::Reading => {
+                let lost = past.is_err();
                 thread.remember(past);
+                if lost {
+                    // Another one asks for it again.
+                    thread.unqueue_all();
+                }
                 Reach::Model
             }
             // It was stopped.
@@ -106,13 +112,22 @@ impl Model {
         (reach, self.go_on(at, id))
     }
 
-    /// Asks the question of the turn that begins in `id`.
-    pub(super) fn ask(&self, id: ThreadId, draft: &Draft) -> Option<Command> {
+    /// Asks the question of the turn that begins in `id`. It has the thread
+    /// run with the limits that are chosen, if that is at rest: at the ones
+    /// before, nothing may be answered any more.
+    pub(super) fn ask(&mut self, now: Millis, id: ThreadId, draft: &Draft) -> Option<Command> {
         let about = self.threads.get(&id)?.works_for()?;
+        let mut setup = self.runs_as(about)?;
+        let work = subagents::busy(self, about, now);
+        let thread = self.threads.get_mut(&about)?;
+        if !thread.status.in_turn() && work == Busy::No {
+            setup.limits = thread.desk.setup.kept_to().1;
+            thread.runs_with(&setup);
+        }
         Some(Command::Side(SideOrder::Ask {
             question: draft.message(),
             files: draft.files.clone(),
-            setup: self.runs_as(about)?,
+            setup,
         }))
     }
 }

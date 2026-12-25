@@ -166,6 +166,10 @@ struct Link {
     rests_since: Millis,
     /// The last thing it said went wrong.
     complaint: Option<String>,
+    /// It said in this turn that no more is sent, as the limit is reached.
+    capped: Option<String>,
+    /// What was taken off its limits as it began.
+    spent_before: f64,
     /// What fills the model's context is asked.
     asking: Asking,
     /// What a command said meanwhile that may be the answer to that, or of
@@ -330,8 +334,8 @@ impl Omp {
                 event,
             });
         };
-        let (limits, taken) = (link.setup.limits, link.taken);
-        let mut tell = |event| spending::told(event, limits, taken, &mut report);
+        let of = link.spending();
+        let mut tell = |event| spending::told(event, of, &mut report);
         let subagents = self.subagents.get_mut(&thread);
         let subagents = subagents.expect("they are known as it starts");
         match frame {
@@ -479,6 +483,8 @@ impl Link {
             busy: false,
             rests_since: now,
             complaint: None,
+            capped: None,
+            spent_before: 0.0,
             asking: Asking::No,
             unread: None,
         }
@@ -606,7 +612,9 @@ impl Link {
             }
             "notice" => {
                 let says = said["message"].as_str().unwrap_or_default();
-                if said["level"] == "error" && said["source"] != side_questions::SOURCE {
+                if spending::stops(said) {
+                    self.capped = Some(says.to_owned());
+                } else if said["level"] == "error" && said["source"] != side_questions::SOURCE {
                     self.complaint = Some(says.to_owned());
                 }
                 log::info!("618code: OMP says: {says}");
@@ -617,6 +625,7 @@ impl Link {
                 self.begins(now, tell);
                 (self.busy, self.taken) = (true, true);
                 if self.turn.is_none() {
+                    self.capped = None;
                     self.calls.clear();
                     self.turn = Some(Turn::Own);
                     self.steering = Steering::new(true);
@@ -652,12 +661,15 @@ impl Link {
             "agent_end" => {
                 if matches!(self.turn, Some(Turn::Own)) && said["yielded"] != false {
                     let last = said["messages"].as_array().and_then(|all| all.last());
-                    let outcome = match (last, self.complaint.take()) {
+                    let answered = last.is_some_and(|last| last["stopReason"] == "stop");
+                    let outcome = match (last, self.complaint.take(), self.capped.take()) {
+                        // Whatever it was at: only an answer was still whole.
+                        (_, _, Some(why)) if !answered => TurnOutcome::Failed(why.into()),
                         // It was not answered.
-                        (Some(last), Some(why)) if last["role"] == "user" => {
+                        (Some(last), Some(why), _) if last["role"] == "user" => {
                             TurnOutcome::Failed(why.into())
                         }
-                        (last, _) => last.map_or(TurnOutcome::Finished, outcome),
+                        (last, ..) => last.map_or(TurnOutcome::Finished, outcome),
                     };
                     self.end(now, outcome, tell);
                 }

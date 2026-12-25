@@ -75,6 +75,9 @@ struct LastTurn {
     since: Vec<ThreadId>,
     /// What it changed, and by what notes that was found.
     found: Option<(Noted, Result<Rc<Status>, SharedString>)>,
+    /// The one before, while the agent may still refuse this one: it is the
+    /// last then.
+    before: Option<Box<Self>>,
 }
 
 /// What was noted of a turn: how the folder was as it began and, unless it
@@ -149,6 +152,8 @@ enum Step {
     Began,
     WasLate,
     Ended,
+    /// The agent took no message: there was none.
+    NeverWas,
     /// The thread is there no more.
     Gone,
 }
@@ -197,6 +202,13 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
 }
 
 impl LastTurn {
+    /// Nothing of it is to be kept, nor of the one before.
+    fn forgotten(self) -> impl Iterator<Item = Effect> {
+        let before = self.before.map(|before| before.place);
+        let places = [self.place].into_iter().chain(before);
+        places.map(Effect::ForgetTurn)
+    }
+
     fn noted(&self) -> Option<Result<Noted, SharedString>> {
         let of = |side: &Side| match side {
             Side::Waits | Side::Asked(_) => None,
@@ -224,7 +236,13 @@ impl LastTurn {
     /// What became of it, where `thread` is as it is now.
     fn step(&self, thread: &Thread) -> Option<Step> {
         if !thread.status.in_turn() {
-            return self.ended.is_none().then_some(Step::Ended);
+            let never_was = thread.may_be_refused() && self.number > Some(thread.turns_begun);
+            let step = if never_was {
+                Step::NeverWas
+            } else {
+                Step::Ended
+            };
+            return self.ended.is_none().then_some(step);
         }
         if self.number != Some(thread.turns_begun) {
             return Some(Step::Began);
@@ -276,6 +294,7 @@ impl State {
                 beside: of.beside.iter().copied().map(ThreadId).collect(),
                 since: Vec::new(),
                 found: None,
+                before: None,
             };
             (thread, turn)
         };
@@ -384,9 +403,16 @@ impl Model {
                         turn.late = true;
                     }
                 }
+                Step::NeverWas => {
+                    let turns = &mut self.last_turns.turns;
+                    if let Some(turn) = turns.remove(&id) {
+                        effects.push(Effect::ForgetTurn(turn.place));
+                        turns.extend(turn.before.map(|before| (id, *before)));
+                    }
+                }
                 Step::Gone => {
                     let turn = self.last_turns.turns.remove(&id);
-                    effects.extend(turn.map(|turn| Effect::ForgetTurn(turn.place)));
+                    effects.extend(turn.into_iter().flat_map(LastTurn::forgotten));
                 }
             }
         }
@@ -428,8 +454,15 @@ impl Model {
             beside: Vec::new(),
             since: Vec::new(),
             found: None,
+            before: None,
         };
-        let before = state.turns.remove(&id);
+        let mut before = state.turns.remove(&id);
+        // What is still being noted would come too late for the one before.
+        if thread.may_be_refused() && !thread.woke_by_itself {
+            turn.before = before
+                .take_if(|before| before.ended.is_some() && before.noted().is_some())
+                .map(Box::new);
+        }
         let follows = |before: &LastTurn| {
             let end = before.ended.as_ref();
             thread.woke_by_itself
@@ -445,7 +478,7 @@ impl Model {
                 turn.began = before.ended.expect("it ended");
             }
             before => {
-                effects.extend(before.map(|before| Effect::ForgetTurn(before.place)));
+                effects.extend(before.into_iter().flat_map(LastTurn::forgotten));
                 let asked = state.next();
                 turn.place = format!("{}-{asked}", state.epoch).into();
                 turn.began.side = Side::Asked(asked);
@@ -464,9 +497,15 @@ impl Model {
         effects
     }
 
-    fn turn_ended(&mut self, now: Millis, id: ThreadId) -> Option<Effect> {
+    fn turn_ended(&mut self, now: Millis, id: ThreadId) -> Vec<Effect> {
         let since = self.at_work_beside(id);
-        let turn = self.last_turns.turns.get_mut(&id)?;
+        let Some(turn) = self.last_turns.turns.get_mut(&id) else {
+            return Vec::new();
+        };
+        let forgets = turn
+            .before
+            .take()
+            .map(|before| Effect::ForgetTurn(before.place));
         turn.cut = turn.number.is_none();
         turn.since = since;
         turn.ended = Some(Moment {
@@ -477,7 +516,8 @@ impl Model {
             },
         });
         let begun = matches!(turn.began.side, Side::Is(_));
-        begun.then(|| self.note_end(id)).flatten()
+        let notes = begun.then(|| self.note_end(id)).flatten();
+        forgets.into_iter().chain(notes).collect()
     }
 
     /// Notes how the turn ended, which begins with how it began.

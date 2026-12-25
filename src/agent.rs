@@ -389,10 +389,13 @@ pub(crate) enum Event {
     Side(Box<Self>),
     /// The thread cost as much as the user wants to be told of.
     LimitNear,
-    /// It cost as much as it may: its turn ends for that, and none begins until
-    /// it may cost more. After [`Event::NotTaken`], the message was not even
-    /// taken in.
-    LimitReached,
+    /// It cost as much as the process it has may let it, and `spent` where that
+    /// is known: its turn ends for that, as it tells next. After
+    /// [`Event::NotTaken`] the message was not even taken in, and there is no
+    /// turn to end.
+    LimitReached {
+        spent: Option<f64>,
+    },
     /// What one more request of the turn to its model took.
     Spent(Spent),
     TurnEnded(TurnOutcome),

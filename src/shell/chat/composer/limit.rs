@@ -64,21 +64,20 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                         .child(says(what))
                         .child(close.border_l_1().border_color(border))
                 }
-                Told::Reached { stop } => {
-                    let more = 2.0 * stop;
+                Told::Reached { stop, raise } => {
                     let what = format!(
                         "Stopped at its spending limit of {}. Raise that to go on.",
                         format::amount(stop)
                     );
-                    let raise = format!("Raise to {}", format::amount(more));
                     row()
                         .bg(tokens::warning_tint)
                         .child(says(what))
-                        .child(
-                            accent_button(raise, move || stop_at(Some(more)))
+                        .children(raise.map(|more| {
+                            let says = format!("Raise to {}", format::amount(more));
+                            accent_button(says, move || stop_at(Some(more)))
                                 .border_l_1()
-                                .border_color(border),
-                        )
+                                .border_color(border)
+                        }))
                         .child(
                             chrome_text_button("No limit", move || stop_at(None))
                                 .border_l_1()

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::Report;
+use crate::agent::{Agent, Report};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Outcome, Status, WindowId, select, subagents, update};
 use crate::testing::world;
@@ -111,4 +111,49 @@ fn it_is_no_thread_of_the_user_and_no_subagent_and_is_there_after_a_restart() {
 
     threads(&mut again, ThreadMessage::Archived(BUSY));
     assert!(!again.threads.contains_key(&id));
+}
+
+#[test]
+fn what_could_not_be_read_is_asked_for_again_before_the_next_question() {
+    let mut model = world();
+    threads(&mut model, ThreadMessage::AskOnSide(BUSY));
+    let id = of(&model, BUSY).unwrap();
+    asks(&mut model, "One");
+    tell(&mut model, Event::Remembered(Err("It broke".into())));
+    assert_eq!(select::unsent(&model, id), "One");
+
+    let again = orders(asks(&mut model, "Two"));
+    assert!(matches!(&again[..], [SideOrder::Remember(_)]), "{again:?}");
+    let read = tell(&mut model, Event::Remembered(Ok(Vec::new())));
+    assert_eq!(questions(read), ["Two"]);
+    assert_eq!(model.threads[&id].known, Known::Whole);
+}
+
+#[test]
+fn it_is_no_answer_to_what_the_thread_asks_and_goes_without_its_name_in_its_own_tab() {
+    /// It asks the user something.
+    const ASKS: ThreadId = ThreadId(4);
+    let mut model = world();
+    let types = |model: &mut Model, id, text: &str| {
+        threads(model, ThreadMessage::DraftChanged(id, text.into()));
+        threads(model, ThreadMessage::Sent(id))
+    };
+    let sent = types(&mut model, ASKS, "/btw Why does it ask?");
+    let replies = |effect: &Effect| matches!(effect, Effect::Order(order) if matches!(order.command, Command::Reply { .. }));
+    assert!(!sent.effects.iter().any(replies));
+    assert_eq!(model.threads[&ASKS].status, Status::AwaitsAnswer);
+    assert!(of(&model, ASKS).is_some());
+    // An agent that has no such thing is told nothing of it either.
+    model.desk_mut(ASKS).unwrap().setup.agent = Agent::Pi;
+    let sent = types(&mut model, ASKS, "/btw Why?");
+    assert!(!sent.effects.iter().any(replies));
+
+    threads(&mut model, ThreadMessage::AskOnSide(BUSY));
+    tell(&mut model, Event::Remembered(Ok(Vec::new())));
+    let id = of(&model, BUSY).unwrap();
+    assert_eq!(
+        questions(types(&mut model, id, "/btw And here?")),
+        ["And here?"]
+    );
+    assert!(questions(types(&mut model, id, "/btw ")).is_empty());
 }

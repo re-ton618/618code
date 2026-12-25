@@ -19,7 +19,7 @@ use super::subagents::Parent;
 use super::{Project, ProjectId, Reach, chat};
 use crate::agent::{
     Ability, Agent, CallId, Decision, Effort, Event, Limits, Millis, Past, Permission, PlanStep,
-    Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome,
+    Question, RequestId, Spent, StepState, ThreadId, Tool, TurnOutcome, TurnSetup,
 };
 
 /// The title of a thread nothing was said in.
@@ -224,6 +224,11 @@ pub(crate) struct Thread {
     pub(super) not_taken: Option<Draft>,
     /// What it was told to have come to of what it may cost.
     pub(super) limit: Option<CameTo>,
+    /// What it cost by then, in dollars, as far as its agent said.
+    pub(super) cost: Option<f64>,
+    /// Its turn is stopped by a limit that is not so any more, and what waits
+    /// goes out after it.
+    pub(super) outgrew: bool,
     /// When turns ended because of that. The agent does not keep it, and has
     /// them go on until the thread is used again.
     pub(super) limited: Vec<Millis>,
@@ -269,6 +274,8 @@ impl Thread {
             typed: BTreeMap::new(),
             not_taken: None,
             limit: None,
+            cost: None,
+            outgrew: false,
             limited: Vec::new(),
             conversation: Conversation::default(),
             view: chat::View::default(),
@@ -291,6 +298,14 @@ impl Thread {
     /// Its agent has the conversation, and no other can go on with it.
     pub(crate) fn is_kept(&self) -> bool {
         self.session.is_some() || self.status.in_turn()
+    }
+
+    /// What its agent is given from now on.
+    pub(super) fn runs_with(&mut self, setup: &TurnSetup) {
+        let runs_with = Some((setup.permission, setup.limits));
+        // Another takes another process.
+        self.allowed_always &= self.runs_with == runs_with;
+        self.runs_with = runs_with;
     }
 
     /// Nothing of its own keeps what waits to be sent.
@@ -666,7 +681,7 @@ impl Thread {
             | Event::NotSteered(_)
             | Event::Side(_)
             | Event::LimitNear
-            | Event::LimitReached
+            | Event::LimitReached { .. }
             | Event::Subagent { .. }
             | Event::ContextTold(_) => {
                 return Reach::Nothing;
@@ -696,9 +711,6 @@ impl Thread {
     }
 
     fn end(&mut self, at: Millis, outcome: TurnOutcome) {
-        if self.is_refused() {
-            return self.never_began();
-        }
         (self.status, self.doing) = match &outcome {
             TurnOutcome::Finished => (Status::Done, "Finished".into()),
             TurnOutcome::Stopped => (Status::Idle, "Stopped".into()),
@@ -732,6 +744,13 @@ impl Thread {
             for step in steps.iter_mut().filter(|step| doing(step)) {
                 step.state = StepState::Waiting;
             }
+        }
+        // Its agent woke only to be told that it may cost no more, and keeps
+        // nothing of that.
+        let last = self.conversation.last();
+        let is_end = |(_, entry): (_, &Entry)| matches!(entry.kind, EntryKind::TurnEnd { .. });
+        if (self.is_at_limit() || self.outgrew) && last.is_some_and(is_end) {
+            return;
         }
         let end = EntryKind::TurnEnd {
             outcome,

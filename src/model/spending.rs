@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::aside::News;
 use super::thread::{Status, Thread};
 use super::{Effect, Millis, Model, ThreadId};
 use crate::agent::{Ability, Limits};
@@ -28,8 +29,30 @@ pub(crate) enum CameTo {
 /// The same for the user, with the amounts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Told {
-    Near { warn: f64, stop: Option<f64> },
-    Reached { stop: f64 },
+    Near {
+        warn: f64,
+        stop: Option<f64>,
+    },
+    /// `raise` is what would let it go on; none where that is more than a limit
+    /// can be.
+    Reached {
+        stop: f64,
+        raise: Option<f64>,
+    },
+}
+
+/// The least and the most a limit can be, in dollars: less is no sum that is
+/// told of, and more is none.
+pub(crate) const LEAST: f64 = 0.000_1;
+pub(crate) const MOST: f64 = 1_000_000.0;
+
+/// The first doubling of the limit that is over what was spent.
+fn raised(stop: f64, spent: Option<f64>) -> Option<f64> {
+    let mut raise = 2.0 * stop.max(LEAST);
+    while raise <= spent.unwrap_or_default() && raise <= MOST {
+        raise *= 2.0;
+    }
+    (raise <= MOST).then_some(raise)
 }
 
 impl Thread {
@@ -48,15 +71,39 @@ impl Thread {
             .unwrap_or(at)
     }
 
-    /// Whether the turn that ends never was one: the agent took no message in,
-    /// as nothing may be asked of a model any more.
-    pub(super) fn is_refused(&self) -> bool {
-        self.limit == Some(CameTo::Limit) && self.not_taken.is_some()
+    /// Whether its process still runs with limits that are not chosen any more.
+    pub(super) fn limits_moved(&self) -> bool {
+        let given = self.runs_with.map(|(_, limits)| limits);
+        given.is_some_and(|given| given != self.desk.setup.kept_to().1)
+    }
+
+    /// Its process sends no more: after the turn that this ends, if there is
+    /// one. Where the user chose another limit since, the next process has
+    /// that, and there is nothing to tell.
+    pub(super) fn limit_reached(&mut self, at: Millis, spent: Option<f64>) -> Option<Effect> {
+        let moved = self.limits_moved();
+        let refused = self.status.in_turn() && self.not_taken.is_some();
+        if refused {
+            self.never_began();
+        } else if self.status.in_turn() {
+            self.limited.push(at);
+            self.outgrew = moved;
+        }
+        if moved {
+            return None;
+        }
+        self.came_to(CameTo::Limit);
+        self.cost = spent;
+        if !self.status.in_turn() {
+            self.waits_at_limit();
+        }
+        // It waits for the user from now on.
+        self.hears(News::Needs)
     }
 
     /// The message waits, as if it was sent only now: the agent has nothing of
-    /// it.
-    pub(super) fn never_began(&mut self) {
+    /// it, and there was no turn.
+    fn never_began(&mut self) {
         let Some(draft) = self.not_taken.take() else {
             return;
         };
@@ -64,7 +111,17 @@ impl Thread {
         let message = self.number(draft);
         self.queue.insert(0, message);
         self.turn_began = None;
-        self.waits_at_limit();
+        self.turns_begun -= 1;
+        (self.status, self.doing) = (Status::Idle, "Idle".into());
+    }
+
+    /// Whether its agent may take no message in, as it is at its limit.
+    pub(super) fn may_be_refused(&self) -> bool {
+        self.desk.setup.kept_to().1.stop.is_some()
+    }
+
+    pub(super) fn is_at_limit(&self) -> bool {
+        self.limit == Some(CameTo::Limit)
     }
 
     /// It needs the user before it can go on.
@@ -114,7 +171,11 @@ pub(crate) fn told(model: &Model, id: ThreadId) -> Option<Told> {
     let Limits { warn, stop } = thread.desk.setup.limits;
     match thread.limit? {
         CameTo::Warning => Some(Told::Near { warn: warn?, stop }),
-        CameTo::Limit => Some(Told::Reached { stop: stop? }),
+        CameTo::Limit => {
+            let stop = stop?;
+            let raise = raised(stop, thread.cost);
+            Some(Told::Reached { stop, raise })
+        }
     }
 }
 

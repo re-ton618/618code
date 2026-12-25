@@ -6,8 +6,9 @@ use nsh_core::prelude::*;
 
 use crate::agent::{Agent, Limits};
 use crate::format;
+use crate::model::spending::{LEAST, MOST};
 use crate::theme as tokens;
-use crate::ui::{label_column_row, selection, strip};
+use crate::ui::{label_column_row, selection, strip, warning_strip};
 
 const TEXT_SIZE: f32 = 11.0;
 const CELL_PADDING: f32 = 10.0;
@@ -26,11 +27,27 @@ pub(super) fn limits_row(
         let why = strip(why).flex_1().justify_center();
         return row.child(cell().child(why));
     }
-    row.child(amount("Warn at", limits.warn, move |warn| {
-        set(&|limits| limits.warn = warn);
-    }))
-    .child(amount("Stop at", limits.stop, move |stop| {
-        set(&|limits| limits.stop = stop);
+    let now = signal(limits);
+    let change = move |change: &dyn Fn(&mut Limits)| {
+        now.update(|limits| change(limits));
+        set(change);
+    };
+    let row = row
+        .child(amount("Warn at", limits.warn, move |warn| {
+            change(&|limits| limits.warn = warn);
+        }))
+        .child(amount("Stop at", limits.stop, move |stop| {
+            change(&|limits| limits.stop = stop);
+        }));
+    // One that nothing comes of is not to look as if it did.
+    let in_vain = move || {
+        let Limits { warn, stop } = now.get();
+        warn.zip(stop).is_some_and(|(warn, stop)| warn >= stop)
+    };
+    view().w_full().child(row).child(when(in_vain, || {
+        warning_strip("The thread stops before it cost enough for the warning.")
+            .border_b_1()
+            .border_color(move || theme().border)
     }))
 }
 
@@ -88,15 +105,23 @@ fn amount(name: &'static str, of: Option<f64>, set: impl Fn(Option<f64>) + 'stat
 }
 
 /// The amount in `text`: none for nothing; and none at all where it is no
-/// amount one can reach.
+/// amount, or none that a limit can be. A comma before three figures is one of
+/// thousands to some and of a part to others: it is not guessed.
 #[allow(clippy::option_option)]
 fn read(text: &str) -> Option<Option<f64>> {
     let text = text.trim().trim_start_matches('$').trim_start();
     if text.is_empty() {
         return Some(None);
     }
+    let of_amount = |letter: char| letter.is_ascii_digit() || letter == '.' || letter == ',';
+    let unclear = text
+        .split_once(',')
+        .is_some_and(|(_, after)| after.len() == 3);
+    if unclear || !text.chars().all(of_amount) {
+        return None;
+    }
     let amount: f64 = text.replace(',', ".").parse().ok()?;
-    (amount.is_finite() && amount > 0.0).then_some(Some(amount))
+    (LEAST..=MOST).contains(&amount).then_some(Some(amount))
 }
 
 #[cfg(test)]
@@ -107,7 +132,11 @@ mod tests {
     fn an_amount_is_read_as_people_write_it_and_nothing_else_is_one() {
         assert_eq!(read(" $2,50"), Some(Some(2.5)));
         assert_eq!(read("$"), Some(None));
-        for none in ["0", "-1", "five", "inf", "nan", "1.2.3"] {
+        assert_eq!(read("1000000"), Some(Some(1_000_000.0)));
+        for none in [
+            "0", "-1", "five", "inf", "nan", "1.2.3", "1,000", "1,000.50", "1e3", "0.00001",
+            "1000001",
+        ] {
             assert_eq!(read(none), None, "{none}");
         }
     }

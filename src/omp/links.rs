@@ -114,7 +114,10 @@ impl Omp {
         }
         let subagents = self.subagents.entry(thread).or_default();
         subagents.start(&setup.folder);
-        Ok(Link::new(run, Some(pipe), setup, now))
+        Ok(Link {
+            spent_before: spent,
+            ..Link::new(run, Some(pipe), setup, now)
+        })
     }
 
     /// Has the link that `begun` in the place of `ended` do what that was still
