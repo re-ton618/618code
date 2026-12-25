@@ -169,8 +169,10 @@ pub(super) fn sounds_like_one(said: &str) -> bool {
 }
 
 /// What is a yes to what she asked, and what may be beside one.
-const YES: [&str; 12] = [
+const YES: [&str; 14] = [
     "yes",
+    "okay",
+    "ok",
     "yeah",
     "yep",
     "yup",
@@ -183,7 +185,7 @@ const YES: [&str; 12] = [
     "send that",
     "please do",
 ];
-const BESIDE: [&str; 5] = ["please", "okay", "ok", "thanks", "thank you"];
+const BESIDE: [&str; 3] = ["please", "thanks", "thank you"];
 
 /// Whether what the user `said` is a yes and no more.
 pub(super) fn is_yes(said: &str) -> bool {

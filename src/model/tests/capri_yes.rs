@@ -44,6 +44,7 @@ fn one_that_was_not_named_is_told_after_a_plain_yes() {
         "Sure!",
         "Yes, please.",
         "Do it.",
+        "Okay.",
         "Okay, go ahead.",
         "Yes, send it.",
         "Please do.",
@@ -69,7 +70,8 @@ fn one_that_was_not_named_is_told_after_a_plain_yes() {
 fn anything_but_a_plain_yes_drops_it() {
     for other in [
         "No.",
-        "Okay.",
+        "Thanks.",
+        "Okay, but not now.",
         "Yes, but not now.",
         "Yes, and push too.",
         "Yeah, no.",
