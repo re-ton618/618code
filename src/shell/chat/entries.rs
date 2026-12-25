@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 
 use super::find::{self, Piece, marked};
 use super::row::{
-    self, END_PADDING, Line, Loudness, Mark, Time, height, mark_column, still_height, text_size,
+    self, Line, Loudness, Mark, Time, end_padding, height, mark_column, still_height, text_size,
 };
 use super::{approval, local, passed_on, prose, tools, turn};
 use crate::agent::{PlanStep, StepState};
@@ -253,7 +253,7 @@ pub(in crate::shell) fn users_words(
         .bg(move || theme().card)
         .border_b_1()
         .border_color(move || theme().border)
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .child(in_line(
             view()
                 .w(px(mark_column()))
@@ -294,7 +294,7 @@ pub(in crate::shell) fn users_words(
                     .h(px(still_height()))
                     .flex_shrink_0()
                     .justify_center()
-                    .ml(px(END_PADDING))
+                    .ml(px(end_padding()))
                     // The longer of the two has its room at all times, so that
                     // nothing moves as one takes the other's place.
                     .child(
@@ -447,7 +447,7 @@ fn thought(thread: ThreadId, id: EntryId) -> View {
         view()
             .w_full()
             .pl(px(mark_column()))
-            .pr(px(END_PADDING))
+            .pr(px(end_padding()))
             .py(px(THOUGHT_PADDING_Y))
             .bg(move || theme().card)
             .border_b_1()
@@ -491,7 +491,7 @@ fn plan(thread: ThreadId, id: EntryId) -> View {
                 .items_center()
                 .h(px(still_height()))
                 .pl(px(mark_column()))
-                .pr(px(END_PADDING))
+                .pr(px(end_padding()))
                 .bg(move || theme().card)
                 .border_b_1()
                 .border_color(move || theme().border)
@@ -529,7 +529,7 @@ fn plan_step(step: Memo<PlanStep>, marks: Memo<Marks>) -> View {
     };
     line.flex_row()
         .items_center()
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .child(
             view()
                 .w(px(mark_column()))

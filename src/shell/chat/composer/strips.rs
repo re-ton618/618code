@@ -19,7 +19,10 @@ use crate::shell::{Here, here, phone};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, caption, chrome_button, hint};
 
-pub(super) const PADDING_X: f32 = 10.0;
+pub(super) fn padding_x() -> f32 {
+    phone::size(10.0, phone::PADDING)
+}
+
 pub(super) fn strip_height() -> f32 {
     phone::size(28.0, phone::CELL_HEIGHT)
 }
@@ -31,12 +34,12 @@ pub(super) fn strip_text_size() -> f32 {
 pub(super) const STRIP_GAP: f32 = 8.0;
 
 fn tag_size() -> f32 {
-    phone::size(9.0, 10.0)
+    phone::size(9.0, 12.0)
 }
 
 /// All tags take the same room, with what is around them.
 fn tag_width() -> f32 {
-    phone::size(50.0, 56.0)
+    phone::size(50.0, 72.0)
 }
 
 const TAG_SPACING: f32 = 0.8;
@@ -130,7 +133,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                         .text_size(px(strip_text_size()))
                         .number_of_lines(1)
                         .flex_shrink_0()
-                        .px(px(PADDING_X))
+                        .px(px(padding_x()))
                         .text_color(tokens::text_faint);
                     let take_back = move || send(ThreadMessage::TakenBack(thread, number));
                     let back = cell(Icon::Close, "Take back", Tone::Danger, Box::new(take_back));
@@ -168,7 +171,7 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                     .letter_spacing(AbsoluteLength::from(px(TAG_SPACING)))
                     .flex_shrink_0()
                     .w(px(tag_width()))
-                    .pl(px(PADDING_X))
+                    .pl(px(padding_x()))
                     .text_color(tokens::text_faint),
             )
             .child(
@@ -177,13 +180,14 @@ pub(super) fn queue(thread: ThreadId) -> AnyElement {
                     .min_w(px(0.0))
                     .text_size(px(strip_text_size()))
                     .number_of_lines(1)
+                    .pr(px(STRIP_GAP))
                     .text_color(move || theme().muted_foreground)
                     .tooltip(hint(move || waits.get().says)),
             )
             .child(when(sending, || {
                 caption("Sending\u{2026}", tag_size())
                     .flex_shrink_0()
-                    .px(px(PADDING_X))
+                    .px(px(padding_x()))
                     .text_color(tokens::text_faint)
             }))
             .child(dynamic(cells))
@@ -240,7 +244,7 @@ pub(super) fn attached(thread: ThreadId) -> AnyElement {
             .flex_row()
             .items_center()
             .gap(px(STRIP_GAP))
-            .pl(px(PADDING_X))
+            .pl(px(padding_x()))
             .border_r_1()
             .border_color(move || theme().border)
             .child(dynamic(move || {

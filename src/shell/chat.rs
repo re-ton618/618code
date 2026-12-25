@@ -53,6 +53,8 @@ enum Body {
     Conversation,
     /// What was said before is on its way.
     Reading,
+    /// It will be once the computer is there.
+    Away,
     /// It could not be told, and why.
     Lost(SharedString),
 }
@@ -110,6 +112,8 @@ pub(super) fn said(
         Some(of) => match &of.known {
             Known::Whole if of.conversation.is_empty() => Body::Empty,
             Known::Whole => Body::Conversation,
+            // It is not on this phone, and nobody tells it.
+            Known::Unread | Known::Reading if phone::is_away(model) => Body::Away,
             Known::Unread | Known::Reading => Body::Reading,
             Known::Lost(why) => Body::Lost(why.clone()),
         },
@@ -126,6 +130,12 @@ pub(super) fn said(
             Body::Reading => view()
                 .flex_1()
                 .child(strip("Opening the conversation\u{2026}"))
+                .into_element(),
+            Body::Away => view()
+                .flex_1()
+                .child(strip(
+                    "You did not open this on this phone yet. It shows once your computer is back.",
+                ))
                 .into_element(),
             Body::Lost(why) => lost(thread, why, again).into_element(),
         })

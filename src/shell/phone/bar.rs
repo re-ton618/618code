@@ -6,21 +6,23 @@ use nsh_base::{ButtonElement, button, input, theme};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::{BAR_HEIGHT, BAR_TEXT_MOST, NAME_SIZE, PADDING, SMALL_SIZE, TEXT_SIZE, to_list};
+use super::{BAR_HEIGHT, BAR_TEXT_MOST, NAME_SIZE, PADDING, SMALL_SIZE, TEXT_SIZE, go, to_list};
 use crate::TITLE;
-use crate::model::chrome::{self, Message as ChromeMessage};
+use crate::model::chrome::{self, Group, Message as ChromeMessage, Others};
 use crate::model::computer::Line;
-use crate::model::keybinds::Action;
 use crate::model::tabs::Kind;
-use crate::model::{Message, Model, select};
+use crate::model::{Message, Model, ThreadId, select};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, chrome_button, pressable, selection};
+use crate::ui::{Icon, Tone, caption, chrome_button, chrome_cell, pressable, selection};
 
 const ICON_SIZE: f32 = 18.0;
 /// Between "2 running" and "1 waiting".
 const STATE_GAP: f32 = 8.0;
 const LINE_HEIGHT: f32 = 1.3;
+/// How many others want a look, and the mark before that.
+const COUNT_ICON_SIZE: f32 = 14.0;
+const COUNT_GAP: f32 = 4.0;
 
 /// A bar with nothing in it yet.
 pub(in crate::shell) fn bar() -> View {
@@ -113,7 +115,12 @@ fn settings() -> impl Fn() + 'static {
 /// How the computer is, in the words under its name.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum State {
-    Threads(select::Counts),
+    Threads {
+        running: usize,
+        waiting: usize,
+        /// They ended, and the user has not looked since.
+        done: usize,
+    },
     Looking,
     /// Since then.
     Away(crate::model::Millis),
@@ -122,11 +129,25 @@ pub(super) enum State {
 
 pub(super) fn state(model: &Model) -> State {
     match model.computer.as_ref().map(|of| &of.line) {
-        None | Some(Line::There(_)) => State::Threads(select::counts(model)),
+        None | Some(Line::There(_)) => {
+            let select::Counts { running, waiting } = select::counts(model);
+            let done = chrome::group(model, Group::Ended).len();
+            State::Threads {
+                running,
+                waiting,
+                done,
+            }
+        }
         Some(Line::Looking) => State::Looking,
         Some(Line::Away { since, .. }) => State::Away(*since),
         Some(Line::Refused) => State::Refused,
     }
+}
+
+/// Whether nothing is heard of the computer, so that all there is of it here is
+/// what it told before.
+pub(in crate::shell) fn is_away(model: &Model) -> bool {
+    matches!(state(model), State::Away(_) | State::Refused)
 }
 
 /// What the computer is called; the app where that is the computer's own.
@@ -135,13 +156,53 @@ pub(super) fn computers_name(model: &Model) -> SharedString {
     paired.map_or_else(|| TITLE.into(), |of| of.name.clone().into())
 }
 
-/// The computer's name over how it is. A press shows the next thread that
-/// waits, or how the two are in touch.
+/// What a cell does that leads to the next of a group.
+const fn says_of(group: Group) -> &'static str {
+    match group {
+        Group::Waiting => "Show the next thread that needs you",
+        _ => "Show the next thread that is done",
+    }
+}
+
+/// How many other threads want a look, in the bar of `thread`: those that wait
+/// for the user, else those that are done. A press goes on to the next, so
+/// nobody has to go back to the list for it.
+pub(super) fn next_cell(thread: ThreadId) -> impl IntoElement {
+    let here = here();
+    let others = here
+        .store
+        .select(move |model| chrome::others(model, Some(thread)));
+    dynamic(move || {
+        let Others { group, count, next } = others.get()?;
+        let (icon, color): (_, fn() -> AdaptiveColor) = match group {
+            Group::Waiting => (Icon::Warning, tokens::warning),
+            _ => (Icon::Check, tokens::success),
+        };
+        let cell = chrome_cell(says_of(group))
+            .w(px(BAR_HEIGHT))
+            .gap(px(COUNT_GAP))
+            .border_l_1()
+            .border_color(move || theme().border)
+            .on_press(move || go(here, Kind::Thread(next)))
+            .child(icon.view(COUNT_ICON_SIZE).text_color(color))
+            .child(
+                caption(count.to_string(), SMALL_SIZE)
+                    .max_font_size_multiplier(BAR_TEXT_MOST)
+                    .tabular_nums()
+                    .text_color(color),
+            );
+        Some(cell)
+    })
+}
+
+/// The computer's name over how it is. A press shows the next thread that wants
+/// a look, or how the two are in touch.
 fn computer_cell() -> ButtonElement {
     let here = here();
-    let Here { store, window } = here;
+    let Here { store, .. } = here;
     let name = store.select(computers_name);
     let state = store.select(state);
+    let next = store.select(|model| chrome::others(model, None));
     let since = store.moment(move || match state.get() {
         State::Away(since) => since,
         _ => 0,
@@ -161,10 +222,16 @@ fn computer_cell() -> ButtonElement {
                 .into_element()
         };
         Some(match state {
-            State::Threads(counts) if counts == select::Counts::default() => {
-                muted("Nothing running".into())
-            }
-            State::Threads(counts) => {
+            State::Threads {
+                running: 0,
+                waiting: 0,
+                done: 0,
+            } => muted("Nothing running".into()),
+            State::Threads {
+                running,
+                waiting,
+                done,
+            } => {
                 let count = |count: usize, what: &str, color: fn() -> AdaptiveColor| {
                     let says = SharedString::from(format!("{count} {what}"));
                     (count > 0).then(|| {
@@ -177,11 +244,12 @@ fn computer_cell() -> ButtonElement {
                 view()
                     .flex_row()
                     .gap(px(STATE_GAP))
-                    .children(count(counts.running, "running", || theme().primary))
-                    .children(count(counts.waiting, "waiting", tokens::warning))
+                    .children(count(running, "running", || theme().primary))
+                    .children(count(waiting, "waiting", tokens::warning))
+                    .children(count(done, "done", tokens::success))
                     .into_element()
             }
-            State::Looking => muted(format!("Looking for {}\u{2026}", name.get()).into()),
+            State::Looking => muted("Connecting\u{2026}".into()),
             State::Away(_) => muted(format!("Offline since {}", since.get()).into()),
             State::Refused => muted("Not paired any more".into()),
         })
@@ -193,18 +261,13 @@ fn computer_cell() -> ButtonElement {
         .justify_center()
         .px(px(PADDING));
     pressable!(cell, background)
-        .accessibility_label(move || match state.get() {
-            State::Threads(counts) if counts.waiting > 0 => {
-                SharedString::from("Show the next thread that needs you")
-            }
-            _ => format!("How {} is reached", name.get()).into(),
+        .accessibility_label(move || match next.get() {
+            Some(next) => says_of(next.group).into(),
+            None => SharedString::from(format!("How {} is reached", name.get())),
         })
         .on_press(move || {
-            if store.peek(|model| select::counts(model).waiting) > 0 {
-                store.press(window, Action::NextWaiting);
-            } else {
-                here.show(Kind::Settings);
-            }
+            let next = next.get_untracked();
+            here.show(next.map_or(Kind::Settings, |of| Kind::Thread(of.next)));
         })
         .child(
             text(move || name.get())

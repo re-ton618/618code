@@ -37,6 +37,7 @@ use nsh_core::element::desktop::window as app_window;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
+pub(super) use self::bar::is_away;
 use super::{Here, here};
 use crate::device;
 use crate::model::computer::{self, Message as ComputerMessage};
@@ -58,7 +59,7 @@ pub(super) const NAME_SIZE: f32 = 17.0;
 pub(super) const TEXT_SIZE: f32 = 15.0;
 pub(super) const SMALL_SIZE: f32 = 13.0;
 /// How far what is said is from the edges of its cell.
-pub(super) const PADDING: f32 = 14.0;
+pub(crate) const PADDING: f32 = 14.0;
 /// A bar is as tall however large the system's text is: its own grows no
 /// further than this. That of the pages does, and their rows with it.
 pub(super) const BAR_TEXT_MOST: f32 = 1.3;
@@ -246,13 +247,18 @@ fn under() -> f32 {
     safe_area().bottom.0.max(keyboard_height().0)
 }
 
-/// Goes to the list. The page that shows is closed: a thread in which nothing
-/// was said or typed goes with it.
+/// Goes to the list.
 pub(super) fn to_list(here: Here) {
+    go(here, Kind::Agents);
+}
+
+/// Goes from the page that shows to another, and closes it: a thread in which
+/// nothing was said or typed goes with it.
+fn go(here: Here, to: Kind) {
     let Here { store, window } = here;
     let front = store.peek(|model| select::focused(model, window));
-    here.show(Kind::Agents);
-    if let Some(front) = front.filter(|front| *front != Kind::Agents) {
+    here.show(to);
+    if let Some(front) = front.filter(|front| *front != to && *front != Kind::Agents) {
         let close = WindowMessage::Tabs(window, TabMessage::Close(front));
         here.dispatch(Message::Windows(close));
     }

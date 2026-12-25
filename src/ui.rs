@@ -42,15 +42,18 @@ fn strip_text_size() -> f32 {
     phone::size(11.0, 13.0)
 }
 
-/// A strip's inset: 10 across, 5 down.
-const STRIP_PADDING_X: f32 = 10.0;
-const STRIP_PADDING_Y: f32 = 5.0;
+/// A strip's inset, across and down.
+fn strip_padding() -> (f32, f32) {
+    (phone::size(10.0, phone::PADDING), phone::size(5.0, 8.0))
+}
 /// A fitted label cell's inset in a bar.
 const LABEL_CELL_PADDING: f32 = 12.0;
 /// The text of a label cell in a bar.
 const LABEL_CELL_TEXT_SIZE: f32 = 12.0;
 /// An uppercase tag: the title of a column, a section or a list.
-const TAG_TEXT_SIZE: f32 = 10.0;
+fn tag_text_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
 const TAG_LETTER_SPACING: f32 = 0.8;
 /// The track of a line of progress.
 const PROGRESS_HEIGHT: f32 = 3.0;
@@ -201,7 +204,7 @@ pub(crate) fn caption(value: impl IntoReactive<SharedString>, size: f32) -> Text
 
 /// A quiet tag; what it `says` is in uppercase already.
 pub(crate) fn tag(says: impl IntoReactive<SharedString>) -> Text {
-    caption(says, TAG_TEXT_SIZE)
+    caption(says, tag_text_size())
         .letter_spacing(AbsoluteLength::from(px(TAG_LETTER_SPACING)))
         .text_color(move || theme().muted_foreground)
 }
@@ -250,11 +253,12 @@ fn message(
     said: impl IntoReactive<SharedString>,
     color: impl Fn() -> AdaptiveColor + 'static,
 ) -> View {
+    let (across, down) = strip_padding();
     view()
         .w_full()
         .flex_shrink_0()
-        .px(px(STRIP_PADDING_X))
-        .py(px(STRIP_PADDING_Y))
+        .px(px(across))
+        .py(px(down))
         .role(AccessibilityRole::Text)
         .child(
             text(said)

@@ -15,7 +15,7 @@ use super::copy::copy_cell;
 use super::find::{self, Place};
 use super::links;
 use super::picture::Pictures;
-use super::row::{END_PADDING, MONO, mark_column};
+use super::row::{MONO, end_padding, mark_column};
 use crate::markdown::{self, Code, HERE, PICTURE, Stretch, stretches};
 use crate::model::conversation::EntryKind;
 use crate::model::find::Part as Within;
@@ -38,7 +38,7 @@ pub(super) fn line_height() -> f32 {
 
 /// Where it begins: a phone has no room to leave before it.
 pub(super) fn left() -> f32 {
-    phone::size(mark_column(), END_PADDING)
+    phone::size(mark_column(), end_padding())
 }
 
 const PADDING_Y: f32 = 12.0;
@@ -224,7 +224,7 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
     view()
         .w_full()
         .pl(px(left()))
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .py(px(PADDING_Y))
         // The menu is asked for within what can be selected, or the system's
         // comes first.
@@ -250,7 +250,7 @@ pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
     view()
         .w_full()
         .pl(px(left()))
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .py(px(PADDING_Y))
         .child(
             text(says)

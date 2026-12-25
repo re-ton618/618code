@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 
 use super::copy::copy_cell;
 use super::row::{
-    self, COLUMN_GAP, END_PADDING, Line, Loudness, Mark, Outcome, TIME_WIDTH, height, mark_cell,
+    self, COLUMN_GAP, Line, Loudness, Mark, Outcome, TIME_WIDTH, end_padding, height, mark_cell,
     mark_column, outcome_cell, still_height, text_size, took, whole,
 };
 use crate::agent::{Spent, TurnOutcome};
@@ -103,7 +103,7 @@ pub(super) fn work(thread: ThreadId, first: EntryId, flip: impl Fn() + 'static) 
                     // In the column the other rows have theirs in.
                     .child(
                         outcome_cell(lines(&changed))
-                            .mr(px(phone::size(END_PADDING + TIME_WIDTH, END_PADDING))),
+                            .mr(px(phone::size(end_padding() + TIME_WIDTH, end_padding()))),
                     )
             }),
     )
@@ -204,6 +204,7 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
         .flex_1()
         .min_w(px(0.0))
         .h(px(height()))
+        .pr(px(end_padding()))
         .flex_row()
         .flex_wrap()
         .overflow_hidden()
@@ -315,7 +316,8 @@ fn figure(says: SharedString, first: bool) -> Text {
     };
     text(says)
         .text_size(px(text_size()))
-        .line_height(px(height()))
+        // It is as tall as its row, which does not grow with the system's text.
+        .line_height(move || px(height() / font_scale()))
         .number_of_lines(1)
         .flex_shrink_0()
         .tabular_nums()
@@ -366,7 +368,7 @@ pub(in crate::shell) fn failed(why: SharedString) -> View {
     view()
         .w_full()
         .flex_row()
-        .pr(px(END_PADDING))
+        .pr(px(end_padding()))
         .bg(tokens::failed_tint)
         .border_b_1()
         .border_color(move || theme().border)

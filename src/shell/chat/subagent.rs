@@ -11,7 +11,7 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::composer;
-use super::row::{self, END_PADDING, mark_column};
+use super::row::{self, end_padding, mark_column};
 use crate::model::chat::Message as ChatMessage;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
@@ -133,7 +133,7 @@ fn task(thread: ThreadId) -> View {
             .h(px(row::height() + CHROME_BORDER_WIDTH))
             .flex_row()
             .items_center()
-            .pr(px(END_PADDING))
+            .pr(px(end_padding()))
             .border_b_1()
             .border_color(border);
         pressable!(row, card)
@@ -165,7 +165,7 @@ fn task(thread: ThreadId) -> View {
             .child(
                 text(move || task.with(|task| task.whole.clone()))
                     .pl(px(mark_column()))
-                    .pr(px(END_PADDING))
+                    .pr(px(end_padding()))
                     .py(px(TASK_PADDING_Y))
                     .text_size(px(row::text_size()))
                     .line_height(px(TASK_LINE_HEIGHT))

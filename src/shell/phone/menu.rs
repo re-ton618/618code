@@ -19,7 +19,7 @@ use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, pressable};
 
 /// A row, its line included.
-const ROW_HEIGHT: f32 = 48.0;
+const ROW_HEIGHT: f32 = 52.0;
 const PADDING_Y: f32 = 8.0;
 const GAP: f32 = 12.0;
 const ICON_SIZE: f32 = 14.0;

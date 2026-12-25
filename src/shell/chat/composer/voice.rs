@@ -13,7 +13,7 @@ use nsh_base::{TooltipElement, theme, tooltip};
 use nsh_core::prelude::*;
 
 use super::cell;
-use super::strips::{PADDING_X, STRIP_GAP, remove_icon_size, strip_height, strip_text_size};
+use super::strips::{STRIP_GAP, padding_x, remove_icon_size, strip_height, strip_text_size};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::keybinds::{APPLE, Action, OS};
 use crate::model::tabs::Kind;
@@ -169,7 +169,7 @@ fn says(what: impl Into<SharedString>) -> Text {
     text(what.clone())
         .flex_1()
         .min_w(px(0.0))
-        .px(px(PADDING_X))
+        .px(px(padding_x()))
         .text_size(px(strip_text_size()))
         .number_of_lines(1)
         .text_color(move || theme().muted_foreground)
@@ -194,7 +194,7 @@ fn bars(thread: ThreadId, color: fn() -> AdaptiveColor) -> View {
         .flex_row()
         .items_center()
         .gap(px(BAR_GAP))
-        .pl(px(PADDING_X))
+        .pl(px(padding_x()))
         .children((0..LEVELS).map(bar))
 }
 
@@ -220,7 +220,7 @@ fn words(thread: ThreadId, none: &'static str) -> View {
     view()
         .flex_1()
         .min_w(px(0.0))
-        .mx(px(PADDING_X))
+        .mx(px(padding_x()))
         .flex_row()
         .justify_end()
         .overflow_hidden()

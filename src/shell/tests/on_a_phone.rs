@@ -74,19 +74,22 @@ fn enter_is_a_new_line_and_the_cell_sends() {
     app.press("label:Send").unwrap();
     app.wait_for("text:Tidy up\nthe logs").unwrap();
     assert_eq!(typed(&app), "");
-    // Its bar has one, and the box while nothing is typed.
+    // The box has one while nothing is typed.
     app.wait_for("label:Stop").unwrap();
-    assert_eq!(count(&app, "label:Stop"), 2);
 }
 
 #[test]
-fn a_turn_is_stopped_from_the_bar_and_from_the_box() {
-    for at in [0, 1] {
-        let mut app = thread(RUNS);
-        app.press(&format!("label:Stop >> nth={at}")).unwrap();
-        app.wait_for("text:Stopped").unwrap();
-        app.wait_for_gone("label:Stop", super::SOON).unwrap();
-    }
+fn a_turn_is_stopped_from_the_box_and_while_something_is_typed_from_the_menu() {
+    let mut app = thread(RUNS);
+    app.press("label:Stop").unwrap();
+    app.wait_for("text:Stopped").unwrap();
+    app.wait_for_gone("label:Stop", super::SOON).unwrap();
+
+    let mut app = thread(RUNS);
+    app.type_text("label:Message", "Then the docs").unwrap();
+    app.press("label:What to do with it").unwrap();
+    app.press("label:Stop").unwrap();
+    app.wait_for("text:Stopped").unwrap();
 }
 
 #[test]
@@ -99,6 +102,23 @@ fn a_message_to_a_thread_that_works_goes_the_other_way_by_a_long_press() {
     app.press("label:Remove").unwrap();
     app.wait_for_gone("text:Then the docs", super::SOON)
         .unwrap();
+}
+
+#[test]
+fn the_bar_leads_through_all_that_wait_without_the_list() {
+    let mut app = thread(RUNS);
+    let next = "label:Show the next thread that needs you";
+    app.wait_for(&format!("{next} >> text:2")).unwrap();
+    app.press(next).unwrap();
+    app.wait_for("text:/^Needs an answer/").unwrap();
+    app.wait_for(&format!("{next} >> text:1")).unwrap();
+    app.press(next).unwrap();
+    app.press("label:Allow once").unwrap();
+    // The one that wants an answer still does.
+    app.wait_for(&format!("{next} >> text:1")).unwrap();
+    // The pages that were gone through are not in the way back.
+    app.press("label:Back").unwrap();
+    app.wait_for("label:Search threads").unwrap();
 }
 
 #[test]

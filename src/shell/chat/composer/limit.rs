@@ -11,8 +11,8 @@ use crate::model::spending::{self, Told};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId};
 use crate::shell::parts::dismiss;
-use crate::shell::{Here, here};
-use crate::theme as tokens;
+use crate::shell::{Here, here, phone};
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{accent_button, button, strip};
 
 pub(super) fn limit(thread: ThreadId) -> AnyElement {
@@ -67,14 +67,34 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                         "Stopped at its spending limit of {}. Raise that to go on.",
                         format::amount(stop)
                     );
-                    row()
-                        .bg(tokens::warning_tint)
-                        .child(says(what))
-                        .children(raise.map(|more| {
-                            let says = format!("Raise to {}", format::amount(more));
-                            cell(accent_button(says, move || stop_at(Some(more))))
-                        }))
-                        .child(cell(button("No limit", move || stop_at(None))))
+                    let raise = raise.map(|more| {
+                        let says = format!("Raise to {}", format::amount(more));
+                        accent_button(says, move || stop_at(Some(more)))
+                    });
+                    let none = button("No limit", move || stop_at(None));
+                    if phone::is_drawn() {
+                        // They share the width under what is said, as those of
+                        // an approval do.
+                        let half =
+                            |cell: ButtonElement| cell.flex_1().min_w(px(0.0)).justify_center();
+                        let raise =
+                            raise.map(|raise| half(raise).border_r_1().border_color(border));
+                        let cells = row()
+                            .h(px(phone::CELL_HEIGHT + CHROME_BORDER_WIDTH))
+                            .children(raise)
+                            .child(half(none));
+                        view()
+                            .w_full()
+                            .flex_shrink_0()
+                            .child(row().bg(tokens::warning_tint).child(says(what)))
+                            .child(cells)
+                    } else {
+                        row()
+                            .bg(tokens::warning_tint)
+                            .child(says(what))
+                            .children(raise.map(cell))
+                            .child(cell(none))
+                    }
                 }
             };
             Some(row.into_element())

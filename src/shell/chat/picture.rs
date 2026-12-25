@@ -141,7 +141,8 @@ fn drawn(
             image(of.file)
                 .w_full()
                 .aspect_ratio(ratio)
-                .object_fit(ResizeMode::Contain)
+                // It is as tall as whole points allow: nothing is to show beside it.
+                .object_fit(ResizeMode::Cover)
                 .on_error(move |_: &str| on_error()),
         )
 }

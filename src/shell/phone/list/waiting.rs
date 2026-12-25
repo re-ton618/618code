@@ -2,9 +2,11 @@
 //! cells that answer it. A press on what it asks opens the thread, where there
 //! is more to see.
 
+use nsh_base::theme;
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use super::row::{first_line, frame, opens};
+use super::row::{LINE_HEIGHT, first_line, frame, opens};
 use crate::model::chrome::{self, Asks};
 use crate::model::tabs::Kind;
 use crate::model::{ThreadId, select};
@@ -21,6 +23,8 @@ const MOST_ROWS: usize = 10;
 /// The most lines of what is cut, and of why it is asked.
 const MOST_LINES: u32 = 4;
 const WHY_LINES: u32 = 2;
+/// Between what it wants, why, and what exactly that is.
+const GAP: f32 = 3.0;
 
 pub(super) fn waiting(threads: Memo<Vec<ThreadId>>) -> View {
     let some = computed(move || threads.with(|threads| !threads.is_empty()));
@@ -52,38 +56,38 @@ fn item(id: ThreadId) -> View {
     let status = computed(move || line.with(|line| line.status));
     let asks = store.select(move |model| chrome::asks(model, id));
     let here_too = computed(move || asks.with(|asks| asks.as_ref().is_none_or(is_seen_whole)));
-    let small = |says: SharedString, lines: u32| {
-        text(says).text_size(px(SMALL_SIZE)).number_of_lines(lines)
+    let small = |says: SharedString| {
+        text(says)
+            .text_size(px(SMALL_SIZE))
+            .line_height(LineHeight::Multiple(LINE_HEIGHT))
     };
     let about = dynamic(move || {
-        let doing = line.with(|line| line.doing.clone());
         let asks = asks.get()?;
         let whole = is_seen_whole(&asks);
         Some(match asks {
-            Asks::Approval { what, reason, .. } => {
-                // Most of the time what it wants names all of it.
-                let named = doing.contains(&*what);
-                let says = |says: SharedString| text(says).text_size(px(SMALL_SIZE));
-                let all = |said: Text| match whole {
-                    true => said,
-                    false => said.number_of_lines(MOST_LINES),
-                };
+            Asks::Approval {
+                wants,
+                what,
+                reason,
+                ..
+            } => {
+                let what = small(what)
+                    .font_family(MONO)
+                    .text_color(move || theme().foreground);
                 view()
                     .w_full()
-                    .child(if named {
-                        all(says(doing)).text_color(tokens::warning)
-                    } else {
-                        small(doing, 1).text_color(tokens::warning)
-                    })
+                    .gap(px(GAP))
+                    .child(small(wants.into()).text_color(tokens::warning))
                     .when(!reason.is_empty(), |about| {
-                        about.child(small(reason, WHY_LINES))
+                        about.child(small(reason).number_of_lines(WHY_LINES))
                     })
-                    .when(!named, |about| {
-                        about.child(all(says(what)).font_family(MONO))
+                    .child(match whole {
+                        true => what,
+                        false => what.number_of_lines(MOST_LINES),
                     })
                     .into_element()
             }
-            Asks::Question { text, .. } => small(text, MOST_LINES).into_element(),
+            Asks::Question { text, .. } => small(text).number_of_lines(MOST_LINES).into_element(),
         })
     });
     let named = text(title).font_weight(FontWeight::SEMIBOLD);

@@ -25,6 +25,7 @@ use super::frames::{self, Frame, MOST_FIRST, Own};
 use super::line::{CLOSED, Gauge, Heard, Line, REFUSED, REPLACED};
 use super::net::{self, Net};
 use super::{MOST_FILE, MOST_STREAMS, answer};
+use crate::remote::FROM_PHONES;
 use crate::remote::pairing::{self, Code, Computer, Key, Place, Secret};
 use crate::remote::wire::{ToComputer, ToPhone, Want};
 
@@ -51,8 +52,6 @@ const LOOKS: Duration = Duration::from_secs(1);
 const FRESH: Duration = Duration::from_secs(10);
 /// How long a file may take to get here.
 const PUT_TIME: Duration = Duration::from_secs(20 * 60);
-/// Where files of the phones go, in the app's data folder.
-const FROM_PHONES: &str = "from-phones";
 
 const NO_RELAY: &str =
     "The relay cannot be reached. Until it is, only phones in the same network can connect.";

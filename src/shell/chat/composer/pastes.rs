@@ -5,7 +5,7 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use super::strips::{PADDING_X, STRIP_GAP, remove_icon_size, strip_height, strip_text_size};
+use super::strips::{STRIP_GAP, padding_x, remove_icon_size, strip_height, strip_text_size};
 use crate::model::field::Message as FieldMessage;
 use crate::model::{Message, Model, ThreadId};
 use crate::shell::{Here, here};
@@ -54,7 +54,7 @@ pub(super) fn cells(thread: ThreadId, folded: Memo<Vec<Folded>>) -> impl IntoEle
             .flex_shrink_0()
             .items_center()
             .gap(px(STRIP_GAP))
-            .pl(px(PADDING_X))
+            .pl(px(padding_x()))
             .border_r_1()
             .border_color(move || theme().border)
             .child(
