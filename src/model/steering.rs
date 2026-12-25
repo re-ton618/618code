@@ -56,6 +56,19 @@ pub(crate) struct Steered {
     refused: bool,
 }
 
+impl Steered {
+    /// One that a phone was told of.
+    pub(super) fn told(taken_back: bool, message: Queued) -> Self {
+        Self {
+            message,
+            at: 0,
+            told_at: 0,
+            taken_back,
+            refused: false,
+        }
+    }
+}
+
 /// One of the last run of the app that is in the draft of this one, as it was
 /// not known whether the agent had it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

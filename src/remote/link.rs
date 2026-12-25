@@ -137,3 +137,15 @@ pub(crate) mod phone {
         IsPut(u64, Result<String, String>),
     }
 }
+
+/// A stand-in until the real one is merged.
+pub(crate) struct Iroh;
+
+impl Carrier for Iroh {
+    fn computer(&self, _: PathBuf) -> Line<computer::Order, computer::Event> {
+        unimplemented!()
+    }
+    fn phone(&self, _: PathBuf) -> Line<phone::Order, phone::Event> {
+        unimplemented!()
+    }
+}
