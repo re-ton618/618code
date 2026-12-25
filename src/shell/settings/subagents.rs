@@ -1,5 +1,5 @@
 //! Subagents: what becomes of those at work as their thread's permission
-//! changes.
+//! or limit changes.
 
 use nsh_core::prelude::*;
 
@@ -14,7 +14,7 @@ pub(super) fn page() -> View {
     let choose = move |of| store.dispatch(Message::Settings(SettingsMessage::SubagentsChosen(of)));
     view()
         .w_full()
-        .child(section_title("When a thread's permission changes"))
+        .child(section_title("When a thread's permission or limit changes"))
         .child(
             label_column_row("Subagents").children(
                 RunningSubagents::ALL
@@ -22,7 +22,7 @@ pub(super) fn page() -> View {
             ),
         )
         .child(strip(
-            "Your next message starts the agent again with the new permission, which ends its \
-             subagents. It can wait until they are done.",
+            "Your next message starts the agent again with the new permission or limit, which \
+             ends its subagents. It can wait until they are done.",
         ))
 }

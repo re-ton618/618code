@@ -288,6 +288,9 @@ fn receipt(sent: &Sent) -> String {
             format!("Queued for {name} after the turn that runs.")
         }
         Went::Queue => format!("Queued for {name} and goes out once the thread is ready."),
+        Went::AtLimit => format!(
+            "Queued for {name} which is at its spending limit. It waits until that is raised."
+        ),
     }
 }
 

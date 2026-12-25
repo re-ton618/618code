@@ -45,6 +45,36 @@ const LEAST_EARLY: Millis = 20;
 /// for it to be the same window: some providers count from the present.
 const SAME_WINDOW: Millis = 100;
 
+/// From how many days on the hours are not told of how early a limit runs
+/// out.
+const FEW_DAYS: Millis = 3 * DAY;
+
+/// How much earlier than it starts over a limit runs out, as it can be told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Early {
+    /// This much, roughly.
+    By(Millis),
+    /// It runs out so soon that this is as good as all the time that is left.
+    WithinTheHour,
+}
+
+impl Early {
+    /// `early` as it is told beside the time that is `left` until it starts
+    /// over. Both are cut to what is told of them, never rounded, and told by
+    /// the hour where they would be the same in days.
+    fn told(early: Millis, left: Millis) -> Self {
+        let units: &[Millis] = match early {
+            FEW_DAYS.. => &[DAY, HOUR],
+            HOUR.. => &[HOUR],
+            _ => &[5 * MINUTE, MINUTE],
+        };
+        let cut = |unit: &Millis| (early / unit * unit, left / unit * unit);
+        let mut told = units.iter().map(cut);
+        told.find(|(early, left)| *early > 0 && early < left)
+            .map_or(Self::WithinTheHour, |(early, _)| Self::By(early))
+    }
+}
+
 /// Where a limit is in what was told: which provider's, and which of those.
 pub(crate) type Place = (usize, usize);
 
@@ -117,11 +147,11 @@ impl Pace {
         }
     }
 
-    /// How long before it starts over the limit at `place` runs out, roughly;
-    /// none where it lasts.
-    pub(super) fn early(&self, place: Place, now: Millis) -> Option<Millis> {
+    /// How long before it starts over the limit at `place` runs out; none
+    /// where it lasts.
+    pub(super) fn early(&self, place: Place, now: Millis) -> Option<Early> {
         let seen = self.limits.iter().find(|seen| seen.place == place)?;
-        seen.early(now).map(roughly)
+        seen.told_early(now)
     }
 
     /// The system's clock was set `by` this much later ([`super::clock`]).
@@ -189,6 +219,11 @@ impl Seen {
         (early(more + sure) >= least).then(|| early(more).max(least))
     }
 
+    fn told_early(&self, now: Millis) -> Option<Early> {
+        let early = self.early(now)?;
+        Some(Early::told(early, self.resets_at - now))
+    }
+
     /// How much of it was used at `time`, in a window that `began` then.
     fn used_at(&self, began: Millis, time: Millis) -> f64 {
         let mut before = (began, 0.0);
@@ -229,22 +264,11 @@ fn lasts(name: &str) -> Option<Millis> {
     None
 }
 
-/// `time` as it can be told of what is to come: to five minutes, to an hour,
-/// and from a day on to a day.
-fn roughly(time: Millis) -> Millis {
-    let to = |unit: Millis| (time + unit / 2) / unit * unit;
-    if time < HOUR {
-        to(5 * MINUTE)
-    } else if time < DAY {
-        to(HOUR)
-    } else {
-        to(DAY)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::Early::{By, WithinTheHour};
     use super::*;
+    use crate::format;
 
     /// The window of five hours that begins at 0.
     const RESET: Millis = 5 * HOUR;
@@ -264,9 +288,8 @@ mod tests {
     }
 
     /// How early the limit that was told last runs out, at `now`.
-    fn early(pace: &Pace, now: Millis) -> Option<Millis> {
-        let seen = pace.limits.last().unwrap();
-        seen.early(now).map(roughly)
+    fn early(pace: &Pace, now: Millis) -> Option<Early> {
+        pace.limits.last().unwrap().told_early(now)
     }
 
     /// Of five hours, told of at these minutes.
@@ -282,7 +305,7 @@ mod tests {
     fn a_limit_told_once_goes_on_as_its_window_did_so_far() {
         // Half of it in two hours: the rest lasts two more.
         let pace = five_hours(&[(120, 0.5)]);
-        assert_eq!(early(&pace, 2 * HOUR), Some(HOUR));
+        assert_eq!(early(&pace, 2 * HOUR), Some(By(HOUR)));
         // At this one it lasts.
         assert_eq!(early(&five_hours(&[(120, 0.35)]), 2 * HOUR), None);
         // A quarter of an hour is the least that is told.
@@ -301,13 +324,13 @@ mod tests {
         pace.told(8 * HOUR, &limit("7 day", 0.2, 7 * DAY));
         assert_eq!(early(&pace, 8 * HOUR), None);
         pace.told(DAY, &limit("7 day", 0.3, 7 * DAY));
-        assert_eq!(early(&pace, DAY), Some(4 * DAY));
+        assert_eq!(early(&pace, DAY), Some(By(3 * DAY)));
     }
 
     /// How early a limit of five hours that is used at this pace, in percents
     /// an hour, was told to run out, each minute that it could be: it is
     /// told every five minutes, in whole percents.
-    fn minutes(pace: f64) -> Vec<Option<Millis>> {
+    fn minutes(pace: f64) -> Vec<Option<Early>> {
         let mut seen = Pace::default();
         let mut says = Vec::new();
         for minute in 0..200 {
@@ -326,9 +349,10 @@ mod tests {
     fn at_a_steady_pace_what_is_told_stands_still() {
         for pace in [21.5, 22.0, 22.5, 23.0, 25.0, 30.0] {
             let says = minutes(pace);
-            // Between two readings nothing is news.
+            // Between two readings nothing is news, but that it is soon.
             for five in says.chunks(5) {
-                assert!(five.iter().all(|says| *says == five[0]), "{pace}: {says:?}");
+                let still = |says: &Option<Early>| [five[0], Some(WithinTheHour)].contains(says);
+                assert!(five.iter().all(still), "{pace}: {says:?}");
             }
             // Once told, it is told on.
             let first = says.iter().position(Option::is_some).unwrap();
@@ -347,10 +371,10 @@ mod tests {
     #[test]
     fn what_should_have_been_told_anew_falls_by_itself() {
         let pace = five_hours(&[(60, 0.1), (100, 0.4)]);
-        let told = early(&pace, 100 * MINUTE);
-        assert!(told.is_some());
-        assert_eq!(early(&pace, 110 * MINUTE), told);
-        assert!(early(&pace, 120 * MINUTE) < told);
+        let exactly = |at| pace.limits[0].early(at * MINUTE);
+        assert!(exactly(100).is_some());
+        assert_eq!(exactly(110), exactly(100));
+        assert!(exactly(120) < exactly(100));
         assert_eq!(early(&pace, 145 * MINUTE), None);
     }
 
@@ -387,7 +411,7 @@ mod tests {
         assert!(pace.limits.is_empty(), "the name does not tell");
         usage[0].windows[0].length = Some(5 * HOUR);
         pace.told(2 * HOUR, &usage);
-        assert_eq!(pace.early((0, 0), 2 * HOUR), Some(HOUR));
+        assert_eq!(pace.early((0, 0), 2 * HOUR), Some(By(HOUR)));
     }
 
     #[test]
@@ -419,7 +443,31 @@ mod tests {
     #[test]
     fn a_rise_is_told_though_the_window_as_a_whole_was_quiet() {
         let pace = five_hours(&[(60, 0.02), (150, 0.02), (190, 0.6)]);
-        assert_eq!(early(&pace, 190 * MINUTE), Some(roughly(80 * MINUTE)));
+        assert_eq!(early(&pace, 190 * MINUTE), Some(WithinTheHour));
+    }
+
+    #[test]
+    fn it_never_runs_out_as_long_before_the_reset_as_that_is_away() {
+        let week = 7 * DAY;
+        let left = 93 * HOUR + 36 * MINUTE;
+        let mut pace = Pace::default();
+        pace.told(week - left, &limit("7 day", 0.93, week));
+        // Both are three days.
+        assert_eq!(early(&pace, week - left), Some(By(3 * DAY + 16 * HOUR)));
+        assert_eq!(format::until(left), "in 3d 21h");
+
+        for left in (4 * MINUTE..8 * DAY).step_by(13 * MINUTE as usize) {
+            for early in (3 * MINUTE..left).step_by(17 * MINUTE as usize) {
+                match Early::told(early, left) {
+                    By(told) => {
+                        assert!(told > 0 && told <= early);
+                        let says = format!("in {}", format::ahead(told));
+                        assert_ne!(format::until(left).as_str(), says, "{early} of {left}");
+                    }
+                    WithinTheHour => assert!(left - early < HOUR, "{early} of {left}"),
+                }
+            }
+        }
     }
 
     #[test]

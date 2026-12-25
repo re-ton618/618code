@@ -241,4 +241,7 @@ pub(crate) enum Went {
     Steer,
     /// It goes out once nothing keeps it.
     Queue,
+    /// The same, but the thread is at its spending limit: only the user can
+    /// raise that.
+    AtLimit,
 }

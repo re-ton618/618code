@@ -65,6 +65,9 @@ struct SavedThread {
     /// What was noted of its last turn.
     #[serde(default)]
     last_turn: Option<SavedTurn>,
+    /// That went as the thread was archived.
+    #[serde(default)]
+    turn_removed: bool,
     /// The one that has the conversation.
     #[serde(default)]
     agent: Agent,
@@ -197,7 +200,9 @@ impl Work {
         let threads = self.threads.iter();
         let turns =
             threads.filter_map(|saved| Some((ThreadId(saved.id), saved.last_turn.as_ref()?)));
-        last_turn::State::restored(epoch, turns)
+        let removed = self.threads.iter().filter(|saved| saved.turn_removed);
+        let removed = removed.map(|saved| ThreadId(saved.id));
+        last_turn::State::restored(epoch, turns, removed)
     }
 }
 
@@ -243,6 +248,7 @@ impl Model {
                     .map(|paste| (paste.mark, paste.text.to_string()))
                     .collect(),
                 last_turn: self.last_turns.saved(thread.id, epoch),
+                turn_removed: self.last_turns.is_removed(thread.id),
                 agent: setup.agent,
                 aside: thread.aside,
                 aside_at: Some(thread.aside_at + epoch),

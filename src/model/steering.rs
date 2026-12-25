@@ -16,6 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::commands::{self, Does};
 use super::settings::Sending;
 use super::thread::{Draft, Known, Queued, Status, Thread};
 use super::threads::order;
@@ -275,7 +276,7 @@ fn can_steer(model: &Model, id: ThreadId) -> bool {
 
 /// The ways a message to the thread can go while it works, the one of a mere
 /// Enter first; none where it does not work, or takes messages in a way of
-/// its own.
+/// its own, nor for a command of the app's own, which is done at once.
 pub(crate) fn ways(model: &Model, id: ThreadId) -> Vec<Sending> {
     let of = model.threads.get(&id);
     let waits = !matches!(
@@ -286,7 +287,14 @@ pub(crate) fn ways(model: &Model, id: ThreadId) -> Vec<Sending> {
     let Some(thread) = of.filter(own).filter(|_| !waits) else {
         return Vec::new();
     };
-    if !can_steer(model, id) || is_command(&thread.desk.draft) {
+    let can = can_steer(model, id);
+    match commands::does(model, id) {
+        Some(Does::AtOnce) => return Vec::new(),
+        // It goes as Settings has it, whichever way is asked for.
+        Some(Does::Skill) if can => return vec![model.settings.sending],
+        _ => {}
+    }
+    if !can || is_command(&thread.desk.draft) {
         return vec![Sending::Queue];
     }
     match model.settings.sending {

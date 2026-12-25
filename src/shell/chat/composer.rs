@@ -7,6 +7,8 @@
 //! works, and nothing else. Pointed at, typed in or given the keyboard, the
 //! composer opens over the end of the conversation: the line keeps its room,
 //! so what is above never moves. The composer closes again once it is let go.
+//! Only while an approval waits does it push the conversation up instead, as
+//! that ends with the cells that answer it.
 //!
 //! The field is there in either form, and keeps the keyboard and its caret:
 //! typing alone opens it. A message sent leaves it open while it keeps the
@@ -101,6 +103,8 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         let used = pointed.get() || written.get() || setup.is_open() || tells;
         compacts.get() && !used
     });
+    let asks = move || status.get() == Status::AwaitsApproval;
+    let over = computed(move || compacts.get() && (small.get() || !asks()));
 
     // Only the last time the pointer came or went counts.
     let turns = stored(0u32);
@@ -193,9 +197,9 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .w_full()
         .flex_shrink_0()
         .justify_end()
-        // While compact it sits over the conversation, over the room the
-        // compact line keeps: opening it never moves what is above.
-        .style_when(compacts, |s| {
+        // Over the room the compact line keeps: opening it never moves what
+        // is above.
+        .style_when(over, |s| {
             s.absolute().left(px(0.0)).right(px(0.0)).bottom(px(0.0))
         })
         .style_when(small, |s| s.h(px(compact::HEIGHT)))
@@ -237,7 +241,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                 .ease_out()
                 .child(send_cell(thread)),
         );
-    let room = when(compacts, || {
+    let room = when(over, || {
         view()
             .w_full()
             .h(px(compact::HEIGHT))

@@ -344,6 +344,21 @@ pub(super) fn own(model: &Model, thread: ThreadId) -> Option<(String, String)> {
     is.then(|| (name.to_owned(), rest.to_owned()))
 }
 
+/// What sending what is typed does, where that is one of the app's own.
+pub(super) enum Does {
+    /// The app carries it out at once.
+    AtOnce,
+    /// The agent is told to use a skill, as with a message.
+    Skill,
+}
+
+pub(super) fn does(model: &Model, thread: ThreadId) -> Option<Does> {
+    let (name, rest) = own(model, thread)?;
+    let skill = command_in(&format!("/{SKILLS}{rest}")).0.to_owned();
+    let uses_one = SKILL.contains(&name.as_str()) && find(model, thread, &skill).is_some();
+    Some(if uses_one { Does::Skill } else { Does::AtOnce })
+}
+
 fn is_own(name: &str) -> bool {
     [NEW, CLEAR, EFFORT, PERMISSION, ATTACH, STOP, ASIDE].contains(&name)
         || MODEL.contains(&name)

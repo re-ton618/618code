@@ -195,10 +195,10 @@ fn a_limit_that_runs_out_before_it_starts_over_is_told_until_it_lasts() {
     let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
     tiled(&mut app, 1440.0);
     let cell = "label:Usage limits";
-    app.wait_for(&format!("{cell} >> text:Runs out 2h early"))
+    app.wait_for(&format!("{cell} >> text:Runs out 1h early"))
         .unwrap();
     app.press(cell).unwrap();
-    let says = "text:At this pace it runs out about 2h before the reset.";
+    let says = "text:At this pace it runs out about 1h before the reset.";
     app.wait_for(says).unwrap();
     // Threads run on, and next to nothing more is used: nobody has to end a
     // turn for that to be seen.

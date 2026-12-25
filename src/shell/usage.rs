@@ -118,7 +118,7 @@ fn body(report: &Rc<Report>) -> View {
         .child(charts::calendar(report))
         .child(lists::costs("Models", Some(List::Models), &report.models))
         .child(lists::costs(
-            "Projects",
+            "Folders",
             Some(List::Projects),
             &report.projects,
         ))

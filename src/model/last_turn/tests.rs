@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent::{CallId, Event, Limits, News, Report};
 use crate::git::{Changed, What};
+use crate::model::aside::Message as AsideMessage;
 use crate::model::folders::{Message as FolderMessage, wanted};
 use crate::model::settings::{Sending, Settings};
 use crate::model::thread::Draft;
@@ -318,6 +319,15 @@ fn what_is_not_known_is_said_and_what_nobody_needs_goes() {
             .any(|of| matches!(of, Effect::ForgetTurn(gone) if place.contains(gone)))
     );
     assert!(!places(&model).contains(&place[place.len() - 1]));
+
+    // Back again, also after a run of the app, it says where that went.
+    let back = ModelMessage::Aside(AsideMessage::BroughtBack(NOTES));
+    asks(&mut model, back);
+    let mut model = again(&model);
+    assert!(says(&model).starts_with("Archiving this thread removed"));
+    let note = one_note(send(&mut model, NOTES));
+    is_noted(&mut model, &note, Err("It is in no repository."));
+    assert_eq!(says(&model), why);
 }
 
 #[test]

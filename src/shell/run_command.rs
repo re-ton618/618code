@@ -100,7 +100,7 @@ pub(super) fn run_command(popup: Popup, project: ProjectId) -> View {
             .otherwise(|| {
                 strip(
                     "It runs in a hidden terminal, and only when you press Run. Leave it empty \
-                     to have no button.",
+                     to run nothing.",
                 )
             }),
         )

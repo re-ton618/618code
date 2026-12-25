@@ -168,6 +168,22 @@ fn it_goes_the_way_that_is_set_or_asked_for_and_is_waited_for_until_its_end() {
 }
 
 #[test]
+fn a_message_to_a_thread_at_its_limit_waits_for_the_user_to_raise_that() {
+    let mut model = model();
+    let limits = Limits {
+        warn: None,
+        stop: Some(1.0),
+    };
+    threads(&mut model, ThreadMessage::LimitsChosen(RESTING, limits));
+    send(&mut model, RESTING, letter("Go on"));
+    let reached = Event::LimitReached { spent: None };
+    let stopped = Event::TurnEnded(TurnOutcome::Stopped);
+    report(&mut model, RESTING, [reached, stopped]);
+    send(&mut model, RESTING, letter("And on"));
+    assert_eq!(went(&model, RESTING, 0), Went::AtLimit);
+}
+
+#[test]
 fn a_thread_of_the_last_run_is_read_before_it_is_told_something() {
     let mut model = model();
     report(&mut model, LOGIN, [Event::SessionNamed("s-1".into())]);

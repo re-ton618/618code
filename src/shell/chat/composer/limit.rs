@@ -2,7 +2,7 @@
 //! ([`spending`]): that it cost so much, which can be put away; or that it was
 //! stopped for that, and the ways on.
 
-use nsh_base::theme;
+use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
 use super::strips::REMOVE_ICON_SIZE;
@@ -39,6 +39,14 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
             .border_color(border)
     };
     let says = |what: String| strip(what).flex_1().min_w(px(0.0));
+    // A row as tall as its text has no height for a cell to be all of: they
+    // stretch to it.
+    let cell = move |cell: ButtonElement| {
+        cell.h(Length::Auto)
+            .self_stretch()
+            .border_l_1()
+            .border_color(border)
+    };
     dynamic(move || {
         let told = told.get();
         untracked(|| {
@@ -60,9 +68,7 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                         move || send(ThreadMessage::LimitPutAway(thread)),
                     );
                     let close = close.w(px(BAR_CELL_WIDTH)).tooltip(hint("Dismiss"));
-                    row()
-                        .child(says(what))
-                        .child(close.border_l_1().border_color(border))
+                    row().child(says(what)).child(cell(close))
                 }
                 Told::Reached { stop, raise } => {
                     let what = format!(
@@ -74,15 +80,9 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                         .child(says(what))
                         .children(raise.map(|more| {
                             let says = format!("Raise to {}", format::amount(more));
-                            accent_button(says, move || stop_at(Some(more)))
-                                .border_l_1()
-                                .border_color(border)
+                            cell(accent_button(says, move || stop_at(Some(more))))
                         }))
-                        .child(
-                            chrome_text_button("No limit", move || stop_at(None))
-                                .border_l_1()
-                                .border_color(border),
-                        )
+                        .child(cell(chrome_text_button("No limit", move || stop_at(None))))
                 }
             };
             Some(row.into_element())

@@ -266,8 +266,10 @@ fn not_sent(model: &Model, id: ThreadId, text: &str) -> Option<Refusal> {
 pub(crate) fn went(model: &Model, id: ThreadId, steered: usize) -> Went {
     match model.threads.get(&id) {
         Some(thread) if thread.steered.len() > steered => Went::Steer,
-        Some(thread) if !thread.queue.is_empty() => Went::Queue,
-        _ => Went::Now,
+        Some(thread) if thread.queue.is_empty() => Went::Now,
+        Some(thread) if thread.is_at_limit() => Went::AtLimit,
+        Some(_) => Went::Queue,
+        None => Went::Now,
     }
 }
 

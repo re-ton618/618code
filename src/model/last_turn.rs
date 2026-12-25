@@ -20,7 +20,7 @@
 //! One turn is kept of a thread, in a place of its own, which goes as the
 //! next one begins or the thread is archived.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use nsh_core::prelude::SharedString;
@@ -35,6 +35,9 @@ use crate::git::Status;
 
 /// What a thread shows that had no turn since the app keeps them.
 const NONE: &str = "No turn to show yet. What changes is noted from the next one on.";
+/// What one shows whose last turn went as it was archived.
+const REMOVED: &str =
+    "Archiving this thread removed its last turn. What changes is noted from the next one on.";
 
 /// How the folder was at one end of a turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +119,8 @@ pub(super) struct SavedTurn {
 #[derive(Default)]
 pub(crate) struct State {
     turns: BTreeMap<ThreadId, LastTurn>,
+    /// The threads whose last one went as they were archived.
+    removed: BTreeSet<ThreadId>,
     /// When the app started: no other run has places of the same name.
     epoch: Millis,
     /// The number of the next note, and of the next place.
@@ -270,6 +275,7 @@ impl State {
     pub(super) fn restored<'a>(
         epoch: Millis,
         saved: impl Iterator<Item = (ThreadId, &'a SavedTurn)>,
+        removed: impl Iterator<Item = ThreadId>,
     ) -> Self {
         let text = |text: &String| SharedString::from(text.clone());
         let turn = |(thread, of): (ThreadId, &SavedTurn)| {
@@ -300,6 +306,7 @@ impl State {
         };
         Self {
             turns: saved.map(turn).collect(),
+            removed: removed.collect(),
             epoch,
             next: 0,
         }
@@ -339,6 +346,20 @@ impl State {
             cut: turn.cut,
             beside: turn.beside.iter().map(|thread| thread.0).collect(),
         })
+    }
+
+    /// Whether the thread's went as it was archived, and there was none since.
+    pub(super) fn is_removed(&self, thread: ThreadId) -> bool {
+        self.removed.contains(&thread)
+    }
+
+    /// Why there is none of the thread.
+    fn why_none(&self, thread: ThreadId) -> SharedString {
+        if self.is_removed(thread) {
+            REMOVED.into()
+        } else {
+            NONE.into()
+        }
     }
 
     /// Takes in what a turn changed, unless it is another by now; whether
@@ -413,6 +434,9 @@ impl Model {
                 Step::Gone => {
                     let turn = self.last_turns.turns.remove(&id);
                     effects.extend(turn.into_iter().flat_map(LastTurn::forgotten));
+                    if self.threads.contains_key(&id) {
+                        self.last_turns.removed.insert(id);
+                    }
                 }
             }
         }
@@ -493,6 +517,7 @@ impl Model {
             }
         }
         turn.beside = beside;
+        state.removed.remove(&id);
         state.turns.insert(id, turn);
         effects
     }
@@ -647,7 +672,7 @@ pub(crate) fn goes_on(model: &Model, thread: ThreadId) -> bool {
 /// until it was looked at.
 pub(crate) fn status(model: &Model, thread: ThreadId) -> Option<Result<Rc<Status>, SharedString>> {
     let Some(turn) = model.last_turns.turns.get(&thread) else {
-        return Some(Err(NONE.into()));
+        return Some(Err(model.last_turns.why_none(thread)));
     };
     let lost = match turn.noted() {
         Some(Err(why)) => Some(why),
@@ -663,7 +688,7 @@ pub(crate) fn status(model: &Model, thread: ThreadId) -> Option<Result<Rc<Status
 pub(super) fn noted(model: &Model, thread: ThreadId) -> Option<Result<Noted, SharedString>> {
     match model.last_turns.turns.get(&thread) {
         Some(turn) => turn.noted(),
-        None => Some(Err(NONE.into())),
+        None => Some(Err(model.last_turns.why_none(thread))),
     }
 }
 

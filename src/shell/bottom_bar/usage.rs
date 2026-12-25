@@ -15,6 +15,7 @@ use crate::agent::{Millis, UsageWindow};
 use crate::format;
 use crate::model::ThreadId;
 use crate::model::chrome::{self, Limit, NEARLY_USED};
+use crate::model::pace::Early;
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, INFO_WIDTH};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
@@ -113,9 +114,12 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
             let name = window.models.first().unwrap_or(provider);
             let lasts = &window.lasts;
             let under = match (early, window.resets_at) {
-                // There is no room for minutes, which the tooltip has.
-                (Some(early), _) if *early < HOUR => "Runs out early".to_owned(),
-                (Some(early), _) => format!("Runs out {} early", format::ago(*early)),
+                // There is no room for all of it, which the tooltip has.
+                (Some(Early::By(..HOUR)), _) => "Runs out early".to_owned(),
+                (Some(Early::By(early)), _) => {
+                    format!("Runs out {} early", format::ago(*early))
+                }
+                (Some(Early::WithinTheHour), _) => "Runs out within 1h".to_owned(),
                 (None, Some(at)) => format!("{lasts} \u{b7} {}", format::left(at - clock.get())),
                 (None, None) => lasts.to_string(),
             };
@@ -162,9 +166,14 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
         )
 }
 
-fn runs_out(early: Millis) -> String {
-    let early = format::ago(early);
-    format!("At this pace it runs out about {early} before the reset.")
+fn runs_out(early: Early) -> String {
+    match early {
+        Early::By(early) => {
+            let early = format::ahead(early);
+            format!("At this pace it runs out about {early} before the reset.")
+        }
+        Early::WithinTheHour => "At this pace it runs out within the hour.".to_owned(),
+    }
 }
 
 fn percent(used: f32) -> String {
@@ -211,7 +220,7 @@ fn provider(of: usize) -> View {
 
 /// A limit: how long it lasts, when it starts over, how much is used and, where
 /// it runs out before that, how `early`.
-fn limit(window: Memo<Option<UsageWindow>>, early: Memo<Option<Millis>>) -> View {
+fn limit(window: Memo<Option<UsageWindow>>, early: Memo<Option<Early>>) -> View {
     let clock = here().store.clock();
     let used =
         computed(move || window.with(|window| window.as_ref().map_or(0.0, |window| window.used)));

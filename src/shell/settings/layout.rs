@@ -77,8 +77,9 @@ pub(super) fn page() -> View {
             let other = other.get();
             SharedString::from(format!(
                 "A message to a thread that works goes into the turn that runs (steer), or waits \
-                 for the end of it (queue). {other} sends one the other way. Commands, and \
-                 messages after you changed the model, effort or permission, always wait."
+                 for the end of it (queue). {other} sends one the other way. Commands of \
+                 the agent, and messages after you changed the model, effort or permission, \
+                 always wait."
             ))
         }).border_b_1().border_color(move || theme().border))
         .child(section_title("Under an answer"))

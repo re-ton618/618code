@@ -18,8 +18,8 @@ pub(crate) enum Work {
     Commands,
     Reads,
     Talks,
-    /// Outside the conversations: titles, recaps, summaries, what a web
-    /// search asks a model.
+    /// Outside the conversations: questions on the side, titles, recaps,
+    /// summaries, what a web search asks a model.
     Aside,
 }
 
@@ -62,7 +62,9 @@ impl Work {
             Self::Commands => "Turns with commands of any other kind",
             Self::Reads => "Turns that only read and searched files",
             Self::Talks => "Turns that did none of these",
-            Self::Aside => "Titles, recaps, suggestions, summaries, web searches",
+            Self::Aside => {
+                "Questions on the side, titles, recaps, suggestions, summaries, web searches"
+            }
         }
     }
 

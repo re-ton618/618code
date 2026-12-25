@@ -38,7 +38,16 @@ pub(crate) fn ago(time: Millis) -> SharedString {
     }
 }
 
-/// How long until something: "in 40m", "in 3h 20m", "in 4d".
+/// The hours and days of a time to come: "3h", "2d 5h", "4d"; the minutes of
+/// one that has none.
+pub(crate) fn ahead(time: Millis) -> SharedString {
+    match time % DAY / HOUR {
+        hours if time >= DAY && hours > 0 => format!("{}d {hours}h", time / DAY).into(),
+        _ => ago(time),
+    }
+}
+
+/// How long until something: "in 40m", "in 3h 20m", "in 4d 6h".
 pub(crate) fn until(time: Millis) -> SharedString {
     if time < MINUTE {
         "in a moment".into()
@@ -47,7 +56,7 @@ pub(crate) fn until(time: Millis) -> SharedString {
     } else if time < DAY {
         format!("in {}h {:02}m", time / HOUR, time % HOUR / MINUTE).into()
     } else {
-        format!("in {}d", time / DAY).into()
+        format!("in {}", ahead(time)).into()
     }
 }
 
@@ -209,7 +218,8 @@ mod tests {
             (59_999, "59s", "now", "in a moment"),
             (64_000, "1m 04s", "1m", "in 1m"),
             (HOUR + 5 * MINUTE, "1h 05m", "1h", "in 1h 05m"),
-            (2 * DAY + HOUR, "49h 00m", "2d", "in 2d"),
+            (2 * DAY + HOUR, "49h 00m", "2d", "in 2d 1h"),
+            (5 * DAY, "120h 00m", "5d", "in 5d"),
         ] {
             assert_eq!(elapsed(time).as_str(), elapsed_text);
             assert_eq!(ago(time).as_str(), ago_text);

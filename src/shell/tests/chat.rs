@@ -1,13 +1,16 @@
 //! The chat and its composer, headless: what they show and do. How they
 //! look needs a real host (`scripts/headless.sh`).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, MemoryStorage};
+use serde_json::json;
 
-use super::{SOON, bounds, count, gone, seconds, start, tear_off};
-use crate::storage::{LAYOUT_KEY, SETTINGS_KEY};
+use super::{SOON, agents, bounds, count, gone, seconds, start, start_on, tear_off};
+use crate::storage::{LAYOUT_KEY, SETTINGS_KEY, WORK_KEY};
+use crate::testing::Fake;
 
 /// The app with the tabs of these threads open, the first in front.
 pub(super) fn open(threads: &[u32]) -> Headless {
@@ -210,6 +213,57 @@ fn a_composer_never_opens_over_the_answers_of_an_approval() {
     // A press there reaches the cell: nothing is over it.
     app.press("label:Allow once").unwrap();
     gone(&mut app, "label:Allow once");
+}
+
+#[test]
+fn what_holds_the_composer_open_leaves_the_answers_of_an_approval_in_view() {
+    let thread = json!({
+        "id": 1, "title": "Tidy up", "project": 0, "profile": 0, "model": "anthropic/opus",
+        "effort": "low", "permission": "ask", "session": null, "changed_at": 0,
+        "draft": "Go on", "limits": { "warn": 0.5, "stop": null }, "limit": "warning",
+    });
+    let work = json!({
+        "projects": [{ "id": 0, "folder": "/nowhere/harbor" }],
+        "threads": [thread], "next_thread": 2,
+    });
+    let fake = Arc::<Fake>::default();
+    let storage = MemoryStorage::new([(WORK_KEY.to_owned(), work.to_string())]);
+    let mut app = start_on(storage, fake.clone(), true);
+    agents::send(&mut app, &fake, "Tidy up", ".");
+    app.set_viewport(size(px(700.0), px(500.0))).unwrap();
+    fake.says(agents::chunk(&"A line of it.\n\n".repeat(40)));
+    seconds(&mut app, 1);
+    // The strip is all of its row while the composer is over its line.
+    let close = bounds(&app, "label:Dismiss");
+    assert!(close.size.height.0 >= 24.0, "{close:?}");
+
+    fake.says(json!({
+        "type": "extension_ui_request", "id": "r1", "method": "select", "approval": true,
+        "title": "Allow tool: bash\nCommand: make all", "toolCallId": "c1",
+        "options": ["Approve", "Approve bash for this session", "Deny"],
+    }));
+    app.wait_for("label:Deny").unwrap();
+    app.press_key("tab").unwrap();
+    app.hover("role:tab >> text:Tidy up").unwrap();
+    seconds(&mut app, 2);
+    let is_free = |app: &Headless| {
+        let deny = bounds(app, "label:Deny");
+        let strip = bounds(app, "label:Dismiss");
+        assert!(
+            deny.origin.y.0 + deny.size.height.0 <= strip.origin.y.0,
+            "{deny:?} is under {strip:?}"
+        );
+    };
+    is_free(&app);
+    // With a message that waits it is taller.
+    app.type_text("label:Message", "And then").unwrap();
+    app.press("label:Queue").unwrap();
+    app.wait_for("text:NEXT").unwrap();
+    seconds(&mut app, 2);
+    is_free(&app);
+    app.press("label:Dismiss").unwrap();
+    app.press("label:Deny").unwrap();
+    gone(&mut app, "label:Deny");
 }
 
 #[test]

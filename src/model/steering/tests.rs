@@ -2,7 +2,8 @@ use nsh_core::prelude::{SharedString, Size, px};
 
 use super::*;
 use crate::agent::{
-    CallId, Effort, Event, Limits, Permission, Question, Report, RequestId, Tool, TurnOutcome,
+    CallId, Effort, Event, Limits, Permission, Question, Report, RequestId, Slash, Slashes, Tool,
+    TurnOutcome,
 };
 use crate::model::conversation::EntryKind;
 use crate::model::field::{Field, Message as FieldMessage};
@@ -341,6 +342,36 @@ fn a_message_goes_the_other_way_and_one_that_waits_goes_after_all() {
     assert!(matches!(sent[..], [Command::Steer { .. }]));
     // At rest there is one way.
     assert!(ways(&model, ThreadId(8)).is_empty());
+}
+
+#[test]
+fn a_command_of_the_apps_own_neither_steers_nor_waits() {
+    let mut model = world();
+    let skill = Slash {
+        name: "skill:tidy".into(),
+        about: "Does it".into(),
+        takes: SharedString::default(),
+        skill: true,
+    };
+    let offered = vec![skill];
+    tell(&mut model, [Event::Slashes(Slashes { offered })]);
+    for own in ["/btw Why?", "/new Go on", "/stop", "/effort low"] {
+        types(&mut model, own);
+        assert!(ways(&model, BUSY).is_empty(), "{own}");
+    }
+    // One of the agent's waits, and what only begins so is a message.
+    types(&mut model, "/compact");
+    assert_eq!(ways(&model, BUSY), [Sending::Queue]);
+    types(&mut model, "/etc/hosts is wrong");
+    assert_eq!(ways(&model, BUSY).len(), 2);
+    // A skill goes to the agent, as the cell says it does.
+    for (sending, steers) in [(Sending::Steer, true), (Sending::Queue, false)] {
+        model.settings.sending = sending;
+        types(&mut model, "/skill tidy src");
+        assert_eq!(ways(&model, BUSY), [sending]);
+        let sent = orders(threads(&mut model, ThreadMessage::SentOther(BUSY)));
+        assert_eq!(matches!(sent[..], [Command::Steer { .. }]), steers);
+    }
 }
 
 #[test]

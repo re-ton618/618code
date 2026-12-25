@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nsh_core::prelude::SharedString;
 
 use super::conversation::EntryKind;
-use super::pace::{self, Place};
+use super::pace::{self, Early, Place};
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, news, search, select, skills};
@@ -348,7 +348,7 @@ pub(crate) struct Limit {
     pub(crate) provider: SharedString,
     pub(crate) window: UsageWindow,
     /// How long before it starts over it runs out, where it does.
-    pub(crate) early: Option<Millis>,
+    pub(crate) early: Option<Early>,
 }
 
 /// The limit that matters the most of all there are: one that is nearly used
@@ -370,7 +370,7 @@ pub(crate) fn limit_of(model: &Model, thread: ThreadId, now: Millis) -> Option<L
 /// How long before the limit at `place` starts over it runs out at the
 /// present pace; none where it does not, and while no thread that counts
 /// against it runs.
-pub(crate) fn runs_out_early(model: &Model, place: Place, now: Millis) -> Option<Millis> {
+pub(crate) fn runs_out_early(model: &Model, place: Place, now: Millis) -> Option<Early> {
     let early = model.offers.pace.early(place, now)?;
     let of = model.offers.usage.get(place.0)?;
     let window = of.windows.get(place.1)?;
@@ -418,7 +418,10 @@ fn tightest(
     now: Millis,
     counts: impl Fn(&Usage, &UsageWindow) -> bool,
 ) -> Option<Limit> {
-    let runs_out = |of: &Limit| Some(of.window.resets_at? - of.early?);
+    let runs_out = |of: &Limit| match of.early? {
+        Early::By(early) => Some(of.window.resets_at? - early),
+        Early::WithinTheHour => Some(now),
+    };
     pace::places(&model.offers.usage)
         .filter(|(_, of, window)| counts(of, window))
         .map(|(place, of, window)| Limit {
