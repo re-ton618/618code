@@ -670,7 +670,7 @@ pub(super) fn says(model: &Model, id: ThreadId) -> Option<SharedString> {
 }
 
 #[allow(unused_imports)] // Not all of the phone's app is joined yet.
-pub(crate) use does::{on_its_way, refused, waiting};
+pub(crate) use does::{is_sending, on_its_way, refused, waiting};
 
 /// Whether the entry is one of what the agent does, of which more may come.
 fn still_runs(kind: &EntryKind) -> bool {

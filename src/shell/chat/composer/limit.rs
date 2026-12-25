@@ -5,13 +5,12 @@
 use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
-use super::strips::REMOVE_ICON_SIZE;
+use super::strips::{cell_width, remove_icon_size};
 use crate::agent::Limits;
 use crate::format;
 use crate::model::spending::{self, Told};
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId};
-use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, accent_button, button, chrome_button, hint, strip};
@@ -62,12 +61,12 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                     };
                     let close = chrome_button(
                         Icon::Close,
-                        REMOVE_ICON_SIZE,
+                        remove_icon_size(),
                         "Dismiss",
                         Tone::Quiet,
                         move || send(ThreadMessage::LimitPutAway(thread)),
                     );
-                    let close = close.w(px(BAR_CELL_WIDTH)).tooltip(hint("Dismiss"));
+                    let close = close.w(px(cell_width())).tooltip(hint("Dismiss"));
                     row().child(says(what)).child(cell(close))
                 }
                 Told::Reached { stop, raise } => {

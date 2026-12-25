@@ -4,7 +4,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use super::row::{Loudness, Mark, mark_cell};
+use super::row::{self, Loudness, Mark, mark_cell};
 use crate::agent::Limits;
 use crate::format;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
@@ -80,7 +80,9 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
                 };
                 send(ThreadMessage::Prompted(thread, draft));
             })
-            .child(mark_cell(move || Mark::Of(icon, Loudness::Faint)))
+            .child(mark_cell(row::height(), move || {
+                Mark::Of(icon, Loudness::Faint)
+            }))
             .child(said(move || says.into()).flex_1().min_w(px(0.0)))
     };
 

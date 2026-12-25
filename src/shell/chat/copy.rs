@@ -6,11 +6,18 @@ use std::time::Duration;
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
+use crate::shell::phone;
 use crate::ui::pressable;
 
 /// "Copied" fits: the cell stands still as it says so.
-const WIDTH: f32 = 60.0;
-const TEXT_SIZE: f32 = 10.0;
+fn width() -> f32 {
+    phone::size(60.0, 72.0)
+}
+
+fn text_size() -> f32 {
+    phone::size(10.0, 13.0)
+}
+
 const COPIED_SHOWN: Duration = Duration::from_millis(1600);
 
 /// Copies what `copies` gives as it is pressed, and says so for a moment.
@@ -27,7 +34,7 @@ pub(super) fn copy_cell(
     };
     let cell = button()
         .group()
-        .w(px(WIDTH))
+        .w(px(width()))
         .h_full()
         .flex_shrink_0()
         .items_center()
@@ -39,7 +46,7 @@ pub(super) fn copy_cell(
         .on_press(copy)
         .child(
             text(move || if copied.get() > 0 { "Copied" } else { "Copy" })
-                .text_size(px(TEXT_SIZE))
+                .text_size(px(text_size()))
                 .text_color(move || theme().muted_foreground)
                 .group_hover(|s| s.text_color(move || theme().foreground)),
         )

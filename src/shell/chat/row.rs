@@ -5,6 +5,9 @@
 //! │ ■ │ Ran      │ pnpm test auth   why            │ 26 passed │ 4.2s │
 //!   32  60         the rest                          fits        44
 //! ```
+//!
+//! On a phone the verb gives its room to what follows it, whose mark tells it
+//! too.
 
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -14,26 +17,49 @@ use crate::agent::Millis;
 use crate::model::chat::{self, Message as ChatMessage};
 use crate::model::{EntryId, Message, ThreadId};
 use crate::shell::parts::live_square;
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::ui::{Icon, hint, pressable};
 use crate::words::Marks;
 use crate::{format, theme as tokens};
 
 /// The column of the marks, at the left of everything in a conversation:
-/// all text begins after it.
-pub(super) const MARK_COLUMN: f32 = 32.0;
+/// all text begins after it, but for prose on a phone.
+pub(super) fn mark_column() -> f32 {
+    phone::size(32.0, 28.0)
+}
+
 /// What is right of the last column.
 pub(super) const END_PADDING: f32 = 12.0;
-/// A row without its line.
-pub(super) const ROW_HEIGHT: f32 = 28.0;
-pub(super) const ROW_TEXT_SIZE: f32 = 11.0;
+
+/// A row that is pressed, without its line.
+pub(super) fn height() -> f32 {
+    phone::size(28.0, phone::CELL_HEIGHT)
+}
+
+/// One that is only read.
+pub(super) fn still_height() -> f32 {
+    phone::size(28.0, 32.0)
+}
+
+pub(super) fn text_size() -> f32 {
+    phone::size(11.0, 14.0)
+}
+
 pub(in crate::shell) const MONO: &str = "monospace";
 const VERB_WIDTH: f32 = 60.0;
 /// "1m 04s" stands still as it counts.
 pub(super) const TIME_WIDTH: f32 = 44.0;
-const TIME_TEXT_SIZE: f32 = 10.0;
+
+fn time_text_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
+
 pub(super) const COLUMN_GAP: f32 = 10.0;
-const ICON_SIZE: f32 = 12.0;
+
+fn icon_size() -> f32 {
+    phone::size(12.0, 16.0)
+}
+
 /// Under this, a time is told in tenths of a second.
 const SHORT: Millis = 10_000;
 
@@ -130,8 +156,8 @@ pub(super) fn took(time: Millis) -> SharedString {
     }
 }
 
-/// The columns of a row that says `line`.
-pub(super) fn columns(line: Memo<Line>) -> View {
+/// The columns of a row that says `line`, this tall.
+pub(super) fn columns(line: Memo<Line>, height: f32) -> View {
     let Here { store, .. } = here();
     let mark = computed(move || line.with(|line| line.mark));
     let outcome = computed(move || line.with(|line| line.outcome.clone()));
@@ -144,25 +170,45 @@ pub(super) fn columns(line: Memo<Line>) -> View {
         Time::Since(since) => Some(since),
         _ => None,
     });
+    let verb = text(move || line.with(|line| line.verb.clone()))
+        .flex_shrink_0()
+        .text_size(px(text_size()))
+        .number_of_lines(1)
+        .text_color(move || theme().muted_foreground);
+    let took = text(move || match time.get() {
+        Time::None => SharedString::default(),
+        Time::Since(_) => live.get(),
+        Time::Took(time) => took(time),
+    })
+    .flex_shrink_0()
+    .text_right()
+    .text_size(px(time_text_size()))
+    .tabular_nums()
+    .number_of_lines(1)
+    .text_color(tokens::text_faint);
+    let (verb, took) = if phone::is_drawn() {
+        let has_target = move || target.with(|target| !target.is_empty());
+        let has_time = move || time.get() != Time::None;
+        (
+            verb.mr(px(COLUMN_GAP))
+                .style_when(has_target, |s| s.hidden()),
+            took.style_when(has_time, |s| s.ml(px(COLUMN_GAP))),
+        )
+    } else {
+        (verb.w(px(VERB_WIDTH)), took.w(px(TIME_WIDTH)))
+    };
     view()
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(height))
         .flex_row()
         .items_center()
         .pr(px(END_PADDING))
-        .child(mark_cell(move || mark.get()))
-        .child(
-            text(move || line.with(|line| line.verb.clone()))
-                .w(px(VERB_WIDTH))
-                .flex_shrink_0()
-                .text_size(px(ROW_TEXT_SIZE))
-                .number_of_lines(1)
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(mark_cell(height, move || mark.get()))
+        .child(verb)
         .child(
             marked(target, marks(0))
                 .min_w(px(0.0))
-                .text_size(px(ROW_TEXT_SIZE))
+                .text_size(px(text_size()))
                 .number_of_lines(1)
                 .style_when(code, |s| s.font_family(MONO))
                 .text_color(move || theme().foreground)
@@ -176,39 +222,26 @@ pub(super) fn columns(line: Memo<Line>) -> View {
                     let alone = line.with(|line| line.target.is_empty());
                     px(if alone { 0.0 } else { COLUMN_GAP })
                 })
-                .text_size(px(ROW_TEXT_SIZE))
+                .text_size(px(text_size()))
                 .number_of_lines(1)
                 .text_color(tokens::text_faint),
         )
         .child(dynamic(move || outcome_cell(outcome.get())))
-        .child(
-            text(move || match time.get() {
-                Time::None => SharedString::default(),
-                Time::Since(_) => live.get(),
-                Time::Took(time) => took(time),
-            })
-            .w(px(TIME_WIDTH))
-            .flex_shrink_0()
-            .text_right()
-            .text_size(px(TIME_TEXT_SIZE))
-            .tabular_nums()
-            .number_of_lines(1)
-            .text_color(tokens::text_faint),
-        )
+        .child(took)
 }
 
-/// The cell of a mark, as tall as what it is in.
-pub(super) fn mark_cell(mark: impl Fn() -> Mark + 'static) -> View {
+/// The cell of a mark, as tall as the line it is in.
+pub(super) fn mark_cell(height: f32, mark: impl Fn() -> Mark + 'static) -> View {
     view()
-        .w(px(MARK_COLUMN))
-        .h(px(ROW_HEIGHT))
+        .w(px(mark_column()))
+        .h(px(height))
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .child(dynamic(move || match mark() {
             Mark::Live => live_square().into_element(),
             Mark::Of(icon, loudness) => icon
-                .view(ICON_SIZE)
+                .view(icon_size())
                 .text_color(move || loudness.color())
                 .into_element(),
         }))
@@ -217,7 +250,7 @@ pub(super) fn mark_cell(mark: impl Fn() -> Mark + 'static) -> View {
 pub(super) fn outcome_cell(outcome: Outcome) -> View {
     let figure = |says: SharedString, loudness: Loudness| {
         text(says)
-            .text_size(px(ROW_TEXT_SIZE))
+            .text_size(px(text_size()))
             .tabular_nums()
             .number_of_lines(1)
             .text_color(move || loudness.color())
@@ -245,7 +278,7 @@ pub(super) fn plain(line: Memo<Line>) -> View {
         .border_b_1()
         .border_color(move || theme().border)
         .style_when(is_found(line), |s| s.bg(tokens::chosen_tint))
-        .child(columns(line))
+        .child(columns(line, still_height()))
 }
 
 fn is_found(line: Memo<Line>) -> impl Fn() -> bool + Copy + 'static {
@@ -275,7 +308,7 @@ pub(super) fn unfolding(
             pressable!(row, card)
                 .accessibility_label(move || line.with(Line::label))
                 .on_press(move || store.dispatch(Message::Chat(ChatMessage::Flipped(thread, id))))
-                .child(columns(line)),
+                .child(columns(line, height())),
         )
         .child(when(move || unfolded.get(), body))
 }

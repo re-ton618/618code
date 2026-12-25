@@ -5,6 +5,7 @@ use nsh_base::{ButtonElement, theme};
 use nsh_core::prelude::*;
 
 use super::{hint, pressable, tag};
+use crate::shell::phone;
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 
 /// A form row, and a single-line field in one.
@@ -13,7 +14,11 @@ pub(crate) const ROW_HEIGHT: f32 = 36.0;
 const LABEL_COLUMN_WIDTH: f32 = 78.0;
 /// A cell's inset, and its text.
 const CELL_PADDING: f32 = 10.0;
-const CELL_TEXT_SIZE: f32 = 11.0;
+
+fn cell_text_size() -> f32 {
+    phone::size(11.0, 14.0)
+}
+
 /// A section title: 28 and its bottom line, as column titles are.
 pub(crate) const SECTION_TITLE_HEIGHT: f32 = 29.0;
 
@@ -86,7 +91,9 @@ fn cell(label: SharedString, says: Text, on_press: impl Fn() + 'static) -> Butto
 
 fn said(says: impl Into<SharedString>) -> Text {
     let says: SharedString = says.into();
-    text(says).text_size(px(CELL_TEXT_SIZE)).number_of_lines(1)
+    text(says)
+        .text_size(px(cell_text_size()))
+        .number_of_lines(1)
 }
 
 /// `cell` with the left edge a cell of a [`label_column_row`] owns.
@@ -132,7 +139,7 @@ pub(crate) fn label_column_row_of(name: &'static str, column: f32) -> View {
                 .justify_center()
                 .child(
                     text(name)
-                        .text_size(px(CELL_TEXT_SIZE))
+                        .text_size(px(cell_text_size()))
                         .number_of_lines(1)
                         .text_color(move || theme().muted_foreground),
                 ),
