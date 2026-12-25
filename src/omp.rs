@@ -135,7 +135,7 @@ struct Link {
     pipe: Option<Box<dyn Pipe>>,
     /// What it runs with.
     setup: TurnSetup,
-    /// It told of its state: it can be told what to do.
+    /// It told of its state.
     ready: bool,
     /// What it is to run with is on its way to it.
     setting: bool,
@@ -346,6 +346,9 @@ impl Omp {
                 let begun = self.begin(now, thread, link.setup.clone(), spent);
                 self.follow(thread, link, begun, &mut tell);
             }
+            // It gave way to the next one, which is told all there is to do: of
+            // what it still says nothing holds for that.
+            Frame::Said(_) if link.pipe.is_none() => {}
             Frame::Said(said) => {
                 let mut moment = Moment {
                     now,
@@ -496,6 +499,11 @@ impl Link {
         }
     }
 
+    /// Whether there is one, and it can be told what to do.
+    fn hears(&self) -> bool {
+        self.ready && self.pipe.is_some()
+    }
+
     /// Whether it could go without anyone missing it.
     fn rests(&self) -> bool {
         self.pipe.is_some()
@@ -511,7 +519,7 @@ impl Link {
     fn go_on(&mut self) {
         self.ask_parts();
         self.go_on_side();
-        if !self.ready || self.setting || self.muted {
+        if !self.hears() || self.setting || self.muted {
             return;
         }
         if std::mem::take(&mut self.wants_past) {
@@ -538,7 +546,9 @@ impl Link {
             }));
             self.setup.effort = effort;
             self.setting = true;
-        } else if let (Some(pipe), Some(message)) = (&self.pipe, self.waiting.take()) {
+        } else if let Some(pipe) = &self.pipe
+            && let Some(message) = self.waiting.take()
+        {
             self.taken = false;
             pipe.send(Line::Prompt {
                 id: message.id,

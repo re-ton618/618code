@@ -392,7 +392,8 @@ pub(crate) enum Event {
     /// It cost as much as the process it has may let it, and `spent` where that
     /// is known: its turn ends for that, as it tells next. After
     /// [`Event::NotTaken`] the message was not even taken in, and there is no
-    /// turn to end.
+    /// turn to end. In [`Event::Side`] a question on the side came to it, and a
+    /// turn that runs goes on.
     LimitReached {
         spent: Option<f64>,
     },

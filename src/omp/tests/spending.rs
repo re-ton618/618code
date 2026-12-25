@@ -99,7 +99,7 @@ fn a_question_on_the_side_that_is_refused_tells_of_the_limit_too() {
     };
     assert!(bench.says(record("running")).is_empty());
     let [told, ended] = <[Event; 2]>::try_from(bench.says(record("error"))).unwrap();
-    assert_eq!(told, reached(0.0048));
+    assert_eq!(told, Event::Side(Box::new(reached(0.0048))));
     let plain = |event: &Event| match event {
         Event::TurnEnded(TurnOutcome::Failed(why)) => !why.contains("--max-cost"),
         _ => false,

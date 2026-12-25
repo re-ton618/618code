@@ -51,7 +51,7 @@ impl Link {
     pub(super) fn ask_parts(&mut self) {
         let users =
             self.waiting.is_none() && self.local.as_ref().is_some_and(|local| local.is(COMMAND));
-        if self.ready && self.asking == Asking::Soon && !users {
+        if self.hears() && self.asking == Asking::Soon && !users {
             self.asking = Asking::Asked;
             self.send(json!({
                 "id": PARTS, "type": "prompt", "message": format!("/{COMMAND}"),

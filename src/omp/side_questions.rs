@@ -213,8 +213,9 @@ impl Link {
 
     /// Does the next thing there is to do, if it can now.
     pub(super) fn go_on_side(&mut self) {
+        let hears = self.hears();
         let side = &mut self.side;
-        if !self.ready || side.asked.is_some() || matches!(side.kept, Kept::Awaited) {
+        if !hears || side.asked.is_some() || matches!(side.kept, Kept::Awaited) {
             return;
         }
         let topic = match &side.kept {

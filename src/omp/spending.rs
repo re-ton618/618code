@@ -125,7 +125,7 @@ pub(super) fn told(event: Event, of: Of, tell: &mut impl FnMut(Event)) {
     match event {
         Event::Side(of) => {
             if let Some(reached) = reached(&of) {
-                tell(reached);
+                tell(Event::Side(Box::new(reached)));
             }
             tell(Event::Side(Box::new(plainly(*of))));
         }

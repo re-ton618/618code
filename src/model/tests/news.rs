@@ -1,7 +1,7 @@
 //! What the user is told of the threads, and what not.
 
 use super::*;
-use crate::agent::{News as SubagentNews, Report};
+use crate::agent::{Limits, News as SubagentNews, Report};
 use crate::model::aside::{self, Message as AsideMessage};
 use crate::model::background::Message as BackgroundMessage;
 use crate::model::capri::Message as CapriMessage;
@@ -635,4 +635,148 @@ fn a_sound_that_was_cut_is_made_afterwards_and_one_that_was_heard_is_not() {
         assert_eq!(told.contains(&NEEDS.to_owned()), !heard);
         assert!(world.after(60_000).is_empty());
     }
+}
+
+const REACHED: Event = Event::LimitReached { spent: None };
+const AT_LIMIT: [&str; 2] = [
+    "Fix login \u{b7} harbor: Failed: Reached its spending limit",
+    "Sound(Failed)",
+];
+
+impl World {
+    fn may_cost(&mut self, thread: ThreadId, stop: f64) -> Vec<String> {
+        let limits = Limits {
+            warn: None,
+            stop: Some(stop),
+        };
+        self.does(Message::Threads(ThreadMessage::LimitsChosen(
+            thread, limits,
+        )))
+    }
+
+    /// One whose thread may cost a dollar, and finished a turn, which was told.
+    fn may_cost_a_dollar() -> Self {
+        let mut world = Self::new();
+        world.says(LOGIN, finished());
+        world.may_cost(LOGIN, 1.0);
+        world.does_a_turn();
+        world
+    }
+
+    fn does_a_turn(&mut self) {
+        say(&mut self.model, LOGIN, "Go on");
+        self.says(LOGIN, finished());
+        self.after(60_000);
+    }
+}
+
+fn on_the_side(event: Event) -> Event {
+    Event::Side(Box::new(event))
+}
+
+/// What a subagent came to has it wake, and nothing more is sent.
+fn wakes_at_the_limit(world: &mut World) -> Vec<String> {
+    let mut told = world.says(LOGIN, [Event::Woke]);
+    let [stopped] = ended(TurnOutcome::Stopped);
+    told.extend(world.says(LOGIN, [REACHED, stopped]));
+    told
+}
+
+#[test]
+fn each_way_to_come_to_the_limit_is_told_once() {
+    let ways: [fn(&mut World); 5] = [
+        |world| {
+            say(&mut world.model, LOGIN, "Go on");
+            let [stopped] = ended(TurnOutcome::Stopped);
+            world.says(LOGIN, [REACHED, stopped]);
+        },
+        |world| {
+            wakes_at_the_limit(world);
+        },
+        // The message is not taken.
+        |world| {
+            say(&mut world.model, LOGIN, "Go on");
+            world.says(LOGIN, [Event::NotTaken, REACHED]);
+        },
+        |world| {
+            world.says(LOGIN, [on_the_side(REACHED)]);
+        },
+        // Beside a turn, which comes to it as well.
+        |world| {
+            say(&mut world.model, LOGIN, "Go on");
+            world.says(LOGIN, [on_the_side(REACHED)]);
+            let [stopped] = ended(TurnOutcome::Stopped);
+            world.says(LOGIN, [REACHED, stopped]);
+        },
+    ];
+    for (at, way) in ways.into_iter().enumerate() {
+        let mut world = World::may_cost_a_dollar();
+        way(&mut world);
+        assert_eq!(world.after(60_000), AT_LIMIT, "{at}");
+        // It stays there, though its agent wakes once more.
+        assert!(wakes_at_the_limit(&mut world).is_empty(), "{at}");
+        assert!(world.after(60_000).is_empty(), "{at}");
+
+        // It is no news to the next run of the app.
+        let kept = world.model.work(0);
+        let settings = world.model.settings.clone();
+        let mut next = World::new();
+        next.model = Model::new(settings, &kept, 0, None);
+        assert!(next.says(LOGIN, [on_the_side(REACHED)]).is_empty());
+        assert!(next.after(60_000).is_empty(), "{at}");
+
+        // It may cost more, and comes to that as well.
+        assert_eq!(world.may_cost(LOGIN, 2.0), ["close 1"], "{at}");
+        world.does_a_turn();
+        way(&mut world);
+        assert_eq!(world.after(60_000), AT_LIMIT, "{at}");
+    }
+}
+
+#[test]
+fn a_turn_beside_which_the_limit_was_reached_is_told_as_that_and_not_as_finished() {
+    let mut world = World::may_cost_a_dollar();
+    say(&mut world.model, LOGIN, "Go on");
+    world.says(LOGIN, [on_the_side(REACHED)]);
+    assert!(world.after(60_000).is_empty(), "the turn goes on");
+    world.says(LOGIN, finished());
+    assert_eq!(world.after(60_000), AT_LIMIT);
+}
+
+#[test]
+fn a_limit_that_is_raised_by_then_is_no_news() {
+    // While the turn goes on, and before it was told.
+    let mut world = World::may_cost_a_dollar();
+    say(&mut world.model, LOGIN, "Go on");
+    world.may_cost(LOGIN, 2.0);
+    let [stopped] = ended(TurnOutcome::Stopped);
+    world.says(LOGIN, [on_the_side(REACHED), REACHED, stopped]);
+    assert!(world.after(60_000).is_empty());
+
+    let mut world = World::may_cost_a_dollar();
+    wakes_at_the_limit(&mut world);
+    world.may_cost(LOGIN, 2.0);
+    assert!(world.after(60_000).is_empty());
+}
+
+#[test]
+fn a_limit_is_told_by_the_switches_of_what_failed_and_never_of_a_muted_thread() {
+    let mut world = World::may_cost_a_dollar();
+    world.model.settings.alerts.failed = false;
+    wakes_at_the_limit(&mut world);
+    assert_eq!(world.after(60_000), AT_LIMIT[1..]);
+
+    let mut world = World::may_cost_a_dollar();
+    world.mutes(LOGIN, true);
+    wakes_at_the_limit(&mut world);
+    assert!(world.after(60_000).is_empty());
+    world.mutes(LOGIN, false);
+    assert!(world.after(60_000).is_empty());
+
+    // One that is settled is back for it.
+    let mut world = World::may_cost_a_dollar();
+    let seen = aside::seen(&world.model, LOGIN);
+    world.does(Message::Aside(AsideMessage::Settled(LOGIN, seen)));
+    wakes_at_the_limit(&mut world);
+    assert_eq!(world.after(60_000), AT_LIMIT);
 }

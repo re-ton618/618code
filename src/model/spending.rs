@@ -14,7 +14,7 @@ use super::{Effect, Millis, Model, ThreadId};
 use crate::agent::{Ability, Limits};
 
 /// What a thread does that came to its limit.
-const REACHED: &str = "Reached its spending limit";
+pub(super) const REACHED: &str = "Reached its spending limit";
 
 /// What was told of the limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +59,7 @@ impl Thread {
     pub(super) fn came_to(&mut self, limit: CameTo) {
         if self.limit != Some(CameTo::Limit) {
             self.limit = Some(limit);
+            self.came_to_limit += u32::from(limit == CameTo::Limit);
         }
     }
 
@@ -81,15 +82,20 @@ impl Thread {
     /// one. Where the user chose another limit since, the next process has
     /// that, and there is nothing to tell.
     pub(super) fn limit_reached(&mut self, at: Millis, spent: Option<f64>) -> Option<Effect> {
-        let moved = self.limits_moved();
         let refused = self.status.in_turn() && self.not_taken.is_some();
         if refused {
             self.never_began();
         } else if self.status.in_turn() {
             self.limited.push(at);
-            self.outgrew = moved;
+            self.outgrew = self.limits_moved();
         }
-        if moved {
+        self.may_cost_no_more(spent)
+    }
+
+    /// The same where that ends no turn of it: a question on the side may come
+    /// to the limit while one runs.
+    pub(super) fn may_cost_no_more(&mut self, spent: Option<f64>) -> Option<Effect> {
+        if self.limits_moved() {
             return None;
         }
         self.came_to(CameTo::Limit);

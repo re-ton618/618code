@@ -353,6 +353,13 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 continue;
             }
             Event::Side(event) => {
+                // It is the limit of the thread.
+                if let Event::LimitReached { spent } = *event {
+                    effects.extend(of.may_cost_no_more(spent));
+                    reach = Reach::Model;
+                    effects.push(Effect::SaveWork);
+                    continue;
+                }
                 let (told, effect) = model.side_told(at, thread, *event);
                 reach = reach.max(told).max(if effect.is_some() {
                     Reach::Model
@@ -661,6 +668,8 @@ impl Model {
         }
         thread.stopping = false;
         thread.apply(now, Event::TurnEnded(TurnOutcome::Stopped));
+        // What waits goes back, and not out.
+        thread.outgrew = false;
         thread.type_again();
         let project = thread.desk.project;
         let mut effects =

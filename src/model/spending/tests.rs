@@ -59,6 +59,10 @@ fn limited() -> Model {
 }
 
 const REACHED: Event = Event::LimitReached { spent: None };
+/// The same of a question on the side.
+fn on_the_side() -> Event {
+    Event::Side(Box::new(REACHED))
+}
 const STOPPED: [Event; 2] = [REACHED, Event::TurnEnded(TurnOutcome::Stopped)];
 /// What is told at a dollar.
 const AT_ONE: Told = Told::Reached {
@@ -164,10 +168,68 @@ fn a_turn_the_limit_ended_did_not_go_on_until_the_thread_was_used_again() {
 fn a_limit_that_is_reached_beside_the_thread_holds_at_once() {
     let mut model = limited();
     tell(&mut model, [Event::TurnEnded(TurnOutcome::Finished)]);
-    tell(&mut model, [REACHED]);
+    tell(&mut model, [on_the_side()]);
     assert!(model.threads[&BUSY].status.failed(), "it needs a look");
     threads(&mut model, ThreadMessage::LimitsChosen(BUSY, at(2.0)));
     assert!(!model.threads[&BUSY].status.failed());
+}
+
+#[test]
+fn a_limit_that_is_reached_beside_a_turn_does_not_end_it() {
+    let mut model = limited();
+    model.threads.get_mut(&BUSY).unwrap().session = Some("kept".into());
+    // At three seconds, and the turn goes on until ten.
+    let effects = tell(&mut model, [on_the_side()]).effects;
+    assert!(effects.contains(&Effect::SaveWork));
+    assert_eq!(told(&model, BUSY), Some(AT_ONE));
+    assert!(model.threads[&BUSY].status.in_turn());
+    update(
+        &mut model,
+        10_000,
+        Message::Threads(ThreadMessage::Stopped(BUSY)),
+    );
+    let took = |model: &Model| {
+        let last = model.threads[&BUSY].conversation.last();
+        match last.expect("it has a row").1.kind {
+            EntryKind::TurnEnd { took, .. } => took,
+            _ => panic!("the turn is over"),
+        }
+    };
+    assert_eq!(took(&model), 8_000);
+
+    let kept = serde_json::to_string(&model.work(0)).unwrap();
+    let work = serde_json::from_str(&kept).unwrap();
+    let mut again = Model::new(model.settings.clone(), &work, 0, None);
+    threads(&mut again, ThreadMessage::Shown(BUSY));
+    let past = vec![
+        Past::Prompt {
+            at: 2_000,
+            text: "One".into(),
+        },
+        Past::Event {
+            at: 10_000,
+            event: Event::TurnEnded(TurnOutcome::Stopped),
+        },
+    ];
+    tell(&mut again, [Event::Remembered(Ok(past))]);
+    assert_eq!(took(&again), 8_000);
+}
+
+#[test]
+fn a_turn_that_fails_after_a_stop_at_an_old_limit_gives_back_what_waits() {
+    let mut model = limited();
+    threads(&mut model, ThreadMessage::LimitsChosen(BUSY, at(50.0)));
+    tell(&mut model, [REACHED]);
+    threads(&mut model, ThreadMessage::Stopped(BUSY));
+    assert_eq!(says(&mut model, "Two"), [("Two".into(), at(50.0))]);
+    threads(
+        &mut model,
+        ThreadMessage::DraftChanged(BUSY, "Three".into()),
+    );
+    threads(&mut model, ThreadMessage::SentOther(BUSY));
+    let failed = Event::TurnEnded(TurnOutcome::Failed("It broke.".into()));
+    assert!(sent(tell(&mut model, [failed])).is_empty());
+    assert_eq!(select::unsent(&model, BUSY), "Three");
 }
 
 #[test]
@@ -214,7 +276,7 @@ fn a_question_on_the_side_has_the_limit_that_was_raised_unless_something_works()
     tell(&mut model, STOPPED);
     threads(&mut model, ThreadMessage::LimitsChosen(BUSY, at(2.0)));
     assert_eq!(asked(&mut model), at(2.0));
-    tell(&mut model, [REACHED]);
+    tell(&mut model, [on_the_side()]);
     let raise = Some(4.0);
     assert_eq!(told(&model, BUSY), Some(Told::Reached { stop: 2.0, raise }));
 }

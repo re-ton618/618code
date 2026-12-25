@@ -224,6 +224,8 @@ pub(crate) struct Thread {
     pub(super) not_taken: Option<Draft>,
     /// What it was told to have come to of what it may cost.
     pub(super) limit: Option<CameTo>,
+    /// How often it came to its limit, in this run of the app.
+    pub(super) came_to_limit: u32,
     /// What it cost by then, in dollars, as far as its agent said.
     pub(super) cost: Option<f64>,
     /// Its turn is stopped by a limit that is not so any more, and what waits
@@ -275,6 +277,7 @@ impl Thread {
             not_taken: None,
             limit: None,
             cost: None,
+            came_to_limit: 0,
             outgrew: false,
             limited: Vec::new(),
             conversation: Conversation::default(),

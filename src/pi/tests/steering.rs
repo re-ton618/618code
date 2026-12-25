@@ -134,6 +134,32 @@ fn one_that_was_not_answered_as_it_was_stopped_twice_is_not_gone_on_with() {
     }
 }
 
+/// As it is where an extension takes its time over what was typed.
+#[test]
+fn a_message_that_pi_took_only_after_two_stops_is_not_gone_on_with() {
+    let (mut bench, id) = Bench::sent("Go");
+    steer(&mut bench);
+    let one = Fake::prompt(&bench.fake.told()).expect("it goes out at once");
+    bench.order(Command::Stop);
+    bench.order(Command::Stop);
+    // One stop is enough, as long as Pi has not begun.
+    assert_eq!(bench.told(), ["clear_queue", "abort"]);
+    bench.says(cleared(&[]));
+    bench.says(stopped());
+    bench.prompt("Next", setup());
+    assert!(bench.told().is_empty(), "the next one waits");
+    assert!(bench.answers(&id, "started").is_empty());
+    assert_eq!(bench.told(), ["abort"]);
+    let began = bench.says(json!({ "type": "agent_start" }));
+    assert_eq!(began, [Event::SessionNamed("s-1".into())]);
+    bench.says(json!({ "type": "agent_settled", "aborted": true }));
+    bench.says(stopped());
+    assert_eq!(bench.told(), ["prompt Next"]);
+    // Nor does the next turn take the other one in.
+    bench.answers(&one, "queued");
+    assert_eq!(bench.told(), ["clear_queue"]);
+}
+
 #[test]
 fn what_is_on_its_way_as_the_app_ends_is_not_left_to_pi() {
     let (bench, _) = steered();

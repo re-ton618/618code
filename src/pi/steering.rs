@@ -121,7 +121,8 @@ impl Link {
         }
     }
 
-    /// The turn that is to stop ends without waiting for what becomes of them.
+    /// The turn that is to stop ends, or another begins, without waiting for
+    /// what becomes of them.
     pub(super) fn leaves_steers(&mut self) {
         let Steering { steers, left, .. } = std::mem::take(&mut self.steering);
         let sent = steers.into_iter().filter(|steer| steer.is == Is::Sent);

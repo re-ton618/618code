@@ -9,6 +9,11 @@
 //! that waited or with what came of a subagent. What is no longer so by then
 //! was no news.
 //!
+//! That a thread came to its spending limit has no entry of its own, as not
+//! every turn that ends for it is kept, and a question on the side has none. It
+//! goes by how often the thread did, and is so until it may cost more. While a
+//! turn runs beside such a question it waits for the end of that.
+//!
 //! Subagents and muted threads are never told of, and what was so as the app
 //! began or was read of a past is not new. The thread in front of the user is
 //! told of like any other: they may be at a game.
@@ -26,6 +31,7 @@ use nsh_core::notifications::NotificationPermission;
 use nsh_core::prelude::SharedString;
 
 use super::conversation::{Answer, EntryKind};
+use super::spending::REACHED;
 use super::subagents::{self, Busy};
 use super::tabs::Kind as Tab;
 use super::thread::{Thread, one_line, wish};
@@ -73,6 +79,8 @@ struct News {
 struct Noticed {
     /// The last entry that was some, told or not.
     entry: EntryId,
+    /// How often it had come to its limit by then.
+    limits: u32,
     /// What it waits for the user to answer.
     asks: Option<EntryId>,
     /// When the user last did.
@@ -295,15 +303,22 @@ impl Model {
             };
             let entry = news.entry;
             let last = state.noticed.get(&id);
+            let mut limits = last.map_or(0, |last| last.limits);
             // One that was asked before is new as the last is taken back.
             let is_old = |last: &Noticed| {
                 last.entry >= entry && !(last.entry > entry && was_withdrawn(thread, last.entry))
             };
-            if last.is_some_and(is_old) {
+            let is_old = if is_limit(thread, news) {
+                std::mem::replace(&mut limits, thread.came_to_limit) == thread.came_to_limit
+            } else {
+                last.is_some_and(is_old)
+            };
+            if is_old {
                 continue;
             }
             let noticed = Noticed {
                 entry,
+                limits,
                 asks,
                 answered,
             };
@@ -441,7 +456,8 @@ impl Model {
             }
             EntryKind::Question { asked, .. } => [asked.text.as_str(), "", ""].map(cut),
             _ if news.kind == Kind::Failed => {
-                let why = cut(&thread.doing);
+                let limit = is_limit(thread, news);
+                let why = cut(if limit { REACHED } else { &thread.doing });
                 [format!("Failed: {why}"), String::new(), String::new()]
             }
             _ => ["Finished", answer(thread).as_str(), ""].map(cut),
@@ -483,22 +499,31 @@ fn news_of(thread: &Thread) -> Option<News> {
             kind: Kind::NeedsYou,
             entry: thread.awaited()?,
         }),
+        Status::Done | Status::Failed { .. } if thread.is_at_limit() => ended(Kind::Failed),
         Status::Done => ended(Kind::Finished),
         Status::Failed { seen: false } => ended(Kind::Failed),
         Status::Failed { seen: true } | Status::Idle | Status::Running => None,
     }
 }
 
+/// Whether the news are that the thread is at its spending limit.
+fn is_limit(thread: &Thread, news: News) -> bool {
+    news.kind == Kind::Failed && thread.is_at_limit()
+}
+
 /// Whether the news are still so, looked at or not.
 fn is_so(thread: &Thread, news: News) -> bool {
     match news.kind {
+        // Its agent may wake, only to be told so.
+        Kind::Failed if is_limit(thread, news) => true,
         Kind::NeedsYou => {
             let entry = thread.conversation.get(news.entry);
             entry.is_some_and(|entry| entry.kind.awaits_user())
         }
         Kind::Failed | Kind::Finished => {
             let last = thread.conversation.turns().last();
-            !thread.status.in_turn() && last.is_some_and(|turn| turn.end == news.entry)
+            let is_failed = thread.status.failed() == (news.kind == Kind::Failed);
+            is_failed && !thread.status.in_turn() && last.is_some_and(|turn| turn.end == news.entry)
         }
     }
 }

@@ -32,8 +32,6 @@ impl Omp {
             Some(link) if !fits(link) => {
                 // The one after it begins as it is gone.
                 link.pipe = None;
-                link.ready = false;
-                link.wants_past |= link.past.take().is_some();
                 let session = link.setup.session.take();
                 link.setup = setup.clone();
                 link.setup.session = link.setup.session.take().or(session);
@@ -129,6 +127,8 @@ impl Omp {
         begun: Result<Link, String>,
         tell: &mut impl FnMut(Event),
     ) {
+        // What was told of it so far is not all.
+        let wants_past = ended.wants_past || ended.past.is_some();
         match begun {
             Ok(link) => {
                 let asks = ended.asking != Asking::No;
@@ -138,7 +138,7 @@ impl Omp {
                     steering: ended.steering,
                     side: ended.side,
                     local: ended.local,
-                    wants_past: ended.wants_past,
+                    wants_past,
                     asking: if asks { Asking::Soon } else { Asking::No },
                     ..link
                 };
@@ -148,7 +148,7 @@ impl Omp {
                 let why = SharedString::from(why);
                 ended.parts_lost(&why, tell);
                 ended.side.gone(&why, tell);
-                if ended.wants_past {
+                if wants_past {
                     tell(Event::Remembered(Err(why.clone())));
                 }
                 if ended.turn.is_some() {

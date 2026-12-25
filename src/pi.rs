@@ -215,7 +215,7 @@ impl Pi {
                 match self.link(now, thread, &setup) {
                     Ok(link) => {
                         link.calls.clear();
-                        link.steering = Steering::default();
+                        link.leaves_steers();
                         link.turn = Some(Turn {
                             prompt: Some(id.clone()),
                             typed: text.to_string(),
@@ -512,10 +512,12 @@ impl Link {
             tell(Event::TurnEnded(TurnOutcome::Stopped));
         }
         // One that was not sent has nothing to be stopped.
-        if again || self.waiting.take().is_some() {
+        if self.waiting.take().is_some() {
             return;
         }
-        self.abort();
+        if !again {
+            self.abort();
+        }
         if let Some(sent) = self.sent.take() {
             // A command of an extension may never be answered, and keeps Pi
             // from nothing.
