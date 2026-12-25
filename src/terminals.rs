@@ -60,6 +60,30 @@ const BASH_TELLS: [(&str, &str); 2] = [
 /// and covers where it is: with the status in front of its own. Nothing tells
 /// that a command begins.
 const ZSH_TELLS: [(&str, &str); 1] = [("PROMPT_EOL_MARK", "%{\x1b]133;D;%?\x07%}%B%S%#%s%b")];
+/// Has a bash take the place of this one that reads [`BASH_READY`] for the
+/// user's file, with no file on the disk.
+const BASH_STARTS: &str = r#"exec "$0" --rcfile <(printf %s "$1") -i"#;
+/// Reads the user's file, has [`BASH_TELLS`] back where that set them anew, and
+/// tells that it is done.
+const BASH_READY: &str = r#"eval "exec ${BASH_SOURCE##*/}<&-"
+_618_tells=$PROMPT_COMMAND
+if [ -r ~/.bashrc ]; then . ~/.bashrc; fi
+[[ $PS0 == *'133;C'* ]] || PS0=$'\e]133;C\a'$PS0
+[[ "${PROMPT_COMMAND[*]}" == *'133;D'* ]] ||
+  PROMPT_COMMAND="$_618_tells${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+unset _618_tells
+printf '\e]133;A\a'
+"#;
+/// The same for fish, whose earlier versions do not tell of commands either. It
+/// has the mark of a prompt before a question in its files, too, so this one is
+/// as if a first command had ended.
+const FISH_READY: &str = r"function __618_began --on-event fish_preexec
+    printf '\e]133;C\a'
+end
+function __618_ended --on-event fish_postexec
+    printf '\e]133;D;%s\a' $status
+end
+printf '\e]133;D;0\a'";
 /// What another terminal the app was started from said of itself.
 const NOT_OURS: [&str; 6] = [
     "TERMINFO",
@@ -74,12 +98,14 @@ const NOT_OURS: [&str; 6] = [
 /// place.
 pub(crate) trait Shells: Send + Sync {
     /// Starts the user's shell in `folder` on a screen of `size`. What it
-    /// writes, and at last that it is gone, goes to `output`.
+    /// writes, and at last that it is gone, goes to `output`. One that is to
+    /// `run` a command tells when its files are done, where it can.
     fn start(
         &self,
         folder: &str,
         size: TerminalSize,
         output: Arc<Output>,
+        run: bool,
     ) -> Result<Arc<dyn Shell>, String>;
 }
 
@@ -97,6 +123,10 @@ pub(crate) trait Shell: Send + Sync {
     /// what runs behind the shell: none where the shell has it and that was
     /// not to be looked for.
     fn foreground(&self, behind: bool) -> Option<Foreground>;
+
+    /// The jobs of the shell, by the numbers the system has for them, with or
+    /// without the one that has the terminal. It asks the system, too.
+    fn jobs(&self, in_front: bool) -> Vec<u32>;
 
     /// Ends the shell and all that was started in it, and waits for that.
     fn end(&self);
@@ -206,11 +236,12 @@ impl Shells for Installed {
         folder: &str,
         size: TerminalSize,
         output: Arc<Output>,
+        run: bool,
     ) -> Result<Arc<dyn Shell>, String> {
         if !Path::new(folder).is_dir() {
             return Err(format!("{folder} is not there."));
         }
-        Started::new(shell(folder), size, output)
+        Started::new(shell(folder, run), size, output)
             .map(|shell| Arc::new(shell) as Arc<dyn Shell>)
             .map_err(|error| format!("No terminal can be opened: {error}"))
     }
@@ -315,6 +346,21 @@ impl Shell for Started {
         }
     }
 
+    #[cfg(unix)]
+    fn jobs(&self, in_front: bool) -> Vec<u32> {
+        let mut jobs = self.process.map(sessions::jobs).unwrap_or_default();
+        if !in_front {
+            let front = locked(&self.master).process_group_leader();
+            jobs.retain(|&job| i32::try_from(job).ok() != front);
+        }
+        jobs
+    }
+
+    #[cfg(not(unix))]
+    fn jobs(&self, _: bool) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// Windows does not tell.
     #[cfg(not(unix))]
     fn foreground(&self, _: bool) -> Option<Foreground> {
@@ -351,8 +397,9 @@ fn pty_size(size: TerminalSize) -> PtySize {
 }
 
 /// What starts the user's shell in `folder`, as the terminals of the system
-/// do, and what it is called.
-fn shell(folder: &str) -> (CommandBuilder, String) {
+/// do, and what it is called. One that is to `run` a command tells when its
+/// files are done.
+fn shell(folder: &str, run: bool) -> (CommandBuilder, String) {
     #[cfg(windows)]
     let (mut command, path) = {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -381,6 +428,10 @@ fn shell(folder: &str) -> (CommandBuilder, String) {
     let name = Path::new(&path)
         .file_stem()
         .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+    if run && let Some(args) = tells_when_ready(&name, &path) {
+        command = CommandBuilder::new(&path);
+        command.args(args);
+    }
 
     command.cwd(folder);
     for of in NOT_OURS {
@@ -389,15 +440,31 @@ fn shell(folder: &str) -> (CommandBuilder, String) {
     for (of, says) in TELLS {
         command.env(of, says);
     }
-    let tells: &[_] = match name.as_str() {
-        "bash" => &BASH_TELLS,
-        "zsh" => &ZSH_TELLS,
-        _ => &[],
-    };
-    for (of, says) in tells {
+    // Whatever it is: the files of one may put another in its place.
+    for (of, says) in BASH_TELLS.iter().chain(&ZSH_TELLS) {
         command.env(of, says);
     }
     (command, name)
+}
+
+/// Whether a shell of this name tells of its prompts.
+pub(crate) fn tells_of_prompts(name: &str) -> bool {
+    matches!(name, "bash" | "zsh" | "fish")
+}
+
+/// What a shell is started with to tell when its files are done: before that,
+/// what it shows may be a question of theirs. Zsh has no way for it, but prompts for nothing else with its mark.
+fn tells_when_ready(name: &str, path: &str) -> Option<Vec<String>> {
+    let args: Vec<&str> = match name {
+        // One at login reads other files, and takes none by a name.
+        "bash" if !cfg!(target_vendor = "apple") => {
+            vec!["--norc", "--noprofile", "-c", BASH_STARTS, path, BASH_READY]
+        }
+        "fish" if cfg!(target_vendor = "apple") => vec!["-l", "-C", FISH_READY],
+        "fish" => vec!["-C", FISH_READY],
+        _ => return None,
+    };
+    Some(args.into_iter().map(str::to_owned).collect())
 }
 
 fn read(mut reader: Box<dyn Read + Send>, output: &Output) {

@@ -12,7 +12,7 @@ use nsh_core::prelude::SharedString;
 
 use super::folders;
 use super::keybinds::{Action, Keybinds};
-use super::{Effect, Model, Outcome, ProjectId, Reach, WindowId};
+use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, WindowId};
 use crate::terminals::Foreground;
 
 /// How a program ends that the user interrupted: that is no failure.
@@ -34,6 +34,8 @@ struct Terminal {
     failed: Option<SharedString>,
     /// The project's command, where it is there for that ([`run`]).
     command: Option<SharedString>,
+    /// That is over: what runs in it now is the user's.
+    over: bool,
 }
 
 #[derive(Default)]
@@ -53,6 +55,8 @@ pub(crate) struct State {
     trouble: Option<SharedString>,
     /// The last run of each project's command.
     runs: BTreeMap<ProjectId, run::Run>,
+    /// The run button that was pressed last, and when.
+    pressed: Option<(ProjectId, Millis)>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,9 +91,26 @@ pub(crate) enum Message {
     RunPressed(ProjectId),
     /// All that ran in it is gone, after it was to end.
     Over(TerminalId),
+    /// The user has the project's command typed into it, though its shell did
+    /// not show that it is ready.
+    RunForced(TerminalId),
+    /// It was typed, and whether the shell tells how it ends.
+    RunTyped(TerminalId, bool),
+    /// It ended.
+    RunEnded {
+        id: TerminalId,
+        code: i32,
+        /// Something of it runs on behind the shell.
+        left: bool,
+    },
 }
 
-pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    if let Message::RunPressed(project) = message
+        && model.terminals.is_second_press(project, now)
+    {
+        return Reach::Nothing.into();
+    }
     let asked = model.terminals.asked.take();
     let trouble = model.terminals.trouble.take();
     match message {
@@ -99,7 +120,8 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
         Message::Hidden(window) => model.hide_terminal(window).into(),
         Message::Ends(id) => model.end_terminal(id, asked).into(),
         Message::Kept => Reach::Model.into(),
-        Message::RunPressed(project) => model.press_run(project).into(),
+        Message::RunPressed(project) => model.press_run(project, asked).into(),
+        Message::RunForced(id) => vec![Effect::TypeRun(id)].into(),
         // The rest is not the user's: what was asked or told is yet.
         message => {
             model.terminals.asked = asked;
@@ -130,15 +152,15 @@ fn told(model: &mut Model, message: Message) -> Outcome {
         Message::CommandEnded(id, code) => {
             let seen = state.shown.values().any(|&shown| shown == id);
             let failed = !seen && !matches!(code, 0 | INTERRUPTED);
-            let failed = failed
+            failed
                 && state.change(id, |of| {
-                    let what = match (&of.command, &of.foreground) {
-                        (Some(_), _) | (None, Foreground::Program(_)) => of.name(),
+                    let what = match &of.foreground {
+                        Foreground::Program(_) => of.name(),
+                        _ if of.command.is_some() && !of.over => of.name(),
                         _ => "A command".into(),
                     };
                     replace(&mut of.failed, Some(what))
-                });
-            state.run_told(id, code) || failed
+                })
         }
         Message::LookedToEnd(id, foreground) => {
             if state.get(id).is_none() {
@@ -146,9 +168,13 @@ fn told(model: &mut Model, message: Message) -> Outcome {
             }
             let runs = foreground != Foreground::Shell;
             state.change(id, |of| replace(&mut of.foreground, foreground));
+            let begins = state.run_begins(id);
             if runs {
                 state.asked = Some(id);
                 return Reach::Model.into();
+            }
+            if let Some(project) = begins {
+                return model.start_run(project).into();
             }
             return model.end_now(id).into();
         }
@@ -171,6 +197,8 @@ fn told(model: &mut Model, message: Message) -> Outcome {
             return model.lose_terminal(id).into();
         }
         Message::Over(id) => return model.run_is_over(id),
+        Message::RunTyped(id, tells) => state.run_typed(id, tells),
+        Message::RunEnded { id, code, left } => state.run_ended(id, code, left),
         _ => false,
     };
     if news { Reach::Model } else { Reach::Nothing }.into()
@@ -193,6 +221,7 @@ impl Terminal {
             foreground: Foreground::Shell,
             failed: None,
             command: None,
+            over: false,
         }
     }
 
@@ -201,10 +230,13 @@ impl Terminal {
         Some(&self.foreground).filter(|of| **of != Foreground::Shell)
     }
 
-    /// What it is called: by the project's command that it is there for, by
-    /// what runs in it or, where that is not known, as that calls it.
+    /// What it is called: by the project's command that it is there for, or
+    /// by what the user runs in it, or as that calls itself where it is not
+    /// known.
     fn name(&self) -> SharedString {
-        if let Some(command) = &self.command {
+        if let Some(command) = &self.command
+            && (!self.over || self.runs().is_none())
+        {
             return command.clone();
         }
         let shell = match self.shell.as_str() {
@@ -468,17 +500,18 @@ pub(crate) fn overview(
         let folder = model.project(of.project).map(|project| &project.name);
         format!("{says} \u{b7} {}", folder.map_or("", |name| name))
     };
-    let of_button = |of: &&Terminal| {
+    let is_beside = |of: &Terminal| {
         told_beside && of.command.is_some() && here.is_some_and(|here| here.id == of.project)
     };
-    let others: Vec<_> = all.iter().filter(|of| !of_button(of)).collect();
-    let failed = others.iter().filter_map(|of| {
+    let failed = all.iter().filter_map(|of| {
         let what = of.failed.as_ref()?;
-        Some(named(of, &format!("{what} failed")))
+        let told = is_beside(of) && of.failed == of.command;
+        (!told).then(|| named(of, &format!("{what} failed")))
     });
     let trouble = trouble.iter().map(|why| why.to_string());
     let failed: Vec<_> = trouble.chain(failed).collect();
-    let runs = others.iter().filter(|of| of.runs().is_some());
+    let runs = all.iter().filter(|of| of.runs().is_some());
+    let runs = runs.filter(|of| of.over || !is_beside(of));
     let runs: Vec<_> = runs.map(|of| named(of, &of.name())).collect();
     let mark = match (failed.is_empty(), runs.is_empty()) {
         (false, _) => Mark::Failed,
@@ -486,7 +519,7 @@ pub(crate) fn overview(
         _ => Mark::Rest,
     };
     let says = match mark {
-        Mark::Rest => match others.len() {
+        Mark::Rest => match all.iter().filter(|of| !is_beside(of)).count() {
             0 => format!("Show the terminal of {}", all[0].name()),
             1 => "1 terminal, at rest".to_owned(),
             count => format!("{count} terminals, at rest"),

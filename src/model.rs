@@ -246,6 +246,8 @@ pub(crate) enum Effect {
     /// Starts the user's shell in this folder and types the project's command
     /// into it.
     StartRun(TerminalId, SharedString, SharedString),
+    /// Types it now, whether the shell is ready or not.
+    TypeRun(TerminalId),
 }
 
 /// Who is to hear of an update.
@@ -303,7 +305,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Commands(message) => commands::update(model, now, message),
         Message::Field(message) => field::update(model, now, message),
         Message::Hints(message) => hints::update(model, now, message),
-        Message::Terminals(message) => terminals::update(model, message),
+        Message::Terminals(message) => terminals::update(model, now, message),
         Message::Usage(message) => usage::update(model, now, message),
         Message::LastTurn(message) => last_turn::update(model, message),
         Message::Background(message) => background::update(model, now, message),

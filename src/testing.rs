@@ -354,6 +354,8 @@ pub(crate) struct Fake {
     pub(crate) hangs: AtomicBool,
     /// Where its conversations are kept.
     pub(crate) sessions: Mutex<PathBuf>,
+    /// What the next ones are called; empty for bash.
+    pub(crate) shell_name: Mutex<&'static str>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -528,14 +530,21 @@ impl Shells for Fake {
         folder: &str,
         size: TerminalSize,
         output: Arc<Output>,
+        _: bool,
     ) -> Result<Arc<dyn Shell>, String> {
         if folder.ends_with("gone") {
             return Err(format!("{folder} is not there."));
         }
+        let name = match *self.shell_name.lock().unwrap() {
+            "" => "bash",
+            name => name,
+        };
         let shell = Arc::new(FakeShell {
+            name,
             folder: folder.to_owned(),
             output,
             foreground: Mutex::default(),
+            jobs: Mutex::default(),
             typed: Mutex::default(),
             size: Mutex::new(size),
             slow: AtomicBool::new(false),
@@ -549,9 +558,12 @@ impl Shells for Fake {
 /// A shell as the tests have it: it keeps what is typed, and writes what the
 /// test has it write to its `output`.
 pub(crate) struct FakeShell {
+    name: &'static str,
     pub(crate) folder: String,
     pub(crate) output: Arc<Output>,
     pub(crate) foreground: Mutex<Foreground>,
+    /// Those behind it.
+    pub(crate) jobs: Mutex<Vec<u32>>,
     typed: Mutex<Vec<u8>>,
     pub(crate) size: Mutex<TerminalSize>,
     /// It takes its time to end.
@@ -561,7 +573,7 @@ pub(crate) struct FakeShell {
 
 impl Shell for FakeShell {
     fn name(&self) -> &str {
-        "bash"
+        self.name
     }
 
     fn write(&self, bytes: Vec<u8>) {
@@ -576,6 +588,10 @@ impl Shell for FakeShell {
         let is = self.foreground.lock().unwrap().clone();
         let tells = behind || matches!(is, Foreground::Program(_));
         tells.then_some(is)
+    }
+
+    fn jobs(&self, _: bool) -> Vec<u32> {
+        self.jobs.lock().unwrap().clone()
     }
 
     fn end(&self) {

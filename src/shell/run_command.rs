@@ -4,12 +4,15 @@
 
 use nsh_base::{input, theme};
 use nsh_core::prelude::*;
+use nsh_core::{PasteBehavior, PasteEvent};
 
 use super::{Here, here};
-use crate::model::projects::Message as ProjectMessage;
+use crate::model::projects::{Message as ProjectMessage, command_line};
 use crate::model::{Message, ProjectId};
 use crate::theme as tokens;
-use crate::ui::{Popup, accent_button, edged, label_column_row, section_title, selection, strip};
+use crate::ui::{
+    Popup, accent_button, edged, label_column_row, section_title, selection, strip, warning_strip,
+};
 
 /// The popup it is in.
 pub(super) const WIDTH: f32 = 340.0;
@@ -27,7 +30,15 @@ pub(super) fn run_command(popup: Popup, project: ProjectId) -> View {
         })
     });
     let typed = signal(command);
+    // Several lines were pasted, of which the field would make one.
+    let refused = signal(false);
+    let several =
+        computed(move || refused.get() || typed.with(|typed| command_line(typed).is_none()));
+    let written = element_ref();
     let save = move || {
+        if several.get_untracked() {
+            return;
+        }
         let command = typed.get_untracked();
         store.dispatch(Message::Projects(ProjectMessage::CommandGiven(
             project, command,
@@ -46,11 +57,24 @@ pub(super) fn run_command(popup: Popup, project: ProjectId) -> View {
         .focus_within(|s| s.bg(move || theme().card))
         .child(
             input()
+                .element_ref(&written)
                 .label("Run command")
                 .value(typed)
                 .auto_correct(false)
                 .auto_focus(true)
-                .on_change(move |text: &str| typed.set(text.to_owned()))
+                .on_change(move |text: &str| {
+                    refused.set(false);
+                    typed.set(text.to_owned());
+                })
+                .paste_behavior(PasteBehavior::Report)
+                .on_paste(move |paste: &PasteEvent| {
+                    // As it is copied, it may have the end of its line.
+                    let text = paste.text.trim_matches(['\n', '\r']);
+                    refused.set(command_line(text).is_none());
+                    if !refused.get_untracked() {
+                        written.insert_text(text);
+                    }
+                })
                 .on_submit(move |_: &str| save())
                 .placeholder("cargo run")
                 .placeholder_color(|| color(tokens::text_faint()))
@@ -69,8 +93,15 @@ pub(super) fn run_command(popup: Popup, project: ProjectId) -> View {
                 .child(field)
                 .child(edged(accent_button("Save", save))),
         )
-        .child(strip(
-            "It runs in a hidden terminal, and only when you press Run. Leave it empty to have \
-             no button.",
-        ))
+        .child(
+            when(several, || {
+                warning_strip("One line only. A script can do the rest.")
+            })
+            .otherwise(|| {
+                strip(
+                    "It runs in a hidden terminal, and only when you press Run. Leave it empty \
+                     to have no button.",
+                )
+            }),
+        )
 }

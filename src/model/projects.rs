@@ -116,9 +116,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             reach.into()
         }
         Message::CommandGiven(id, command) => {
-            // A tab or an escape would be a key to the shell.
-            let command = command.replace(char::is_control, " ");
-            let command = SharedString::from(command.trim().to_owned());
+            let Some(command) = command_line(&command) else {
+                return Reach::Nothing.into();
+            };
             let project = model.projects.iter_mut().find(|project| project.id == id);
             let Some(project) = project.filter(|project| project.command != command) else {
                 return Reach::Nothing.into();
@@ -128,6 +128,15 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             vec![Effect::SaveWork].into()
         }
     }
+}
+
+/// The command that was typed as one line; none where it is several, which
+/// joined would be another command.
+pub(crate) fn command_line(typed: &str) -> Option<SharedString> {
+    let typed = typed.trim();
+    // A tab or an escape would be a key to the shell.
+    let is_one = !typed.contains(['\n', '\r']);
+    is_one.then(|| typed.replace(char::is_control, " ").into())
 }
 
 /// Whether no thread is listed under the project.

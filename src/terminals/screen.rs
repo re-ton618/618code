@@ -69,6 +69,8 @@ pub(crate) struct Screen {
     /// The shell told that one began, and that one ended, ever.
     tells_begin: bool,
     tells_end: bool,
+    /// It told that its prompt begins, ever.
+    tells_prompt: bool,
 }
 
 /// A sequence that is read here.
@@ -81,6 +83,7 @@ enum Sequence {
     /// the terminal the programs are told of can do it, and the emulator
     /// cannot.
     Repeat(usize, usize),
+    Prompt,
     Began,
     Ended(i32),
     /// A program takes the whole screen for itself, or gives it back.
@@ -101,6 +104,7 @@ impl Screen {
             runs: false,
             tells_begin: false,
             tells_end: false,
+            tells_prompt: false,
         }))
     }
 
@@ -158,6 +162,7 @@ impl Screen {
                     fed = begins;
                     self.give_back();
                 }
+                Sequence::Prompt => self.tells_prompt = true,
                 Sequence::Began => (self.runs, self.tells_begin) = (true, true),
                 Sequence::Ended(code) => {
                     let prompted = std::mem::replace(&mut self.tells_end, true);
@@ -277,8 +282,18 @@ impl Screen {
         self.runs && self.tells_end
     }
 
-    /// Something reads whole lines from the user: a shell's editor, once the
-    /// shell is ready for a command.
+    /// The shell told of a prompt: what its files had to ask is over.
+    pub(crate) fn has_prompted(&self) -> bool {
+        self.tells_end || self.tells_prompt
+    }
+
+    /// The same, but by the mark that also says how commands end.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.tells_end
+    }
+
+    /// Something edits lines of the user's: a shell at its prompt, or what
+    /// asks a question.
     pub(crate) fn takes_lines(&self) -> bool {
         self.emulator.modes().bracketed_paste
     }
@@ -374,6 +389,7 @@ fn sequence(bytes: &[u8]) -> Sequence {
             }
             match &rest[same..] {
                 [] | [b'D'] | [b'D', b';'] => Sequence::Begun,
+                [b'A', ..] => Sequence::Prompt,
                 [b'C', ..] => Sequence::Began,
                 [b'D', b';', ..] => {
                     let from = 2 + MARKS.len() + 2;

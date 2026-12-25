@@ -3,6 +3,8 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::testing::Folder;
 
 const SIZE: (u16, u16) = (80, 24);
 
@@ -101,11 +103,13 @@ fn what_runs_in_front_is_told_until_it_ends() {
     until("it runs behind", || {
         shell.foreground(true).as_ref() == Some(&behind)
     });
+    assert_eq!(shell.jobs(true).len(), 1);
     types(&shell, "sh -c 'sleep 323\nsleep 324'");
     let runs = Foreground::Program(Some("sh -c sleep 323\u{2026}".to_owned()));
     until("it runs over two lines", || {
         shell.foreground(true).as_ref() == Some(&runs)
     });
+    assert_eq!((shell.jobs(true).len(), shell.jobs(false).len()), (2, 1));
     shell.end();
 }
 
@@ -143,6 +147,44 @@ fn the_users_own_command_at_the_prompt_is_told_how_the_last_one_ended() {
     // Once for each, and once more as `set -x` prints it.
     assert_eq!(said.matches("trapped\r\n").count(), 3, "{said:?}");
     assert!(!said.contains("_ended"), "{said:?}");
+}
+
+/// One that asks something in the user's file, which has the prompt's command
+/// anew too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bash_for_a_run_tells_that_it_is_ready_only_after_its_files() {
+    let asks = "PROMPT_COMMAND=true\nread -e -p 'Install? ' answer\necho \"got $answer\"\n";
+    let home = Folder::new("bash-ready", &[(".bashrc", asks)]);
+    let output = Output::new(|| {});
+    let mut command = CommandBuilder::new("bash");
+    command.args(tells_when_ready("bash", "bash").unwrap());
+    command.env("HOME", &*home);
+    for (of, says) in BASH_TELLS {
+        command.env(of, says);
+    }
+    let shell = (command, "bash".to_owned());
+    let started = Started::new(shell, TerminalSize::new(80, 24), output.clone()).unwrap();
+    let mut said = String::new();
+    let mut says = |what: &str| {
+        until(what, || {
+            said += &String::from_utf8_lossy(&output.take(READ).bytes);
+            said.contains(what)
+        });
+        std::mem::take(&mut said)
+    };
+    assert!(!says("Install? ").contains("133;"));
+    types(&started, "no");
+    let ready = says("133;D;0\u{7}");
+    assert!(ready.contains("got no\r\n"), "{ready:?}");
+    assert!(ready.contains("133;A\u{7}"), "{ready:?}");
+    types(&started, "(exit 7)");
+    assert!(says("133;D;7\u{7}").contains("133;C\u{7}"));
+    // The pipe its file came through is closed again.
+    types(&started, "readlink /proc/$$/fd/* | grep -c pipe; echo fds");
+    let pipes = says("\nfds");
+    assert!(pipes.contains("\u{7}0\r\n"), "{pipes:?}");
+    started.end();
 }
 
 #[test]

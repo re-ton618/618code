@@ -64,7 +64,7 @@ struct Held {
     /// The user typed into it.
     typed: bool,
     /// It is there for a project's command.
-    run: Option<run::Typing>,
+    run: Option<run::Run>,
 }
 
 impl Held {
@@ -169,7 +169,6 @@ impl Store {
                     }
                     titles.extend(told.title.map(|title| (id, title)));
                     ended.extend(told.ended.map(|code| (id, code)));
-                    held.type_command(false);
                     if let Some(code) = taken.gone.filter(|_| !taken.more) {
                         gone.push(held.farewell(id, code));
                     }
@@ -189,6 +188,10 @@ impl Store {
         });
         for (id, code) in ended {
             tell(*self, TerminalMessage::CommandEnded(id, code));
+            self.command_ended(id, code);
+        }
+        for &id in from {
+            self.type_run_if_ready(id, false);
         }
         for (id, title) in titles {
             let title = format::one_line(&title, LONGEST_LINE);
@@ -211,7 +214,7 @@ impl Store {
     }
 
     /// Starts a shell, and tells so; whether it is there.
-    fn open_terminal(&self, id: TerminalId, folder: &str, run: Option<run::Typing>) -> bool {
+    fn open_terminal(&self, id: TerminalId, folder: &str, run: Option<run::Run>) -> bool {
         let started = self.terminals.with(|terminals| {
             let heard = terminals.heard.clone();
             let output = Output::new(move || {
@@ -219,7 +222,9 @@ impl Store {
                 let _ = heard.send(id);
             });
             let size = terminals.size;
-            let shell = terminals.shells.start(folder, size, output.clone())?;
+            let shell = terminals
+                .shells
+                .start(folder, size, output.clone(), run.is_some())?;
             let name = shell.name().to_owned();
             let held = Held {
                 shell,
@@ -295,6 +300,7 @@ impl Store {
     /// Once a second: what runs in each, and which came to rest. Behind a
     /// shell that says nothing, nothing begins.
     pub(super) fn look_at_terminals(&self) {
+        self.look_at_runs();
         let (mut shells, mut settled) = (Vec::new(), Vec::new());
         self.terminals.with(|terminals| {
             for (&id, held) in &mut terminals.held {
@@ -310,6 +316,8 @@ impl Store {
         if shells.is_empty() {
             return;
         }
+        // One that gets its command now does not rest.
+        settled.retain(|&id| !self.type_run_if_ready(id, true));
         let store = *self;
         spawn(async move {
             let look = move || -> Vec<_> {

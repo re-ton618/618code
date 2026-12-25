@@ -1,7 +1,8 @@
 //! The run button of the folder the window's current thread works in: it
 //! starts the project's command, such as `cargo run`, in a terminal out of
 //! sight, and pressed again ends all that runs in it. A square beside the
-//! glyph tells how it goes, as at the terminals' cell. What else there is to
+//! glyph tells how it goes, as at the terminals' cell. Where the user runs
+//! something in that terminal since, it asks before it ends that. What else there is to
 //! do is in the menu of the secondary button.
 //!
 //! Without a command it is a slim cell that asks for one, and only where the
@@ -23,6 +24,7 @@ use crate::ui::{
 };
 
 const MARK_GAP: f32 = 5.0;
+const ASKS_SIZE: f32 = 11.0;
 
 /// How wide the cell is, its right edge included, where there is a command
 /// and where there is none.
@@ -87,6 +89,7 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
     let mark = computed(move || button.with(|of| of.as_ref()?.mark));
     let runs = computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.runs)));
     let loud = computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.loud)));
+    let asks = computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.asks)));
     let send = move |message| store.dispatch(Message::Terminals(message));
     let cell = bar_cell!(nsh_base::button())
         .accessibility_label(move || SharedString::from(if runs.get() { "Stop it" } else { "Run" }))
@@ -106,12 +109,20 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
                 says.unwrap_or_default()
             })
         }))
-        .child(
-            when(runs, || glyph(Icon::Stop, MORE_ICON_SIZE, Tone::Quiet))
-                .otherwise(|| glyph(Icon::Play, BAR_ICON_SIZE, Tone::Quiet)),
-        )
+        .child(dynamic(move || {
+            if asks.get() {
+                text("End?")
+                    .text_size(px(ASKS_SIZE))
+                    .text_color(move || theme().destructive)
+                    .into_element()
+            } else if runs.get() {
+                glyph(Icon::Stop, MORE_ICON_SIZE, Tone::Quiet).into_element()
+            } else {
+                glyph(Icon::Play, BAR_ICON_SIZE, Tone::Quiet).into_element()
+            }
+        }))
         .child(when(
-            move || mark.get().is_some(),
+            move || mark.get().is_some() && !asks.get(),
             move || {
                 square().bg(move || match mark.get() {
                     Some(Mark::Failed) => theme().destructive,
@@ -121,12 +132,21 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
             },
         ));
     let menu = subject_menu(cell, move |rows| {
-        let terminal = button.with_untracked(|of| of.as_ref()?.terminal);
+        let terminal = button.with_untracked(|of| {
+            let of = of.as_ref()?;
+            Some((of.terminal?, of.waits))
+        });
         let rows = match terminal {
-            Some(id) => rows.child(menu_row("Show its terminal", move || {
+            Some((id, _)) => rows.child(menu_row("Show its terminal", move || {
                 send(TerminalMessage::Picked(window, id));
             })),
             None => rows,
+        };
+        let rows = match terminal {
+            Some((id, true)) => rows.child(menu_row("Type the command now", move || {
+                send(TerminalMessage::RunForced(id));
+            })),
+            _ => rows,
         };
         rows.child(menu_row("Change the command\u{2026}", move || popup.open()))
     });
@@ -134,6 +154,11 @@ fn starts(button: Memo<Option<Button>>) -> impl IntoElement {
         .element_ref(&anchor)
         .h_full()
         .flex_shrink_0()
+        .on_mouse_leave(move |_: &MouseEvent| {
+            if asks.get_untracked() {
+                send(TerminalMessage::Kept);
+            }
+        })
         .child(menu)
         .child(anchored_popup(
             popup,

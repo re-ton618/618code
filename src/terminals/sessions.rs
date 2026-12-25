@@ -91,6 +91,17 @@ pub(super) fn behind(leader: u32) -> Option<Option<String>> {
     Some(command_line(first))
 }
 
+/// The jobs of the shell `leader`, by their process groups.
+pub(super) fn jobs(leader: u32) -> Vec<u32> {
+    let Some(session) = pid(leader) else {
+        return Vec::new();
+    };
+    let groups = within(session).map(|of| of.group);
+    let jobs: HashSet<Pid> = groups.filter(|&group| group != session).collect();
+    let numbers = jobs.into_iter().map(|job| job.as_raw_nonzero().get());
+    numbers.filter_map(|job| u32::try_from(job).ok()).collect()
+}
+
 /// The processes of the session of the shell `leader`.
 #[cfg(test)]
 pub(super) fn all(leader: u32) -> Vec<u32> {

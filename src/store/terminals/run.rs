@@ -1,74 +1,98 @@
 //! The terminals of the run button: a shell of the user's as in any other,
-//! into which the project's command is typed as soon as it takes one.
+//! into which the project's command is typed once the shell is ready for it.
+//!
+//! The files of a shell may ask something as it starts, and what is typed then
+//! would be the answer. So nothing is guessed of a shell that tells of its
+//! prompt, however long that takes. The user can answer in the terminal, and
+//! can have the command typed if the shell never tells.
 
 use super::*;
+use crate::terminals::tells_of_prompts;
 
-/// How long a shell that wrote something has to be quiet to be thought ready,
-/// where it does not show that it is, in looks this far apart.
-const LOOKS_APART: Duration = Duration::from_millis(100);
-const QUIET_LOOKS: usize = 5;
-/// After as many the command is typed, whatever the shell does.
-const MOST_LOOKS: usize = 50;
-
-/// The command that goes into a terminal.
-pub(super) struct Typing {
-    /// None once it was typed.
+/// What is there of a project's command in its terminal.
+pub(super) struct Run {
+    /// None once it is typed, or about to be.
     command: Option<String>,
-    /// How often the shell wrote before that.
-    wrote: usize,
+    /// The jobs the shell's own files had left as it was typed.
+    before: Vec<u32>,
+    typed: bool,
+    /// What it ended with.
+    code: Option<i32>,
+    /// The jobs it left behind the shell, which run on.
+    left: Vec<u32>,
 }
 
 impl Held {
-    /// Types the command, if that waits and the shell shows that it is ready
-    /// or is `thought` to be. Typed earlier, it would be on the screen twice,
-    /// and what the shell's files start could read it.
-    pub(super) fn type_command(&mut self, thought: bool) {
-        let ready = thought || self.screen.borrow().takes_lines();
-        let Some(run) = &mut self.run else {
-            return;
+    /// Whether the shell takes a command now. One that says when it prompts
+    /// has to have done so; the editor of lines it has there may be off, and
+    /// it then has to be `quiet`. Of another nothing more is to be known.
+    fn is_ready(&self, quiet: bool) -> bool {
+        let screen = self.screen.borrow();
+        let prompted = match self.shell.name() {
+            // It tells of a prompt before a question in its files, too.
+            "fish" => screen.has_ended(),
+            name => !tells_of_prompts(name) || screen.has_prompted(),
         };
-        run.wrote += 1;
-        if ready && let Some(command) = run.command.take() {
-            self.shell.write(format!("{command}\r").into_bytes());
-        }
+        prompted && !screen.is_in_command() && (quiet || screen.takes_lines())
     }
 }
 
 impl Store {
     /// Starts a shell in the folder and has it run the project's command.
     pub(in crate::store) fn start_run(&self, id: TerminalId, folder: &str, command: &str) {
-        let run = Typing {
+        let run = Run {
             command: Some(command.to_owned()),
-            wrote: 0,
+            before: Vec::new(),
+            typed: false,
+            code: None,
+            left: Vec::new(),
         };
         if !self.open_terminal(id, folder, Some(run)) {
             // Nothing of it will end.
             tell(*self, TerminalMessage::Over(id));
-            return;
         }
+    }
+
+    /// Types the command of the terminal if that waits and the shell is
+    /// ready; whether it does.
+    pub(super) fn type_run_if_ready(&self, id: TerminalId, quiet: bool) -> bool {
+        let ready = self.terminals.with(|terminals| {
+            let held = terminals.held.get(&id);
+            held.is_some_and(|held| {
+                let waits = held.run.as_ref().is_some_and(|run| run.command.is_some());
+                waits && held.is_ready(quiet)
+            })
+        });
+        if ready {
+            self.owner.run(|| self.type_run(id));
+        }
+        ready
+    }
+
+    /// Types the command of the terminal, if that waits.
+    pub(in crate::store) fn type_run(&self, id: TerminalId) {
+        let taken = self.terminals.with(|terminals| {
+            let held = terminals.held.get_mut(&id)?;
+            let command = held.run.as_mut()?.command.take()?;
+            Some((held.shell.clone(), command))
+        });
+        let Some((shell, command)) = taken else {
+            return;
+        };
         let store = *self;
         spawn(async move {
-            let (mut wrote, mut quiet) = (0, 0);
-            for _ in 0..MOST_LOOKS {
-                timer(LOOKS_APART).await;
-                let now = store.terminals.with(|terminals| {
-                    let run = terminals.held.get(&id)?.run.as_ref()?;
-                    run.command.as_ref().map(|_| run.wrote)
-                });
-                let Some(now) = now else {
-                    return;
-                };
-                quiet = if now == wrote { quiet + 1 } else { 0 };
-                wrote = now;
-                if wrote > 0 && quiet >= QUIET_LOOKS {
-                    break;
-                }
-            }
-            store.terminals.with(|terminals| {
-                if let Some(held) = terminals.held.get_mut(&id) {
-                    held.type_command(true);
-                }
+            let looks = shell.clone();
+            let before = blocking(move || looks.jobs(true)).await.unwrap_or_default();
+            let tells = store.terminals.with(|terminals| {
+                let held = terminals.held.get_mut(&id)?;
+                let run = held.run.as_mut()?;
+                (run.before, run.typed) = (before, true);
+                Some(held.screen.borrow().has_prompted())
             });
+            if let Some(tells) = tells {
+                shell.write(format!("{command}\r").into_bytes());
+                tell(store, TerminalMessage::RunTyped(id, tells));
+            }
         });
     }
 
@@ -77,6 +101,64 @@ impl Store {
             let held = terminals.held.get(&id);
             held.is_some_and(|held| held.run.is_some())
         })
+    }
+
+    /// A command ended in the terminal. The first after the project's was
+    /// typed is that one: it is looked at once what it left behind. What the
+    /// user has in front by then is not of it.
+    pub(super) fn command_ended(&self, id: TerminalId, code: i32) {
+        let shell = self.terminals.with(|terminals| {
+            let held = terminals.held.get_mut(&id)?;
+            let run = held.run.as_mut();
+            let run = run.filter(|run| run.typed && run.code.is_none())?;
+            run.code = Some(code);
+            Some(held.shell.clone())
+        });
+        if let Some(shell) = shell {
+            self.look_what_is_left(id, shell, false);
+        }
+    }
+
+    /// Looks what is left of the commands that ended.
+    pub(super) fn look_at_runs(&self) {
+        let left: Vec<_> = self.terminals.with(|terminals| {
+            let held = terminals.held.iter();
+            let left = held.filter(|(_, held)| {
+                let run = held.run.as_ref();
+                run.is_some_and(|run| !run.left.is_empty())
+            });
+            left.map(|(&id, held)| (id, held.shell.clone())).collect()
+        });
+        for (id, shell) in left {
+            self.look_what_is_left(id, shell, true);
+        }
+    }
+
+    /// Of the jobs there are, those the command left: at first all that came
+    /// since it was typed and, looked at `again`, those of them that are there.
+    fn look_what_is_left(&self, id: TerminalId, shell: Arc<dyn Shell>, again: bool) {
+        let store = *self;
+        self.owner.run(|| {
+            spawn(async move {
+                let jobs = blocking(move || shell.jobs(again)).await;
+                let mut jobs = jobs.unwrap_or_default();
+                let ended = store.terminals.with(|terminals| {
+                    let run = terminals.held.get_mut(&id)?.run.as_mut()?;
+                    jobs.retain(|job| {
+                        if again {
+                            run.left.contains(job)
+                        } else {
+                            !run.before.contains(job)
+                        }
+                    });
+                    run.left = jobs;
+                    Some((run.code?, !run.left.is_empty()))
+                });
+                if let Some((code, left)) = ended {
+                    tell(store, TerminalMessage::RunEnded { id, code, left });
+                }
+            });
+        });
     }
 
     /// The system tells of no process while the shell of a run is at a

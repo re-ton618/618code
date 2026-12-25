@@ -514,6 +514,7 @@ impl Store {
                 Effect::LookForWords(window) => self.look_for_words(window),
                 Effect::FocusFind(thread) => self.focus_find(thread),
                 Effect::StartRun(id, folder, command) => self.start_run(id, &folder, &command),
+                Effect::TypeRun(id) => self.type_run(id),
             }
         }
     }
