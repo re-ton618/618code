@@ -8,14 +8,14 @@ use nsh_core::prelude::*;
 use super::Side;
 use crate::model::editors::{self, Message as EditorMessage};
 use crate::model::{Message, ThreadId, select};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, MORE_ICON_SIZE, MORE_WIDTH};
+use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::store::Store;
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, bar_menu, chrome_button, chrome_glyph, hint, menu_choice, menu_title};
 
 /// Both cells, their edges included.
-pub(super) const WIDTH: f32 = BAR_CELL_WIDTH + MORE_WIDTH;
+pub(super) const WIDTH: f32 = 2.0 * BAR_CELL_WIDTH;
 
 pub(super) fn editor(side: Side, current: Memo<Option<ThreadId>>) -> View {
     let Here { store, .. } = here();
@@ -42,11 +42,11 @@ pub(super) fn editor(side: Side, current: Memo<Option<ThreadId>>) -> View {
     .tooltip(hint(move || says.get()));
     let more = chrome_glyph(
         Icon::ChevronDown,
-        MORE_ICON_SIZE,
+        BAR_ICON_SIZE,
         "Open in another editor",
         Tone::Quiet,
     )
-    .w(px(MORE_WIDTH));
+    .w(px(BAR_CELL_WIDTH));
     view()
         .h_full()
         .flex_shrink_0()

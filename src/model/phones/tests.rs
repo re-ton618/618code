@@ -140,7 +140,9 @@ impl Pair {
     fn says(&mut self, thread: ThreadId, events: impl IntoIterator<Item = Event>) -> Vec<Effect> {
         let at = self.now;
         let report = |event| Report { thread, at, event };
-        self.sends(ModelMessage::Agents(events.into_iter().map(report).collect()))
+        self.sends(ModelMessage::Agents(
+            events.into_iter().map(report).collect(),
+        ))
     }
 
     fn take(&mut self, told: Vec<ToPhone>) -> Vec<ToPhone> {
@@ -299,11 +301,25 @@ fn a_phone_that_comes_is_told_all_and_then_only_the_fields_that_are_others() {
     let known = |pair: &Pair| pair.phone.docs.all(told::THREAD).count();
     assert_eq!(known(&pair), 12);
     let login = pair.phone.thread(LOGIN).unwrap();
-    assert_eq!((&*login.title, login.status), ("Fix login", Status::Running));
+    assert_eq!(
+        (&*login.title, login.status),
+        ("Fix login", Status::Running)
+    );
     assert_eq!(login.turn_began, Some(EPOCH - 60_000));
     let asks = pair.phone.thread(OPUS).unwrap().end.unwrap();
-    assert!(matches!(asks.entries[..], [Entry { kind: Said::Approval { .. }, .. }]));
-    assert!(pair.phone.docs.get("models/omp").is_some_and(|of| of["told"] == true));
+    assert!(matches!(
+        asks.entries[..],
+        [Entry {
+            kind: Said::Approval { .. },
+            ..
+        }]
+    ));
+    assert!(
+        pair.phone
+            .docs
+            .get("models/omp")
+            .is_some_and(|of| of["told"] == true)
+    );
 
     pair.looks(None, true);
     assert!(pair.tells().is_empty());
@@ -315,7 +331,10 @@ fn a_phone_that_comes_is_told_all_and_then_only_the_fields_that_are_others() {
         panic!("in one document");
     };
     assert_eq!(change.name, "thread/8");
-    assert_eq!(serde_json::to_string(&change.set).unwrap(), r#"{"muted":true}"#);
+    assert_eq!(
+        serde_json::to_string(&change.set).unwrap(),
+        r#"{"muted":true}"#
+    );
     assert!(pair.tells().is_empty());
 }
 
@@ -333,7 +352,10 @@ fn a_phone_nobody_looks_at_is_told_only_what_may_be_news() {
     assert!(matches!(told[..], [ToPhone::Is(_)]));
     let login = pair.phone.thread(LOGIN).unwrap();
     assert!(!login.status.in_turn() && login.end.is_some());
-    assert_eq!((login.setup.effort, &*login.says), (Effort::Medium, "I will look at it first."));
+    assert_eq!(
+        (login.setup.effort, &*login.says),
+        (Effort::Medium, "I will look at it first.")
+    );
     assert!(pair.phone.thread(FLAKY).unwrap().archived);
 
     // As they look again it has the rest.
@@ -429,7 +451,13 @@ fn what_the_phone_has_is_not_told_again_also_after_a_message_was_taken_back() {
 
     // It has one that is no more, and tells of another run.
     let has = pair.phone.has.unwrap();
-    pair.thread(ThreadMessage::LimitsChosen(LOGIN, Limits { warn: None, stop: Some(9.0) }));
+    pair.thread(ThreadMessage::LimitsChosen(
+        LOGIN,
+        Limits {
+            warn: None,
+            stop: Some(9.0),
+        },
+    ));
     pair.thread(ThreadMessage::Prompted(LOGIN, prompt("Two")));
     pair.tells();
     pair.is_same(LOGIN);
@@ -450,14 +478,20 @@ fn a_long_thread_begins_with_its_last_turns_and_has_the_earlier_ones_as_asked() 
     let length = conversation.len() as u32;
     let turns: Vec<_> = conversation.turns().iter().map(|of| of.end.0 + 1).collect();
     let from = pair.phone.has.unwrap().from;
-    assert!((60..80).contains(&(length - from)) && turns.contains(&from), "{from}");
+    assert!(
+        (60..80).contains(&(length - from)) && turns.contains(&from),
+        "{from}"
+    );
     let mut at = from;
     while at > 0 {
         let told = pair.telling.earlier(KEY, &pair.model, FLAKY, EPOCH);
         pair.take(told);
         pair.is_same(FLAKY);
         let from = pair.phone.has.unwrap().from;
-        assert!(from == 0 || at - from >= 100 && turns.contains(&from), "{from}");
+        assert!(
+            from == 0 || at - from >= 100 && turns.contains(&from),
+            "{from}"
+        );
         at = from;
     }
 }
@@ -473,7 +507,10 @@ fn a_thread_nobody_read_is_read_as_it_opens_and_told_once_it_is_there() {
     };
     kept(&mut pair.model);
     let layout = |model: &Model| format!("{:?}", model.layout());
-    let before = (layout(&pair.model), select::focused(&pair.model, WindowId::MAIN));
+    let before = (
+        layout(&pair.model),
+        select::focused(&pair.model, WindowId::MAIN),
+    );
     pair.looks(Some(FLAKY), true);
     let reads = pair.thread(ThreadMessage::Shown(FLAKY));
     assert!(matches!(orders(&reads)[..], [Command::Remember(_)]));
@@ -481,12 +518,18 @@ fn a_thread_nobody_read_is_read_as_it_opens_and_told_once_it_is_there() {
     let is_said = |told: &ToPhone| matches!(told, ToPhone::Said(_));
     assert!(!pair.tells().iter().any(is_said));
     let (at, text) = (-5, "Fix it".into());
-    pair.says(FLAKY, [Event::Remembered(Ok(vec![Past::Prompt { at, text }]))]);
+    pair.says(
+        FLAKY,
+        [Event::Remembered(Ok(vec![Past::Prompt { at, text }]))],
+    );
     assert!(pair.tells().iter().any(is_said));
     pair.is_same(FLAKY);
     assert_eq!(pair.phone.entries.len(), 1);
     // Nothing moved at the desk.
-    let after = (layout(&pair.model), select::focused(&pair.model, WindowId::MAIN));
+    let after = (
+        layout(&pair.model),
+        select::focused(&pair.model, WindowId::MAIN),
+    );
     assert_eq!(before, after);
 
     kept(&mut pair.model);
@@ -529,7 +572,10 @@ fn a_message_goes_out_once_and_leaves_what_is_typed_at_the_desk() {
     assert_eq!(pair.model.threads[&LIMITS].status, Status::AwaitsAnswer);
 
     // Into the turn that runs, or after it, as the user has it.
-    assert!(matches!(orders(&pair.done(send(LOGIN, "Look"))[..])[..], [Command::Steer { .. }]));
+    assert!(matches!(
+        orders(&pair.done(send(LOGIN, "Look"))[..])[..],
+        [Command::Steer { .. }]
+    ));
     pair.model.settings.sending = Sending::Queue;
     pair.done(send(LOGIN, "Then this"));
     let of = &pair.model.threads[&LOGIN];
@@ -537,7 +583,10 @@ fn a_message_goes_out_once_and_leaves_what_is_typed_at_the_desk() {
     let thread = LOGIN.0;
     pair.tells();
     let there = pair.phone.thread(LOGIN).unwrap();
-    assert_eq!((there.steered[0].number, there.queue[0].number), (steered, queued));
+    assert_eq!(
+        (there.steered[0].number, there.queue[0].number),
+        (steered, queued)
+    );
     let message = steered;
     let back = pair.done(Act::TakeBack { thread, message });
     assert!(matches!(orders(&back)[..], [Command::TakeBack(_)]));
@@ -547,7 +596,12 @@ fn a_message_goes_out_once_and_leaves_what_is_typed_at_the_desk() {
     // It went out while the phone had no network.
     assert!(pair.acts(Act::Unqueue { thread, message }).0.is_err());
 
-    for (thread, text) in [(FLAKY, " "), (FLAKY, "/new"), (FLAKY, "/move x"), (ThreadId(99), "a")] {
+    for (thread, text) in [
+        (FLAKY, " "),
+        (FLAKY, "/new"),
+        (FLAKY, "/move x"),
+        (ThreadId(99), "a"),
+    ] {
         let (came, effects) = pair.acts(send(thread, text));
         assert!(came.is_err() && orders(&effects).is_empty(), "{text}");
     }
@@ -563,7 +617,10 @@ fn what_an_agent_asks_is_answered_once_and_not_by_who_saw_an_earlier_run() {
         decision,
     };
     let (came, effects) = pair.acts_as(901, false, decide(3, Choice::Once));
-    assert_eq!(came, Err("618code was started anew since. Look again.".into()));
+    assert_eq!(
+        came,
+        Err("618code was started anew since. Look again.".into())
+    );
     assert!(orders(&effects).is_empty());
     assert_eq!(pair.model.threads[&LOGIN].status, Status::AwaitsApproval);
     assert!(pair.acts_as(902, true, decide(4, Choice::Once)).0.is_err());
@@ -717,7 +774,10 @@ fn a_phone_hears_of_every_kind_and_of_its_end_but_not_of_what_is_before_the_user
     pair.says(LOGIN, [approval(1)]);
     let news = pair.news_after(1_000);
     assert_eq!(kind(&news), (1, Some(NewsKind::NeedsYou)));
-    assert_eq!(news[0].notice.as_ref().unwrap().says, "Wants to run make\nBuilds it.");
+    assert_eq!(
+        news[0].notice.as_ref().unwrap().says,
+        "Wants to run make\nBuilds it."
+    );
     let answered = pair.thread(ThreadMessage::Decided {
         thread: LOGIN,
         request: RequestId(1),
@@ -742,14 +802,24 @@ fn a_phone_hears_of_every_kind_and_of_its_end_but_not_of_what_is_before_the_user
 
     // One that is away hears of it as it comes, if that is still so.
     pair.does(Message::Left(KEY, EPOCH));
-    pair.says(OPUS, [Event::Withdrawn(RequestId(2_003)), text("Done."), finished()]);
+    pair.says(
+        OPUS,
+        [
+            Event::Withdrawn(RequestId(2_003)),
+            text("Done."),
+            finished(),
+        ],
+    );
     pair.says(ThreadId(6), [approval(5)]);
     assert!(pair.news_after(5_000).is_empty());
     pair.thread(ThreadMessage::Stopped(ThreadId(6)));
     pair.telling.left(KEY);
     let mut news = news_in(&pair.comes());
     news.sort_by_key(|news| news.thread);
-    let kinds: Vec<_> = news.iter().map(|of| kind(std::slice::from_ref(of))).collect();
+    let kinds: Vec<_> = news
+        .iter()
+        .map(|of| kind(std::slice::from_ref(of)))
+        .collect();
     assert_eq!(kinds, [(2, Some(NewsKind::Finished)), (6, None)]);
 }
 
@@ -782,6 +852,10 @@ fn a_code_holds_ten_minutes_is_followed_by_another_and_ends_as_nobody_looks() {
         model.threads.clear();
         model
     }));
+    // It says who came in until that was seen.
+    pair.does(Message::CodeWanted(true));
+    assert!(matches!(pair.model.phones.code, Shown::Taken(_)));
+    pair.does(Message::CodeWanted(false));
     pair.does(Message::CodeWanted(true));
     let first = may_come(&pair.model);
     assert!(first.any && first.code.is_some());

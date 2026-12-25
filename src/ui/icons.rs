@@ -64,6 +64,8 @@ pub(crate) enum Icon {
     ChevronLeft,
     /// A bell with a line through it.
     Muted,
+    /// A phone, held upright.
+    Phone,
 }
 
 impl Icon {
@@ -117,6 +119,7 @@ impl Icon {
             Self::Muted => {
                 r#"<path d="M9 5a5 5 0 0 1 8 4v6l2 2M15 17H5l2-2V9M10 21h4M3 3l18 18"/>"#
             }
+            Self::Phone => r#"<path d="M6 2h12v20H6zM11 18h2"/>"#,
         }
     }
 

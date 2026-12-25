@@ -6,7 +6,7 @@
 //! │ 24 DEC 2026, 14:32                            │  29
 //! │ › What's up?                               4m │
 //! │   All quiet. Two still cooking.               │
-//! │ Talk to her              │ Forget all │ ⚙     │  40
+//! │ Talk to her              │ Forget all │ ⚙     │  39
 //! ```
 
 use std::time::Duration;
@@ -22,7 +22,7 @@ use crate::model::capri::talk::{Row, Words, is_hers};
 use crate::model::capri::{self, Message as CapriMessage, Phase};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::tabs::Kind;
-use crate::theme as tokens;
+use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, chrome_button, hint, pressable, section_title, strip, warning_strip};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -151,7 +151,8 @@ fn bar(none: Memo<bool>) -> View {
     };
     view()
         .w_full()
-        .h(px(BAR_HEIGHT))
+        // The line under it is its pane's.
+        .h(px(BAR_HEIGHT - CHROME_BORDER_WIDTH))
         .flex_shrink_0()
         .flex_row()
         .bg(move || theme().card)

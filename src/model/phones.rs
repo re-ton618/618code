@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, VecDeque};
 use nsh_core::prelude::SharedString;
 
 use super::{Effect, Millis, Model, Outcome, Reach, ThreadId, news};
+use crate::format;
 use crate::remote::link::Way;
 use crate::remote::pairing::{Key, Phone};
 use crate::remote::wire::{self, Act};
@@ -38,11 +39,17 @@ pub(crate) struct State {
     pub(crate) code: Shown,
     /// Why no phone can come in, though the user wants it.
     pub(crate) trouble: Option<SharedString>,
+    pub(crate) own: Own,
+}
+
+/// What only this module goes by.
+#[derive(Debug, Default)]
+pub(crate) struct Own {
     /// The user looks at where a code shows.
     looked_for: bool,
     /// The `618code` command told one, which holds until then whoever looks.
     told_until: Option<Millis>,
-    /// How many codes there were, and until when the last one holds.
+    /// How many codes there were, and until when the last one that was made holds.
     codes: u64,
     holds_until: Millis,
     done: BTreeMap<Key, VecDeque<(u64, Came)>>,
@@ -129,31 +136,32 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     let of = &mut model.phones;
     match message {
         Message::CodeWanted(true) => {
-            of.looked_for = true;
-            if !of.has_code() {
+            of.own.looked_for = true;
+            // That a phone came in is told first.
+            if of.code == Shown::None {
                 of.make_code(now);
             }
         }
         Message::CodeWanted(false) => {
-            of.looked_for = false;
-            if of.told_until.is_none() || !of.has_code() {
+            of.own.looked_for = false;
+            if of.own.told_until.is_none() || !of.has_code() {
                 of.no_code(Shown::None);
             }
         }
         Message::CodeAsked => {
             of.make_code(now);
-            of.told_until = Some(of.holds_until);
+            of.own.told_until = Some(of.own.holds_until);
         }
         Message::CodeOver => {
-            of.told_until = None;
-            match of.looked_for {
+            of.own.told_until = None;
+            match of.own.looked_for {
                 true => of.make_code(now),
                 false => of.no_code(Shown::None),
             }
         }
         Message::CodeShown(text) => {
             if of.has_code() {
-                let until = of.holds_until;
+                let until = of.own.holds_until;
                 of.code = Shown::Code { text, until };
             }
         }
@@ -161,8 +169,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Removed(key) => {
             of.paired.retain(|phone| phone.key != key);
             of.there.remove(&key);
-            of.done.remove(&key);
-            of.untold.remove(&key);
+            of.own.done.remove(&key);
+            of.own.untold.remove(&key);
             return vec![Effect::SavePhones].into();
         }
         Message::Paired(phone) => {
@@ -179,15 +187,12 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             };
             phone.last_seen = clock;
             of.there.insert(key, There::default());
-            let untold = of.untold.remove(&key).unwrap_or_default();
+            let untold = of.own.untold.remove(&key).unwrap_or_default();
             let news = untold.into_iter().map(|(thread, notice)| {
                 let thread = thread.0;
                 Effect::Phones(Order::News(key, wire::News { thread, notice }))
             });
-            return news
-                .chain([Effect::SavePhones])
-                .collect::<Vec<_>>()
-                .into();
+            return news.chain([Effect::SavePhones]).collect::<Vec<_>>().into();
         }
         Message::Named(key, name) => {
             let phone = of.phone(key).filter(|phone| phone.name != name);
@@ -230,7 +235,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             if of.phone(phone).is_none() {
                 return Reach::Nothing.into();
             }
-            let before = of.done.get(&phone).and_then(|done| {
+            let before = of.own.done.get(&phone).and_then(|done| {
                 let is = |(of, _): &&(u64, Came)| *of == number;
                 done.iter().rev().find(is).map(|(_, came)| came.clone())
             });
@@ -242,7 +247,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                         Ok((began, effects)) => (Ok(began.map(|id| id.0)), effects),
                         Err(why) => (Err(why), Vec::new()),
                     };
-                    let done = model.phones.done.entry(phone).or_default();
+                    let done = model.phones.own.done.entry(phone).or_default();
                     if done.len() == MOST_DONE {
                         done.pop_front();
                     }
@@ -273,13 +278,13 @@ impl State {
 
     fn make_code(&mut self, now: Millis) {
         self.code = Shown::Waiting;
-        self.codes += 1;
-        self.holds_until = now + CODE_HOLDS;
+        self.own.codes += 1;
+        self.own.holds_until = now + CODE_HOLDS;
     }
 
     fn no_code(&mut self, shown: Shown) {
         self.code = shown;
-        self.told_until = None;
+        self.own.told_until = None;
     }
 
     /// Phones may come in from now on, or not: none is there then, and a code
@@ -287,9 +292,9 @@ impl State {
     pub(super) fn turned(&mut self, now: Millis) {
         self.there.clear();
         self.trouble = None;
-        self.told_until = None;
+        self.own.told_until = None;
         if self.has_code() {
-            match self.looked_for {
+            match self.own.looked_for {
                 true => self.make_code(now),
                 false => self.no_code(Shown::None),
             }
@@ -329,7 +334,11 @@ pub(super) fn tell(
                 effects.push(Effect::Phones(Order::News(*key, news)));
             }
             None => {
-                of.untold.entry(*key).or_default().insert(thread, notice);
+                of.own
+                    .untold
+                    .entry(*key)
+                    .or_default()
+                    .insert(thread, notice);
             }
         }
     }
@@ -344,10 +353,58 @@ impl There {
 
 // Selects.
 
-/// How the bar's cell stands: whether any phone is paired, and is there.
-pub(crate) fn overview(model: &Model) -> (bool, bool) {
-    let of = &model.phones;
-    (!of.paired.is_empty(), !of.there.is_empty())
+/// What the bar's cell tells: whether any phone is there, and which.
+pub(crate) fn overview(model: &Model) -> (bool, SharedString) {
+    let State { paired, there, .. } = &model.phones;
+    let is_there = |phone: &&Phone| there.contains_key(&phone.key);
+    let names = paired.iter().filter(is_there);
+    let names: Vec<_> = names.map(|phone| phone.name.as_str()).collect();
+    let says = match names[..] {
+        [] if paired.is_empty() => "Pair a phone".into(),
+        [] => "No phone is connected".into(),
+        [name] => format!("{name} is connected").into(),
+        _ => format!("{} are connected", names.join(" and ")).into(),
+    };
+    (!names.is_empty(), says)
+}
+
+pub(crate) fn paired(model: &Model, key: Key) -> Option<&Phone> {
+    model.phones.paired.iter().find(|phone| phone.key == key)
+}
+
+/// How a phone is: in touch and by which way, or when it last was. `now` is
+/// the system's clock, as what is kept of the phone is.
+pub(crate) fn how(model: &Model, phone: &Phone, now: Millis) -> SharedString {
+    let Some(There { way, .. }) = model.phones.there.get(&phone.key) else {
+        // It was there as it was paired.
+        let ago = format::ago(now - phone.last_seen.max(phone.since));
+        return match &*ago {
+            "now" => "Last seen just now".into(),
+            ago => format!("Last seen {ago} ago").into(),
+        };
+    };
+    let by = if way.direct {
+        "Direct"
+    } else {
+        "Through a relay"
+    };
+    match way.takes {
+        // It just came, and nothing went there and back yet.
+        0 => "Connected".into(),
+        takes => format!("{by}, {takes} ms").into(),
+    }
+}
+
+/// The address of a relay as it was typed, empty for the public ones; none
+/// where it cannot be one.
+pub(crate) fn relay(typed: &str) -> Option<SharedString> {
+    let typed = typed.trim();
+    let mut schemes = ["https://", "http://"].iter();
+    let host = schemes.find_map(|scheme| typed.strip_prefix(scheme));
+    let whole = host.is_some_and(|host| {
+        !host.is_empty() && !host.starts_with('/') && !host.contains(char::is_whitespace)
+    });
+    (whole || typed.is_empty()).then(|| typed.to_owned().into())
 }
 
 /// Whether phones are told of news.
@@ -363,7 +420,12 @@ pub(super) fn looked_at(model: &Model) -> impl Iterator<Item = ThreadId> {
 
 /// Whether the code holds no more by `now`.
 pub(crate) fn code_is_over(model: &Model, now: Millis) -> bool {
-    model.phones.has_code() && model.phones.holds_until <= now
+    let of = &model.phones;
+    match of.code {
+        Shown::Code { until, .. } => until <= now,
+        Shown::Waiting => of.own.holds_until <= now,
+        Shown::None | Shown::Taken(_) => false,
+    }
 }
 
 /// Who may come in, as the line is told.
@@ -384,7 +446,7 @@ pub(crate) fn may_come(model: &Model) -> MayCome {
     MayCome {
         any: settings.on && (has_code || !of.paired.is_empty()),
         paired: of.paired.iter().map(|phone| phone.key).collect(),
-        code: has_code.then_some(of.codes),
+        code: has_code.then_some(of.own.codes),
         relay: settings.relay.clone(),
     }
 }

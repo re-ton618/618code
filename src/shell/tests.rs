@@ -23,6 +23,7 @@ mod line;
 mod links;
 mod message;
 mod news;
+mod phone;
 mod pi;
 mod run;
 mod skills_page;

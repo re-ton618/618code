@@ -101,7 +101,9 @@ pub(super) fn act(model: &mut Model, now: Millis, act: Act, of_this_run: bool) -
             told(model, now, Message::TakenBack(id, message))
         }
         Act::SetUp { thread, setup } => set_up(model, now, own(model, thread)?, setup)?,
-        Act::PutLimitAway { thread } => told(model, now, Message::LimitPutAway(own(model, thread)?)),
+        Act::PutLimitAway { thread } => {
+            told(model, now, Message::LimitPutAway(own(model, thread)?))
+        }
         // It is where they want it then.
         Act::Archive { thread } if is_archived(model, thread) => Vec::new(),
         Act::Archive { thread } => told(model, now, Message::Archived(own(model, thread)?)),
@@ -166,13 +168,20 @@ fn is_archived(model: &Model, thread: u32) -> bool {
 
 /// The number of what the thread asks, if it still does. What an earlier run of
 /// the app called so was another thing.
-fn asked(model: &Model, id: ThreadId, request: u32, of_this_run: bool) -> Result<RequestId, String> {
+fn asked(
+    model: &Model,
+    id: ThreadId,
+    request: u32,
+    of_this_run: bool,
+) -> Result<RequestId, String> {
     if !of_this_run {
         return Err(ANOTHER_RUN.to_owned());
     }
     let request = RequestId(request);
     let is_asked = model.threads[&id].is_asked(request);
-    is_asked.then_some(request).ok_or_else(|| ANSWERED.to_owned())
+    is_asked
+        .then_some(request)
+        .ok_or_else(|| ANSWERED.to_owned())
 }
 
 fn queued(model: &Model, id: ThreadId, message: u32) -> Result<(), String> {
@@ -261,7 +270,10 @@ fn set_up(
     let others = before.profile != profile || before.agent != wanted.agent;
     if others {
         if let Some(agent) = stays_with(model, id, profile) {
-            return Err(format!("This thread has begun with {} and stays with it.", agent.name()));
+            return Err(format!(
+                "This thread has begun with {} and stays with it.",
+                agent.name()
+            ));
         }
         let of = model.settings.profile(profile);
         if of.is_none_or(|of| of.agent != wanted.agent) {

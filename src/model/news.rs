@@ -358,9 +358,8 @@ impl Model {
         let on_phones = phones::looked_at(self).collect();
         let before = std::mem::replace(&mut self.news.on_phones, on_phones);
         let on_phones = &self.news.on_phones;
-        let came_to = |id: &ThreadId| {
-            seen == Some(*id) || on_phones.contains(id) && !before.contains(id)
-        };
+        let came_to =
+            |id: &ThreadId| seen == Some(*id) || on_phones.contains(id) && !before.contains(id);
         let threads = &self.threads;
         let is_over = |id: &ThreadId, news: News| {
             let thread = threads.get(id).filter(|thread| can_be_told(thread));

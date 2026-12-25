@@ -293,9 +293,8 @@ impl Told {
             changes.extend(self.docs.is(&name.to_string(), fields(&*doc)));
             self.made.insert(name, doc);
         }
-        let is_gone = |name: &Name| {
-            !now.contains_key(name) && (!quietly || matches!(name, Name::Thread(_)))
-        };
+        let is_gone =
+            |name: &Name| !now.contains_key(name) && (!quietly || matches!(name, Name::Thread(_)));
         let known = self.made.len();
         self.made.retain(|name, _| !is_gone(name));
         if self.made.len() < known {
@@ -359,7 +358,7 @@ impl Open {
         for (id, entry) in new((from, known)) {
             let text = match &entry.kind {
                 EntryKind::Assistant { text, .. } | EntryKind::Thinking { text, .. } => {
-                    Some(text).filter(|_| entry.kind.grows())
+                    entry.kind.grows().then_some(text)
                 }
                 _ => None,
             };
@@ -437,7 +436,11 @@ fn threads(model: &Model) -> impl Iterator<Item = &Thread> {
     let own = model.threads.values().filter(|of| of.parent.is_none());
     let mut archived: Vec<_> = own.filter(|of| of.archived).collect();
     archived.sort_by_key(|of| Reverse(of.aside_at));
-    let archived: BTreeSet<_> = archived.iter().take(MOST_ARCHIVED).map(|of| of.id).collect();
+    let archived: BTreeSet<_> = archived
+        .iter()
+        .take(MOST_ARCHIVED)
+        .map(|of| of.id)
+        .collect();
     model.threads.values().filter(move |of| {
         let own = match of.works_for() {
             _ if of.is_side_questions() => None,

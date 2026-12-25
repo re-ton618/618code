@@ -149,12 +149,20 @@ fn the_command_tells_the_user_a_code_and_who_comes_by_it_is_kept() {
     desk.tells(Event::Paired(PHONE, "Pocket".into()));
     desk.tells(Event::Came(PHONE));
     let orders = desk.orders();
-    let lets_in = |order: &Order| matches!(order, Order::Open { phones, .. } if phones[..] == [PHONE]);
+    let lets_in =
+        |order: &Order| matches!(order, Order::Open { phones, .. } if phones[..] == [PHONE]);
     assert!(orders.iter().any(lets_in));
-    assert!(orders.iter().any(|order| matches!(order, Order::Tell(PHONE, ToPhone::Whole))));
+    assert!(
+        orders
+            .iter()
+            .any(|order| matches!(order, Order::Tell(PHONE, ToPhone::Whole)))
+    );
     seconds(&mut desk.app, 1);
     let kept = desk.storage.entries()[PHONES_KEY].clone();
-    assert!(kept.contains("Pocket") && kept.contains(&String::from(PHONE)), "{kept}");
+    assert!(
+        kept.contains("Pocket") && kept.contains(&String::from(PHONE)),
+        "{kept}"
+    );
     let fake = desk.fake.clone();
     desk.app
         .wait_until("it is held", SOON, |_| fake.keeps_awake())
@@ -178,7 +186,11 @@ fn a_phone_is_told_of_a_stream_once_a_second_and_at_once_of_what_it_did() {
         _ => 0,
     });
     let grew = grew.sum::<usize>();
-    assert!((4..=6).contains(&grew) && told.len() <= 2 * grew, "{grew} of {}", told.len());
+    assert!(
+        (4..=6).contains(&grew) && told.len() <= 2 * grew,
+        "{grew} of {}",
+        told.len()
+    );
 
     let act = |number| ToComputer::Do {
         number,
@@ -195,7 +207,10 @@ fn a_phone_is_told_of_a_stream_once_a_second_and_at_once_of_what_it_did() {
         let told = desk.told();
         assert!(matches!(
             told.last(),
-            Some(ToPhone::Done { number: 8, came: Ok(None) })
+            Some(ToPhone::Done {
+                number: 8,
+                came: Ok(None)
+            })
         ));
     }
     // At rest nothing goes over.
@@ -229,4 +244,41 @@ fn a_phone_gets_an_entry_whole_the_names_of_files_and_pictures_and_no_other_file
     let small = image::load_from_memory(&small).unwrap();
     assert_eq!((small.width(), small.height()), (100, 67));
     assert_eq!(asks("a"), Err("not a picture".to_owned()));
+}
+
+#[test]
+fn a_phone_that_the_user_removes_hears_that_first_and_then_nothing() {
+    let mut desk = Desk::paired("line-removed", RESTING);
+    seconds(&mut desk.app, 1);
+    desk.orders();
+    desk.app.press("label:Pocket is connected").unwrap();
+    desk.app.press("label:Remove Pocket").unwrap();
+    desk.app.press("label:Remove Pocket?").unwrap();
+    // The panel shows a code for the next one, until it closes.
+    desk.app.press("label:Pair a phone").unwrap();
+    seconds(&mut desk.app, 1);
+    let orders = desk.orders();
+    assert!(
+        matches!(
+            &orders[..],
+            [
+                Order::Tell(PHONE, ToPhone::Unpaired),
+                Order::Close,
+                Order::Open { phones, .. },
+                Order::Show(Some(_)),
+                Order::Close,
+            ] if phones.is_empty()
+        ),
+        "{orders:?}"
+    );
+    send(&mut desk.app, &desk.fake, AUDIO, "Go on");
+    let muted = true;
+    let what = Act::Mute {
+        thread: RESTING,
+        muted,
+    };
+    let (number, run) = (1, 0);
+    desk.says(ToComputer::Do { number, run, what });
+    seconds(&mut desk.app, 5);
+    assert!(desk.orders().is_empty());
 }

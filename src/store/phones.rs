@@ -17,6 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::Store;
 use crate::agent::Millis;
 use crate::files::names::Names;
+use crate::git;
 use crate::instance::Call;
 use crate::instance::said::{Pairing, Refusal, Why};
 use crate::model::phones::tells::Telling;
@@ -28,7 +29,6 @@ use crate::remote::link::computer::{Event, Order as LineOrder};
 use crate::remote::link::{Carrier, Line, this_computer};
 use crate::remote::pairing::{Key, Phone, Secret, called};
 use crate::remote::wire::{Entry, ToComputer, ToPhone, Want};
-use crate::git;
 
 /// The least time between two looks at what is new for a phone: while the user
 /// looks at it, while they do not, and for a while after they did something.
@@ -92,8 +92,7 @@ impl Store {
         let store = *self;
         let Some(data) = data_dir() else {
             // Without one a phone would not know this computer again.
-            let why = "618code has no folder for its data, so no phone can come in.";
-            return self.phones_told(PhoneMessage::Opened(Err(why.into())));
+            return log::error!("618code: there is no folder for its data: no phone can come in");
         };
         let from_phones = data.join(FROM_PHONES);
         drop(blocking(move || tidy(&from_phones)));
@@ -173,7 +172,7 @@ impl Store {
     /// there.
     pub(super) fn ask_code(&self, call: Call) {
         let refusal = if !self.peek(|model| model.settings.phones.on) {
-            Some("Phones are turned off in Settings, Phone.")
+            Some("Phone access is turned off in Settings, Phone.")
         } else if self.phones.with(|phones| phones.is_none()) {
             Some("618code has no folder for its data, so no phone can come in.")
         } else {
@@ -300,7 +299,9 @@ impl Store {
                 if self.peek(is_own) == Some(true) {
                     self.dispatch(Message::Threads(ThreadMessage::Shown(thread)));
                 }
-                self.with_phones(|of| self.peek(|model| of.telling.open(phone, model, thread, has)));
+                self.with_phones(|of| {
+                    self.peek(|model| of.telling.open(phone, model, thread, has))
+                });
                 self.tell_news(phone);
             }
             ToComputer::Earlier { thread } => {
@@ -387,7 +388,8 @@ impl Store {
         };
         let store = *self;
         let wait = Duration::from_millis((next - now).unsigned_abs());
-        self.owner.run(|| set_timeout(wait, move || store.look_for_phones(next)));
+        self.owner
+            .run(|| set_timeout(wait, move || store.look_for_phones(next)));
     }
 
     /// Tells those phones whose time it is. What is new for the others is looked
@@ -485,7 +487,10 @@ impl Store {
             let is = |(of, at, _): &&(SharedString, Millis, Arc<Names>)| {
                 *of == folder && now - at < NAMES_KEEP
             };
-            of.names.as_ref().filter(is).map(|(.., names)| names.clone())
+            of.names
+                .as_ref()
+                .filter(is)
+                .map(|(.., names)| names.clone())
         });
         let known = known.flatten();
         self.owner.run(|| {
@@ -507,9 +512,8 @@ impl Store {
                 let found = match found.await {
                     Ok((found, names)) => {
                         store.with_phones(|of| {
-                            let is_new = |(.., known): &(_, _, Arc<Names>)| {
-                                !Arc::ptr_eq(known, &names)
-                            };
+                            let is_new =
+                                |(.., known): &(_, _, Arc<Names>)| !Arc::ptr_eq(known, &names);
                             if of.names.as_ref().is_none_or(is_new) {
                                 of.names = Some((folder, now, names));
                             }
