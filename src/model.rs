@@ -368,7 +368,8 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
         Message::Unkept(message) => unkept::update(model, message),
-        Message::Phones(_) | Message::Computer(_) => Reach::Nothing.into(),
+        Message::Phones(message) => phones::update(model, message),
+        Message::Computer(_) => Reach::Nothing.into(),
     };
     for mind in [trust::mind, voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {

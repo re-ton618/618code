@@ -10,6 +10,7 @@ mod keyboard;
 mod menus;
 mod panel;
 mod popup;
+mod qr;
 mod rows;
 mod scrollbar;
 mod slider;
@@ -25,6 +26,7 @@ pub(crate) use menus::{
 };
 pub(crate) use panel::window_panel;
 pub(crate) use popup::{Popup, anchored_popup, bar_popup};
+pub(crate) use qr::qr;
 pub(crate) use rows::{
     ROW_HEIGHT, SECTION_TITLE_HEIGHT, accent_button, button, cells, choice, edged,
     label_column_row, label_column_row_of, section_title,

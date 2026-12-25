@@ -294,6 +294,27 @@ pub(crate) struct Capri {
     pub(crate) tells: bool,
 }
 
+/// How the user's phones reach the app ([`super::phones`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Phones {
+    /// Those that are paired may come in, and one more may be.
+    pub(crate) on: bool,
+    /// The computer does not go to sleep while one is paired.
+    pub(crate) awake: bool,
+    /// The address of the user's own relay; empty for the public ones.
+    pub(crate) relay: SharedString,
+}
+
+impl Default for Phones {
+    fn default() -> Self {
+        Self {
+            on: true,
+            awake: true,
+            relay: SharedString::default(),
+        }
+    }
+}
+
 /// What tells the user what is new in the threads ([`super::news`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -371,6 +392,7 @@ pub(crate) struct Settings {
     pub(crate) figures: Figures,
     /// What the bar under the workspace has.
     pub(crate) bar: Bar,
+    pub(crate) phones: Phones,
 }
 
 impl Default for Settings {
@@ -403,6 +425,7 @@ impl Default for Settings {
             titles: true,
             figures: Figures::default(),
             bar: Bar::default(),
+            phones: Phones::default(),
         }
     }
 }
@@ -460,6 +483,11 @@ pub(crate) enum Message {
     BarChanged(bar::Change),
     /// Capri is to tell of finished threads by herself, or not.
     CapriTellsChosen(bool),
+    /// Phones may come in, or not.
+    PhonesTurned(bool),
+    PhonesAwakeChosen(bool),
+    /// The relay at this address, or the public ones for none.
+    PhonesRelayChosen(SharedString),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -584,6 +612,18 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::BarChanged(change) => return bar::update(settings, change),
         Message::CapriTellsChosen(tells) => {
             settings.capri.tells = tells;
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesTurned(on) => {
+            settings.phones.on = on;
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesAwakeChosen(awake) => {
+            settings.phones.awake = awake;
+            vec![Effect::SaveSettings]
+        }
+        Message::PhonesRelayChosen(relay) => {
+            settings.phones.relay = relay;
             vec![Effect::SaveSettings]
         }
     };
