@@ -245,7 +245,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 None => {
                     let done = acts::act(model, now, act, of_this_run);
                     let (came, effects) = match done {
-                        Ok((began, effects)) => (Ok(began.map(|id| id.0)), effects),
+                        Ok((began, effects)) => (Ok(began), effects),
                         Err(why) => (Err(why), Vec::new()),
                     };
                     let done = model.phones.own.done.entry(phone).or_default();

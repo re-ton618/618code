@@ -110,7 +110,8 @@ pub(crate) enum ToPhone {
     Whole,
     Said(Said),
     /// What came of [`ToComputer::Do`], once all it changed was told: the number
-    /// of the thread it began, if it began one, or why it was not done.
+    /// of the thread it began or of the folder it added, if it did, or why it was
+    /// not done.
     Done {
         number: u64,
         came: Result<Option<u32>, String>,
@@ -276,6 +277,11 @@ pub(crate) enum Act {
     ReadAgain {
         thread: u32,
     },
+    /// This folder of the computer's is to be in the list
+    /// ([`Folders::folder`]). What came of it is its number there.
+    AddFolder {
+        path: String,
+    },
     /// Something that this app does not know yet.
     Unknown,
 }
@@ -326,4 +332,29 @@ pub(crate) enum Want {
     /// The names of files in the folder of the project that fit what is typed
     /// after an `@`, as a list of paths in JSON.
     Names { project: u32, typed: String },
+    /// The folders of the computer that fit a path as far as it is typed, as
+    /// [`Folders`] in JSON.
+    Folders { typed: String },
+}
+
+/// The answer to [`Want::Folders`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Folders {
+    /// The one that is typed, from the root on, where there is one.
+    pub(crate) folder: Option<String>,
+    /// Those that fit in the folder that the path leads to so far.
+    pub(crate) found: Vec<Folder>,
+    /// How many more there are.
+    pub(crate) more: u32,
+    /// Why that folder cannot be looked into.
+    pub(crate) why: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Folder {
+    pub(crate) name: String,
+    /// What is checked out there, of a git repository.
+    #[serde(default)]
+    pub(crate) branch: Option<String>,
 }

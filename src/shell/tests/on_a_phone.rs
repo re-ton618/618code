@@ -218,7 +218,7 @@ fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
 }
 
 /// A document the computer tells.
-fn is(name: &str, set: Value) -> ToPhone {
+pub(super) fn is(name: &str, set: Value) -> ToPhone {
     ToPhone::Is(vec![Change {
         name: name.to_owned(),
         set: fields(&set),

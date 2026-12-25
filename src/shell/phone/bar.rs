@@ -53,7 +53,11 @@ pub(in crate::shell) fn back_cell() -> ButtonElement {
     leading(Icon::ChevronLeft, "Back", move || to_list(here))
 }
 
-fn leading(icon: Icon, label: &'static str, on_press: impl Fn() + 'static) -> ButtonElement {
+pub(super) fn leading(
+    icon: Icon,
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
     square(icon, label, on_press)
         .border_r_1()
         .border_color(move || theme().border)

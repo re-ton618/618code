@@ -386,7 +386,7 @@ pub(crate) struct Far {
 
 /// The other end of the line from a phone to its computer.
 struct ToComputer {
-    _orders: UnboundedReceiver<link::phone::Order>,
+    orders: UnboundedReceiver<link::phone::Order>,
     tells: UnboundedSender<link::phone::Event>,
 }
 
@@ -575,7 +575,7 @@ impl Carrier for Fake {
         let (orders, told) = unbounded_channel();
         let (tells, events) = unbounded_channel::<link::phone::Event>();
         *self.to_computer.lock().unwrap() = Some(ToComputer {
-            _orders: told,
+            orders: told,
             tells,
         });
         link::Line { orders, events }
@@ -791,6 +791,13 @@ impl Fake {
     pub(crate) fn computer_tells(&self, event: link::phone::Event) {
         let line = self.to_computer.lock().unwrap();
         line.as_ref().unwrap().tells.send(event).unwrap();
+    }
+
+    /// What the line of the phone this is on was told since.
+    pub(crate) fn computer_is_told(&self) -> Vec<link::phone::Order> {
+        let mut line = self.to_computer.lock().unwrap();
+        let orders = &mut line.as_mut().unwrap().orders;
+        std::iter::from_fn(|| orders.try_recv().ok()).collect()
     }
 
     /// The last process says this.

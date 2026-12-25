@@ -10,6 +10,9 @@
 
 mod again;
 mod came;
+mod folder;
+
+pub(crate) use folder::adds_folder;
 
 use std::collections::BTreeMap;
 
@@ -76,6 +79,9 @@ pub(crate) struct OnItsWay {
     entry: Option<EntryId>,
     #[serde(skip)]
     queued: Option<u32>,
+    /// The thread that is to work in the folder it adds.
+    #[serde(skip)]
+    works_there: Option<ThreadId>,
 }
 
 impl Readable for OnItsWay {
@@ -109,7 +115,7 @@ impl Act {
     /// The thread it is for; 0 where it is for none that is there.
     fn thread(&self) -> ThreadId {
         ThreadId(match self {
-            Self::Start { .. } | Self::Unknown => 0,
+            Self::Start { .. } | Self::AddFolder { .. } | Self::Unknown => 0,
             Act::Send { thread, .. }
             | Self::Stop { thread }
             | Self::Decide { thread, .. }
@@ -156,6 +162,7 @@ impl OnItsWay {
             | Act::SteerQueued { .. }
             | Act::TakeBack { .. }
             | Act::TypedAgain { .. }
+            | Act::AddFolder { .. }
             | Act::Unknown => {}
         }
     }
@@ -453,6 +460,7 @@ impl Model {
             tries: 0,
             entry: None,
             queued: None,
+            works_there: None,
         };
         let id = act.thread();
         // That is not of the user's doing.

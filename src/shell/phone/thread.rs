@@ -17,7 +17,7 @@ use nsh_core::prelude::*;
 use super::bar::{State, back_cell, bar, icon_cell, next_cell, state};
 use super::menu::{self, row};
 use super::rows::tells;
-use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, setup};
+use super::{BAR_TEXT_MOST, PADDING, SMALL_SIZE, TEXT_SIZE, composer, limit, setup};
 use crate::format;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, Status, ThreadId, select, spending, subagents, turns};
@@ -163,6 +163,7 @@ fn rows(here: Here, thread: ThreadId) -> View {
         })
         .child(menu::thread_rows(here, thread))
         .child(setup::rows(thread))
+        .child(limit::of_thread(thread))
         .child(told("Context", context))
         .child(told("Cost", cost))
         .child(told("Subagents at work", |model, thread| {

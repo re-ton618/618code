@@ -20,7 +20,7 @@ use crate::agent::{
 use crate::agents::with_files;
 use crate::model::aside::{self, Aside, Message as AsideMessage};
 use crate::model::phones::{self, tells::Telling};
-use crate::model::projects::ProjectId;
+use crate::model::projects::{Message as ProjectMessage, ProjectId, Purpose};
 use crate::model::saved::Work;
 use crate::model::settings::Settings;
 use crate::model::steering::Way as Sent;
@@ -279,6 +279,17 @@ impl Both {
             "what is on its way".into(),
             &acts.collect::<Vec<_>>(),
             &[(); 0],
+        )?;
+        let folders = |of: &Model| {
+            let projects = of.projects.iter();
+            projects
+                .map(|of| (of.id, of.folder.clone()))
+                .collect::<Vec<_>>()
+        };
+        same(
+            "the folders".into(),
+            &folders(&self.phone),
+            &folders(&self.desk),
         )?;
         let is_told = |of: &&Thread| {
             of.parent.is_none() && (of.begun() || of.status.in_turn() || !of.queue.is_empty())

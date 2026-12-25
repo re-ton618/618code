@@ -167,7 +167,7 @@ pub(crate) fn section_title(label: impl Into<SharedString>) -> View {
                 // A name of the user's own gives way to the cells after it.
                 .flex_shrink(1.0)
                 .min_w(px(0.0))
-                .px(px(CELL_PADDING))
+                .px(px(phone::size(CELL_PADDING, phone::PADDING)))
                 .justify_center()
                 .child(tag(label.to_uppercase())),
         )

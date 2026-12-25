@@ -76,6 +76,9 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             reach: Reach::Nothing,
             effects: vec![Effect::ChooseFolder(purpose)],
         },
+        Message::Chosen(folder, Purpose::Thread(thread)) if model.computer.is_some() => {
+            model.add_folder_there(now, &folder, thread)
+        }
         Message::Chosen(folder, purpose) => {
             let known = model.projects.iter().find(|of| of.folder == *folder);
             let id = match known {

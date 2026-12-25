@@ -6,6 +6,7 @@ use crate::model::conversation::Conversation;
 use crate::model::tabs::{Kind, Message as TabMessage};
 use crate::model::thread::{Draft, Known, Status, Thread, UNTITLED};
 use crate::model::{Effect, Millis, Model, ThreadId};
+use crate::remote::wire::Act;
 
 impl Model {
     /// A file of a message is on the computer, or could not be put there.
@@ -58,6 +59,9 @@ impl Model {
         let act = does.acts.remove(at);
         let id = act.thread();
         of.unkept = true;
+        if let Act::AddFolder { .. } = act.act {
+            return self.folder_came(act.works_there, came);
+        }
         let why = match (came, act.begins) {
             (Ok(Some(begun)), Some(_)) => return self.begun_there(now, id, ThreadId(begun)),
             (Ok(_), _) => return self.make_anew(now, id, false),

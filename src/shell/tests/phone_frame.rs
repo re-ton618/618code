@@ -3,18 +3,23 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use nsh_core::MountItem;
 use nsh_core::prelude::*;
 use nsh_testing::Headless;
+use serde_json::json;
 
-use super::on_a_phone::phone;
+use super::on_a_phone::{is, phone};
 use super::{bounds, count, gone, seconds};
 use crate::agent::{ApprovalRequest, Event, RequestId, Tool};
 use crate::model::computer::{Line, Pairing, State};
 use crate::model::{Model, Status, ThreadId};
 use crate::remote::link::Way;
+use crate::remote::link::phone::{Event as LineEvent, Order};
 use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
+use crate::remote::wire::{Act, Folder, Folders, ToComputer, ToPhone, Want};
+use crate::testing::Fake;
 
 const LOGIN: &str = "Fix login";
 const CHART: &str = "Chart axis";
@@ -100,6 +105,100 @@ fn a_command_is_allowed_from_the_list_only_where_its_end_shows() {
     let app = list(|model| asks(model, 300));
     assert_eq!(count(&app, "label:Allow once"), 1);
     assert_eq!(count(&app, "text:/^This is too long to show here/"), 1);
+}
+
+#[test]
+fn the_limit_of_a_threads_model_is_in_its_menu_and_leads_to_all_of_them() {
+    let mut app = phone("thread-1", Arc::default(), there);
+    app.wait_for("label:Message").unwrap();
+    app.press("label:What to do with it").unwrap();
+    app.press("label:/^Limit: Anthropic 62% . 5 hours . 1h left/")
+        .unwrap();
+    app.wait_for("text:ANTHROPIC").unwrap();
+    app.wait_for("text:87%").unwrap();
+    app.back().unwrap();
+    gone(&mut app, "text:ANTHROPIC");
+    app.wait_for("label:Message").unwrap();
+    app.back().unwrap();
+    app.press("label:Settings").unwrap();
+    app.press("label:/^Usage limits: OpenAI 87%/").unwrap();
+    app.wait_for("text:ANTHROPIC").unwrap();
+    app.press("label:Back >> nth=1").unwrap();
+    gone(&mut app, "text:ANTHROPIC");
+    app.wait_for("text:Direct, 23 ms").unwrap();
+}
+
+/// The first of what the phone tells its line that `read` knows.
+fn told<T>(app: &mut Headless, fake: &Fake, read: impl Fn(Order) -> Option<T>) -> T {
+    for _ in 0..100 {
+        if let Some(told) = fake.computer_is_told().into_iter().find_map(&read) {
+            return told;
+        }
+        app.run_for(Duration::from_millis(20)).unwrap();
+    }
+    panic!("it is not told");
+}
+
+#[test]
+fn a_folder_that_is_in_no_list_is_gone_to_and_added_for_the_new_thread() {
+    let fake = Arc::<Fake>::default();
+    let mut app = phone("agents", fake.clone(), there);
+    app.wait_for("label:New thread").unwrap();
+    app.press("label:New thread").unwrap();
+    app.press("label:/^Folder: /").unwrap();
+    app.press("label:Another folder\u{2026}").unwrap();
+    let gives = |app: &mut Headless, asked: &str, folder: &str, found: &[&str]| {
+        let (number, want) = told(app, &fake, |order| match order {
+            Order::Ask(number, want) => Some((number, want)),
+            _ => None,
+        });
+        let typed = asked.to_owned();
+        assert_eq!(want, Want::Folders { typed });
+        let found = found.iter().map(|name| Folder {
+            name: (*name).to_owned(),
+            branch: Some("main".to_owned()),
+        });
+        let folders = Folders {
+            folder: Some(folder.to_owned()),
+            found: found.collect(),
+            ..Folders::default()
+        };
+        let given = serde_json::to_vec(&folders).unwrap();
+        fake.computer_tells(LineEvent::Given(number, Ok(given)));
+    };
+    // It begins where the last one was added.
+    gives(&mut app, "/nowhere/", "/nowhere", &["orchard"]);
+    app.wait_for("label:Add nowhere").unwrap();
+    app.press("label:orchard: main").unwrap();
+    // What was told is of the folder before.
+    assert_eq!(count(&app, "label:Add nowhere"), 0);
+    gives(&mut app, "/nowhere/orchard/", "/nowhere/orchard", &[]);
+    let adds = |app: &mut Headless| {
+        app.wait_for("label:Add orchard").unwrap();
+        app.press("label:Add orchard").unwrap();
+        app.wait_for("text:Adding it\u{2026}").unwrap();
+        told(app, &fake, |order| match order {
+            Order::Tell(ToComputer::Do { number, what, .. }) => Some((number, what)),
+            _ => None,
+        })
+    };
+    let (number, what) = adds(&mut app);
+    let path = "/nowhere/orchard".to_owned();
+    assert_eq!(what, Act::AddFolder { path });
+    let came = Err("There is no folder there.".to_owned());
+    fake.computer_tells(LineEvent::Told(ToPhone::Done { number, came }));
+    app.wait_for("text:There is no folder there.").unwrap();
+
+    let (number, _) = adds(&mut app);
+    gone(&mut app, "text:There is no folder there.");
+    let project = is("project/9", json!({ "folder": "/nowhere/orchard" }));
+    fake.computer_tells(LineEvent::Told(project));
+    let came = Ok(Some(9));
+    fake.computer_tells(LineEvent::Told(ToPhone::Done { number, came }));
+    gone(&mut app, "label:Path of the folder");
+    let of = "label:orchard";
+    app.wait_for(of).unwrap();
+    assert!(app.screen().selected(of).unwrap());
 }
 
 #[test]
