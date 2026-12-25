@@ -235,10 +235,15 @@ impl Both {
                 self.deliver_beside();
             }
             186..189 => self.breaks(),
-            189..198 => self.comes(),
+            189..197 => self.comes(),
+            197 if self.dice.one_in(3) => {
+                let by = self.dice.one_of(&[60_000, -3_600_000]).unwrap();
+                self.desk_clock_set(by);
+            }
+            197 => {}
             198 => self.desk_starts_anew(),
             _ if self.dice.one_in(3) => {
-                // Its clock is set.
+                // The phone's clock is set.
                 let by = self.dice.one_of(&[60_000, -3_600_000]).unwrap();
                 self.behind -= by;
                 self.at_phone(ModelMessage::ClockSet(by));

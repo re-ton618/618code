@@ -156,6 +156,25 @@ impl Telling {
         vec![hello, ToPhone::Is(all), ToPhone::Whole]
     }
 
+    /// The system's clock was set anew, by which all times were told: all of it is
+    /// told once more, and the thread that is open from nothing.
+    pub(crate) fn clock_set(
+        &mut self,
+        phone: Key,
+        name: String,
+        model: &Model,
+        epoch: Millis,
+        clock: Millis,
+    ) -> Vec<ToPhone> {
+        let open = self.phones.get_mut(&phone);
+        let open = open.and_then(|told| told.open.take());
+        let all = self.came(phone, name, model, epoch, clock);
+        if let Some(told) = self.phones.get_mut(&phone) {
+            told.open = open.map(|open| Open { has: None, ..open });
+        }
+        all
+    }
+
     /// It is not any more: nothing is told.
     pub(crate) fn left(&mut self, phone: Key) {
         self.phones.remove(&phone);

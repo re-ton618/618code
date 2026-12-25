@@ -8,6 +8,7 @@ use nsh_testing::{Headless, MemoryStorage};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::agents::{AUDIO, FRAME, chunk, draws_nothing_but_its_entry, result, send};
+use super::clock::{BEGAN, HOUR, set};
 use super::{SOON, seconds, start_with};
 use crate::agent::ThreadId;
 use crate::instance::said::{Answer, Pairing, Request, Why};
@@ -293,6 +294,25 @@ fn a_phone_gets_the_picture_an_answer_had_though_the_file_is_another_by_now() {
         let given = image::load_from_memory(&given.unwrap()).unwrap();
         assert_eq!(given.width(), width, "{entry}");
     }
+}
+
+#[test]
+fn a_phone_that_is_there_goes_by_the_clock_as_it_is_set_and_keeps_its_thread() {
+    let mut desk = Desk::paired("line-clock", RESTING);
+    seconds(&mut desk.app, 2);
+    desk.orders();
+    let back = BEGAN - 2 * HOUR;
+    set(&mut desk.app, back);
+    seconds(&mut desk.app, 3);
+    let told = desk.told();
+    let clock = told.iter().find_map(|told| match told {
+        ToPhone::Hello { clock, .. } => *clock,
+        _ => None,
+    });
+    let late = clock.expect("it is told") - (back * 1_000) as i64;
+    assert!((0..5_000).contains(&late), "{late}");
+    let is_said = |told: &ToPhone| matches!(told, ToPhone::Said(said) if said.anew);
+    assert!(told.iter().any(is_said));
 }
 
 #[test]

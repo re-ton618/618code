@@ -147,7 +147,7 @@ fn run_of(of: &Fields) -> Option<u64> {
 
 /// From how much on two clocks are not the same: less may be how long the line
 /// took to tell.
-const CLOCKS_DIFFER: Millis = 10_000;
+pub(crate) const CLOCKS_DIFFER: Millis = 10_000;
 
 /// What a phone keeps for its next run, beside the documents, with the run they
 /// are of, and the drafts.

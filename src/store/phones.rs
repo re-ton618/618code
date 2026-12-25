@@ -280,6 +280,20 @@ impl Store {
         }
     }
 
+    /// The system's clock was set anew: the phones that are there go by it.
+    pub(super) fn tell_phones_the_clock(&self) {
+        let epoch = untracked(|| self.epoch.get());
+        for phone in self.peek(|model| model.phones.there.keys().copied().collect::<Vec<_>>()) {
+            let told = self.with_phones(|of| {
+                self.peek(|model| {
+                    of.telling
+                        .clock_set(phone, this_computer(), model, epoch, Self::epoch())
+                })
+            });
+            self.tell_phone(phone, told.unwrap_or_default());
+        }
+    }
+
     /// What was on its way as the user removed the phone is not heard.
     fn may_come(&self, key: Key) -> bool {
         let may = |of: &mut Phones| of.may_come.any && of.may_come.paired.contains(&key);
