@@ -192,6 +192,8 @@ pub(crate) enum Heard {
     Way(Way),
     Found(Place),
     Left(String),
+    /// It was let go of, and is looked for as the user is back.
+    Rests,
     Refused,
     Told(ToPhone),
     /// What came of [`Order::Put`]: where the file is there.
@@ -583,6 +585,14 @@ impl Model {
                 };
                 let why = why.into();
                 of.line = Line::Away { since, why };
+                of.starts_over();
+                Vec::new()
+            }
+            Heard::Rests => {
+                if !of.is_there() {
+                    return Reach::Nothing.into();
+                }
+                of.line = Line::Looking;
                 of.starts_over();
                 Vec::new()
             }

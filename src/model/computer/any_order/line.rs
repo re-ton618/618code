@@ -177,7 +177,10 @@ impl Both {
                 Some(Heard::Whole(id, entry, Err("It is away.".into())))
             }
         });
-        let left = Heard::Left("Gone.".into());
+        let left = match self.dice.one_in(4) {
+            true => Heard::Rests,
+            false => Heard::Left("Gone.".into()),
+        };
         let heard = [left].into_iter().chain(beside).collect();
         self.hears(heard);
         if self.dice.one_in(2) {

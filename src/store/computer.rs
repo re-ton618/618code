@@ -145,7 +145,11 @@ impl Store {
                     .with(|of| std::mem::replace(&mut of.looks, computer.is_some()));
                 match computer {
                     Some(computer) => store.tell_line(LineOrder::Reach { computer, eager }),
-                    None if looked => store.tell_line(LineOrder::Rest),
+                    None if looked => {
+                        store.tell_line(LineOrder::Rest);
+                        let rests = ComputerMessage::Heard(vec![Heard::Rests]);
+                        store.dispatch(Message::Computer(rests));
+                    }
                     None => {}
                 }
             });

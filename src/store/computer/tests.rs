@@ -363,6 +363,35 @@ fn asked(orders: Vec<LineOrder>) -> Option<(u64, u32)> {
 }
 
 #[test]
+fn a_picture_is_asked_for_once_more_where_the_line_rested_before_it_came() {
+    let folder = Folder::new("phone-rests", &[("a", "")]);
+    let folder = Some(folder.to_path_buf());
+    let mut phone = Phone::start_in(MemoryStorage::new(None), folder);
+    phone.tells([Event::Paired(desk()), Event::Came]);
+    phone.tells(all());
+    phone.app.press("label:Open").unwrap();
+    phone.tells([says(&["One."], false)]);
+    let (number, _) = phone.asks();
+    let is = |phone: &mut Phone, state| {
+        let change = phone
+            .app
+            .set_environment("it changes", |of| of.lifecycle = state);
+        change.unwrap();
+    };
+    is(&mut phone, Lifecycle::Background);
+    phone.app.run_for(RESTS).unwrap();
+    assert!(matches!(phone.orders()[..], [.., LineOrder::Rest]));
+    phone.tells([Event::Given(number, Err("It was lost.".to_owned()))]);
+    is(&mut phone, Lifecycle::Active);
+    phone.app.wait_for("text:picture 0: looks").unwrap();
+    phone.tells([Event::Came]);
+    phone.tells(all());
+    let (number, _) = phone.asks();
+    phone.tells([Event::Given(number, Ok(png(4)))]);
+    phone.app.wait_for("text:picture 0: 4 x 3").unwrap();
+}
+
+#[test]
 fn a_picture_is_asked_for_as_the_line_is_there_and_never_again() {
     let folder = Folder::new("phone-pictures", &[("a", "")]);
     let storage = MemoryStorage::new(None);
