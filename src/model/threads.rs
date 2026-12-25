@@ -10,7 +10,7 @@ use super::steering::Way;
 use super::subagents::{self, Busy};
 use super::tabs::{Kind, Message as TabMessage};
 use super::thread::{Desk, Draft, Known, Setup, Thread};
-use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId, WindowId};
+use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, ThreadId, WindowId};
 use super::{aside, catalog, chat, commands, select};
 use crate::agent::{
     Ability, Agent, Command, Decision, Effort, Event, Limits, News, Order, Permission, Report,
@@ -110,6 +110,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
                 if let Some(parent) = &mut thread.parent {
                     parent.refused = None;
                 }
+                thread.draft_changed();
             }
             let mut effects = vec![Effect::SaveWork];
             effects.extend(model.draft_changed(now, target));
@@ -509,7 +510,7 @@ impl Model {
     pub(crate) fn can_send(&self, id: ThreadId) -> bool {
         self.threads.get(&id).is_some_and(|thread| {
             let draft = &thread.desk.draft;
-            let can = if thread.status == Status::AwaitsAnswer {
+            let can = if thread.asks().is_some() {
                 !draft.text.trim().is_empty()
             } else {
                 !draft.is_empty()
@@ -576,16 +577,13 @@ impl Model {
         thread.view.scroll = chat::Scroll::default();
         thread.hears(aside::News::Said);
         effects.push(Effect::SaveWork);
-        // What was asked in a turn that is to stop is answered no more.
-        let asks = thread.status == Status::AwaitsAnswer && !thread.stopping;
-        if thread.known != Known::Reading && asks {
+        let asks = thread.asks().map(|asked| asked.request);
+        if let Some(request) = asks.filter(|_| thread.known != Known::Reading) {
             // The files stay for the next message.
             let text = draft.message();
             thread.desk.draft.files.extend(draft.files);
-            if let Some(request) = thread.asks() {
-                thread.replied(request, text.clone());
-                effects.push(order(id, Command::Reply { request, text }));
-            }
+            thread.replied(request, text.clone());
+            effects.push(order(id, Command::Reply { request, text }));
         } else if steers {
             effects.extend(self.steer(now, id, draft));
         } else {

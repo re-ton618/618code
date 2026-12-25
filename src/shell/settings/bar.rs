@@ -50,7 +50,7 @@ pub(super) fn section() -> View {
                  it comes back to say why one could not start. Usage limits are only asked for \
                  while they are shown."
             ))
-        }))
+        }).border_b_1().border_color(move || theme().border))
 }
 
 /// What is to be known of an item beside its name.

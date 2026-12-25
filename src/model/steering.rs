@@ -327,15 +327,18 @@ fn can_steer(model: &Model, id: ThreadId) -> bool {
 // Selects.
 
 /// The ways a message to the thread can go while it works, the one of a mere
-/// Enter first; none where it does not work, or takes messages in a way of
-/// its own, nor for a command of the app's own, which is done at once.
+/// Enter first; none where it does not work, takes messages in a way of its
+/// own or is answered by one, nor for a command of the app's own, which is
+/// done at once.
 pub(crate) fn ways(model: &Model, id: ThreadId) -> Vec<Sending> {
     let of = model.threads.get(&id);
     let waits = !matches!(
         select::status(model, id),
         Status::Running | Status::AwaitsApproval
     );
-    let own = |thread: &&Thread| thread.parent.is_none() || thread.is_side_questions();
+    let own = |thread: &&Thread| {
+        (thread.parent.is_none() || thread.is_side_questions()) && thread.asks().is_none()
+    };
     let Some(thread) = of.filter(own).filter(|_| !waits) else {
         return Vec::new();
     };

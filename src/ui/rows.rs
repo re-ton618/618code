@@ -15,7 +15,7 @@ const LABEL_COLUMN_WIDTH: f32 = 78.0;
 const CELL_PADDING: f32 = 10.0;
 const CELL_TEXT_SIZE: f32 = 11.0;
 /// A section title: 28 and its bottom line, as column titles are.
-const SECTION_TITLE_HEIGHT: f32 = 29.0;
+pub(crate) const SECTION_TITLE_HEIGHT: f32 = 29.0;
 
 /// A flat, borderless text cell of a row, in the text color.
 pub(crate) fn button(
@@ -40,8 +40,9 @@ pub(crate) fn accent_button(
 }
 
 /// One of a row of equal cells that choose one of a few, with its left
-/// edge: the chosen one in the accent on a tint of it, the rest muted. It
-/// tells the whole of its name on hover, as that may be cut.
+/// edge: the chosen one in the accent on a tint of it, the rest muted. A
+/// name that is longer than its cell is cut, and the cell tells the whole of
+/// it on hover.
 pub(crate) fn choice(
     label: impl Into<SharedString>,
     chosen: impl Fn() -> bool + Copy + 'static,
@@ -54,6 +55,8 @@ pub(crate) fn choice(
         }
     };
     let says = said(label.clone())
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
         .text_color(color(|| theme().muted_foreground))
         .group_hover(move |s| s.text_color(color(|| theme().foreground)));
     edged(cell(label.clone(), says, on_press))
@@ -107,6 +110,12 @@ pub(crate) fn cells(cells: impl Iterator<Item = ButtonElement>) -> AnyElement {
 /// the cells the caller adds, each with its left edge, filling the rest.
 /// Rows of a scrolling page each own the line under them.
 pub(crate) fn label_column_row(name: &'static str) -> View {
+    label_column_row_of(name, LABEL_COLUMN_WIDTH)
+}
+
+/// The same with a column at least `column` wide, for a page with longer
+/// names: all of its rows have it, and their cells begin in line.
+pub(crate) fn label_column_row_of(name: &'static str, column: f32) -> View {
     view()
         .w_full()
         .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
@@ -116,7 +125,7 @@ pub(crate) fn label_column_row(name: &'static str) -> View {
         .border_color(move || theme().border)
         .child(
             view()
-                .min_w(px(LABEL_COLUMN_WIDTH))
+                .min_w(px(column))
                 .h_full()
                 .flex_shrink_0()
                 .px(px(CELL_PADDING))

@@ -243,8 +243,7 @@ pub(crate) enum Effect {
     LookBeforeEnd(TerminalId),
     /// Ends it, and all that runs in it.
     EndTerminal(TerminalId),
-    /// The window shows a terminal, which has the keyboard, or none any more.
-    EnterTerminal(WindowId),
+    /// The window shows a terminal no more, which had the keyboard.
     LeaveTerminal(WindowId),
     /// Reads what the agents used from the files they keep.
     ReadUsage,

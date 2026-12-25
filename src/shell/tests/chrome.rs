@@ -155,6 +155,116 @@ fn the_usage_popup_tells_every_limit_and_when_it_starts_over() {
     gone(&mut app, "text:Resets in 39m");
 }
 
+/// The app in which a provider tells of this many limits.
+fn limited(limits: u32) -> Headless {
+    let limits: Vec<_> = (0..limits)
+        .map(|at| json!({ "label": format!("Limit {at}"), "amount": { "usedFraction": 0.5 } }))
+        .collect();
+    let fake = Arc::<Fake>::default();
+    let printed = json!({ "reports": [{ "provider": "anthropic", "limits": limits }] });
+    let mut prints = fake.prints.lock().unwrap();
+    prints.insert("usage --json".to_owned(), printed.to_string());
+    drop(prints);
+    start_on(MemoryStorage::new(None), fake, false)
+}
+
+#[test]
+fn a_popup_of_the_bar_ends_with_it_and_scrolls_where_the_window_is_low() {
+    let mut app = limited(14);
+    let bar = |app: &Headless| bounds(app, "label:Bottom bar");
+    for (width, height) in [(1440.0, 900.0), (700.0, 500.0), (560.0, 360.0)] {
+        app.set_viewport(size(px(width), px(height))).unwrap();
+        seconds(&mut app, 1);
+        app.press("label:Usage limits").unwrap();
+        app.wait_for("text:Limit 0").unwrap();
+        seconds(&mut app, 1);
+        // As wide as the popup inside its line.
+        let (first, last) = (bounds(&app, "text:ANTHROPIC"), "text:Limit 13");
+        assert!(first.origin.y.0 >= 8.0, "{width}: {first:?}");
+        let (_, end) = across(&app, "label:Anthropic");
+        let (_, bar_end) = across(&app, "label:Bottom bar");
+        assert_eq!(end + 1.0, bar_end, "{width}");
+        if height < 900.0 {
+            // The rest is there, further down.
+            let hidden = bounds(&app, last);
+            let under = hidden.origin.y.0 + hidden.size.height.0 - bar(&app).origin.y.0;
+            app.scroll(last, px(under + 12.0)).unwrap();
+            seconds(&mut app, 1);
+        }
+        let last = bounds(&app, last);
+        let over = last.origin.y.0 + last.size.height.0;
+        assert!(over <= bar(&app).origin.y.0, "{width}: {last:?}");
+        app.press_key("escape").unwrap();
+        gone(&mut app, "text:Limit 0");
+    }
+}
+
+#[test]
+fn a_new_tab_is_whole_in_sight_where_the_strip_is_full() {
+    let mut app = fresh();
+    for width in [1440.0, 700.0] {
+        tiled(&mut app, width);
+        for title in [
+            "Flaky checkout test",
+            "Merge notes edited offline",
+            "Chart axis",
+            "Release notes for 2.4",
+        ] {
+            app.type_text("label:Search threads", title).unwrap();
+            app.wait_for("label:Threads found").unwrap();
+            app.press_key("enter").unwrap();
+            seconds(&mut app, 1);
+        }
+        app.press("label:Settings >> nth=0").unwrap();
+        seconds(&mut app, 1);
+        let tab = across(&app, "role:tab >> text:Settings");
+        let more = across(&app, "label:Open tab").0;
+        assert!(tab.0 >= 8.0 && tab.1 <= more, "{width}: {tab:?} {more}");
+        app.press("role:tab >> text:Settings").unwrap();
+        app.press_key("ctrl+w").unwrap();
+    }
+}
+
+#[test]
+fn a_name_longer_than_its_cell_stays_in_it() {
+    let storage = MemoryStorage::new([(
+        crate::storage::WORK_KEY.to_owned(),
+        json!({
+            "projects": [
+                { "id": 0, "folder": "/nowhere/618player" },
+                { "id": 1, "folder": "/nowhere/nsh-showcases-618git-with-a-long-name" },
+                { "id": 2, "folder": "/nowhere/a-folder-with-an-even-longer-name-than-that" },
+            ],
+            "threads": [], "next_thread": 1,
+        })
+        .to_string(),
+    )]);
+    let mut app = start_on(storage, Arc::default(), true);
+    tiled(&mut app, 700.0);
+    app.press("label:New thread").unwrap();
+    for name in [
+        "nsh-showcases-618git-with-a-long-name",
+        "a-folder-with-an-even-longer-name-than-that",
+    ] {
+        let cell = across(&app, &format!("label:{name} >> nth=0"));
+        let text = across(&app, &format!("text:{name} >> nth=0"));
+        assert!(cell.0 <= text.0 && text.1 <= cell.1, "{cell:?} {text:?}");
+    }
+}
+
+#[test]
+fn the_cells_of_a_settings_page_begin_in_line() {
+    let mut app = wide();
+    app.press("label:Settings").unwrap();
+    app.press("label:Layout").unwrap();
+    app.wait_for("text:While it works").unwrap();
+    let begins = |label: &str| across(&app, &format!("label:{label} >> nth=0")).0;
+    let first = begins("Shown");
+    for label in ["Compact while working", "Steer"] {
+        assert_eq!(begins(label), first, "{label}");
+    }
+}
+
 #[test]
 fn a_limit_that_starts_over_is_asked_for_again() {
     let fake = Arc::<Fake>::default();

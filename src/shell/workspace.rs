@@ -229,7 +229,10 @@ fn body(here: Here, kind: Kind) -> impl IntoElement {
     view()
         .element_ref(&store.pane(window, kind))
         .focusable(shown)
-        .on_focus(focus)
+        .on_focus(move || {
+            store.writes(window, None);
+            focus();
+        })
         .on_key_down(move |event: &KeyEvent| {
             held(match (kind, event.key.as_str()) {
                 (Kind::Thread(thread), "Escape") => VoiceMessage::Discarded(thread),

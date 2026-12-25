@@ -11,14 +11,17 @@ use crate::model::tabs::Kind;
 use crate::model::{ThreadId, subagents};
 use crate::shell::parts::{BAR_ICON_SIZE, INFO_WIDTH, info};
 use crate::shell::{Here, here};
-use crate::ui::{Icon, Popup, Tone, bar_popup, chrome_cell, glyph, hint, section_title};
+use crate::ui::{
+    Icon, Popup, SECTION_TITLE_HEIGHT, Tone, bar_popup, chrome_cell, glyph, hint, section_title,
+};
 
 /// An icon and a number, the cell's edge included.
 const ICON_WIDTH: f32 = 50.0;
 const ICON_GAP: f32 = 6.0;
 const COUNT_SIZE: f32 = 11.0;
 const POPUP_WIDTH: f32 = 340.0;
-/// What the list may take of a tall window; it scrolls past that.
+/// What the list may take of a tall window; it scrolls past that, and where
+/// the popup has less room.
 const MAX_HEIGHT: f32 = 400.0;
 
 /// How wide the cell is, in words or not.
@@ -97,8 +100,11 @@ fn list(popup: Popup, current: Memo<Option<ThreadId>>) -> impl IntoElement {
         let current = current.get();
         current.map_or_else(Vec::new, |thread| subagents::of(model, thread))
     });
-    view().w_full().child(section_title("Subagents")).child(
-        scroll().w_full().max_h(px(MAX_HEIGHT)).child(each(
+    let most = move || px(MAX_HEIGHT.min(popup.room() - SECTION_TITLE_HEIGHT));
+    view()
+        .w_full()
+        .child(section_title("Subagents"))
+        .child(scroll().w_full().max_h(most).child(each(
             all,
             |id| *id,
             move |id, _| {
@@ -107,6 +113,5 @@ fn list(popup: Popup, current: Memo<Option<ThreadId>>) -> impl IntoElement {
                 let chosen = move || focused.get() == Some(Kind::Thread(id));
                 row(popup, id, chosen, move || task.get())
             },
-        )),
-    )
+        )))
 }

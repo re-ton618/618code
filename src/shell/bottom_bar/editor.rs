@@ -52,7 +52,7 @@ pub(super) fn editor(side: Side, current: Memo<Option<ThreadId>>) -> View {
         .flex_shrink_0()
         .flex_row()
         .child(side.edge(open))
-        .child(bar_menu(side.edge(more)).child(dynamic(move || untracked(|| rows(store, current)))))
+        .child(bar_menu(side.edge(more), move || rows(store, current)))
 }
 
 fn open_folder(store: Store, current: Memo<Option<ThreadId>>) {

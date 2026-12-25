@@ -10,7 +10,7 @@ use crate::model::steering;
 use crate::model::thread::Thread;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::voice::{self, Message as VoiceMessage};
-use crate::model::{Message, Status, ThreadId};
+use crate::model::{Message, ThreadId};
 use crate::shell::{Here, here};
 use crate::store::{Composer, Store};
 use crate::theme as tokens;
@@ -30,7 +30,7 @@ const NARROW: f32 = 260.0;
 /// The field, between the cells of the composer's bar. It grows taller with
 /// its text; `left` is told where it begins.
 pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) -> impl IntoElement {
-    let Here { store, .. } = here();
+    let Here { store, window } = here();
     let Composer {
         field: reach,
         written,
@@ -40,14 +40,14 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
     let narrow = signal(false);
     let placeholder = store.select(move |model| {
         let of = model.threads.get(&thread);
-        if of.is_some_and(Thread::is_side_questions) {
+        let answers = of.is_some_and(|of| of.asks().is_some());
+        if of.is_some_and(Thread::is_side_questions) && !answers {
             return "Ask about the thread\u{2026}".to_owned();
         }
-        if let Some(handed) = of.filter(|of| of.parent.is_some()) {
+        if let Some(handed) = of.filter(|of| of.parent.is_some() && !answers) {
             return format!("Tell {} something\u{2026}", handed.title);
         }
         let name = select::called(model, thread);
-        let answers = select::status(model, thread) == Status::AwaitsAnswer;
         let way = steering::ways(model, thread).first().copied();
         if narrow.get() {
             let short = match way {
@@ -120,6 +120,7 @@ pub(super) fn field(thread: ThreadId, height: Signal<f32>, left: Signal<f32>) ->
         })
         .on_composition_change(move |of: &Composition| composing.set(of.composing))
         .on_focus(move || {
+            store.writes(window, Some(thread));
             written.set(true);
             focused.set(true);
         })

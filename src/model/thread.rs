@@ -211,6 +211,8 @@ pub(crate) struct Thread {
     /// The user is not told what is new in it ([`super::news`]).
     pub(crate) muted: bool,
     pub(crate) desk: Desk,
+    /// The question that was open as the draft last changed.
+    answering: Option<RequestId>,
     /// The permission and the limits its agent was last given, if it was told
     /// anything yet. Others take a new process.
     pub(super) runs_with: Option<(Permission, Limits)>,
@@ -287,6 +289,7 @@ impl Thread {
             archived: false,
             muted: false,
             desk,
+            answering: None,
             runs_with: None,
             allowed_always: false,
             runs_on: None,
@@ -531,15 +534,50 @@ impl Thread {
             .map(|(id, _)| id)
     }
 
-    /// The question that a message to it answers now, if one does.
-    pub(super) fn asks(&self) -> Option<RequestId> {
-        if self.status != Status::AwaitsAnswer {
-            return None;
-        }
-        match &self.conversation.get(self.awaited()?)?.kind {
-            EntryKind::Question { asked, .. } => Some(asked.request),
-            _ => None,
-        }
+    /// What waits for the user in the turn that runs, the last asked first.
+    /// What was asked in one that is to stop is answered no more.
+    fn all_awaited(&self) -> impl Iterator<Item = &EntryKind> {
+        let waits = self.status.awaits_user() && !self.stopping;
+        let entries = self.conversation.iter().rev().filter(move |_| waits);
+        entries
+            .map(|(_, entry)| &entry.kind)
+            // What an earlier turn asked was withdrawn with it.
+            .take_while(|kind| !matches!(kind, EntryKind::TurnEnd { .. }))
+            .filter(|kind| kind.awaits_user())
+    }
+
+    /// The question that a message to it answers now, if one is open, whatever
+    /// there is to be allowed too: the one that what is typed was written for,
+    /// or the last that was asked.
+    pub(crate) fn asks(&self) -> Option<&Question> {
+        let questions = || {
+            self.all_awaited().filter_map(|kind| match kind {
+                EntryKind::Question { asked, .. } => Some(asked),
+                _ => None,
+            })
+        };
+        let meant = questions().find(|asked| Some(asked.request) == self.answering);
+        meant.or_else(|| questions().next())
+    }
+
+    /// The same where it is not plain which that is, as more waits for the
+    /// user.
+    pub(crate) fn asks_among_others(&self) -> Option<&Question> {
+        self.asks().filter(|_| self.all_awaited().nth(1).is_some())
+    }
+
+    /// What is written from now on is the answer to this question, while that
+    /// is open.
+    pub(super) fn answers(&mut self, asked: Option<RequestId>) {
+        self.answering = asked;
+    }
+
+    /// The draft changed: it is the answer to the question that is open now,
+    /// and stays that though another is asked meanwhile.
+    pub(super) fn draft_changed(&mut self) {
+        let is_blank = self.desk.draft.text.trim().is_empty();
+        let asked = self.asks().filter(|_| !is_blank);
+        self.answers(asked.map(|asked| asked.request));
     }
 
     /// The user decided what was asked for; whether it was still open.

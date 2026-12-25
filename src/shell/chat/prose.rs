@@ -21,7 +21,7 @@ use crate::model::find::Part as Within;
 use crate::model::{EntryId, ThreadId};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::caption;
+use crate::ui::{MenuRows, caption, menu_row, subject_menu};
 use crate::words::Marks;
 
 /// The widest a line of prose gets: past it the eye loses the next line.
@@ -137,44 +137,67 @@ pub(super) fn prose(thread: ThreadId, id: EntryId) -> View {
         }
         _ => Vec::new(),
     });
+    // The app's own menu, in place of the system's for text.
+    let body = element_ref();
+    let selected = stored(SharedString::default());
+    let menu = move |rows: MenuRows| {
+        let copied = selected.get();
+        rows.when(!copied.is_empty(), |rows| {
+            rows.child(menu_row("Copy", move || {
+                drop(set_clipboard_text(copied.to_string()));
+            }))
+        })
+        .child(menu_row("Select All", move || body.select_all()))
+    };
+    let answer = view().w_full().child(
+        view()
+            .element_ref(&body)
+            .w_full()
+            .gap(px(BLOCK_GAP))
+            .child(each(
+                stretches,
+                |(at, stretch): &(usize, Stretch)| (*at, matches!(stretch, Stretch::Code(_))),
+                move |stretch, _| {
+                    let (at, code) =
+                        stretch.with_untracked(|(at, of)| (*at, matches!(of, Stretch::Code(_))));
+                    let marks = find::marks(thread, id, Within::Text(at as u32));
+                    if code {
+                        code_block(computed(move || match stretch.get().1 {
+                            Stretch::Code(code) => Shown::of(code, &marks.get()),
+                            Stretch::Prose(_) => Shown::default(),
+                        }))
+                        .into_element()
+                    } else {
+                        let text = computed(move || match stretch.get().1 {
+                            Stretch::Prose(text) => text,
+                            Stretch::Code(_) => SharedString::default(),
+                        });
+                        when(
+                            move || marks.with(Marks::is_empty),
+                            move || markdown(move || text.get()),
+                        )
+                        .otherwise(move || marked(text, marks))
+                        .into_element()
+                    }
+                },
+            )),
+    );
     view()
         .w_full()
         .pl(px(MARK_COLUMN))
         .pr(px(END_PADDING))
         .py(px(PADDING_Y))
+        // The menu is asked for within what can be selected, or the system's
+        // comes first.
         .child(
             view()
                 .w_full()
                 .max_w(px(MEASURE))
-                .gap(px(BLOCK_GAP))
                 .selectable(true)
-                .child(each(
-                    stretches,
-                    |(at, stretch): &(usize, Stretch)| (*at, matches!(stretch, Stretch::Code(_))),
-                    move |stretch, _| {
-                        let (at, code) = stretch
-                            .with_untracked(|(at, of)| (*at, matches!(of, Stretch::Code(_))));
-                        let marks = find::marks(thread, id, Within::Text(at as u32));
-                        if code {
-                            code_block(computed(move || match stretch.get().1 {
-                                Stretch::Code(code) => Shown::of(code, &marks.get()),
-                                Stretch::Prose(_) => Shown::default(),
-                            }))
-                            .into_element()
-                        } else {
-                            let text = computed(move || match stretch.get().1 {
-                                Stretch::Prose(text) => text,
-                                Stretch::Code(_) => SharedString::default(),
-                            });
-                            when(
-                                move || marks.with(Marks::is_empty),
-                                move || markdown(move || text.get()),
-                            )
-                            .otherwise(move || marked(text, marks))
-                            .into_element()
-                        }
-                    },
-                )),
+                .on_text_selection_change(move |event: &TextSelectionEvent| {
+                    selected.replace(event.text.clone().into());
+                })
+                .child(subject_menu(answer, menu)),
         )
 }
 

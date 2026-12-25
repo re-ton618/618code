@@ -36,6 +36,9 @@ const MARK_GAP: f32 = 8.0;
 const HEADER_HEIGHT: f32 = 29.0;
 const ROW_HEIGHT: f32 = 41.0;
 const COUNT_TEXT_SIZE: f32 = 10.0;
+/// From this width on the sidebar's header has room for how many threads wait
+/// in words, beside its title.
+const SPOKEN_FROM: f32 = 230.0;
 const CHEVRON_SIZE: f32 = 10.0;
 const ADD_ICON_SIZE: f32 = 10.0;
 const TITLE_SIZE: f32 = 11.0;
@@ -98,14 +101,16 @@ fn add_folder(store: Store) {
     store.dispatch(Message::Projects(ProjectMessage::Wanted(Purpose::List)));
 }
 
-/// "2 waiting", as the headers say it.
-fn waiting_count(waiting: Memo<usize>) -> Text {
-    caption(
-        move || SharedString::from(format!("{} waiting", waiting.get())),
-        COUNT_TEXT_SIZE,
-    )
-    .flex_shrink_0()
-    .text_color(tokens::warning)
+/// "2 waiting", as the headers say it, or the number alone where it is not
+/// `spoken`.
+fn waiting_count(waiting: Memo<usize>, spoken: impl Fn() -> bool + 'static) -> Text {
+    let says = move || match (waiting.get(), spoken()) {
+        (count, true) => SharedString::from(format!("{count} waiting")),
+        (count, false) => SharedString::from(count.to_string()),
+    };
+    caption(says, COUNT_TEXT_SIZE)
+        .flex_shrink_0()
+        .text_color(tokens::warning)
 }
 
 /// The sidebar's own header, in line with the tabs': how many threads wait,
@@ -115,6 +120,7 @@ fn header() -> View {
     let Here { store, window } = here;
     let border = move || theme().border;
     let waiting = store.select(|model| select::counts(model).waiting);
+    let width = signal(SPOKEN_FROM);
     let next = when(
         move || waiting.get() > 0,
         move || {
@@ -130,7 +136,7 @@ fn header() -> View {
                 .accessibility_label("Show the next thread that needs you")
                 .tooltip(hint("Show the next thread that needs you"))
                 .on_press(move || store.press(window, Action::NextWaiting))
-                .child(waiting_count(waiting))
+                .child(waiting_count(waiting, move || width.get() >= SPOKEN_FROM))
         },
     );
     view()
@@ -141,6 +147,7 @@ fn header() -> View {
         .bg(move || theme().card)
         .border_b_1()
         .border_color(border)
+        .on_layout(move |frame: &Bounds<Points>| width.set(frame.size.width.0))
         .child(
             view()
                 .flex_1()
@@ -181,7 +188,7 @@ fn header() -> View {
 fn project(section: ReadSignal<Section>) -> impl IntoElement {
     let id = section.with_untracked(|section| section.project);
     let Here { store, .. } = here();
-    let (popup, anchor) = (Popup::new(), element_ref());
+    let popup = Popup::new();
     let header = subject_menu(project_header(id, section), move |rows| {
         let rows = rows
             .child(menu_row("Run command\u{2026}", move || popup.open()))
@@ -208,17 +215,12 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
             rows
         }
     });
-    let header = view()
-        .element_ref(&anchor)
-        .w_full()
-        .child(header)
-        .child(anchored_popup(
-            popup,
-            run_command::WIDTH,
-            Placement::Bottom,
-            anchor,
-            move || run_command(popup, id).into_element(),
-        ));
+    let header = view().w_full().child(header).child(anchored_popup(
+        popup,
+        run_command::WIDTH,
+        Placement::Bottom,
+        move || run_command(popup, id).into_element(),
+    ));
     view().w_full().child(header).child(each(
         move || section.with(|section| section.threads.clone()),
         |thread| *thread,
@@ -235,7 +237,7 @@ fn project_header(id: ProjectId, section: ReadSignal<Section>) -> View {
     let press = move || store.dispatch(Message::Chrome(ChromeMessage::ProjectPressed(id)));
     let fold = fold_cell(folded, name, press).child(when(
         move || waiting.get() > 0,
-        move || waiting_count(waiting),
+        move || waiting_count(waiting, || true),
     ));
     view()
         .w_full()

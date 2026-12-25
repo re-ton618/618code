@@ -16,7 +16,14 @@ use crate::model::windows::Region;
 use crate::model::{Message, catalog, select};
 use crate::shell::parts::keys;
 use crate::shell::{Here, here};
-use crate::ui::{choice, label_column_row, section_title, strip};
+use crate::ui::{choice, label_column_row_of, section_title, strip};
+
+/// Fits the longest name on the page, in a wide font too.
+const COLUMN_WIDTH: f32 = 108.0;
+
+fn row(name: &'static str) -> View {
+    label_column_row_of(name, COLUMN_WIDTH)
+}
 
 pub(super) fn page() -> View {
     let Here { store, window } = here();
@@ -32,19 +39,17 @@ pub(super) fn page() -> View {
     let other = store.select(|model| keys(model, Action::SendOther));
     let shown = move |name, region, action| {
         let shows = store.select(move |model| select::shows_sidebar(model, window, region));
-        label_column_row(name).children([("Shown", true), ("Hidden", false)].map(
-            |(label, shown)| {
-                choice(
-                    label,
-                    move || shows.get() == shown,
-                    move || {
-                        if shows.get_untracked() != shown {
-                            store.press(window, action);
-                        }
-                    },
-                )
-            },
-        ))
+        row(name).children([("Shown", true), ("Hidden", false)].map(|(label, shown)| {
+            choice(
+                label,
+                move || shows.get() == shown,
+                move || {
+                    if shows.get_untracked() != shown {
+                        store.press(window, action);
+                    }
+                },
+            )
+        }))
     };
     let send = move |message| store.dispatch(Message::Settings(message));
     view()
@@ -54,7 +59,7 @@ pub(super) fn page() -> View {
         .child(shown("Files", Region::Folder, Action::ToggleFolder))
         .child(section_title("Chat"))
         .child(
-            label_column_row("Message box").children(WhileWorking::ALL.map(|of| {
+            row("Message box").children(WhileWorking::ALL.map(|of| {
                 choice(
                     of.label(),
                     move || composer.get() == of,
@@ -63,7 +68,7 @@ pub(super) fn page() -> View {
             })),
         )
         .child(
-            label_column_row("Tool calls").children(ToolDensity::ALL.map(|of| {
+            row("Tool calls").children(ToolDensity::ALL.map(|of| {
                 choice(
                     of.label(),
                     move || tools.get() == of,
@@ -72,7 +77,7 @@ pub(super) fn page() -> View {
             })),
         )
         .child(
-            label_column_row("While it works").children(Sending::ALL.map(|of| {
+            row("While it works").children(Sending::ALL.map(|of| {
                 choice(
                     of.label(),
                     move || sending.get() == of,
@@ -91,7 +96,7 @@ pub(super) fn page() -> View {
         }).border_b_1().border_color(move || theme().border))
         .child(section_title("Thread titles"))
         .child(
-            label_column_row("Title").children(
+            row("Title").children(
                 [("Short, by a model", true), ("Your first line", false)].map(|(label, on)| {
                     choice(
                         label,
@@ -130,16 +135,14 @@ pub(super) fn page() -> View {
 fn figure(of: Figure) -> View {
     let Here { store, .. } = here();
     let shows = store.select(move |model| model.settings.figures.show(of));
-    label_column_row(of.label()).children([("Shown", true), ("Hidden", false)].map(
-        |(label, shown)| {
-            choice(
-                label,
-                move || shows.get() == shown,
-                move || {
-                    let turned = SettingsMessage::FigureTurned(of, shown);
-                    store.dispatch(Message::Settings(turned));
-                },
-            )
-        },
-    ))
+    row(of.label()).children([("Shown", true), ("Hidden", false)].map(|(label, shown)| {
+        choice(
+            label,
+            move || shows.get() == shown,
+            move || {
+                let turned = SettingsMessage::FigureTurned(of, shown);
+                store.dispatch(Message::Settings(turned));
+            },
+        )
+    }))
 }

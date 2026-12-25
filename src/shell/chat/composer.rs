@@ -66,9 +66,11 @@ const RISE: f32 = 10.0;
 const NARROW: f32 = 420.0;
 
 /// Whether the composer gives its room to the conversation. A thread that
-/// waits for an answer in words has the whole of it.
-fn makes_room(status: Status, composer: WhileWorking) -> bool {
-    composer == WhileWorking::Compact && matches!(status, Status::Running | Status::AwaitsApproval)
+/// waits for an answer in words has the whole of it, whatever else it `asks`.
+fn makes_room(status: Status, asks: bool, composer: WhileWorking) -> bool {
+    composer == WhileWorking::Compact
+        && matches!(status, Status::Running | Status::AwaitsApproval)
+        && !asks
 }
 
 /// The composer, and before it the room its line takes of the tab while it
@@ -87,14 +89,19 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         setup.close();
     });
     effect(move || {
-        if !setup.is_open() && commanded.replace(false) {
-            store.focus_composer(thread);
+        if !setup.is_open() {
+            commanded.replace(false);
         }
     });
     let status = store.select(move |model| select::status(model, thread));
     let setting = store.select(|model| model.settings.composer);
     let hinted = store.select(move |model| offered::takes_room(model, thread));
-    let compacts = computed(move || makes_room(status.get(), setting.get()) && !hinted.get());
+    let answers = store.select(move |model| {
+        let of = model.threads.get(&thread);
+        of.is_some_and(|of| of.asks().is_some())
+    });
+    let compacts =
+        computed(move || makes_room(status.get(), answers.get(), setting.get()) && !hinted.get());
     let pointed = signal(false);
     let speaks = store.select(move |model| speech::strip(model, thread).is_some());
     let costs = store.select(move |model| spending::told(model, thread).is_some());
@@ -132,6 +139,12 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let border = move || theme().border;
     let waits = store.select(move |model| subagents::waited_for(model, thread));
     let refused = store.select(move |model| commands::refused(model, thread));
+    let among_others = store.select(move |model| {
+        let asked = model.threads.get(&thread)?.asks_among_others()?;
+        Some(SharedString::from(
+            asked.text.lines().next().unwrap_or_default().to_owned(),
+        ))
+    });
     let whole = view()
         .w_full()
         .flex_shrink_0()
@@ -160,6 +173,12 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
             refused
                 .get()
                 .map(|why| strip(why).border_b_1().border_color(border))
+        }))
+        .child(dynamic(move || {
+            // The placeholder is gone as one types.
+            let asked = among_others.get()?;
+            let says = format!("What you write answers \u{201c}{asked}\u{201d}");
+            Some(strip(says).border_b_1().border_color(border))
         }))
         .child(limit(thread))
         .child(queue(thread))
@@ -407,7 +426,7 @@ mod tests {
 
     #[test]
     fn it_makes_room_while_the_agent_works_and_not_while_words_are_wanted() {
-        let compact = |status| makes_room(status, WhileWorking::Compact);
+        let compact = |status| makes_room(status, false, WhileWorking::Compact);
         assert!(compact(Status::Running) && compact(Status::AwaitsApproval));
         for status in [
             Status::Idle,
@@ -417,6 +436,11 @@ mod tests {
         ] {
             assert!(!compact(status), "{status:?}");
         }
-        assert!(!makes_room(Status::Running, WhileWorking::Full));
+        assert!(!makes_room(
+            Status::AwaitsApproval,
+            true,
+            WhileWorking::Compact
+        ));
+        assert!(!makes_room(Status::Running, false, WhileWorking::Full));
     }
 }

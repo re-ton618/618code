@@ -43,9 +43,9 @@ pub(super) fn current_thread(
     let about = move |agent: bool| {
         line.with(|line| match line {
             Some(line) if agent => {
-                SharedString::from(format!("{} \u{b7} {}", line.agent, line.status.label()))
+                SharedString::from(format!("{} \u{b7} {}", line.agent, line.state()))
             }
-            Some(line) => line.status.label().into(),
+            Some(line) => line.state(),
             None => "Recent threads".into(),
         })
     };
@@ -109,8 +109,8 @@ fn recent(popup: Popup, current: Memo<Option<ThreadId>>) -> impl IntoElement {
             let line = store.select(move |model| select::line(model, id));
             let under = move || {
                 line.with(|line| {
-                    let status = line.status.label();
-                    format!("{} \u{b7} {} \u{b7} {status}", line.project, line.agent).into()
+                    let state = line.state();
+                    format!("{} \u{b7} {} \u{b7} {state}", line.project, line.agent).into()
                 })
             };
             row(popup, id, move || current.get() == Some(id), under)

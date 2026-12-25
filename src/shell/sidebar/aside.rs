@@ -39,7 +39,10 @@ pub(super) fn shelf(shelf: Shelf) -> View {
     let more = computed(move || on_it.with(|of| of.count - of.threads.len()));
     let press = move || store.dispatch(Message::Aside(AsideMessage::ShelfPressed(shelf)));
     let name = computed(move || SharedString::from(shelf.label()));
-    let waits = when(move || waiting.get() > 0, move || waiting_count(waiting));
+    let waits = when(
+        move || waiting.get() > 0,
+        move || waiting_count(waiting, || true),
+    );
     let header = fold_cell(folded, name, press).child(waits).child(
         caption(
             move || SharedString::from(count.get().to_string()),

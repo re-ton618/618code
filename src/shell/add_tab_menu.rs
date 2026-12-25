@@ -30,9 +30,8 @@ pub(super) fn add_tab_menu(beside: Option<Kind>) -> impl IntoElement {
             .h(px(STRIP_HEIGHT))
             .border_r_1()
             .border_color(move || theme().border),
+        move || rows(here, beside),
     )
-    // Made as it opens, of what there is then.
-    .child(dynamic(move || untracked(|| rows(here, beside))))
 }
 
 fn rows(here: Here, beside: Option<Kind>) -> Vec<AnyElement> {

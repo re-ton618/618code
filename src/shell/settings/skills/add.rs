@@ -12,7 +12,8 @@ use crate::model::voice::engines::Secret;
 use crate::shell::settings::voice::{field, says as says_only};
 use crate::shell::{Here, here};
 use crate::ui::{
-    accent_button, button, choice, edged, label_column_row, section_title, strip, warning_strip,
+    accent_button, button, cells, choice, edged, label_column_row, section_title, strip,
+    warning_strip,
 };
 
 /// Changes as something was added: the form of it is empty again.
@@ -45,27 +46,18 @@ fn scopes(scope: Signal<Scope>) -> View {
     let of = move |label: SharedString, this: Scope| {
         choice(label, move || scope.get() == this, move || scope.set(this))
     };
-    label_column_row("Add it for")
-        .child(of("All folders".into(), Scope::All))
-        .child(dynamic(move || {
-            let folder = folder.get();
-            // It is not said of a folder that is not there.
-            if folder.is_none() {
-                scope.set(Scope::All);
-            }
-            untracked(|| {
-                folder.map(|name| {
-                    let only = of(format!("Only {name}").into(), Scope::Folder);
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h_full()
-                        .flex_row()
-                        .child(only)
-                        .into_element()
-                })
-            })
-        }))
+    label_column_row("Add it for").child(dynamic(move || {
+        let folder = folder.get();
+        // It is not said of a folder that is not there.
+        if folder.is_none() {
+            scope.set(Scope::All);
+        }
+        untracked(|| {
+            let only = folder.map(|name| of(format!("Only {name}").into(), Scope::Folder));
+            let all = of("All folders".into(), Scope::All);
+            cells([all].into_iter().chain(only))
+        })
+    }))
 }
 
 pub(super) fn skill() -> View {
@@ -78,9 +70,20 @@ pub(super) fn skill() -> View {
         done.get();
         from.set(String::new());
     });
+    // It was to be added without a path, and there is none still.
+    let missing = signal(false);
+    effect(move || {
+        if from.with(|from| !from.trim().is_empty()) {
+            missing.set(false);
+        }
+    });
     let add = move || {
+        if busy.get_untracked() {
+            return;
+        }
         let path = from.get_untracked().trim().to_owned();
-        if path.is_empty() || busy.get_untracked() {
+        if path.is_empty() {
+            missing.set(true);
             return;
         }
         let scope = scope.get_untracked();
@@ -93,6 +96,9 @@ pub(super) fn skill() -> View {
             "A folder with a SKILL.md, or a Markdown file that begins with a description. It is \
              copied: later changes to yours do not reach the copy.",
         )))
+        .child(when(missing, || {
+            lined(warning_strip("Give the path of the skill, or choose it."))
+        }))
         .child(
             label_column_row("From")
                 .child(field(
@@ -333,7 +339,8 @@ fn given_row(form: Form, of: Given, submit: impl Fn() + Copy + 'static) -> View 
                 .child(field("Name", name, of.name, false, submit))
                 .child(field(
                     "Value",
-                    "Hidden, unless it has ${ or begins with !",
+                    // As the values it is about begin.
+                    "Hidden, except ${\u{2026}} and !\u{2026}",
                     of.value,
                     true,
                     submit,

@@ -2,7 +2,7 @@
 //! but the bar at the bottom, which tells of an open microphone, with a cell
 //! for each terminal there is along its top. It is there to have a look, or to
 //! type a command, and then out of the way again: a press outside it hides it,
-//! and what runs in it goes on.
+//! on the bar too ([`over_bar`]), and what runs in it goes on.
 //!
 //! Escape is not among what hides it: that belongs to the program.
 
@@ -25,6 +25,8 @@ use crate::ui::{Icon, Tone, chrome_button, glyph, hint, pressable, strip as said
 /// the window has it.
 const SHARE: (f32, f32) = (0.7, 0.62);
 const LEAST: (f32, f32) = (720.0, 420.0);
+/// The bar at the bottom, with what is under it.
+const UNDER: f32 = BAR_HEIGHT + WINDOW_PADDING;
 /// What the window shows through the backdrop: more than under a dialog, as
 /// the threads go on behind it and may be worth a look.
 const BACKDROP_OPACITY: f32 = 0.45;
@@ -54,12 +56,13 @@ fn over() -> View {
     view()
         .absolute()
         .top(zero)
-        .bottom(zero)
+        // The bar stays as it is.
+        .bottom(px(UNDER))
         .left(zero)
         .right(zero)
         .items_center()
         .on_layout(move |frame: &Bounds<Points>| {
-            room.set((frame.size.width.0, frame.size.height.0));
+            room.set((frame.size.width.0, frame.size.height.0 + UNDER));
         })
         .child(
             button()
@@ -90,6 +93,29 @@ fn over() -> View {
         )
 }
 
+/// Over the cells of the bar while a terminal shows: a press on one hides
+/// that, and does nothing else. The microphone's cell lies over this.
+pub(super) fn over_bar() -> impl IntoElement {
+    let Here { store, window } = here();
+    let shows = store.select(move |model| terminals::shown(model, window).is_some());
+    when(shows, move || {
+        let zero = px(0.0);
+        view()
+            .absolute()
+            .top(zero)
+            .bottom(zero)
+            .left(zero)
+            .right(zero)
+            .label("Over the bar")
+            // The backdrop is what says so.
+            .focusable(false)
+            .accessibility_elements_hidden(true)
+            .on_press(move || {
+                store.dispatch(Message::Terminals(TerminalMessage::Hidden(window)));
+            })
+    })
+}
+
 /// What the panel has along one side of a window that has `room` there.
 fn fit(room: f32, share: f32, least: f32) -> f32 {
     let most = (room - 2.0 * WINDOW_PADDING).max(0.0);
@@ -99,7 +125,7 @@ fn fit(room: f32, share: f32, least: f32) -> f32 {
 /// Where the panel begins in a window this tall, and how tall it is: in its
 /// middle, or higher where it would come over the bar at the bottom.
 fn down(room: f32) -> (f32, f32) {
-    let end = room - WINDOW_PADDING - BAR_HEIGHT - REGION_GAP;
+    let end = room - UNDER - REGION_GAP;
     let height = fit(room, SHARE.1, LEAST.1).min((end - WINDOW_PADDING).max(0.0));
     let top = ((room - height) / 2.0).min(end - height);
     (top.max(0.0), height)
@@ -186,7 +212,9 @@ fn strip() -> View {
                 Action::ToggleTerminal,
                 TerminalMessage::Hidden(window),
             )
-            .border_l_1(),
+            .border_l_1()
+            // Where the strip is full its line is the one before it.
+            .ml(px(-CHROME_BORDER_WIDTH)),
         )
 }
 

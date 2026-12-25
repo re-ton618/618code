@@ -1,74 +1,157 @@
 //! What hangs over a cell of the bottom bar or of a composer: a `popover`
-//! panel with one line around it, its bottom on the bar's own.
+//! panel with one line around it, its bottom on the bar's own. It ends with
+//! the bar, and scrolls where the window has no room for all of it.
+
+use std::cell::Cell;
 
 use nsh_base::{PopoverElement, PopoverEvent, popover, theme};
+use nsh_core::element::watch_measure;
 use nsh_core::prelude::*;
+
+use super::keyboard::Back;
+use crate::theme::CHROME_BORDER_WIDTH;
 
 /// Clears the bar's line over the trigger.
 const OFFSET: f32 = 1.0;
-/// The room a tall popup leaves at the top of the window; past that its
-/// content is to scroll.
+/// What a popup stays from the window's edges: as far as the bar does.
 const MARGIN: f32 = 8.0;
+/// The room of a window that is not laid out yet.
+const ANY_ROOM: f32 = 4_000.0;
 
 /// Whether a [`bar_popup`] is up, for its trigger to show and for what is
-/// in it to close it.
+/// in it to close it, and the room it has.
 #[derive(Clone, Copy)]
-pub(crate) struct Popup(Signal<bool>);
+pub(crate) struct Popup {
+    open: Signal<bool>,
+    room: Signal<f32>,
+}
 
 impl Popup {
     /// One that is not up yet.
     pub(crate) fn new() -> Self {
-        Self(signal(false))
+        Self {
+            open: signal(false),
+            room: signal(ANY_ROOM),
+        }
     }
 
     pub(crate) fn is_open(self) -> bool {
-        self.0.get()
+        self.open.get()
     }
 
     pub(crate) fn open(self) {
-        self.0.set(true);
+        self.open.set(true);
     }
 
     pub(crate) fn close(self) {
-        self.0.set(false);
+        self.open.set(false);
+    }
+
+    /// How tall what is in it can be before the popup scrolls as a whole: for
+    /// a list in it that scrolls by itself, so that what is under that stays.
+    pub(crate) fn room(self) -> f32 {
+        self.room.get()
     }
 }
 
 /// A popup `width` wide that opens upward from `trigger`, a cell of the
-/// bar, their left edges in line. `content` makes what is in it each
-/// time it opens. A press outside, Escape and the trigger close it.
+/// bar, their left edges in line where the window has the room. `content`
+/// makes what is in it each time it opens. A press outside, Escape and the
+/// trigger close it.
 pub(crate) fn bar_popup(
     popup: Popup,
     width: f32,
     trigger: impl IntoElement,
     content: impl Fn() -> AnyElement + 'static,
-) -> PopoverElement {
-    panel(popup, width, Placement::Top, content).trigger(trigger)
+) -> View {
+    let around = element_ref();
+    let (spot, panel) = hanging(popup, width, Placement::Top, around, content);
+    view()
+        .element_ref(&around)
+        .h_full()
+        .flex_shrink_0()
+        .flex_row()
+        .child(spot)
+        .child(panel.trigger(trigger))
 }
 
-/// The same at the `placement` side of `anchor`, for a cell whose press does
-/// something else: what opens it is [`Popup::open`].
+/// The same at the `placement` side of what it is put in, for a cell whose
+/// press does something else: what opens it is [`Popup::open`].
 pub(crate) fn anchored_popup(
     popup: Popup,
     width: f32,
     placement: Placement,
-    anchor: ElementRef,
     content: impl Fn() -> AnyElement + 'static,
-) -> PopoverElement {
-    panel(popup, width, placement, content).anchor(anchor)
+) -> View {
+    let around = element_ref();
+    let (spot, panel) = hanging(popup, width, placement, around, content);
+    view()
+        .element_ref(&around)
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .w(px(0.0))
+        .child(spot)
+        .child(panel)
 }
 
-fn panel(
+/// The spot the popup hangs at, beside its cell, and the popup. `around` is
+/// what both are in.
+fn hanging(
     popup: Popup,
     width: f32,
     placement: Placement,
+    around: ElementRef,
     content: impl Fn() -> AnyElement + 'static,
-) -> PopoverElement {
-    popover()
-        .open(move || Some(popup.0.get()))
+) -> (View, PopoverElement) {
+    // How far before its cell it begins, to end with the bar: Linux places a
+    // popup by the screen, and knows nothing of the window's edges.
+    let before = signal(0.0f32);
+    effect(move || {
+        if !popup.is_open() {
+            return;
+        }
+        watch_measure(
+            move || around.node(),
+            move |at: &Measurement, window: Size<Points>| {
+                let (left, top) = (at.page.x.0, at.page.y.0);
+                let to = shift(left, width, window.width.0);
+                if before.get_untracked() != to {
+                    before.set(to);
+                }
+                let under = window.height.0 - top - at.frame.size.height.0;
+                let room = room(top, under);
+                if popup.room.get_untracked() != room {
+                    popup.room.set(room);
+                }
+            },
+        );
+    });
+
+    let back = Back::new(around);
+    let was_open = Cell::new(false);
+    effect(move || {
+        let open = popup.is_open();
+        if was_open.replace(open) == open {
+            return;
+        }
+        untracked(|| {
+            if open {
+                back.opens();
+            } else {
+                back.closes();
+            }
+        });
+    });
+
+    let spot = element_ref();
+    let panel = popover()
+        .anchor(spot)
+        .open(move || Some(popup.is_open()))
         .on_open_change(move |event: &PopoverEvent| {
             if let PopoverEvent::OpenChange(open, _) = event {
-                popup.0.set(*open);
+                popup.open.set(*open);
             }
         })
         .placement(placement)
@@ -81,5 +164,53 @@ fn panel(
                 .border_1()
                 .border_color(move || theme().border)
         })
-        .child(dynamic(move || untracked(&content)))
+        .child(
+            scroll()
+                .w_full()
+                .max_h(move || px(popup.room()))
+                .child(dynamic(move || untracked(&content))),
+        );
+    let spot = view()
+        .element_ref(&spot)
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(move || px(-before.get()))
+        .w(px(1.0))
+        .pointer_events(PointerEvents::None);
+    (spot, panel)
+}
+
+/// How far before a cell at `left` a popup `width` wide begins, to end where
+/// the bar does in a window `window` wide.
+fn shift(left: f32, width: f32, window: f32) -> f32 {
+    let over = left + width - (window - MARGIN);
+    over.min(left - MARGIN).max(0.0)
+}
+
+/// How tall what is in a popup can be, inside its line, on the side of its
+/// cell that has more room: `over` of it or `under`.
+fn room(over: f32, under: f32) -> f32 {
+    (over.max(under) - OFFSET - MARGIN - 2.0 * CHROME_BORDER_WIDTH).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_popup_begins_with_its_cell_and_ends_with_the_bar() {
+        assert_eq!(shift(100.0, 320.0, 700.0), 0.0);
+        // It would end at 900 of 700.
+        assert_eq!(shift(580.0, 320.0, 700.0), 208.0);
+        // One that has no room at all begins with the bar.
+        assert_eq!(shift(50.0, 720.0, 700.0), 42.0);
+    }
+
+    #[test]
+    fn a_popup_has_the_room_of_the_side_with_more_of_it() {
+        assert_eq!(room(452.0, 8.0), 441.0);
+        assert_eq!(room(100.0, 500.0), 489.0);
+        assert_eq!(room(4.0, 0.0), 0.0);
+    }
 }

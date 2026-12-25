@@ -26,8 +26,19 @@ pub(crate) struct ThreadLine {
     /// Whom it is with ([`called`]).
     pub(crate) agent: SharedString,
     pub(crate) project: SharedString,
-    /// What it does now, or what came of what it did last.
+    /// What it does now, or what came of what it did last. At rest it is
+    /// idle, however it came to that: after a restart nobody knows.
     pub(crate) doing: SharedString,
+}
+
+impl ThreadLine {
+    /// Its state in a word or two, the same wherever it is told.
+    pub(crate) fn state(&self) -> SharedString {
+        match self.status {
+            Status::Idle => self.doing.clone(),
+            status => status.label().into(),
+        }
+    }
 }
 
 /// The default for a thread that is gone: a row of it is about to go too.
@@ -43,7 +54,11 @@ pub(crate) fn line(model: &Model, id: ThreadId) -> ThreadLine {
             .project(thread.desk.project)
             .map(|project| project.name.clone())
             .unwrap_or_default(),
-        doing: thread.doing.clone(),
+        doing: if thread.status == Status::Idle && thread.begun() {
+            Status::Idle.label().into()
+        } else {
+            thread.doing.clone()
+        },
     }
 }
 

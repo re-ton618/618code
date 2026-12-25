@@ -1,6 +1,7 @@
 //! Subagents: what becomes of those at work as their thread's permission
 //! or limit changes.
 
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::model::Message;
@@ -21,8 +22,12 @@ pub(super) fn page() -> View {
                     .map(|of| choice(of.label(), move || running.get() == of, move || choose(of))),
             ),
         )
-        .child(strip(
-            "Your next message starts the agent again with the new permission or limit, which \
-             ends its subagents. It can wait until they are done.",
-        ))
+        .child(
+            strip(
+                "Your next message starts the agent again with the new permission or limit, which \
+                 ends its subagents. It can wait until they are done.",
+            )
+            .border_b_1()
+            .border_color(move || theme().border),
+        )
 }

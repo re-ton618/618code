@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, MemoryStorage};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{SOON, agents, bounds, count, gone, seconds, start, start_on, tear_off};
+use crate::omp::process::Line;
 use crate::storage::{LAYOUT_KEY, SETTINGS_KEY, WORK_KEY};
 use crate::testing::Fake;
 
@@ -56,6 +57,43 @@ fn a_question_is_answered_by_a_choice_or_in_words() {
     app.type_text("label:Message", "Neither, drop it").unwrap();
     app.press("label:Send").unwrap();
     app.wait_for("label:Answered Neither, drop it").unwrap();
+}
+
+#[test]
+fn a_question_is_answered_in_words_though_an_approval_came_after_it() {
+    let asks = |id: &str, title: &str, more: Value| {
+        let mut request = json!({
+            "type": "extension_ui_request", "id": id, "method": "select", "title": title,
+            "options": ["Approve", "Deny"],
+        });
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        request
+    };
+    let approval = || {
+        let more = json!({ "approval": true, "toolCallId": "c1" });
+        asks("r1", "Allow tool: bash\nCommand: make all", more)
+    };
+    let fake = Arc::<Fake>::default();
+    let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
+    agents::send(&mut app, &fake, agents::AUDIO, "Ask me");
+    app.type_text("label:Message", "Neither").unwrap();
+    fake.says(asks("q1", "Which database?", json!({})));
+    fake.says(approval());
+    app.wait_for("label:Allow once").unwrap();
+    // The box says what comes of what is in it, and has no other way for it.
+    app.wait_for("text:What you write answers \u{201c}Which database?\u{201d}")
+        .unwrap();
+    assert_eq!(count(&app, "label:Steer") + count(&app, "label:Queue"), 0);
+    app.press("label:Send").unwrap();
+    app.wait_for("label:Answered Neither").unwrap();
+    let answer = json!({ "type": "extension_ui_response", "id": "q1", "value": "Neither" });
+    assert_eq!(fake.told(), [Line::Json(answer)]);
+    // What is to be allowed waits still.
+    assert_eq!(count(&app, "label:Allow once"), 1);
+    assert_eq!(count(&app, "text:/^What you write answers/"), 0);
 }
 
 #[test]

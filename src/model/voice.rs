@@ -530,7 +530,7 @@ impl Model {
         let Some(Came { words, error, .. }) = capture.came else {
             return Vec::new();
         };
-        let asks = self.threads.get(&thread).and_then(super::Thread::asks);
+        let asks = self.answered(thread);
         let sends = capture.sends.filter(|sends| sends.answers == asks);
         let notice = match error {
             Some(why) => Notice::Failed(why.into()),
@@ -545,15 +545,25 @@ impl Model {
         Vec::new()
     }
 
+    /// The question that a message to the thread answers.
+    fn answered(&self, thread: ThreadId) -> Option<RequestId> {
+        let asked = self.threads.get(&thread)?.asks()?;
+        Some(asked.request)
+    }
+
     /// The thread's message is to be sent: whether it waits for words that
     /// are still to come, and what is to be done for them. One that does not
     /// listen yet is given up.
     pub(super) fn send_waits(&mut self, thread: ThreadId, way: Way) -> (bool, Vec<Effect>) {
-        let answers = self.threads.get(&thread).and_then(super::Thread::asks);
+        let answers = self.answered(thread);
         let mut captures = self.voice.captures.iter_mut();
         match captures.find(|of| of.thread == thread) {
             Some(capture) if capture.stage != Stage::Starting => {
                 capture.sends = Some(Sends { answers, way });
+                // The words are for that one, whatever is asked by then.
+                if let Some(of) = self.threads.get_mut(&thread) {
+                    of.answers(answers);
+                }
                 (true, self.finish(thread))
             }
             Some(_) => (false, self.hush(thread)),

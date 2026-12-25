@@ -244,10 +244,13 @@ fn tile(name: &'static str, value: String, note: Option<String>) -> View {
         )
 }
 
+/// In billionths of a dollar. A sum of no more than that, with a part that is
+/// not known, tells nothing.
+const CENT: u64 = 10_000_000;
+
 /// What it cost, with a plus where nobody tells of a part of it; none where
 /// that is all of it, or nearly.
 fn cost(sum: &Sum) -> Option<String> {
-    const CENT: u64 = 10_000_000;
     match (sum.cost, sum.unpriced) {
         (0, 0) => Some("$0".to_owned()),
         (cost, 0) => Some(dollars(cost)),
@@ -261,17 +264,16 @@ fn cost_or_unknown(sum: &Sum) -> String {
 }
 
 /// What the cache saved, with a plus where that is not known of a part of
-/// it. None where nothing was read, or keeping it cost more than it saved.
+/// it, and unknown where that is all of it, or nearly. None where nothing was
+/// read, or keeping it cost more than it saved.
 fn saved(sum: &Sum) -> Option<String> {
-    match (sum.uncached, sum.unlisted) {
-        (0, 0) => None,
-        (0, _) => Some("Unknown".to_owned()),
-        (uncached, unlisted) => {
-            let saved = dollars(uncached.checked_sub(sum.read)?);
-            let more = if unlisted > 0 { "+" } else { "" };
-            Some(format!("{saved}{more}"))
-        }
+    let is_part = sum.unlisted > 0;
+    if is_part && sum.uncached.abs_diff(sum.read) <= CENT {
+        return Some("Unknown".to_owned());
     }
+    let saved = sum.uncached.checked_sub(sum.read)?;
+    let more = if is_part { "+" } else { "" };
+    (sum.uncached > 0).then(|| format!("{}{more}", dollars(saved)))
 }
 
 /// Billionths of a dollar, to the cent where there are few dollars.
@@ -338,6 +340,10 @@ mod tests {
         };
         assert_eq!(of(0, 0, 0), None);
         assert_eq!(of(0, 0, 9).as_deref(), Some("Unknown"));
+        // As good as nothing is known.
+        let hardly = of(1_000_000, 4_000_000, 90_000);
+        assert_eq!(hardly.as_deref(), Some("Unknown"));
+        assert_eq!(of(1_000_000, 4_000_000, 0).as_deref(), Some("<$0.01"));
         assert_eq!(
             of(1_000_000_000, 3_500_000_000, 0).as_deref(),
             Some("$2.50")

@@ -1,6 +1,7 @@
 //! Background: what becomes of the app as its window closes, and of the
 //! computer's sleep while an agent works.
 
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::TITLE;
@@ -39,7 +40,7 @@ pub(super) fn page() -> View {
                 )
             })
             .border_b_1()
-            .border_color(move || nsh_base::theme().border),
+            .border_color(move || theme().border),
         );
     // Not where nothing does it.
     if !awake::CAN {
@@ -55,8 +56,12 @@ pub(super) fn page() -> View {
                 )
             }),
         ))
-        .child(strip(
-            "The screen still turns off, and closing the lid still works. A thread that only \
-             waits for you keeps nothing awake.",
-        ))
+        .child(
+            strip(
+                "The screen still turns off, and closing the lid still works. A thread that only \
+                 waits for you keeps nothing awake.",
+            )
+            .border_b_1()
+            .border_color(move || theme().border),
+        )
 }

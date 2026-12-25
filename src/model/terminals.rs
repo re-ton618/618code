@@ -337,7 +337,6 @@ impl Model {
             return Vec::new();
         }
         state.run_seen(id);
-        let began = !state.shown.contains_key(&window);
         let elsewhere = state.shown.iter().find(|(_, shown)| **shown == id);
         let elsewhere = elsewhere.map(|(&other, _)| other);
         let left = elsewhere.filter(|&other| other != window);
@@ -347,9 +346,7 @@ impl Model {
         state.shown.insert(window, id);
         state.looked_at.retain(|&other| other != id);
         state.looked_at.push(id);
-        let left = left.map(Effect::LeaveTerminal);
-        let entered = began.then_some(Effect::EnterTerminal(window));
-        left.into_iter().chain(entered).collect()
+        left.map(Effect::LeaveTerminal).into_iter().collect()
     }
 
     fn hide_terminal(&mut self, window: WindowId) -> Vec<Effect> {

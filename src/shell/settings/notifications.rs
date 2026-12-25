@@ -44,10 +44,10 @@ pub(super) fn page() -> View {
         )))
         .child(section_title(format!("{TITLE}'s volume")))
         .child(volume_row())
-        .child(strip(format!(
+        .child(lined(strip(format!(
             "How loud everything {TITLE} plays is: these sounds, Capri and her two tones. Your \
              system's volume and other apps' stay as they are."
-        )))
+        ))))
 }
 
 /// Why the system shows none, where that is so.

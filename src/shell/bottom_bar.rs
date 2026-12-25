@@ -27,6 +27,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::parts::{BAR_CELL_WIDTH, BAR_HEIGHT, INFO_WIDTH, info};
+use super::terminals::over_bar;
 use super::{DEFAULT_SIZE, Here, WINDOW_PADDING, here};
 use crate::model::bar::{Bar, Item};
 use crate::model::{self, Model, ThreadId, editors, select, terminals as open};
@@ -314,6 +315,7 @@ fn items(bar: Bar, width: Signal<f32>) -> View {
         }
         Item::AtWork => view().flex_1().into_element(),
         Item::Microphone => view()
+            .z_index(1)
             .h_full()
             .flex_shrink_0()
             .flex_row()
@@ -334,7 +336,12 @@ fn items(bar: Bar, width: Signal<f32>) -> View {
             all.push(item(side, of));
         }
     }
-    view().flex_1().w_full().flex_row().children(all)
+    view()
+        .flex_1()
+        .w_full()
+        .flex_row()
+        .children(all)
+        .child(over_bar())
 }
 
 /// What `read` has for the cell of `item`; nothing, and nothing is read,

@@ -256,6 +256,43 @@ fn an_open_microphone_is_told_of_under_a_terminal_in_a_window_of_any_height() {
 }
 
 #[test]
+fn over_the_bar_a_press_hides_the_terminal_and_does_nothing_else_but_at_the_microphone() {
+    let (mut app, fake) = started(&MemoryStorage::new(None));
+    let hides = "label:Hide the terminal";
+    let shown = |app: &mut Headless| {
+        app.press_key("ctrl+`").unwrap();
+        app.wait_for(hides).unwrap();
+        seconds(app, 1);
+        // The bar is not under what dims the rest.
+        let dimmed = bounds(app, hides);
+        let bar = bounds(app, OF_THE_BAR).origin.y.0;
+        assert!(dimmed.origin.y.0 + dimmed.size.height.0 <= bar);
+    };
+    let over = "label:Over the bar";
+    shown(&mut app);
+    // All of the bar inside its line.
+    let (cover, bar) = (bounds(&app, over), bounds(&app, OF_THE_BAR));
+    assert_eq!(cover.size.width.0 + 2.0, bar.size.width.0);
+    assert_eq!(cover.size.height.0 + 2.0, bar.size.height.0);
+    app.press(over).unwrap();
+    gone(&mut app, hides);
+    gone(&mut app, over);
+
+    send(&mut app, &fake, AUDIO, "Go on");
+    listen(&mut app, &fake);
+    shown(&mut app);
+    // It shows the thread that is spoken to, which the terminal was over.
+    app.press(&cell("Listening elsewhere")).unwrap();
+    gone(&mut app, hides);
+    assert!(!shows(&app, "Listening elsewhere"));
+    app.press("label:Flaky checkout test >> nth=0").unwrap();
+    app.wait_for(&cell("Listening elsewhere")).unwrap();
+    shown(&mut app);
+    app.press(&cell("Listening elsewhere")).unwrap();
+    app.wait_for("label:Stop listening").unwrap();
+}
+
+#[test]
 fn hiding_items_makes_room_for_the_changed_lines_in_half_a_screen() {
     let shown = |hidden: &[&str]| {
         let (mut app, fake) = started(&kept(&[], hidden));

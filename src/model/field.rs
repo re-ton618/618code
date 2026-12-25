@@ -159,6 +159,9 @@ impl Model {
         let caret = caret.unwrap_or(after);
         field.selected = Some((caret, caret));
         desk.draft.change(draft);
+        if let Some(of) = self.threads.get_mut(&thread) {
+            of.draft_changed();
+        }
         self.field.fields.insert(thread, field);
     }
 }

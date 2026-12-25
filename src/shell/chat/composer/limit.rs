@@ -14,7 +14,7 @@ use crate::model::{Message, ThreadId};
 use crate::shell::parts::BAR_CELL_WIDTH;
 use crate::shell::{Here, here};
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, accent_button, chrome_button, chrome_text_button, hint, strip};
+use crate::ui::{Icon, Tone, accent_button, button, chrome_button, hint, strip};
 
 pub(super) fn limit(thread: ThreadId) -> AnyElement {
     let Here { store, .. } = here();
@@ -82,7 +82,7 @@ pub(super) fn limit(thread: ThreadId) -> AnyElement {
                             let says = format!("Raise to {}", format::amount(more));
                             cell(accent_button(says, move || stop_at(Some(more))))
                         }))
-                        .child(cell(chrome_text_button("No limit", move || stop_at(None))))
+                        .child(cell(button("No limit", move || stop_at(None))))
                 }
             };
             Some(row.into_element())

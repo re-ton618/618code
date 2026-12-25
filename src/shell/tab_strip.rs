@@ -1,9 +1,12 @@
 //! The header of a tab group: its tabs, each with the mark of its thread, a
 //! menu and a close cell.
 
+use std::cell::Cell;
+
 use nsh_base::theme;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
+use nsh_core::{RevealOptions, ScrollAlignment};
 
 use super::Here;
 use super::parts::{MARK_SIZE, STRIP_HEIGHT, status_mark};
@@ -103,7 +106,18 @@ pub(super) fn tab(here: Here, kind: Kind, shown: bool) -> impl IntoElement {
                 }),
         );
 
+    // NSH brings a tab that is shown into view, but one that is new before it
+    // is there: where the strip is full it would stay out of sight.
+    let me = element_ref();
+    let is_new = Cell::new(shown);
     let tab = view()
+        .element_ref(&me)
+        .on_layout(move |_: &Bounds<Points>| {
+            if is_new.replace(false) {
+                let least = RevealOptions::default().vertical(ScrollAlignment::Nearest);
+                me.reveal(least.animated(false));
+            }
+        })
         .w(px(TAB_WIDTH))
         .h(px(STRIP_HEIGHT))
         .flex_shrink_0()

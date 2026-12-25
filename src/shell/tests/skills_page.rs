@@ -64,6 +64,17 @@ fn a_switch_says_which_folders_it_is_for_and_shows_what_omp_made_of_it() {
 }
 
 #[test]
+fn a_skill_without_a_path_says_what_is_missing() {
+    let (mut app, _) = page();
+    let says = "text:Give the path of the skill, or choose it.";
+    assert_eq!(count(&app, says), 0);
+    app.press("label:Add").unwrap();
+    app.wait_for(says).unwrap();
+    app.type_text("label:Path of the skill", "~/tides").unwrap();
+    gone(&mut app, says);
+}
+
+#[test]
 fn a_server_is_added_only_once_the_user_saw_what_will_run() {
     let (mut app, fake) = page();
     let before = fake.started();

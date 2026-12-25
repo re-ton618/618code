@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless};
 
 use super::agents::{AUDIO, FRAME, app, chunk, drawn, send};
-use super::seconds;
+use super::{count, gone, seconds};
 
 /// The app with an answer that says `text`.
 fn says(text: &str) -> Headless {
@@ -119,4 +119,27 @@ fn an_answer_that_names_files_streams_in_as_any_other() {
     assert!(sizes.len() >= 20, "{} batches", sizes.len());
     let usual = sizes[sizes.len() / 2];
     assert!(usual <= 4, "a chunk draws {usual} views");
+}
+
+#[test]
+fn an_answer_has_the_apps_menu_which_copies_what_is_selected() {
+    let mut app = says("It is in [the docs of the decoder](https://docs.rs/a) for all.");
+    let answer = "text:/It is in/";
+    app.right_click(answer).unwrap();
+    app.wait_for("text:Select All").unwrap();
+    // Nothing is selected that Copy could be for.
+    let copies = |app: &Headless| count(app, "role:menuitem >> text:Copy");
+    assert_eq!(copies(&app), 0);
+    app.press_key("escape").unwrap();
+    gone(&mut app, "text:Select All");
+
+    let back = point(px(-400.0), px(0.0));
+    app.drag(answer, back, DragOptions::default()).unwrap();
+    app.right_click(answer).unwrap();
+    app.wait_for("text:Select All").unwrap();
+    assert_eq!(copies(&app), 1);
+    app.press("role:menuitem >> text:Copy").unwrap();
+    seconds(&mut app, 1);
+    let copied = app.screen().clipboard().unwrap_or_default();
+    assert!(copied.contains("the docs of"), "{copied}");
 }

@@ -5,15 +5,17 @@
 use nsh_core::prelude::*;
 
 use super::Side;
-use crate::model::Message;
 use crate::model::capri::{Message as CapriMessage, Phase};
+use crate::model::{Message, terminals};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
 use crate::shell::{Here, here};
 use crate::theme as tokens;
 use crate::ui::{Icon, Tone, chrome_button, hint};
 
 pub(super) fn capri(side: Side, phase: Memo<Option<Phase>>) -> impl IntoElement {
-    let Here { store, .. } = here();
+    let Here { store, window } = here();
+    // A terminal keeps the keyboard as this is pressed.
+    let is_free = store.select(move |model| terminals::shown(model, window).is_none());
     dynamic(move || {
         let (icon, label, says, message) = match phase.get()? {
             Phase::Opening => (
@@ -50,6 +52,7 @@ pub(super) fn capri(side: Side, phase: Memo<Option<Phase>>) -> impl IntoElement 
         let press = move || store.dispatch(Message::Capri(message.clone()));
         let cell = chrome_button(icon, BAR_ICON_SIZE, label, Tone::Accent, press);
         let cell = cell
+            .focusable(is_free)
             .w(px(BAR_CELL_WIDTH))
             .bg(tokens::chosen_tint)
             .tooltip(hint(says));

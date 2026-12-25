@@ -4,6 +4,8 @@
 use nsh_base::{button, dialog, theme};
 use nsh_core::prelude::*;
 
+use super::keyboard::back_after_dialog;
+
 /// How far a panel stays from the window's edges; less in a narrow one.
 const PANEL_MARGIN: f32 = 32.0;
 const NARROW_PANEL_MARGIN: f32 = 8.0;
@@ -21,6 +23,7 @@ pub(crate) fn window_panel(
     most: (f32, f32),
     content: impl FnOnce(Memo<f32>, Memo<f32>) -> View,
 ) -> impl IntoElement {
+    back_after_dialog();
     // The room the window has, once it is laid out.
     let room = signal((0.0f32, 0.0f32));
     let width = computed(move || {

@@ -20,11 +20,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{FRAME, Store};
 use crate::format;
+use crate::model::Message;
 use crate::model::background::Message as BackgroundMessage;
 use crate::model::keybinds::APPLE;
-use crate::model::tabs::Kind;
 use crate::model::terminals::{self, Message as TerminalMessage, TerminalId};
-use crate::model::{Message, ThreadId, WindowId, select};
 use crate::terminals::screen::Screen;
 use crate::terminals::{Foreground, Output, Shell, Shells};
 
@@ -46,9 +45,6 @@ pub(super) struct Terminals {
     heard: UnboundedSender<TerminalId>,
     /// How large the last one was laid out: the next will be too.
     size: TerminalSize,
-    /// The thread whose composer had the keyboard as the window showed a
-    /// terminal.
-    wrote: HashMap<WindowId, ThreadId>,
 }
 
 /// A terminal whose shell is there.
@@ -96,7 +92,6 @@ impl Terminals {
             ending: Vec::new(),
             heard,
             size: TerminalSize::default(),
-            wrote: HashMap::new(),
         };
         (terminals, hears)
     }
@@ -403,33 +398,5 @@ impl Store {
                 held.shell.resize(size);
             }
         });
-    }
-
-    // The keyboard, which a terminal has while it is shown.
-
-    /// The window shows a terminal from now on.
-    pub(super) fn enter_terminal(&self, window: WindowId) {
-        let focused = self.peek(|model| select::focused(model, window));
-        let wrote = focused
-            .and_then(Kind::thread)
-            .filter(|&thread| self.composer(thread).written.get_untracked());
-        self.terminals.with(|terminals| {
-            terminals.wrote.remove(&window);
-            terminals.wrote.extend(wrote.map(|thread| (window, thread)));
-        });
-    }
-
-    /// It shows none any more: the keyboard goes back to where it was.
-    pub(super) fn leave_terminal(&self, window: WindowId) {
-        let wrote = self
-            .terminals
-            .with(|terminals| terminals.wrote.remove(&window));
-        let Some(kind) = self.peek(|model| select::focused(model, window)) else {
-            return;
-        };
-        match wrote.filter(|&thread| kind == Kind::Thread(thread)) {
-            Some(thread) => self.focus_composer(thread),
-            None => self.focus_pane(window, kind),
-        }
     }
 }

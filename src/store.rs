@@ -162,6 +162,10 @@ struct Handles {
     lights: Stored<u64>,
     /// When a key last worked the workspace.
     keyed: Stored<Option<Instant>>,
+    /// Something in it has the keyboard.
+    has_keyboard: Stored<bool>,
+    /// Whose message box had the keyboard last, until a pane took it.
+    wrote: Stored<Option<ThreadId>>,
 }
 
 /// What the store reaches of a tab, and what that is made under.
@@ -179,8 +183,7 @@ pub(crate) struct Composer {
     pub(crate) written: Signal<bool>,
     /// The panel of the model, over its cell.
     pub(crate) setup: Popup,
-    /// A command opened that: it closes on a choice, and the field gets the
-    /// keyboard back.
+    /// A command opened that: it closes on a choice.
     pub(crate) commanded: Stored<bool>,
 }
 
@@ -519,8 +522,7 @@ impl Store {
                 Effect::StartTerminal(id, folder) => self.start_terminal(id, &folder),
                 Effect::LookBeforeEnd(id) => self.look_before_end(id),
                 Effect::EndTerminal(id) => self.end_terminal(id),
-                Effect::EnterTerminal(window) => self.enter_terminal(window),
-                Effect::LeaveTerminal(window) => self.leave_terminal(window),
+                Effect::LeaveTerminal(window) => self.give_back(window),
                 Effect::ReadUsage => self.read_usage(),
                 Effect::SaveSettings => self.save_soon(|unsaved| unsaved.settings = true),
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),

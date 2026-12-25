@@ -161,9 +161,8 @@ fn file_menu(here: Here) -> impl IntoElement {
         chrome_text_glyph("File")
             .border_r_1()
             .border_color(move || theme().border),
+        move || file_rows(here),
     )
-    // Made as it opens, of what there is then.
-    .child(dynamic(move || untracked(|| file_rows(here))))
 }
 
 fn file_rows(here: Here) -> Vec<AnyElement> {
@@ -238,14 +237,12 @@ fn profiles_menu(here: Here) -> impl IntoElement {
         .w(px(MORE_WIDTH))
         .border_r_1()
         .border_color(move || theme().border),
-    )
-    .child(dynamic(move || {
-        untracked(|| {
+        move || {
             let mut rows = vec![menu_title("New thread with").into_element()];
             rows.extend(profile_rows(here));
             rows
-        })
-    }))
+        },
+    )
 }
 
 /// A row for each profile, which begins a thread with it.

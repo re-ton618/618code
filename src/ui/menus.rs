@@ -2,12 +2,13 @@
 //! that fill on hover as the bars' cells do.
 
 use nsh_base::{
-    ContextMenuElement, MenuElement, MenuItemElement, MenuSeparatorElement, SubmenuElement,
+    ContextMenuElement, MenuEvent, MenuItemElement, MenuSeparatorElement, SubmenuElement,
     context_menu, menu, menu_item, menu_separator, submenu, theme,
 };
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
+use super::keyboard::Back;
 use super::{Icon, tag};
 use crate::theme as tokens;
 
@@ -109,13 +110,31 @@ pub(crate) fn menu_divider() -> MenuSeparatorElement {
         .bg(move || theme().border)
 }
 
-/// A menu hanging from `trigger`, a cell of a bar; the caller gives it its
-/// rows ([`menu_row`]).
-pub(crate) fn bar_menu(trigger: impl IntoElement) -> MenuElement {
-    menu()
-        .offset(px(MENU_OFFSET))
-        .popup_style(panel)
-        .trigger(trigger)
+/// A menu hanging from `trigger`, a cell of a bar, of the `rows` there are
+/// as it opens ([`menu_row`]).
+pub(crate) fn bar_menu(
+    trigger: impl IntoElement,
+    rows: impl Fn() -> Vec<AnyElement> + 'static,
+) -> View {
+    let around = element_ref();
+    let back = Back::new(around);
+    view()
+        .element_ref(&around)
+        .h_full()
+        .flex_shrink_0()
+        .flex_row()
+        .child(
+            menu()
+                .offset(px(MENU_OFFSET))
+                .popup_style(panel)
+                .on_open_change(move |event: &MenuEvent| match event {
+                    MenuEvent::OpenChange(true, _) => back.opens(),
+                    MenuEvent::OpenChange(false, _) => back.closes(),
+                    _ => {}
+                })
+                .trigger(trigger)
+                .child(dynamic(move || untracked(&rows))),
+        )
 }
 
 /// The rows of a [`subject_menu`] as they are given.

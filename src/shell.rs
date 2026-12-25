@@ -201,7 +201,10 @@ fn root(id: WindowId) -> impl IntoElement {
     keys::bind(here());
 
     let width = signal(DEFAULT_SIZE.0 as f32);
+    let all = element_ref();
+    store.follow_keyboard(id, all);
     let root = view()
+        .element_ref(&all)
         .flex_1()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)

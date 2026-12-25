@@ -84,7 +84,6 @@ fn asks(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
 fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
     let Here { store, window } = here();
     let popup = Popup::new();
-    let anchor = element_ref();
     let mark = computed(move || button.with(|of| of.as_ref()?.mark));
     let runs = computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.runs)));
     let loud = computed(move || button.with(|of| of.as_ref().is_some_and(|of| of.loud)));
@@ -148,7 +147,6 @@ fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
         rows.child(menu_row("Change the command\u{2026}", move || popup.open()))
     });
     view()
-        .element_ref(&anchor)
         .h_full()
         .flex_shrink_0()
         .on_mouse_leave(move |_: &MouseEvent| {
@@ -161,7 +159,6 @@ fn starts(side: Side, button: Memo<Option<Button>>) -> impl IntoElement {
             popup,
             run_command::WIDTH,
             Placement::Top,
-            anchor,
             move || edit(popup, button),
         ))
 }

@@ -42,16 +42,16 @@ fn a_press_starts_one_hides_it_and_shows_the_same_again() {
     let mut model = crate::testing::world();
     assert_eq!(
         send(&mut model, Message::Toggled(HERE)),
-        [
-            Effect::EnterTerminal(HERE),
-            Effect::StartTerminal(TerminalId(0), "/nowhere/harbor".into()),
-        ]
+        [Effect::StartTerminal(
+            TerminalId(0),
+            "/nowhere/harbor".into()
+        )]
     );
     let hidden = send(&mut model, Message::Toggled(HERE));
     assert_eq!(hidden, [Effect::LeaveTerminal(HERE)]);
     assert_eq!(shows(&model), None);
-    let shown = send(&mut model, Message::Toggled(HERE));
-    assert_eq!(shown, [Effect::EnterTerminal(HERE)]);
+    send(&mut model, Message::Toggled(HERE));
+    assert_eq!(shows(&model), Some(0));
     assert_eq!(all(&model), [TerminalId(0)]);
 }
 
@@ -217,8 +217,7 @@ fn a_window_that_loses_its_terminal_has_its_keyboard_back() {
 
     send(&mut model, Message::Hidden(other));
     let taken = send(&mut model, Message::Picked(other, TerminalId(1)));
-    let both = [Effect::LeaveTerminal(HERE), Effect::EnterTerminal(other)];
-    assert_eq!(taken, both);
+    assert_eq!(taken, [Effect::LeaveTerminal(HERE)]);
     assert_eq!(shows(&model), None);
 }
 

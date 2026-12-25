@@ -28,7 +28,8 @@ const SQUARE_GAP: f32 = 6.0;
 const TEXT_SIZE: f32 = 11.0;
 const LINE_HEIGHT: f32 = 14.0;
 const POPUP_WIDTH: f32 = 400.0;
-/// What the list may take of a tall window; it scrolls past that.
+/// What the list may take of a tall window; it scrolls past that, and where
+/// the popup has less room.
 const MAX_HEIGHT: f32 = 480.0;
 const ROW_HEIGHT: f32 = 45.0;
 const ROW_PADDING: f32 = 10.0;
@@ -116,7 +117,7 @@ fn list(popup: Popup) -> impl IntoElement {
         .child(
             scroll()
                 .w_full()
-                .max_h(px(MAX_HEIGHT))
+                .max_h(move || px(MAX_HEIGHT.min(popup.room() - LAST_ROW_HEIGHT)))
                 .child(group(Group::Waiting))
                 .child(group(Group::Running)),
         )

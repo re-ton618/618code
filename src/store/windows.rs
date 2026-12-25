@@ -27,6 +27,8 @@ impl Store {
                     lit: signal(None),
                     lights: stored(0),
                     keyed: stored(None),
+                    has_keyboard: stored(false),
+                    wrote: stored(None),
                 })
             })
         })
@@ -164,12 +166,47 @@ impl Store {
         )));
     }
 
-    /// Gives the window's focused pane the keyboard: Enter or Escape in the
-    /// search.
-    pub(crate) fn leave_search(&self, window: WindowId) {
-        if let Some(kind) = self.peek(|model| model::select::focused(model, window)) {
-            self.owner.run(|| self.focus_pane(window, kind));
-        }
+    /// Follows whether anything in the window has the keyboard: all of it is
+    /// in `root`, what hangs over it too.
+    pub(crate) fn follow_keyboard(&self, window: WindowId, root: ElementRef) {
+        let has = self.handles(window).has_keyboard;
+        root.on_focus_in(move || {
+            has.replace(true);
+        });
+        root.on_focus_out(move || {
+            has.replace(false);
+        });
+    }
+
+    /// Whether anything in the window has the keyboard.
+    pub(crate) fn has_keyboard(&self, window: WindowId) -> bool {
+        self.handles(window).has_keyboard.get()
+    }
+
+    /// The thread's message box has the keyboard in the window; none where the
+    /// pane itself does.
+    pub(crate) fn writes(&self, window: WindowId, thread: Option<ThreadId>) {
+        self.handles(window).wrote.replace(thread);
+    }
+
+    /// The thread in front in the window, where its message box has the
+    /// keyboard or had it before a cell or something over the window took it.
+    pub(crate) fn wrote(&self, window: WindowId) -> Option<ThreadId> {
+        let thread = self.handles(window).wrote.get()?;
+        let front = self.peek(|model| model::select::focused(model, window));
+        (front == Some(Kind::Thread(thread))).then_some(thread)
+    }
+
+    /// Something that had the window's keyboard is over, the search or a
+    /// terminal: it goes back to where it was, the message box or the pane.
+    pub(crate) fn give_back(&self, window: WindowId) {
+        let Some(kind) = self.peek(|model| model::select::focused(model, window)) else {
+            return;
+        };
+        self.owner.run(|| match self.wrote(window) {
+            Some(thread) => self.focus_composer(thread),
+            None => self.focus_pane(window, kind),
+        });
     }
 
     /// Gives the pane that shows the tab the keyboard, on the next frame:

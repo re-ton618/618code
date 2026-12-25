@@ -17,7 +17,7 @@ use super::steering::Way;
 use super::tabs::{Kind as Tab, Message as TabMessage};
 use super::thread::{Desk, Draft, Thread};
 use super::threads::{self, Message as ThreadMessage};
-use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, Status, ThreadId};
+use super::{Effect, Millis, Model, Outcome, ProjectId, Reach, ThreadId};
 use crate::agent::{
     Ability, Agent, Effort, Offered, Permission, SKILLS, Slash, Slashes, command_in,
 };
@@ -305,7 +305,7 @@ fn chosen(model: &Model, id: ThreadId, name: &str, words: &str) -> Option<Thread
 /// the user's own is none, and the thread is to hear nothing of it.
 fn commanded(model: &Model, thread: ThreadId) -> Option<&Thread> {
     let of = model.threads.get(&thread)?;
-    let answers = || of.status == Status::AwaitsAnswer && !asks_on_side(&of.desk.draft);
+    let answers = || of.asks().is_some() && !asks_on_side(&of.desk.draft);
     (of.parent.is_none() && !answers()).then_some(of)
 }
 
