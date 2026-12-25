@@ -6,9 +6,17 @@
 //! say. So what has no folder of its own is never started in one that others can
 //! write in, as `/tmp`, nor in the one the app itself was started from.
 
+#[cfg(target_os = "linux")]
+use std::collections::{BTreeMap, btree_map::Entry};
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::{Mutex, PoisonError};
 use std::{fs, io};
 
 use crate::instance::make_private;
@@ -36,32 +44,80 @@ fn data() -> Result<PathBuf, String> {
 }
 
 /// Where the files are.
-pub(super) fn folder() -> Result<PathBuf, String> {
+fn folder() -> Result<PathBuf, String> {
     Ok(data()?.join("voice"))
 }
 
-/// Writes the file for nobody but the user to read, and tells where it is.
-/// OMP follows the file as it changes, so it changes at once or not at all.
+/// Settings that OMP is started with, and where it finds them.
+///
+/// It reads them again while it runs, and an agent that may edit without asking
+/// could write itself a yes there. So on Linux they are in no folder, where
+/// anything can be moved out of the way, but in the memory of the app: a file
+/// that nobody can write in, and that is there as long as the app is.
+#[cfg(target_os = "linux")]
+pub(super) fn settings(name: &str, contents: &str) -> Result<String, String> {
+    use std::os::fd::AsRawFd;
+    // None of them is let go of: another file would come to be at its place.
+    static HELD: Mutex<BTreeMap<String, File>> = Mutex::new(BTreeMap::new());
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    let file = match held.entry(contents.to_owned()) {
+        Entry::Occupied(held) => held.into_mut(),
+        Entry::Vacant(place) => place.insert(sealed(name, contents).map_err(unwritten)?),
+    };
+    Ok(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        file.as_raw_fd()
+    ))
+}
+
+/// The same where the system has no such files.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn settings(name: &str, contents: &str) -> Result<String, String> {
+    keep(name, contents)
+}
+
+#[cfg(target_os = "linux")]
+fn sealed(name: &str, contents: &str) -> io::Result<File> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    let mut file = File::from(memfd_create(name, flags)?);
+    file.write_all(contents.as_bytes())?;
+    let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+    fcntl_add_seals(&file, seals)?;
+    Ok(file)
+}
+
+/// Keeps one of the app's files that nobody is to write, and tells where it is.
+pub(super) fn keep(name: &str, contents: &str) -> Result<String, String> {
+    put(&folder()?, name, contents, LOCKED)
+}
+
+/// Writes a file that OMP may write in too, and tells where it is.
 pub(super) fn write(folder: &Path, name: &str, contents: &str) -> Result<String, String> {
-    let failed = |error: io::Error| format!("The settings for OMP cannot be written: {error}");
+    put(folder, name, contents, OPEN)
+}
+
+/// Writes a file for nobody but the user to read. It changes at once or not at
+/// all.
+fn put(folder: &Path, name: &str, contents: &str, mode: u32) -> Result<String, String> {
     let at = folder.join(name);
-    if fs::read_to_string(&at).is_ok_and(|now| now == contents) {
-        return Ok(at.to_string_lossy().into_owned());
+    let is_kept = || has(&at, mode) && fs::read_to_string(&at).is_ok_and(|now| now == contents);
+    if !is_kept() {
+        // Two may be at it at once.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let next = folder.join(format!("{name}.{}.{count}", std::process::id()));
+        make_private(folder)
+            .and_then(|()| private_file(&next, contents, mode))
+            .and_then(|()| fs::rename(&next, &at))
+            .map_err(unwritten)?;
     }
-    // Two may be at it at once.
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    let next = folder.join(format!("{name}.{}.{count}", std::process::id()));
-    make_private(folder)
-        .and_then(|()| private_file(&next, contents))
-        .and_then(|()| fs::rename(&next, &at))
-        .map_err(failed)?;
     Ok(at.to_string_lossy().into_owned())
 }
 
-/// The same among the app's files.
-pub(super) fn keep(name: &str, contents: &str) -> Result<String, String> {
-    write(&folder()?, name, contents)
+fn unwritten(error: io::Error) -> String {
+    format!("The settings for OMP cannot be written: {error}")
 }
 
 /// Where a file of this name goes that only the app is to read.
@@ -100,23 +156,32 @@ fn emptied(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// What the user may do with a file, as Unix has it.
+const LOCKED: u32 = 0o400;
+const OPEN: u32 = 0o600;
+
 #[cfg(unix)]
-fn private_file(at: &Path, contents: &str) -> io::Result<()> {
-    use std::io::Write;
+fn has(at: &Path, mode: u32) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::symlink_metadata(at).is_ok_and(|of| of.permissions().mode() & 0o7777 == mode)
+}
+
+#[cfg(unix)]
+fn private_file(at: &Path, contents: &str, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut options = fs::OpenOptions::new();
-    let mut file = options
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(at)?;
-    file.write_all(contents.as_bytes())
+    let mut options = File::options();
+    let options = options.write(true).create_new(true).mode(mode);
+    options.open(at)?.write_all(contents.as_bytes())
 }
 
 /// Elsewhere what is under the user's folder is the user's alone.
 #[cfg(not(unix))]
-fn private_file(at: &Path, contents: &str) -> io::Result<()> {
+fn has(_: &Path, _: u32) -> bool {
+    true
+}
+
+#[cfg(not(unix))]
+fn private_file(at: &Path, contents: &str, _: u32) -> io::Result<()> {
     fs::write(at, contents)
 }
 
@@ -137,5 +202,50 @@ mod tests {
         assert!(elsewhere.join("a").exists());
         let mode = fs::metadata(nowhere().unwrap()).unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o700);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn settings_a_process_reads_again_are_as_they_were_whatever_is_done_to_them() {
+        let at = settings("a.yml", "one: 1").unwrap();
+        assert!(fs::write(&at, "one: 2").is_err());
+        assert!(fs::rename(&at, "target/moved.yml").is_err());
+        assert!(fs::remove_file(&at).is_err());
+        // Others have a place of their own, and these keep theirs.
+        assert_ne!(settings("a.yml", "one: 3").unwrap(), at);
+        assert_eq!(settings("a.yml", "one: 1").unwrap(), at);
+        assert_eq!(fs::read_to_string(&at).unwrap(), "one: 1");
+    }
+
+    #[test]
+    fn a_file_can_be_renewed_by_the_app_and_written_by_nobody() {
+        let folder = Folder::new("own-kept", &[("a.js", "old")]);
+        for contents in ["old", "new", "newer"] {
+            let at = put(&folder, "a.js", contents, LOCKED).unwrap();
+            assert_eq!(fs::read_to_string(&at).unwrap(), contents);
+            assert!(has(Path::new(&at), LOCKED));
+            // The system lets who may do all write all.
+            if !rustix::process::geteuid().is_root() {
+                assert!(fs::write(&at, "other").is_err());
+            }
+            let of = fs::metadata(&*folder).unwrap().permissions();
+            assert_eq!(of.mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn a_file_is_written_by_many_at_once() {
+        let folder = Folder::new("own-many", &[("a", "")]);
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let folder = &folder;
+                scope.spawn(move || {
+                    for turn in 0..60 {
+                        put(folder, "a.js", &format!("{writer} {turn}"), LOCKED).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(&*folder).unwrap().count(), 2);
     }
 }

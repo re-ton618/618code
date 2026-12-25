@@ -1,12 +1,14 @@
 //! How a folder differs from its last commit: which files, and what in one
 //! of them. A file git was not told of counts as added.
 
+use std::panic::resume_unwind;
 use std::path::Path;
+use std::thread;
 
 use nsh_core::prelude::SharedString;
 
 use super::branch;
-use super::run::{Output, all, run};
+use super::run::{Output, STAYS_OUT, all, run};
 use crate::agent::{Change, DiffLine};
 use crate::files::{self, MOST_BYTES, clipped};
 
@@ -126,9 +128,15 @@ pub(crate) fn status(folder: &Path) -> Result<Status, SharedString> {
     let base = base(folder)?;
     let mut args = vec!["diff", &base, "--raw", "--numstat", "-z"];
     args.extend(PLAIN);
-    let mut files = changed(&all(folder, &args)?);
+    // At once: each takes a while in a large folder.
+    let (known, unknown) = thread::scope(|scope| {
+        let unknown = scope.spawn(|| unknown(folder, None));
+        (all(folder, &args), unknown.join())
+    });
+    let unknown = unknown.unwrap_or_else(|panic| resume_unwind(panic))?;
+    let mut files = changed(&known?);
     let mut left = MOST_COUNTED;
-    for path in unknown(folder, None)? {
+    for path in unknown {
         let file = folder.join(&path);
         let lines = match file.symlink_metadata() {
             // As git has it, where it leads to.
@@ -156,10 +164,13 @@ pub(crate) fn status(folder: &Path) -> Result<Status, SharedString> {
 /// How the file at `path`, which was at `was`, differs from the last commit.
 pub(crate) fn patch(folder: &Path, path: &str, was: Option<&str>) -> Result<Patch, SharedString> {
     let base = base(folder)?;
+    // Only one that is a repository has anything to go into.
+    let is_file = !folder.join(path).is_dir();
     let ask = |start: &[&str], paths: &[&str]| {
         let args = start
             .iter()
             .chain(&["--numstat", "--patch"])
+            .chain(is_file.then_some(&STAYS_OUT))
             .chain(&PLAIN)
             .chain(&["--"])
             .chain(paths);

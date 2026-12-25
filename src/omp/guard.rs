@@ -202,7 +202,7 @@ fn settings(named: &[(String, Value)], checks: bool) -> Result<Vec<String>, Stri
     let text = all.to_string();
     // OMP follows the file: another one is not to change under it.
     let name = format!("folder-{}.yml", &brought::mark(&text)[..12]);
-    Ok(vec!["--config".to_owned(), own::keep(&name, &text)?])
+    Ok(vec!["--config".to_owned(), own::settings(&name, &text)?])
 }
 
 #[cfg(test)]

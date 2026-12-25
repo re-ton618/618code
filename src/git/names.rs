@@ -6,7 +6,7 @@ use std::path::Path;
 
 use nsh_core::prelude::SharedString;
 
-use super::run::all;
+use super::run::{STAYS_OUT, all};
 
 /// What differs from the last commit, by its path from the folder on.
 #[derive(Debug, Default)]
@@ -41,6 +41,8 @@ pub(crate) fn touched(folder: &Path) -> Result<Touched, SharedString> {
         "-z",
         "--no-renames",
         "--untracked-files=all",
+        // Of a repository within this one only its commit is of interest.
+        STAYS_OUT,
         "--",
         ".",
     ];

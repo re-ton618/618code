@@ -1,4 +1,5 @@
 use std::fs;
+use std::process::Command;
 use std::time::{Instant, SystemTime};
 
 use super::*;
@@ -20,6 +21,14 @@ fn a_git_works_where_it_is_started_whatever_the_app_was() {
     assert_eq!(is("GIT_DIR"), None);
     assert_eq!(is("GIT_OBJECT_DIRECTORY"), None);
     assert_eq!(is("GIT_INDEX_FILE"), Some("mine".into()));
+    // All that git itself says are of one repository, but how many settings
+    // the app was started with: those go on.
+    let folder = Folder::new("local-vars", &[("a", "")]);
+    let vars = all(&folder, &["rev-parse", "--local-env-vars"]).unwrap();
+    let vars = String::from_utf8(vars).unwrap();
+    for name in vars.lines().filter(|name| *name != "GIT_CONFIG_COUNT") {
+        assert!(ELSEWHERE.contains(&name), "{name} is passed on");
+    }
 }
 
 #[test]
@@ -240,6 +249,138 @@ fn nothing_runs_that_a_repository_within_names() {
     status(&folder.join("src")).unwrap();
     look_at(&folder, "nested");
     assert!(trap.ran().is_empty(), "{:?}", trap.ran());
+}
+
+/// Makes `at` in the folder a repository whose only file has a filter that
+/// says it was `by` this.
+fn nest(folder: &Folder, trap: &Trap, at: &str, by: &str) {
+    fs::create_dir_all(folder.join(at)).unwrap();
+    fs::write(folder.join(at).join("f.txt"), "f\n").unwrap();
+    fs::write(folder.join(at).join(".gitattributes"), "* filter=own\n").unwrap();
+    folder.git(&["-C", at, "init", "-q"]);
+    folder.git(&["-C", at, "add", "f.txt", ".gitattributes"]);
+    folder.git(&["-C", at, "commit", "-qm", "First"]);
+    let set = ["-C", at, "config", "filter.own.clean", &trap.command(by)];
+    folder.git(&set);
+}
+
+#[test]
+fn a_repository_within_is_found_where_its_files_are_said_to_be() {
+    let trap = Trap::new("elsewhere");
+    let folder = Folder::repository("elsewhere", &[("a.txt", "a\n")]);
+    let set = |at: &str, to: &str| folder.git(&["-C", at, "config", "core.worktree", to]);
+    // In what `files` has, that is; and in what `files/lib` says is its own.
+    nest(&folder, &trap, "files/lib/more/deep", "deep");
+    nest(&folder, &trap, "files/lib", "lib");
+    let add = ["-c", "advice.addEmbeddedRepo=false", "add"];
+    let within = |at, what| folder.git(&[&["-C", at], &add[..], &[what]].concat());
+    fs::write(folder.join("files/a.txt"), "a\n").unwrap();
+    for name in ["f.txt", ".gitattributes"] {
+        fs::copy(
+            folder.join("files/lib").join(name),
+            folder.join("files/lib/more").join(name),
+        )
+        .unwrap();
+    }
+    set("files/lib", "../more");
+    within("files/lib", "deep");
+    folder.git(&["-C", "files/lib", "commit", "-qm", "Second"]);
+    set(".", "../files");
+    within(".", ".");
+    folder.git(&["commit", "-qm", "Second"]);
+    let touched = || {
+        touch(&folder.join("files/lib/more/deep/f.txt"));
+        touch(&folder.join("files/lib/more/f.txt"));
+    };
+    touched();
+    folder.git(&["diff", "HEAD"]);
+    assert_eq!(trap.ran(), ["deep", "lib"]);
+    for by in trap.ran() {
+        fs::remove_file(trap.0.join(by)).unwrap();
+    }
+    touched();
+    status(&folder).unwrap();
+    super::super::touched(&folder).unwrap();
+    patch(&folder, "lib", None).unwrap();
+    let kept = Folder::new("elsewhere-kept", &[]);
+    let place = Place::new(&kept, "1");
+    place.make().unwrap();
+    let began = place.note(&folder, None).unwrap();
+    place.since(&folder, &began, None).unwrap();
+    assert!(trap.ran().is_empty(), "{:?}", trap.ran());
+}
+
+#[test]
+fn repositories_that_lead_to_each_other_are_not_followed() {
+    let trap = Trap::new("round");
+    let folder = Folder::repository("round", &[("a.txt", "a\n")]);
+    nest(&folder, &trap, "lib", "lib");
+    let add = ["-c", "advice.addEmbeddedRepo=false", "add", "lib"];
+    folder.git(&add);
+    // Its files are those around it, itself among them.
+    let head = ["-C", "lib", "rev-parse", "HEAD"];
+    let head = Command::new("git")
+        .current_dir(&*folder)
+        .args(head)
+        .output();
+    let head = String::from_utf8(head.unwrap().stdout).unwrap();
+    let entry = format!("{REPOSITORY},{},lib", head.trim());
+    folder.git(&["-C", "lib", "update-index", "--add", "--cacheinfo", &entry]);
+    folder.git(&["-C", "lib", "config", "core.worktree", "../.."]);
+    let why = status(&folder).unwrap_err();
+    assert!(why.contains("leads back"), "{why}");
+}
+
+#[test]
+fn a_file_that_is_called_as_an_option_is_none() {
+    let reads = |args: &[&str]| Env::default().reads(args);
+    assert!(reads(&["diff", STAYS_OUT, "--", "a"]) == Reads::Files);
+    assert!(reads(&["diff", "--", STAYS_OUT]) == Reads::Repositories);
+}
+
+#[test]
+fn an_extension_of_git_lfs_is_the_users_or_does_nothing() {
+    let trap = Trap::new("extension");
+    let files = [("a.txt", "a\n"), (".gitattributes", "a.txt filter=lfs\n")];
+    let folder = Folder::repository("extension", &files);
+    // Reads its settings and runs its extensions as Git LFS 3.7 does.
+    let lfs = folder.join(".git/lfs");
+    let script = "#!/bin/sh\nall=$(git config -l)\nnames=$(echo \"$all\" | sed -n \
+        's/^\\(lfs\\.extension\\.[^.=]*\\.clean\\)=.*/\\1/p' | sort -u)\nfor name in $names; do\n  \
+        does=$(echo \"$all\" | grep \"^$name=\" | tail -n 1 | cut -d= -f2-)\n  \
+        $does </dev/null >/dev/null || exit 1\ndone\ncat\n";
+    fs::write(&lfs, script).unwrap();
+    let config = folder.join(".git/users");
+    let users = |name: &str, does: &str| {
+        folder.git(&["config", "-f", config.to_str().unwrap(), name, does]);
+    };
+    users("filter.lfs.clean", &format!("sh '{}'", lfs.display()));
+    users("filter.lfs.required", "true");
+    let ran = |by: &str| format!("touch {}", trap.0.join(by).display());
+    users("lfs.extension.users.clean", &ran("users"));
+    folder.git(&["config", "lfs.extension.users.clean", &ran("in-its-place")]);
+    folder.git(&["config", "lfs.extension.own.clean", &ran("own")]);
+    let line = format!("a\nlfs.extension.line.clean={}", ran("line"));
+    folder.git(&["config", "some.thing", &line]);
+    let named = format!("lfs.extension.named.clean={} .thing", ran("named"));
+    folder.git(&["config", &named, "a"]);
+    let env = Env::default().with("GIT_CONFIG_GLOBAL", &config);
+    let look = |settings: &[(OsString, OsString)]| {
+        touch(&folder.join("a.txt"));
+        let args = ["diff", "HEAD", "--raw"];
+        let command = command(&env, settings, &folder);
+        let ran = start(PATIENCE, command, &folder, args, Vec::new(), 100).unwrap();
+        assert_eq!(ran.code, 0, "{}", ran.complaint);
+        let all = trap.ran();
+        for by in &all {
+            fs::remove_file(trap.0.join(by)).unwrap();
+        }
+        all
+    };
+    // As a git that is not kept from it has them.
+    assert_eq!(look(&[]), ["in-its-place", "line", "named", "own"]);
+    let settings = settings(PATIENCE, &env, &folder, &["diff"]).unwrap();
+    assert_eq!(look(&settings), ["users"]);
 }
 
 #[test]

@@ -49,7 +49,9 @@ const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 /** Has `splice` change the text of the file at `at`, which others may write too, and which may
  * have to be `within` a folder. */
 async function edit(at, within, splice) {
-  const [named, target] = [path.resolve(at), await leads(at, within)];
+  // By where its folder is: under two names, one lock would be waited for by who holds it.
+  const named = path.join(await physical(path.dirname(path.resolve(at))), path.basename(at));
+  const target = await leads(at, within);
   // Nothing is made in a folder for a change that is none.
   const now = await read(target);
   if (splice(now) === now) return;

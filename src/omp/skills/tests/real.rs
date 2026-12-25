@@ -520,3 +520,40 @@ fn the_real_omp_takes_no_yes_of_a_projects() {
         assert_eq!(told(permission), json!({ "approval": {}, "patterns": [] }));
     }
 }
+
+#[test]
+#[ignore = "runs the installed OMP"]
+fn the_real_omp_is_changed_through_a_link_to_its_folder_or_a_project() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new("linked");
+    let skill = "---\nname: odd\ndescription: Odd.\n---\nx\n";
+    fs::create_dir_all(home.at.join("harbor/.omp/skills/odd")).unwrap();
+    fs::write(home.at.join("harbor/.omp/skills/odd/SKILL.md"), skill).unwrap();
+    symlink("harbor", home.at.join("linked")).unwrap();
+    // As one who keeps it with other settings has it.
+    fs::rename(home.at.join("home/.omp"), home.at.join("dots")).unwrap();
+    symlink("../dots", home.at.join("home/.omp")).unwrap();
+    let turn = |scope, on| {
+        let items = home.does("linked", &Ask::List);
+        let item = items.iter().find(|of| of.id.name == "odd");
+        let item = item.expect("the folder brings it").id.clone();
+        home.does("linked", &Ask::Turn { item, scope, on });
+    };
+    let settings = home.at.join("harbor/.omp/config.yml");
+    turn(Scope::Folder, false);
+    let written = fs::read_to_string(&settings).unwrap();
+    assert!(written.contains("skill:odd"), "{written}");
+    turn(Scope::Folder, true);
+    // It held nothing else.
+    assert!(!settings.exists());
+    turn(Scope::All, false);
+    assert!(home.file("dots/agent/config.yml").contains("skill:odd"));
+    let of = |path: &str| fs::symlink_metadata(home.at.join(path)).unwrap();
+    assert!(of("home/.omp").is_symlink() && of("linked").is_symlink());
+
+    // Its own servers' file, which OMP locks by the name it is given.
+    let words = vec!["false".to_owned()];
+    let added = new_server("one", How::Command(words), &[]);
+    home.does("linked", &added);
+    assert!(home.file("harbor/.omp/mcp.json").contains("\"one\""));
+}

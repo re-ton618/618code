@@ -12,7 +12,8 @@
 //!   settings of its own that is taken for a repository: turned off;
 //! - `filter.*`: those of the repository itself are blank, and so are those of
 //!   the repositories in it, which a `git` goes into by itself. The user's own
-//!   go on, as Git LFS needs;
+//!   go on, as Git LFS needs, but without the `lfs.extension.*` of a repository,
+//!   which are programs that Git LFS starts;
 //! - `diff.external`, `diff.*.command` and `diff.*.textconv`: every diff is
 //!   asked for without them ([`super::changes::PLAIN`]);
 //! - `core.pager`, `pager.*`: nothing is written to a terminal, and none is
@@ -27,8 +28,14 @@
 //! `mergetool.*`, `difftool.*`, `guitool.*`, `browser.*`, `man.*`, `instaweb.*`,
 //! `interactive.diffFilter`, `trailer.*`, `submodule.*.update`, `tar.*.command`,
 //! `sendemail.*`, `imap.tunnel`.
+//!
+//! What is left: the settings are read a moment before the `git` that is to run
+//! without some of them, and that one reads them again. A program that is named
+//! in just that moment runs. Git has no way to be kept from a repository's
+//! settings, and a copy of all it reads them with (its folder, and that of each
+//! repository in it) is more than this is worth.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -45,20 +52,33 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// What the line that names the problem begins with.
 const NAMING: [&str; 2] = ["fatal: ", "error: "];
 /// What names a repository, or a part of one, in the place of the one a `git`
-/// is started in: a hook, say, has them, and whatever it starts.
-const ELSEWHERE: [&str; 11] = [
+/// is started in: a hook, say, has them, and whatever it starts. They are those
+/// of `git rev-parse --local-env-vars`, and more of the kind.
+const ELSEWHERE: [&str; 21] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_ATTR_SOURCE",
     "GIT_PREFIX",
     "GIT_NAMESPACE",
     "GIT_SHALLOW_FILE",
     "GIT_GRAFT_FILE",
     // Settings, which would go before those that are given here.
     "GIT_CONFIG_PARAMETERS",
+    // The one file that `git config` tells of then, and no other `git` reads.
+    "GIT_CONFIG",
+    // Paths are given as they are read without these.
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
 /// What holds for every run, whatever is set elsewhere.
 const ALWAYS: [(&str, &str); 5] = [
@@ -71,16 +91,24 @@ const ALWAYS: [(&str, &str); 5] = [
     ("hook.post-index-change.enabled", "false"),
 ];
 /// What never reads a file to compare it, and so runs no filter. All that
-/// writes an index may. Of the others it is found out first which there are.
-const WITHOUT_FILTERS: [&str; 5] = [
+/// writes an index may.
+const WITHOUT_FILES: [&str; 5] = [
     "check-attr",
     "check-ignore",
     "config",
     "ls-files",
     "rev-parse",
 ];
-/// The settings of filters that name a program, or have git fail without one.
-const FILTERS: &str = r"^filter\..*\.(clean|smudge|process|required)$";
+/// What reads files, but none of a repository within the one it works in.
+const WITHOUT_REPOSITORIES: [&str; 3] = ["hash-object", "update-index", "write-tree"];
+/// Has any other `git` go into none of them either: where the commit of one
+/// changed is told all the same.
+pub(super) const STAYS_OUT: &str = "--ignore-submodules=dirty";
+/// The settings of a filter that name a program, or have git fail without one.
+const OF_FILTER: [&str; 4] = [".clean", ".smudge", ".process", ".required"];
+/// What an extension of Git LFS is in the place of: what it is given goes on as
+/// it is. With nothing there Git LFS fails, and the whole look with it.
+const PASSES_ON: &[u8] = b"cat";
 /// The mode of a repository within another, as git has it.
 pub(super) const REPOSITORY: &str = "160000";
 
@@ -92,6 +120,17 @@ pub(super) struct Env {
     settings: Vec<(&'static str, &'static str)>,
     /// No filter runs, not one of the user's own either.
     unfiltered: bool,
+    /// What is run reads no file of the folder's.
+    of_objects: bool,
+}
+
+/// What a `git` reads to compare it, and so whose filters it could run.
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    Nothing,
+    Files,
+    /// Those of the repositories within it, too.
+    Repositories,
 }
 
 impl Env {
@@ -118,6 +157,31 @@ impl Env {
     pub(super) fn unfiltered(mut self) -> Self {
         self.unfiltered = true;
         self
+    }
+
+    /// The same for what compares only what is in the repository: two trees,
+    /// say. Whoever says so of anything else has a repository's filters run.
+    pub(super) fn of_objects(mut self) -> Self {
+        self.of_objects = true;
+        self
+    }
+
+    fn reads<A: AsRef<OsStr>>(&self, args: &[A]) -> Reads {
+        // What comes after is a path, and may be called anything.
+        let words = args.iter().map(AsRef::as_ref);
+        let mut words = words.take_while(|word| *word != "--");
+        let stays_out = words.any(|word| word == STAYS_OUT || word == "--ignore-submodules=all");
+        // Only options may come before it.
+        let mut words = args.iter().map(AsRef::as_ref);
+        let does = words.find(|word| !word.as_encoded_bytes().starts_with(b"-"));
+        let is = |of: &&str| does.is_some_and(|does| does == *of);
+        if self.of_objects || WITHOUT_FILES.iter().any(is) {
+            Reads::Nothing
+        } else if stays_out || WITHOUT_REPOSITORIES.iter().any(is) {
+            Reads::Files
+        } else {
+            Reads::Repositories
+        }
     }
 
     pub(super) fn var(&self, name: &str) -> Option<&OsStr> {
@@ -302,54 +366,78 @@ fn settings<A: AsRef<OsStr>>(
 ) -> Result<Vec<(OsString, OsString)>, SharedString> {
     let given = |(name, value): &(&str, &str)| (OsString::from(name), OsString::from(value));
     let always: Vec<_> = ALWAYS.iter().chain(&env.settings).map(given).collect();
-    // Only options may come before it.
-    let mut words = args.iter().map(|arg| arg.as_ref().as_encoded_bytes());
-    let does = words.find(|word| !word.starts_with(b"-"));
-    let is = |of: &&str| does == Some(of.as_bytes());
-    if WITHOUT_FILTERS.iter().any(is) {
+    let reads = env.reads(args);
+    if reads == Reads::Nothing {
         return Ok(always);
     }
-    let ask = |folder: &Path, vars: &Env, args: &[&str]| {
+    let ask = |(folder, vars): &(PathBuf, Env), args: &[&str]| {
         let command = command(vars, &always, folder);
         start(patience, command, folder, args, Vec::new(), u64::MAX)
     };
-    let mut filters = BTreeMap::new();
-    let mut folders = vec![(folder.to_owned(), env.clone())];
-    while let Some((folder, env)) = folders.pop() {
-        let args = ["config", "-z", "--show-scope", "--get-regexp", FILTERS];
-        let told = ask(&folder, &env, &args)?;
-        // It is 1 where there are none.
-        if told.code > 1 {
+    let mut all = vec![(folder.to_owned(), env.clone())];
+    let mut at = 0;
+    while reads == Reads::Repositories && at < all.len() {
+        for within in repositories(|args| ask(&all[at], args))? {
+            // Its settings can say that its files are those of another.
+            if all.iter().any(|(folder, _)| *folder == within) {
+                return Err("A repository in this folder leads back to one it is in.".into());
+            }
+            // As git goes into it: not to one around it where it is none.
+            let env = Env {
+                unfiltered: env.unfiltered,
+                ..Env::default().with("GIT_DIR", ".git")
+            };
+            all.push((within, env));
+        }
+        at += 1;
+    }
+    // Only now, as they may change until what is asked for runs.
+    let mut programs = BTreeMap::new();
+    for of in &all {
+        let told = ask(of, &["config", "-z", "--show-scope", "--list"])?;
+        if told.code != 0 {
             return Err(told.why());
         }
-        blank(&told.written, env.unfiltered, &mut filters);
-        // From the root on: a diff of a folder goes through all there is.
-        let listed = ask(&folder, &env, &["ls-files", "--stage", "-z", ":/"])?;
-        for line in listed.written.split(|&byte| byte == 0) {
-            let is = line.starts_with(REPOSITORY.as_bytes());
-            let at = line.iter().position(|&byte| byte == b'\t').filter(|_| is);
-            let within = at.and_then(|at| path(&line[at + 1..]));
-            let within = within.map(|within| folder.join(within));
-            // One that is not checked out has nothing to be gone into.
-            if let Some(within) = within.filter(|within| within.join(".git").exists()) {
-                let env = Env {
-                    unfiltered: env.unfiltered,
-                    ..Env::default()
-                };
-                folders.push((within, env));
-            }
-        }
+        blank(&told.written, env.unfiltered, &mut programs);
     }
-    Ok(filters.into_iter().chain(always).collect())
+    Ok(programs.into_iter().chain(always).collect())
 }
 
-/// Takes in what `git config` told of filters, `all` of which are not to run or
+/// Where the repositories are that a `git` goes into from the one that is
+/// asked.
+fn repositories(
+    ask: impl Fn(&[&str]) -> Result<Output, SharedString>,
+) -> Result<Vec<PathBuf>, SharedString> {
+    // Not always the folder: `core.worktree` can name any.
+    let top = ask(&["rev-parse", "--show-toplevel"])?;
+    let written = top.written.strip_suffix(b"\n").unwrap_or(&top.written);
+    // Without one git goes nowhere: what is to run says why.
+    let Some(top) = path(written).filter(|_| top.code == 0) else {
+        return Ok(Vec::new());
+    };
+    // From there on: a diff of a folder goes through all there is.
+    let listed = ask(&["ls-files", "--stage", "--full-name", "-z", ":/"])?;
+    if listed.code != 0 {
+        return Err(listed.why());
+    }
+    let entries = listed.written.split(|&byte| byte == 0);
+    let entries = entries.filter(|entry| entry.starts_with(REPOSITORY.as_bytes()));
+    let within = entries.filter_map(|entry| {
+        let at = entry.iter().position(|&byte| byte == b'\t')?;
+        path(&entry[at + 1..]).map(|within| top.join(within))
+    });
+    // One that is not checked out has nothing to be gone into.
+    let within: BTreeSet<_> = within.filter(|at| at.join(".git").exists()).collect();
+    Ok(within.into_iter().collect())
+}
+
+/// Takes in what `git config` told of programs, `all` of which are not to run or
 /// those that are the repository's own: these are as the user has them for
-/// everywhere, and blank where that has none.
-fn blank(told: &[u8], all: bool, filters: &mut BTreeMap<OsString, OsString>) {
+/// everywhere, and do nothing where that has none.
+fn blank(told: &[u8], all: bool, programs: &mut BTreeMap<OsString, OsString>) {
     let mut pieces = told.split(|&byte| byte == 0);
     let mut users: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
-    let mut named = Vec::new();
+    let mut named: Vec<(&[u8], &[u8])> = Vec::new();
     // The scope, then the name and, on a line after it, what it is.
     while let (Some(scope), Some(set)) = (pieces.next(), pieces.next()) {
         let end = set.iter().position(|&byte| byte == b'\n');
@@ -357,22 +445,33 @@ fn blank(told: &[u8], all: bool, filters: &mut BTreeMap<OsString, OsString>) {
         let own = matches!(scope, b"local" | b"worktree");
         if !own && !all {
             users.insert(name, value);
+            continue;
         }
-        if own || all {
-            named.push(name);
+        let ends = |end: &&str| name.ends_with(end.as_bytes());
+        if name.starts_with(b"filter.") && OF_FILTER.iter().any(ends) {
+            let required = name.ends_with(b".required");
+            named.push((name, if required { b"false" } else { b"" }));
         }
+        named.extend(extensions(set).map(|name| (name, PASSES_ON)));
     }
-    for name in named {
-        let none: &[u8] = if name.ends_with(b".required") {
-            b"false"
-        } else {
-            b""
-        };
-        let value = users.get(name).copied().unwrap_or(none);
+    for (name, nothing) in named {
+        let value = users.get(name).copied().unwrap_or(nothing);
         if let (Some(name), Some(value)) = (path(name), path(value)) {
-            filters.insert(name.into(), value.into());
+            programs.insert(name.into(), value.into());
         }
     }
+}
+
+/// The names of the commands of Git LFS's extensions in a setting. Git LFS takes
+/// each line that `git config -l` writes for a setting, and all before its first
+/// `=` for the name: any setting can have one in what it is, or in its name.
+fn extensions(set: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let lines = set.split(|&byte| byte == b'\n');
+    let names = lines.filter_map(|line| line.split(|&byte| byte == b'=').next());
+    names.filter(|name| {
+        let parts: Vec<_> = name.split(|&byte| byte == b'.').collect();
+        matches!(parts[..], [b"lfs", b"extension", _, b"clean" | b"smudge"])
+    })
 }
 
 /// What git wrote, as a path or whatever else the system is given.

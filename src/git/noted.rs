@@ -159,7 +159,7 @@ impl Place {
             folder: folder.to_owned(),
             from: from.to_owned(),
             to,
-            env: in_objects(objects),
+            env: in_objects(objects).of_objects(),
             _now: now,
         })
     }
@@ -243,7 +243,10 @@ impl Place {
         let env = users.with("GIT_INDEX_FILE", &index);
         let apart = env.with(OBJECTS, files);
         let top = &*of.top;
-        let set = |told| {
+        let set = |told: Vec<u8>| {
+            if told.is_empty() {
+                return Ok(());
+            }
             let args = ["update-index", "-z", "--add", "--replace", "--index-info"];
             done(git(&apart, top, args, told)?).map(drop)
         };

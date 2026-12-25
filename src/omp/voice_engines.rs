@@ -10,14 +10,12 @@
 pub(crate) mod downloads;
 mod known;
 
-use std::path::Path;
-
 use nsh_core::prelude::SharedString;
 use serde_json::{Value, json};
 
 use self::known::Known;
 use super::offers::written;
-use super::own::{folder, write};
+use super::own;
 use super::process::{Installed, PROGRAM, Programs, last_words};
 use crate::model::settings::{ANY_LANGUAGE, Server, Voice};
 use crate::model::voice::engines::{
@@ -59,7 +57,7 @@ pub(crate) fn launch(voice: &Voice) -> Result<Launch, String> {
         let name = &voice.microphone;
         connected(name, &printed.unwrap_or_default())?;
     }
-    launch_in(&folder()?, voice)
+    launch_as(voice)
 }
 
 /// Whether the microphone the system calls `name` is among those `printed`.
@@ -78,7 +76,7 @@ fn connected(name: &str, printed: &str) -> Result<(), String> {
     )
 }
 
-fn launch_in(folder: &Path, voice: &Voice) -> Result<Launch, String> {
+fn launch_as(voice: &Voice) -> Result<Launch, String> {
     if voice.engine.is_empty() {
         return Err("Choose first what turns speech into text.".to_owned());
     }
@@ -96,7 +94,7 @@ fn launch_in(folder: &Path, voice: &Voice) -> Result<Launch, String> {
         // its whole name, is to be asked for.
         "retry": { "fallbackChains": { "dictation": [] } },
     });
-    let overlay = write(folder, "listen.yml", &overlay.to_string())?;
+    let overlay = own::settings("listen.yml", &overlay.to_string())?;
     let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-session"]
         .into_iter()
         .chain(NOT_NEEDED)
@@ -106,7 +104,7 @@ fn launch_in(folder: &Path, voice: &Voice) -> Result<Launch, String> {
     if let Some(server) = &voice.server
         && server.selector() == voice.engine
     {
-        let extension = write(folder, "server.js", &extension(server))?;
+        let extension = own::keep("server.js", &extension(server))?;
         args.extend(["--extension".to_owned(), extension]);
     }
     let microphone =

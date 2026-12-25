@@ -46,7 +46,7 @@ pub(crate) fn download(omp: &dyn Programs, selector: &str) -> Result<(), String>
         "modelRoles": { "dictation": selector, "speech": NO_VOICE },
         "retry": { "fallbackChains": { "dictation": [], "speech": [] } },
     });
-    let env = with(&own::keep("download.yml", &settings.to_string())?);
+    let env = with(&own::settings("download.yml", &settings.to_string())?);
     let ran = omp.run(&["setup", "speech"], &env, "")?;
     // It has the engine in memory now, up to 800 MB for a quarter of an hour
     // and for nobody: what listens has another worker.
@@ -78,7 +78,7 @@ pub(super) fn is_there(omp: &dyn Programs, id: &str) -> bool {
         "modelRoles": { "dictation": format!("{LOCAL}/{id}") },
         "retry": { "fallbackChains": { "dictation": [] } },
     });
-    let ran = own::keep(&format!("ask-{id}.yml"), &settings.to_string())
+    let ran = own::settings(&format!("ask-{id}.yml"), &settings.to_string())
         .and_then(|overlay| omp.run(&["setup", "speech", "--json"], &with(&overlay), ""));
     // It fails where the one that speaks is missing, and prints both.
     let told = ran.map(|ran| serde_json::from_str::<Value>(&ran.printed).unwrap_or_default());

@@ -7,35 +7,36 @@
 //! ([`super::titles`]) gets no icon and code for a terminal's tabs, which would
 //! take another request.
 
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::json;
 
-use super::own::write;
+use super::own;
 
-/// Where that file is.
-static SETTINGS: OnceLock<PathBuf> = OnceLock::new();
+/// Whether the app sees to the computer's sleep.
+static AWAKE: OnceLock<bool> = OnceLock::new();
 
-/// So it is for the agents that are started from now on. `folder` is the app's
-/// own, and `awake` is whether it sees to the computer's sleep.
-pub(crate) fn keep_in(folder: &Path, awake: bool) {
-    let mut settings = json!({ "title": { "icons": "boring" } });
-    if awake {
-        settings["power"] = json!({ "sleepPrevention": "off" });
-    }
-    match write(folder, "agents.yml", &settings.to_string()) {
-        // Every app there is in this process has the same one.
-        Ok(at) => drop(SETTINGS.set(at.into())),
-        Err(error) => log::warn!("618code: {error}"),
-    }
+/// So it is for the agents that are started from now on.
+pub(crate) fn see_to(awake: bool) {
+    // Every app there is in this process says the same.
+    let _ = AWAKE.set(awake);
 }
 
-/// What a thread's process is started with for it. OMP does not start with
-/// a file that is gone.
+/// What a thread's process is started with for it.
 pub(super) fn args() -> Vec<String> {
-    let settings = SETTINGS.get().filter(|at| at.exists());
-    settings.map_or_else(Vec::new, |at| {
-        vec!["--config".to_owned(), at.to_string_lossy().into_owned()]
-    })
+    let Some(awake) = AWAKE.get() else {
+        return Vec::new();
+    };
+    let mut settings = json!({ "title": { "icons": "boring" } });
+    if *awake {
+        settings["power"] = json!({ "sleepPrevention": "off" });
+    }
+    match own::settings("agents.yml", &settings.to_string()) {
+        Ok(at) => vec!["--config".to_owned(), at],
+        // It can do without.
+        Err(error) => {
+            log::warn!("618code: {error}");
+            Vec::new()
+        }
+    }
 }

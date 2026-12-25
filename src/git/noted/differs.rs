@@ -13,7 +13,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::thread::{self, ScopedJoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::SharedString;
@@ -123,7 +125,16 @@ impl Differs {
         let begun = index.map(|index| index.with_extension("begun"));
         let begun = begun.ok_or_else(SharedString::default)?;
         let at = File::create(begun).and_then(|file| file.metadata()?.modified());
-        let told = done(status_in(folder, env)?)?.written;
+        // At once: each takes a while in a large folder.
+        let (told, forced) = thread::scope(|scope| {
+            // Tracked by now, though git leaves it alone.
+            let forced = before.map(|before| scope.spawn(|| added(folder, users, &before.tree)));
+            let told = status_in(folder, env).and_then(done);
+            (told, forced.map(ScopedJoinHandle::join))
+        });
+        let told = told?.written;
+        let forced = forced.map(|forced| forced.unwrap_or_else(|panic| resume_unwind(panic)));
+        let forced = forced.transpose()?.unwrap_or_default();
         let mut differs = Self {
             copied: Vec::new(),
             committed: Vec::new(),
@@ -134,10 +145,7 @@ impl Differs {
             at: at.map_err(unwritten)?,
         };
         let mut all = moved(&told);
-        let forced;
         if let Some(before) = before {
-            // Tracked by now, though git leaves it alone.
-            forced = added(folder, users, &before.tree)?;
             let known = all.iter().filter(|one| one.how != How::Left);
             let known: HashSet<&[u8]> = known.map(|one| one.path).collect();
             let more = before

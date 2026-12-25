@@ -19,7 +19,7 @@ use crate::agent::Permission;
 const NONE: &str = r#"{"tools":{"approval":null},"bash":{"patterns":null,"allowedEnvVars":null,"allowCompoundCommands":null}}"#;
 
 /// What a process is started with for this permission. It is not to begin
-/// without the file.
+/// without the file, which it reads again as the folder's change.
 pub(super) fn args(permission: Permission) -> Result<Vec<String>, String> {
     let mode = match permission {
         Permission::Ask => "always-ask",
@@ -28,7 +28,7 @@ pub(super) fn args(permission: Permission) -> Result<Vec<String>, String> {
     };
     let mut args = vec!["--approval-mode".to_owned(), mode.to_owned()];
     if permission != Permission::Full {
-        args.extend(["--config".to_owned(), own::keep("asks.yml", NONE)?]);
+        args.extend(["--config".to_owned(), own::settings("asks.yml", NONE)?]);
     }
     Ok(args)
 }
