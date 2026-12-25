@@ -6,6 +6,7 @@ use chrono::DateTime;
 use serde_json::Value;
 
 use super::calls::Called;
+use super::process::AN_IMAGE;
 use super::{outcome, spent, tools};
 use crate::agent::{CallId, Event, MadeRoom, Millis, Past, TurnOutcome};
 
@@ -112,7 +113,7 @@ pub(super) fn past<'a>(
                     text.remove(0);
                 }
                 if text.is_empty() {
-                    text = "(an image)".to_owned();
+                    text = AN_IMAGE.to_owned();
                 }
                 past.push(Past::Prompt {
                     at,

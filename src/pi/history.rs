@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::messages::{asked, made_room, outcome, spent, spent_on};
 use super::tools;
 use crate::agent::{CallId, Event, Millis, Past, Spent, Tool, TurnOutcome};
+use crate::omp::process::AN_IMAGE;
 
 /// What a tool says at the end that was stopped, after what it printed.
 const ABORTED: [&str; 2] = ["Command aborted", "Operation aborted"];
@@ -65,7 +66,7 @@ pub(super) fn past(
                 }
                 let mut text = asked(&message["content"]);
                 if text.is_empty() {
-                    text = "(an image)".to_owned();
+                    text = AN_IMAGE.to_owned();
                 }
                 past.push(Past::Prompt {
                     at,

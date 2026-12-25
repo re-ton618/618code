@@ -499,6 +499,9 @@ fn prompt(id: &str, mut text: String, files: &[String]) -> Value {
     prompt
 }
 
+/// What an image that was sent without a word is in a past.
+pub(crate) const AN_IMAGE: &str = "(an image)";
+
 /// Names files under a message.
 pub(super) fn name_files(text: &mut String, files: &[&str]) {
     if files.is_empty() {

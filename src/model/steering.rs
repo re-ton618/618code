@@ -26,6 +26,7 @@ use super::thread::{Draft, Known, Queued, Status, Thread};
 use super::threads::order;
 use super::{Effect, Millis, Model, ThreadId, select};
 use crate::agent::{Ability, Command, Past, SKILLS, SteerId, command_in};
+use crate::agents::{AN_IMAGE, with_files};
 
 /// What is between two messages that are typed again, as one.
 pub(super) const BETWEEN: &str = "\n\n";
@@ -45,8 +46,8 @@ pub(crate) enum Way {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Steered {
     pub(crate) message: Queued,
-    /// When it was sent, and the same by the system's clock as that was then
-    /// ([`super::clock`]).
+    /// When it was sent, and since when the agent may have it, by the system's
+    /// clock as that was then ([`super::clock`]).
     pub(super) at: Millis,
     pub(super) told_at: Millis,
     /// The user does not want it any more. The agent may have it by now.
@@ -105,21 +106,26 @@ impl TypedAgain {
         }
     }
 
-    /// The agent has the `message` that this is: it was said after it was
-    /// sent. `typed` are those that went to the model in other words. One of
-    /// files alone has no words to know it by: any that came since is it.
-    fn is_in(&self, message: &str, past: &[Past], typed: &BTreeMap<Millis, SharedString>) -> bool {
-        let is = |of: &Past| match of {
-            Past::Prompt { at, text } => {
-                let text = typed.get(at).unwrap_or(text);
-                // With files it goes on with their names.
-                let rest = text.strip_prefix(message);
-                let same = rest.is_some_and(|rest| rest.is_empty() || !self.files.is_empty());
-                (same || message.trim().is_empty()) && *at >= self.at - CLOCKS
-            }
-            _ => false,
-        };
-        past.iter().any(is)
+    /// Which of the `prompts` is the `message` that this is: the first that was
+    /// said after it was sent, with its files as the agent is given them. `typed`
+    /// are those that went to the model in other words.
+    fn found_in(
+        &self,
+        message: &str,
+        prompts: &[(Millis, &str)],
+        typed: &BTreeMap<Millis, SharedString>,
+    ) -> Option<usize> {
+        let mut sent = with_files(message, &self.files);
+        if sent.is_empty() {
+            sent = AN_IMAGE.to_owned();
+        }
+        prompts.iter().position(|(at, text)| {
+            let same = match typed.get(at) {
+                Some(typed) => **typed == *message,
+                None => *text == sent,
+            };
+            same && *at >= self.at - CLOCKS
+        })
     }
 }
 
@@ -136,11 +142,19 @@ impl Thread {
     }
 
     /// What was typed again and is in the `past` goes from the draft, where it
-    /// still stands there as it was, or from what was sent of that since.
+    /// still stands there as it was, or from what was sent of that since. Each
+    /// message there answers for one alone: in doubt one stays, as twice is
+    /// better than gone.
     pub(super) fn forget_taken(&mut self, past: &[Past]) {
+        let prompts = past.iter().filter_map(|of| match of {
+            Past::Prompt { at, text } => Some((*at, text.as_str())),
+            _ => None,
+        });
+        let mut prompts: Vec<_> = prompts.collect();
         for of in std::mem::take(&mut self.typed_again) {
             let message = of.message();
-            if of.is_in(&message, past, &self.typed) {
+            if let Some(found) = of.found_in(&message, &prompts, &self.typed) {
+                prompts.remove(found);
                 let queued = self.queue.iter_mut().map(|of| &mut of.draft);
                 let mut drafts = queued.chain([&mut self.desk.draft]);
                 drafts.any(|draft| draft.take_out(&message, &of.files));
@@ -182,6 +196,10 @@ impl Thread {
         let Some(taken) = self.steered.extract_if(.., is).next() else {
             return false;
         };
+        // The agent wrote this one down by now, and the others only after it.
+        for of in &mut self.steered {
+            of.told_at = of.told_at.max(now + CLOCKS);
+        }
         let Draft { files, .. } = &taken.message.draft;
         let (text, files) = (taken.message.draft.message(), files.clone());
         if self.status.in_turn() {

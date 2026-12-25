@@ -26,6 +26,8 @@ use crate::agent::{
 };
 use crate::model::catalog::Catalog;
 use crate::model::skills::{Ask, Told};
+/// How a message with files is told, by all of them.
+pub(crate) use crate::omp::process::{AN_IMAGE, with_files};
 use crate::omp::process::{Frame, Installed, Programs};
 use crate::omp::{self, Omp};
 use crate::pi::{self, Pi};

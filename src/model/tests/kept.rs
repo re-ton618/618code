@@ -349,7 +349,10 @@ fn a_clock_that_is_set_in_a_turn_has_nothing_typed_again() {
 #[test]
 fn one_file_goes_with_a_message_the_agent_has_and_not_all_of_the_same_name() {
     // One of files alone too.
-    for (text, came) in [(TEXT, "Do the long thing\n/a.txt"), ("", "/a.txt")] {
+    for (text, came) in [
+        (TEXT, "Do the long thing\n\nAttached files:\n- /a.txt"),
+        ("", "Attached files:\n- /a.txt"),
+    ] {
         let (mut model, id) = (model(), RESTING);
         let draft = Draft {
             text: text.into(),
@@ -434,4 +437,95 @@ fn what_is_passed_over_keeps_its_place_and_its_tabs() {
 fn windows_focus(model: &mut Model, thread: u32) {
     let focus = TabMessage::Focus(tab(ThreadId(thread)));
     windows(model, WindowMessage::Tabs(MAIN, focus));
+}
+
+type Sent = (&'static str, &'static [&'static str]);
+
+/// The messages `sent` into one turn, ten seconds apart, the first at one, and
+/// the turn cut off.
+fn cut(sent: &[Sent]) -> Model {
+    let mut model = model();
+    model.threads.get_mut(&RESTING).unwrap().session = Some("kept".into());
+    for (&(text, files), at) in sent.iter().zip((1_000..).step_by(10_000)) {
+        let draft = Draft {
+            text: text.into(),
+            files: files.iter().map(|&file| file.into()).collect(),
+            ..Draft::default()
+        };
+        let message = ThreadMessage::Prompted(RESTING, draft);
+        update(&mut model, at, Message::Threads(message));
+    }
+    model
+}
+
+/// What is in the box once the next run read that the agent took `past`.
+fn left(model: &Model, past: &[(Millis, &str)]) -> (String, usize) {
+    let mut next = again(model, RESTING, 0);
+    let past = past.iter().map(|(at, text)| said(*at, text));
+    remembers(&mut next, RESTING, past.collect());
+    let draft = &next.desk(RESTING).unwrap().draft;
+    (draft.text.clone(), draft.files.len())
+}
+
+const FIRST: Sent = ("Fix it", &[]);
+/// The first as the agent has it.
+const FIX: (Millis, &str) = (1_000, "Fix it");
+
+#[test]
+fn a_message_of_the_past_answers_for_one_that_was_kept() {
+    let twins = cut(&[FIRST, ("go on", &[]), ("go on", &[])]);
+    let one = [FIX, (25_000, "go on")];
+    assert_eq!(left(&twins, &one), ("go on".into(), 0));
+    let both = [FIX, (25_000, "go on"), (25_000, "go on")];
+    assert_eq!(left(&twins, &both), (String::new(), 0));
+    let again = cut(&[("go on", &[]), ("go on", &[])]);
+    assert_eq!(left(&again, &[(1_000, "go on")]), ("go on".into(), 0));
+}
+
+#[test]
+fn files_alone_are_no_other_message() {
+    let docs = (25_000, "And the docs");
+    let steered = ("And the docs", &[][..]);
+    let model = cut(&[FIRST, steered, ("", &["/a.png"])]);
+    assert_eq!(left(&model, &[FIX, docs]), (String::new(), 1));
+    let image = (26_000, "(an image)");
+    assert_eq!(left(&model, &[FIX, docs, image]), (String::new(), 0));
+}
+
+#[test]
+fn a_message_with_a_file_is_no_other_that_begins_like_it() {
+    let model = cut(&[FIRST, ("Look at the tests", &[]), ("Look", &["/a.png"])]);
+    let tests = (25_000, "Look at the tests");
+    assert_eq!(left(&model, &[FIX, tests]), ("Look".into(), 1));
+    let look = (26_000, "Look");
+    assert_eq!(left(&model, &[FIX, tests, look]), (String::new(), 0));
+}
+
+#[test]
+fn one_message_goes_from_what_was_sent_since_and_its_twin_stays() {
+    let mut next = again(&cut(&[("go on", &[]), ("go on", &[])]), RESTING, 0);
+    threads(&mut next, ThreadMessage::Sent(RESTING));
+    let ended = Past::Event {
+        at: 15_500,
+        event: Event::TurnEnded(TurnOutcome::Stopped),
+    };
+    let read = remembers(&mut next, RESTING, vec![said(15_000, "go on"), ended]);
+    assert!(matches!(&orders(&read)[..], [Command::Prompt { text, .. }] if **text == *"go on"));
+}
+
+#[test]
+fn a_message_the_app_saw_taken_does_not_answer_for_its_twin() {
+    // The agent took the first of them after the second was sent.
+    let mut model = cut(&[("Fix it", &[]), ("go on", &[]), ("go on", &[])]);
+    let number = model.threads[&RESTING].steered[0].message.id;
+    let taken = Report {
+        thread: RESTING,
+        at: 25_050,
+        event: Event::Steered(SteerId(number)),
+    };
+    update(&mut model, 25_050, Message::Agents(vec![taken]));
+    let first = [(1_000, "Fix it"), (25_000, "go on")];
+    assert_eq!(left(&model, &first), ("go on".into(), 0));
+    let both = [first[0], first[1], (25_100, "go on")];
+    assert_eq!(left(&model, &both), (String::new(), 0));
 }
