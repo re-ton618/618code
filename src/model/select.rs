@@ -9,7 +9,7 @@ use super::catalog;
 use super::chrome::Group;
 use super::conversation::EntryKind;
 use super::folders;
-use super::settings::ProfileId;
+use super::settings::{InTouch, ProfileId};
 use super::side_questions;
 use super::tabs::Kind;
 use super::thread::Status;
@@ -107,6 +107,19 @@ pub(crate) fn counts(model: &Model) -> Counts {
         counts.waiting += usize::from(thread.status.awaits_user());
     }
     counts
+}
+
+/// How many threads are at work while a phone is to stay in touch though the user
+/// looks at something else; none while it is not.
+pub(crate) fn stays_in_touch(model: &Model) -> Option<usize> {
+    model.computer.as_ref()?.paired.as_ref()?;
+    let at_work = own(model).filter(|of| of.status.in_turn()).count();
+    let stays = match model.settings.in_touch {
+        InTouch::WhileWorking => at_work > 0,
+        InTouch::Always => true,
+        InTouch::WhileOpen => false,
+    };
+    stays.then_some(at_work)
 }
 
 /// The threads by project, as the sidebar lists them: the projects in

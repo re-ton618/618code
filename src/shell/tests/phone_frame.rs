@@ -18,16 +18,15 @@ const CHART: &str = "Chart axis";
 const AUDIO: &str = "Gapless playback of Opus";
 
 fn paired(line: Line) -> State {
-    State {
-        paired: Some(Computer {
-            key: Key([1; 32]),
-            name: "tower".to_owned(),
-            place: Place::default(),
-        }),
-        line,
-        version: "0.1.0".into(),
-        ..State::default()
-    }
+    let mut state = State::default();
+    state.paired = Some(Computer {
+        key: Key([1; 32]),
+        name: "tower".to_owned(),
+        place: Place::default(),
+    });
+    state.line = line;
+    state.version = "0.1.0".into();
+    state
 }
 
 fn there(model: &mut Model) {
@@ -164,10 +163,9 @@ fn the_computer_is_told_of_while_it_is_not_there_and_is_forgotten_by_a_second_pr
 #[test]
 fn a_phone_that_knows_no_computer_says_how_to_pair_and_why_it_did_not() {
     let mut app = phone("agents", Arc::default(), |model| {
-        model.computer = Some(State {
-            pairing: Pairing::Failed("The code is too old.".into()),
-            ..State::default()
-        });
+        let mut state = State::default();
+        state.pairing = Pairing::Failed("The code is too old.".into());
+        model.computer = Some(state);
     });
     app.wait_for("text:The code is too old.").unwrap();
     assert_eq!(count(&app, "label:Pair"), 0);

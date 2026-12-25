@@ -83,7 +83,6 @@ impl Store {
     }
 
     /// Whether the line is to stay while the app is in the background.
-    #[allow(dead_code)] // Not all of the phone's app is joined yet.
     pub(crate) fn keeps_in_touch(&self, keeps: bool) {
         self.keeps_in_touch.set(keeps);
     }
