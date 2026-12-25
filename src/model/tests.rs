@@ -4,6 +4,7 @@ mod background;
 mod capri;
 mod commands;
 mod find;
+mod kept;
 mod news;
 mod outside;
 mod subagents;

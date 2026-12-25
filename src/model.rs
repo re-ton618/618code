@@ -68,6 +68,7 @@ mod tests;
 pub(crate) mod thread;
 pub(crate) mod threads;
 pub(crate) mod turns;
+pub(crate) mod unkept;
 pub(crate) mod usage;
 pub(crate) mod voice;
 pub(crate) mod windows;
@@ -93,6 +94,8 @@ use windows::Windows;
 
 pub(crate) struct Model {
     pub(crate) projects: Vec<Project>,
+    /// Folders and threads that only a later version of the app can read.
+    pub(crate) unread: saved::Unread,
     pub(crate) threads: BTreeMap<ThreadId, Thread>,
     /// The number of the next thread. None is given twice: what the views
     /// and the agents keep of a thread that is gone is not another's.
@@ -120,6 +123,7 @@ pub(crate) struct Model {
     pub(crate) search: search::State,
     pub(crate) aside: aside::State,
     pub(crate) news: news::State,
+    pub(crate) unkept: unkept::State,
 }
 
 /// What the views, the keys and the agents tell the model.
@@ -167,6 +171,7 @@ pub(crate) enum Message {
     News(news::Message),
     Outside(outside::Message),
     Context(context::Message),
+    Unkept(unkept::Message),
 }
 
 /// What an update asks the store to do.
@@ -346,6 +351,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::News(message) => news::update(model, message),
         Message::Outside(message) => outside::update(model, now, message),
         Message::Context(message) => context::update(model, message),
+        Message::Unkept(message) => unkept::update(model, message),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {
@@ -403,6 +409,7 @@ impl Model {
         let windows = Windows::restored(layout, listed);
         let mut model = Self {
             projects: work.projects(),
+            unread: work.unread(),
             next_thread: work.next_thread(),
             threads,
             recent,
@@ -426,6 +433,7 @@ impl Model {
             search: search::State::default(),
             aside: aside::State::default(),
             news: news::State::default(),
+            unkept: unkept::State::default(),
         };
         model.look_at_focused();
         model

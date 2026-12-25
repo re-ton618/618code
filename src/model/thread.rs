@@ -219,6 +219,9 @@ pub(crate) struct Thread {
     /// The messages that went to the model in other words, by when: the
     /// agent keeps only those.
     pub(super) typed: BTreeMap<Millis, SharedString>,
+    /// The message that began the last turn, and when, until the agent is known
+    /// to have it: one that ends in its first answer may have written nothing.
+    pub(super) began_with: Option<(Millis, Draft)>,
     /// The last message, where the agent did not take it: only the app has
     /// it then.
     pub(super) not_taken: Option<Draft>,
@@ -274,6 +277,7 @@ impl Thread {
             stopping: false,
             next_queued: 0,
             typed: BTreeMap::new(),
+            began_with: None,
             not_taken: None,
             limit: None,
             cost: None,
@@ -663,6 +667,7 @@ impl Thread {
                 return Reach::Nothing;
             }
             Event::NotTaken => {
+                self.began_with = None;
                 self.not_taken = self.last_message();
                 return Reach::Nothing;
             }
@@ -721,6 +726,10 @@ impl Thread {
         };
         if outcome == TurnOutcome::Stopped && self.limit == Some(CameTo::Limit) {
             self.waits_at_limit();
+        }
+        // A turn that failed may have done so as the agent ended.
+        if !matches!(outcome, TurnOutcome::Failed(_)) {
+            self.began_with = None;
         }
         let took = at - self.turn_began.take().unwrap_or(at);
         let spent = std::mem::take(&mut self.spent);

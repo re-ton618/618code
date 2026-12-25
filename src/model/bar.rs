@@ -188,6 +188,11 @@ impl Bar {
         Self(std::array::from_fn(|at| (items[at], shown(items[at]))))
     }
 
+    /// Whether nothing of an order that was kept is passed over.
+    pub(crate) fn knows(order: &[String]) -> bool {
+        order.iter().all(|slug| Item::from_slug(slug).is_some())
+    }
+
     /// The order and the hidden ones, to be kept.
     pub(crate) fn to_keep(self) -> (Vec<String>, Vec<String>) {
         let slugs = |of: &(Item, bool)| of.0.slug().to_owned();

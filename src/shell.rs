@@ -20,7 +20,8 @@
 //! ```
 //!
 //! A terminal shows in a panel over all of it, while it is asked for
-//! ([`terminals`]).
+//! ([`terminals`]). Under the top bar a strip says that what changes cannot be
+//! kept, while that is so ([`unkept`]).
 //!
 //! A view is a function that finds the store and its window by [`here`] and
 //! reads what it shows through selects.
@@ -50,6 +51,7 @@ mod tests;
 mod thread_menu;
 mod top_bar;
 mod tray;
+mod unkept;
 mod usage;
 #[cfg(not(target_os = "macos"))]
 mod window_frame;
@@ -211,6 +213,7 @@ fn root(id: WindowId) -> impl IntoElement {
                 .p(px(WINDOW_PADDING))
                 .gap(px(REGION_GAP))
                 .child(top_bar::top_bar())
+                .child(unkept::unkept())
                 .child(middle(width))
                 .child(bottom_bar::bottom_bar()),
         )

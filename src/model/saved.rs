@@ -1,9 +1,13 @@
 //! The folders and the threads as they are kept for the next run. What was
 //! said in a thread is its agent's to keep: here is what names it there.
+//!
+//! A later version of the app may have written it. A folder or a thread that
+//! this one cannot make out is in no list, and is saved again as it was
+//! ([`Unread`]): that version finds it where it left it.
 
 use nsh_core::prelude::SharedString;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::aside::Aside;
 use super::last_turn::{self, SavedTurn};
@@ -16,15 +20,18 @@ use super::steering::TypedAgain;
 use super::thread::{Desk, Draft, Known, Setup, Thread};
 use super::{Millis, Model, ThreadId};
 use crate::agent::{Agent, Effort, Limits, Permission};
+use crate::readable::{List, Readable, number};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Work {
-    projects: Vec<SavedProject>,
-    threads: Vec<SavedThread>,
+    projects: List<SavedProject>,
+    threads: List<SavedThread>,
     /// The number of the next thread. None is given twice.
     next_thread: u32,
 }
+
+impl Readable for Work {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedProject {
@@ -35,6 +42,11 @@ struct SavedProject {
     command: String,
 }
 
+impl Readable for SavedProject {
+    const NEEDS: &'static [&'static str] = &["id", "folder"];
+    const GOES_ON: bool = true;
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedThread {
     id: u32,
@@ -42,7 +54,10 @@ struct SavedThread {
     project: u32,
     profile: u32,
     model: String,
+    #[serde(default)]
     effort: Effort,
+    /// The least there is, where it is not known.
+    #[serde(default)]
     permission: Permission,
     session: Option<String>,
     /// In milliseconds of the system's clock.
@@ -71,8 +86,7 @@ struct SavedThread {
     /// The one that has the conversation.
     #[serde(default)]
     agent: Agent,
-    /// A kind that is not known, of a later version, is none.
-    #[serde(default, deserialize_with = "known")]
+    #[serde(default)]
     aside: Option<Aside>,
     /// When it was put out of the way or archived, by the system's clock;
     /// none in saves of before that was kept.
@@ -94,7 +108,7 @@ struct SavedThread {
     #[serde(default)]
     limits: Limits,
     /// What it was told to have come to of them.
-    #[serde(default, deserialize_with = "known")]
+    #[serde(default)]
     limit: Option<CameTo>,
     /// When turns ended because of them, by the system's clock.
     #[serde(default)]
@@ -104,14 +118,77 @@ struct SavedThread {
     cost: Option<f64>,
 }
 
-fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(saved: D) -> Result<Option<T>, D::Error> {
-    let saved = serde_json::Value::deserialize(saved)?;
-    Ok(serde_json::from_value(saved).unwrap_or_default())
+impl Readable for SavedThread {
+    /// With another agent or no session it would be another thread, and
+    /// without its limits it could cost what it may not.
+    const NEEDS: &'static [&'static str] = &[
+        "id",
+        "title",
+        "project",
+        "profile",
+        "model",
+        "session",
+        "changed_at",
+        "agent",
+        "limits",
+    ];
+    const GOES_ON: bool = true;
+}
+
+/// What was kept and cannot be made out here, as it was written.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Unread {
+    projects: Vec<Value>,
+    threads: Vec<Value>,
+}
+
+impl Unread {
+    /// The folders that have a thread among them.
+    pub(super) fn in_projects(&self) -> impl Iterator<Item = ProjectId> {
+        let threads = self.threads.iter();
+        threads.filter_map(|of| number(of, "project").map(ProjectId))
+    }
+
+    /// The numbers of those folders that are among them.
+    pub(super) fn projects(&self) -> impl Iterator<Item = ProjectId> {
+        let projects = self.projects.iter();
+        projects.filter_map(|of| number(of, "id").map(ProjectId))
+    }
+
+    /// Where their last turns were noted.
+    pub(super) fn places(&self) -> impl Iterator<Item = &str> {
+        let threads = self.threads.iter();
+        threads.filter_map(|of| of["last_turn"]["place"].as_str())
+    }
 }
 
 impl Work {
+    pub(super) fn unread(&self) -> Unread {
+        Unread {
+            projects: self.projects.unread.clone(),
+            threads: self.threads.unread.clone(),
+        }
+    }
+
+    /// Changes each text of the user's that `other` has another for: they may
+    /// be of any length.
+    pub(crate) fn change_texts(&mut self, mut other: impl FnMut(&str) -> Option<String>) {
+        for thread in &mut self.threads.read {
+            let pastes = thread.pastes.iter_mut().map(|(_, text)| text);
+            let typed = thread.typed.iter_mut().map(|(_, text)| text);
+            let again = thread.typed_again.iter_mut().flat_map(TypedAgain::texts);
+            let side = thread.side_questions.iter_mut().map(|(_, text)| text);
+            let texts = [&mut thread.draft].into_iter().chain(pastes);
+            for text in texts.chain(typed).chain(again).chain(side) {
+                if let Some(other) = other(text) {
+                    *text = other;
+                }
+            }
+        }
+    }
+
     pub(super) fn projects(&self) -> Vec<Project> {
-        let projects = self.projects.iter();
+        let projects = self.projects.read.iter();
         projects
             .map(|of| Project {
                 command: of.command.clone().into(),
@@ -121,31 +198,33 @@ impl Work {
     }
 
     pub(super) fn next_thread(&self) -> u32 {
-        let sides = self
-            .threads
-            .iter()
-            .filter_map(|of| Some(of.side_questions.as_ref()?.0));
-        let last = self
-            .threads
-            .iter()
-            .map(|thread| thread.id)
-            .chain(sides)
-            .max();
+        let threads = self.threads.read.iter();
+        let own = threads.flat_map(|of| [Some(of.id), of.side_questions.as_ref().map(|of| of.0)]);
+        let others = self.threads.unread.iter();
+        let others = others.flat_map(|of| {
+            let side = of["side_questions"][0].as_u64();
+            [number(of, "id"), side.and_then(|id| id.try_into().ok())]
+        });
+        let last = own.chain(others).flatten().max();
         self.next_thread.max(last.unwrap_or_default() + 1)
     }
 
     /// The threads, at rest. `epoch` is when the app started, in
     /// milliseconds of the system's clock.
     pub(super) fn threads(&self, epoch: Millis) -> impl Iterator<Item = Thread> {
-        self.threads.iter().flat_map(move |saved| {
+        self.threads.read.iter().flat_map(move |saved| {
             let text = |text: &str| SharedString::from(text.to_owned());
+            let (pastes, lost): (Vec<_>, Vec<_>) =
+                saved.pastes.iter().partition(|(_, of)| !of.is_empty());
+            let gone: Vec<char> = lost.iter().map(|(mark, _)| *mark).collect();
+            let pastes = pastes.into_iter();
             let desk = Desk {
                 draft: Draft {
-                    text: saved.draft.clone(),
+                    // What stood for a paste that could not be kept is
+                    // nothing the user wrote.
+                    text: saved.draft.replace(|of| gone.contains(&of), ""),
                     files: saved.files.iter().map(|file| text(file)).collect(),
-                    pastes: saved
-                        .pastes
-                        .iter()
+                    pastes: pastes
                         .map(|(mark, of)| Paste::new(*mark, text(of)))
                         .collect(),
                     recalled: None,
@@ -173,12 +252,13 @@ impl Work {
             thread.limit = saved.limit;
             thread.cost = saved.cost;
             thread.limited = saved.limited.iter().map(|at| at - epoch).collect();
-            let typed = saved.typed.iter();
+            let typed = saved.typed.iter().filter(|(_, of)| !of.is_empty());
             thread.typed = typed.map(|(at, of)| (at - epoch, text(of))).collect();
-            let typed_again = saved.typed_again.iter();
-            thread.typed_again = typed_again.map(|of| of.moved(-epoch)).collect();
             thread.session = saved.session.as_deref().map(text);
             if thread.session.is_some() {
+                // Without one the agent has nothing to look for it in.
+                let typed_again = saved.typed_again.iter();
+                thread.typed_again = typed_again.map(|of| of.moved(-epoch)).collect();
                 thread.known = Known::Unread;
                 thread.doing = "Idle".into();
             }
@@ -197,10 +277,10 @@ impl Work {
 
     /// What was noted of their last turns.
     pub(super) fn last_turns(&self, epoch: Millis) -> last_turn::State {
-        let threads = self.threads.iter();
+        let threads = self.threads.read.iter();
         let turns =
             threads.filter_map(|saved| Some((ThreadId(saved.id), saved.last_turn.as_ref()?)));
-        let removed = self.threads.iter().filter(|saved| saved.turn_removed);
+        let removed = self.threads.read.iter().filter(|saved| saved.turn_removed);
         let removed = removed.map(|saved| ThreadId(saved.id));
         last_turn::State::restored(epoch, turns, removed)
     }
@@ -242,11 +322,7 @@ impl Model {
                     .iter()
                     .map(|(at, text)| (at + epoch, text.to_string()))
                     .collect(),
-                pastes: draft
-                    .folded()
-                    .into_iter()
-                    .map(|paste| (paste.mark, paste.text.to_string()))
-                    .collect(),
+                pastes: draft.kept_pastes(),
                 last_turn: self.last_turns.saved(thread.id, epoch),
                 turn_removed: self.last_turns.is_removed(thread.id),
                 agent: setup.agent,
@@ -262,17 +338,21 @@ impl Model {
                 side_questions,
             }
         });
+        let projects = self.projects.iter().map(|project| SavedProject {
+            id: project.id.0,
+            folder: project.folder.to_string(),
+            command: project.command.to_string(),
+        });
+        let unread = self.unread.clone();
         Work {
-            threads: threads.collect(),
-            projects: self
-                .projects
-                .iter()
-                .map(|project| SavedProject {
-                    id: project.id.0,
-                    folder: project.folder.to_string(),
-                    command: project.command.to_string(),
-                })
-                .collect(),
+            threads: List {
+                read: threads.collect(),
+                unread: unread.threads,
+            },
+            projects: List {
+                read: projects.collect(),
+                unread: unread.projects,
+            },
             next_thread: self.next_thread,
         }
     }
@@ -289,6 +369,6 @@ impl Work {
             }))
             .unwrap()
         });
-        self.threads = threads.collect();
+        self.threads = threads.collect::<Vec<_>>().into();
     }
 }

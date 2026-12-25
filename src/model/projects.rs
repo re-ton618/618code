@@ -73,7 +73,10 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let id = match known {
                 Some(project) => project.id,
                 None => {
-                    let last = model.projects.iter().map(|project| project.id.0).max();
+                    let known = model.projects.iter().map(|project| project.id);
+                    let unread = &model.unread;
+                    let others = unread.projects().chain(unread.in_projects());
+                    let last = known.chain(others).map(|id| id.0).max();
                     let id = ProjectId(last.map_or(0, |last| last + 1));
                     model.projects.push(Project::new(id, folder));
                     id
@@ -148,7 +151,13 @@ pub(crate) fn archived(model: &Model, id: ProjectId) -> usize {
 /// Whether every thread of the project is archived.
 pub(crate) fn can_remove(model: &Model, id: ProjectId) -> bool {
     let mut listed = model.threads.values().filter(|thread| !thread.archived);
-    !listed.any(|thread| thread.desk.project == id)
+    !listed.any(|thread| thread.desk.project == id) && !has_unread(model, id)
+}
+
+/// Whether the project has threads that only a later version of the app can
+/// read.
+pub(crate) fn has_unread(model: &Model, id: ProjectId) -> bool {
+    model.unread.in_projects().any(|of| of == id)
 }
 
 /// Whether the sidebar lists nothing under the project.

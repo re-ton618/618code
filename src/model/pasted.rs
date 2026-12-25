@@ -167,6 +167,62 @@ impl Draft {
         joined
     }
 
+    /// The pastes in the text as they are kept, each with its mark.
+    pub(super) fn kept_pastes(&self) -> Vec<(char, String)> {
+        let folded = self.folded().into_iter();
+        folded
+            .map(|paste| (paste.mark, paste.text.to_string()))
+            .collect()
+    }
+
+    /// Takes the `message` out, where it is one of those that were joined
+    /// ([`Self::join`]); whether it was there. Its pastes may have other marks
+    /// here than it was sent with.
+    pub(super) fn take_out(&mut self, message: &str) -> bool {
+        let text = &self.text;
+        // They may lie over one another.
+        let after = text
+            .char_indices()
+            .map(|(at, letter)| at + letter.len_utf8());
+        let after = after.filter(|at| text[..*at].ends_with(BETWEEN));
+        let starts = [0].into_iter().chain(after);
+        let mut found = starts.filter_map(|start| Some((start, self.ends(start, message)?)));
+        let Some((start, end)) = found.next() else {
+            return false;
+        };
+        let place = if text[end..].starts_with(BETWEEN) {
+            start..end + BETWEEN.len()
+        } else {
+            start.saturating_sub(BETWEEN.len())..end
+        };
+        self.text.replace_range(place, "");
+        true
+    }
+
+    /// Where the `message` ends that begins at `start`, if all of it does and
+    /// nothing else.
+    fn ends(&self, start: usize, message: &str) -> Option<usize> {
+        let typed = &self.text[start..];
+        // As it is sent, a command has nothing before it.
+        let letters = if message.starts_with('/') {
+            typed.trim_start()
+        } else {
+            typed
+        };
+        let start = start + typed.len() - letters.len();
+        let mut rest = message;
+        for (at, letter) in letters.char_indices() {
+            if rest.is_empty() && letters[at..].starts_with(BETWEEN) {
+                return Some(start + at);
+            }
+            rest = match self.paste(letter) {
+                Some(paste) => rest.strip_prefix(paste.text.as_str())?,
+                None => rest.strip_prefix(letter)?,
+            };
+        }
+        rest.is_empty().then_some(self.text.len())
+    }
+
     fn paste(&self, mark: char) -> Option<&Paste> {
         self.pastes.iter().find(|paste| paste.mark == mark)
     }

@@ -97,7 +97,10 @@ impl Store {
 
     /// The app ends, and nothing that is told from now on is to be kept.
     fn keep_all(&self) {
-        self.closing.replace(true);
+        if !self.closing.replace(true) {
+            // Whatever did not say that it changed them.
+            self.unsaved.with(|unsaved| unsaved.work = true);
+        }
         self.save();
         self.agents.with(|agents| agents.quits());
         self.close_usage();

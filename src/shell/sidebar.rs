@@ -197,10 +197,13 @@ fn project(section: ReadSignal<Section>) -> impl IntoElement {
                 store.dispatch(Message::Projects(ProjectMessage::Removed(id)));
             }))
         } else if store.peek(|model| projects::looks_empty(model, id)) {
-            rows.child(menu_divider()).child(menu_note(
-                "It has settled or snoozed threads, so it stays.",
-                || theme().muted_foreground,
-            ))
+            let why = if store.peek(|model| projects::has_unread(model, id)) {
+                "It has threads of a newer 618code, so it stays."
+            } else {
+                "It has settled or snoozed threads, so it stays."
+            };
+            rows.child(menu_divider())
+                .child(menu_note(why, || theme().muted_foreground))
         } else {
             rows
         }

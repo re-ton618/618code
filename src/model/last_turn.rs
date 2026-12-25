@@ -702,7 +702,8 @@ pub(super) fn is_settled(model: &Model, thread: ThreadId) -> bool {
 /// The names of the places that are in use.
 pub(crate) fn places(model: &Model) -> Vec<SharedString> {
     let turns = model.last_turns.turns.values();
-    turns.map(|turn| turn.place.clone()).collect()
+    let unread = model.unread.places().map(|of| of.to_owned().into());
+    turns.map(|turn| turn.place.clone()).chain(unread).collect()
 }
 
 #[cfg(test)]

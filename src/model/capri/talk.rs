@@ -10,12 +10,12 @@
 use std::ops::Range;
 
 use nsh_core::prelude::SharedString;
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use super::brief::cut;
 use crate::agent::Millis;
 use crate::model::clock::moved;
+use crate::readable::{List, Readable};
 
 /// How long a talk goes on without a word.
 pub(crate) const GOES_ON: Millis = 3 * 60 * 60_000;
@@ -79,9 +79,10 @@ pub(crate) struct Row {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SavedTalk {
-    #[serde(deserialize_with = "readable")]
-    entries: Vec<SavedEntry>,
+    entries: List<SavedEntry>,
 }
+
+impl Readable for SavedTalk {}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SavedEntry {
@@ -91,17 +92,7 @@ struct SavedEntry {
     words: Words<String>,
 }
 
-/// Those that can be read: one of a kind that this build does not know is
-/// not to take the others with it.
-fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<SavedEntry>, D::Error> {
-    let entries = Vec::<Value>::deserialize(from)?.into_iter();
-    let read = entries.filter_map(|entry| {
-        serde_json::from_value(entry)
-            .inspect_err(|error| log::warn!("618code: a part of Capri's talk is lost: {error}"))
-            .ok()
-    });
-    Ok(read.collect())
-}
+impl Readable for SavedEntry {}
 
 fn is_over(last: Millis, now: Millis) -> bool {
     now - last >= GOES_ON
@@ -110,7 +101,7 @@ fn is_over(last: Millis, now: Millis) -> bool {
 impl Talk {
     /// As the last run left it, in one that started at `epoch`.
     pub(crate) fn restored(saved: SavedTalk, epoch: Millis) -> Self {
-        let entries = saved.entries.into_iter().map(|of| Entry {
+        let entries = saved.entries.read.into_iter().map(|of| Entry {
             at: of.at - epoch,
             words: of.words.map(|words| words.clone().into()),
         });
@@ -126,7 +117,7 @@ impl Talk {
             words: of.words.map(ToString::to_string),
         });
         SavedTalk {
-            entries: entries.collect(),
+            entries: entries.collect::<Vec<_>>().into(),
         }
     }
 

@@ -56,7 +56,8 @@ pub(crate) fn encode(node: &DockNode) -> String {
 }
 
 /// The layout [`encode`] wrote. A tab may be open once, and every group
-/// shows one of its tabs.
+/// shows one of its tabs. One that a later version of the app has is passed
+/// over.
 pub(crate) fn decode(text: &str) -> Decoded<DockNode> {
     let mut decoder = Decoder {
         rest: text,
@@ -125,17 +126,25 @@ impl Decoder<'_> {
         self.rest = rest;
         let mut panels = Vec::new();
         let mut shown = None;
-        for (index, slug) in tabs.split(',').enumerate() {
+        let mut showed_another = false;
+        for slug in tabs.split(',') {
             let (slug, starred) = match slug.strip_suffix('*') {
                 Some(slug) => (slug, true),
                 None => (slug, false),
             };
-            let kind = Kind::from_slug(slug).ok_or("unknown tab kind")?;
+            if slug.is_empty() {
+                return Err("a tab without a name".into());
+            }
+            let Some(kind) = Kind::from_slug(slug) else {
+                log::warn!("618code: a tab that is not known is passed over: {slug}");
+                showed_another |= starred;
+                continue;
+            };
             if self.seen.contains(&kind) {
                 return Err("duplicate tab kind".into());
             }
             self.seen.push(kind);
-            if starred && shown.replace(index).is_some() {
+            if starred && shown.replace(panels.len()).is_some() {
                 return Err("a tab group shows one tab".into());
             }
             panels.push(kind.panel());
@@ -143,7 +152,9 @@ impl Decoder<'_> {
         Ok(DockNode::Tabs {
             id: None,
             panels,
-            active_index: shown.ok_or("a tab group shows one tab")?,
+            active_index: shown
+                .or(showed_another.then_some(0))
+                .ok_or("a tab group shows one tab")?,
         })
     }
 
@@ -191,6 +202,12 @@ mod tests {
         );
         // A lone group sits in the root split.
         assert_eq!(tidied("t(thread-1*,agents)"), "h(t(thread-1*,agents))");
+        // Tabs of a later version are not known here.
+        assert_eq!(
+            tidied("h(t(agents,library*,settings):300,t(library*):200,t(library,usage*))"),
+            "h(t(agents*,settings):300,t(usage*))"
+        );
+        assert_eq!(tidied("h(t(library*))"), "h()");
     }
 
     #[test]
@@ -207,7 +224,6 @@ mod tests {
             "h(t(thread-1*,thread-3*))",
             "h(t(thread-1*,thread-1))",
             "h(t(thread-1*),t(thread-1*))",
-            "h(t(library*))",
             "h(t(thread-1*):wide,t(thread-3*))",
             "h(t(thread-1*):-4,t(thread-3*))",
             "h(t(thread-1*):inf,t(thread-3*))",

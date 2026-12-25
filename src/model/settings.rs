@@ -3,6 +3,7 @@
 
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::bar::{self, Bar};
 use super::keybinds::{self, Keybinds};
@@ -10,6 +11,7 @@ use super::news::Kind as News;
 use super::voice::engines::Task;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Limits, Permission};
+use crate::readable::number;
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -349,6 +351,8 @@ pub(crate) struct Settings {
     pub(crate) keybinds: Keybinds,
     /// One at least.
     pub(crate) profiles: Vec<Profile>,
+    /// Those that only a later version of the app can read, as they were kept.
+    pub(crate) unread_profiles: Vec<Value>,
     /// The profile a thread begins with unless another is picked.
     pub(crate) default_profile: ProfileId,
     /// The slug of the editor that was chosen; none for the preferred one.
@@ -384,6 +388,7 @@ impl Default for Settings {
                 permission: Permission::default(),
                 limits: Limits::default(),
             }],
+            unread_profiles: Vec::new(),
             default_profile: ProfileId(0),
             editor: None,
             voice: Voice::default(),
@@ -396,6 +401,13 @@ impl Default for Settings {
             bar: Bar::default(),
         }
     }
+}
+
+/// The number of the next profile, where these are `used`.
+pub(crate) fn next_profile(used: impl Iterator<Item = u32>, unread: &[Value]) -> ProfileId {
+    let unread = unread.iter().filter_map(|of| number(of, "id"));
+    let last = used.chain(unread).max();
+    ProfileId(last.map_or(0, |last| last + 1))
 }
 
 impl Settings {
@@ -467,7 +479,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             let ids: Vec<_> = model.threads.keys().copied().collect();
             let go_on = ids.into_iter().filter_map(|id| model.go_on(now, id));
             let mut effects: Vec<_> = go_on.collect();
-            effects.push(Effect::SaveSettings);
+            effects.extend([Effect::SaveSettings, Effect::SaveWork]);
             effects
         }
         Message::Keybinds(change) => {
@@ -494,7 +506,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             // One that is gone may still be told of by its threads.
             let last = settings.profiles.iter().map(|of| of.id.0);
             let used = model.threads.values().map(|of| of.desk.setup.profile.0);
-            let id = ProfileId(last.chain(used).max().map_or(0, |last| last + 1));
+            let id = next_profile(last.chain(used), &settings.unread_profiles);
             let profile = Profile {
                 id,
                 name: format!("Profile {}", settings.profiles.len() + 1).into(),

@@ -138,8 +138,16 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             }
             vec![Effect::SaveWork]
         }
-        Message::QueuedSteered(id, number) => model.steer_queued(now, id, number),
-        Message::TakenBack(id, number) => model.take_back(id, number),
+        Message::QueuedSteered(id, number) => {
+            let mut effects = model.steer_queued(now, id, number);
+            effects.push(Effect::SaveWork);
+            effects
+        }
+        Message::TakenBack(id, number) => {
+            let mut effects = model.take_back(id, number);
+            effects.push(Effect::SaveWork);
+            effects
+        }
         Message::Stopped(id) => model.stop(now, id),
         Message::Decided {
             thread: id,
@@ -222,7 +230,7 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::LimitsChosen(id, limits) => model.limit(now, id, limits),
         Message::LimitPutAway(id) => model.put_limit_away(id),
         Message::GoOn(id) => match model.go_on(now, id) {
-            Some(effect) => vec![effect],
+            Some(effect) => vec![effect, Effect::SaveWork],
             None => return Reach::Nothing.into(),
         },
         Message::ProjectChosen(target, id) => {
@@ -301,8 +309,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 if of.known == Known::Reading {
                     of.remember(past);
                     reach = Reach::Model;
-                    // What was typed meanwhile.
+                    // What was typed meanwhile, and what the agent has.
                     effects.extend(model.go_on(at, thread));
+                    effects.push(Effect::SaveWork);
                 }
                 continue;
             }
@@ -360,7 +369,12 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                     effects.push(Effect::SaveWork);
                     continue;
                 }
+                let ended = matches!(*event, Event::TurnEnded(_));
                 let (told, effect) = model.side_told(at, thread, *event);
+                // One that went out is not typed any more.
+                if ended || effect.is_some() {
+                    effects.push(Effect::SaveWork);
+                }
                 reach = reach.max(told).max(if effect.is_some() {
                     Reach::Model
                 } else {
@@ -378,7 +392,7 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
                 reach = reach.max(model.subagent_told(at, thread, name, news));
                 // It may have been the last one that was waited for.
                 if let Some(effect) = model.go_on(at, thread) {
-                    effects.push(effect);
+                    effects.extend([effect, Effect::SaveWork]);
                     reach = Reach::Model;
                 }
                 continue;
@@ -388,6 +402,9 @@ pub(super) fn reported(model: &mut Model, reports: Vec<Report>) -> Outcome {
             event => {
                 let finished = event == Event::TurnEnded(TurnOutcome::Finished);
                 let ended = matches!(event, Event::TurnEnded(_));
+                if matches!(event, Event::Reworded { .. }) {
+                    effects.push(Effect::SaveWork);
+                }
                 let project = of.desk.project;
                 let changes =
                     matches!(event, Event::ToolEnded { call, .. } if of.changes_files(call));
@@ -571,8 +588,9 @@ impl Model {
         }
         let setup = self.setup(id)?;
         let text = draft.message();
-        let files = draft.files;
+        let files = draft.files.clone();
         let thread = self.threads.get_mut(&id)?;
+        thread.began_with = Some((now, draft));
         thread.prompted(now, text.clone(), files.clone());
         thread.runs_with(&setup);
         thread.runs_on = Some((setup.model.clone(), setup.effort));
@@ -681,7 +699,8 @@ impl Model {
                 ]
             } else if let Some(parent) = &thread.parent {
                 let (of, stop) = (parent.thread, parent.order(SubagentOrder::Stop));
-                [stop].into_iter().chain(self.go_on(now, of)).collect()
+                let next = self.go_on(now, of);
+                [stop, Effect::SaveWork].into_iter().chain(next).collect()
             } else {
                 thread.unqueue_all();
                 vec![order(id, Command::Stop), Effect::SaveWork]

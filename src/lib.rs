@@ -20,6 +20,7 @@ mod omp;
 mod pi;
 mod plain;
 mod programs;
+mod readable;
 mod search;
 mod shell;
 mod speed;

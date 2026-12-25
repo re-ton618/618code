@@ -14,9 +14,13 @@
 //! as the agent carries it out itself; and all of an agent that cannot be
 //! steered.
 
+use std::collections::BTreeMap;
+
+use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
 use super::commands::{self, Does};
+use super::pasted::Paste;
 use super::settings::Sending;
 use super::thread::{Draft, Known, Queued, Status, Thread};
 use super::threads::order;
@@ -55,11 +59,42 @@ pub(crate) struct Steered {
 pub(super) struct TypedAgain {
     /// When it was sent.
     at: Millis,
+    /// As it was typed, with the marks of its pastes.
     text: String,
     files: Vec<String>,
+    /// Those that are folded in it, each with its mark.
+    #[serde(default)]
+    pastes: Vec<(char, String)>,
 }
 
 impl TypedAgain {
+    fn new(at: Millis, draft: &Draft) -> Self {
+        Self {
+            at,
+            text: draft.text.clone(),
+            files: draft.files.iter().map(ToString::to_string).collect(),
+            pastes: draft.kept_pastes(),
+        }
+    }
+
+    /// The texts of the user's in it.
+    pub(super) fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        let pastes = self.pastes.iter_mut().map(|(_, text)| text);
+        [&mut self.text].into_iter().chain(pastes)
+    }
+
+    /// What the agent was sent.
+    fn message(&self) -> SharedString {
+        let pastes = self.pastes.iter();
+        let pastes = pastes.map(|(mark, of)| Paste::new(*mark, of.clone().into()));
+        let draft = Draft {
+            text: self.text.clone(),
+            pastes: pastes.collect(),
+            ..Draft::default()
+        };
+        draft.message()
+    }
+
     /// The same by a clock that is `by` ahead.
     pub(super) fn moved(&self, by: Millis) -> Self {
         Self {
@@ -68,57 +103,48 @@ impl TypedAgain {
         }
     }
 
-    /// The agent has it: it was said after it was sent.
-    fn is_in(&self, past: &[Past]) -> bool {
+    /// The agent has the `message` that this is: it was said after it was
+    /// sent. `typed` are those that went to the model in other words. One of
+    /// files alone has no words to know it by: any that came since is it.
+    fn is_in(&self, message: &str, past: &[Past], typed: &BTreeMap<Millis, SharedString>) -> bool {
         let is = |of: &Past| match of {
             Past::Prompt { at, text } => {
+                let text = typed.get(at).unwrap_or(text);
                 // With files it goes on with their names.
-                let rest = text.strip_prefix(self.text.as_str());
+                let rest = text.strip_prefix(message);
                 let same = rest.is_some_and(|rest| rest.is_empty() || !self.files.is_empty());
-                same && *at >= self.at - CLOCKS
+                (same || message.trim().is_empty()) && *at >= self.at - CLOCKS
             }
             _ => false,
         };
-        !self.text.trim().is_empty() && past.iter().any(is)
+        past.iter().any(is)
     }
 }
 
 impl Thread {
-    /// What is on its way, as it is kept for the next run.
+    /// What is on its way, and what began the turn, as it is kept for the next
+    /// run.
     pub(super) fn on_its_way(&self) -> Vec<TypedAgain> {
+        let began = self.began_with.iter();
+        let began = began.map(|(at, draft)| TypedAgain::new(*at, draft));
         let steered = self.steered.iter().filter(|of| !of.taken_back);
-        let now = steered.map(|of| TypedAgain {
-            at: of.at,
-            text: of.message.draft.message().to_string(),
-            files: of
-                .message
-                .draft
-                .files
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-        });
-        self.typed_again.iter().cloned().chain(now).collect()
+        let steered = steered.map(|of| TypedAgain::new(of.at, &of.message.draft));
+        let before = self.typed_again.iter().cloned();
+        before.chain(began).chain(steered).collect()
     }
 
     /// What was typed again and is in the `past` goes from the draft, where it
     /// still stands there as it was.
     pub(super) fn forget_taken(&mut self, past: &[Past]) {
-        for TypedAgain { text, files, .. } in std::mem::take(&mut self.typed_again)
-            .iter()
-            .filter(|of| of.is_in(past))
-        {
+        for of in std::mem::take(&mut self.typed_again) {
+            let message = of.message();
             let draft = &mut self.desk.draft;
-            let parts: Vec<&str> = draft.text.split(BETWEEN).collect();
-            let own: Vec<&str> = text.split(BETWEEN).collect();
-            let Some(at) = parts.windows(own.len()).position(|of| *of == own[..]) else {
-                continue;
-            };
-            let left = [&parts[..at], &parts[at + own.len()..]].concat();
-            draft.text = left.join(BETWEEN);
-            draft
-                .files
-                .retain(|file| !files.iter().any(|of| of == file.as_str()));
+            if of.is_in(&message, past, &self.typed)
+                && (message.trim().is_empty() || draft.take_out(&message))
+            {
+                let own = |file: &SharedString| of.files.iter().any(|of| of == file.as_str());
+                draft.files.retain(|file| !own(file));
+            }
         }
     }
 
@@ -143,7 +169,8 @@ impl Thread {
         let steered = self.steered.iter().filter(|of| !of.taken_back);
         let waiting = steered.map(|of| &of.message).chain(&self.queue);
         let waiting = waiting.map(|message| &message.draft);
-        let unsent = self.not_taken.iter().chain(waiting).cloned();
+        let began = self.began_with.iter().map(|(_, draft)| draft);
+        let unsent = self.not_taken.iter().chain(began).chain(waiting).cloned();
         Draft::join(unsent, self.desk.draft.clone())
     }
 

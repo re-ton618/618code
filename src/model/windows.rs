@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::layout_text::{decode, encode};
 use super::tabs::{self, Kind, Message as TabMessage};
 use super::{Effect, Model, Outcome, Reach, ThreadId};
+use crate::readable::{List, Readable};
 
 /// The share of its window a sidebar takes, at first and at its ends.
 const SIDEBAR_SHARE: f32 = 0.18;
@@ -148,6 +149,11 @@ impl Sidebar {
         }
     }
 
+    /// That of the threads in the main window, the first time.
+    const fn first() -> Self {
+        Self::new(true)
+    }
+
     pub(crate) fn is_shown(&self) -> bool {
         self.narrow.unwrap_or(self.shown)
     }
@@ -203,8 +209,10 @@ pub(crate) struct Windows {
 /// The windows as they are kept for the next run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedLayout {
-    windows: Vec<SavedWindow>,
+    windows: List<SavedWindow>,
 }
+
+impl Readable for SavedLayout {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedWindow {
@@ -213,6 +221,7 @@ struct SavedWindow {
     layout: String,
     /// The slug of its focused tab.
     focus: Option<String>,
+    #[serde(default = "Sidebar::first")]
     sidebar: Sidebar,
     /// Layouts of before there was one have none.
     #[serde(default)]
@@ -221,6 +230,10 @@ struct SavedWindow {
     page: Page,
     #[serde(default)]
     since: Since,
+}
+
+impl Readable for SavedWindow {
+    const NEEDS: &'static [&'static str] = &["id", "layout"];
 }
 
 #[derive(Debug, Clone)]
@@ -387,7 +400,7 @@ impl Windows {
             focused: Some(WindowId::MAIN),
             next: 1,
         };
-        for saved in layout.iter().flat_map(|layout| &layout.windows) {
+        for saved in layout.iter().flat_map(|layout| &layout.windows.read) {
             if windows.get(saved.id).is_some() || saved.id.is_main() != windows.list.is_empty() {
                 log::warn!("618code: a saved window is passed over");
                 continue;
@@ -419,7 +432,7 @@ impl Windows {
         if windows.list.is_empty() {
             let first = decode(FIRST_LAYOUT).expect("the first layout is one");
             let tabs = tabs::State::from_node(&first);
-            let main = Window::new(WindowId::MAIN, tabs, Sidebar::new(true));
+            let main = Window::new(WindowId::MAIN, tabs, Sidebar::first());
             windows.list.push(main);
         }
         windows
@@ -445,7 +458,7 @@ impl Windows {
             })
         });
         SavedLayout {
-            windows: kept.collect(),
+            windows: kept.collect::<Vec<_>>().into(),
         }
     }
 

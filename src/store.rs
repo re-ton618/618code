@@ -64,6 +64,7 @@ use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::steering::Way;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
+use crate::model::unkept::Message as UnkeptMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{Effect, EntryId, Message, Model, ProjectId, Reach, ThreadId, WindowId};
 use crate::search::Library;
@@ -662,29 +663,40 @@ impl Store {
         });
     }
 
+    /// Saves what changed. What is refused is tried again with the next change
+    /// of anything, and the user is told.
     fn save(&self) {
-        let Unsaved {
-            settings,
-            layout,
-            work,
-            talk,
-            ..
-        } = self.unsaved.replace(Unsaved::default());
+        let mut unsaved = self.unsaved.replace(Unsaved::default());
         let epoch = untracked(|| self.epoch.get());
-        self.peek(|model| {
-            if settings {
-                storage::save_settings(&model.settings);
+        let mut why = None;
+        let mut tries = |is_unsaved: &mut bool, save: &dyn Fn(&Model) -> storage::Kept| {
+            if *is_unsaved {
+                let kept = self.peek(save);
+                *is_unsaved = kept.is_err();
+                why = why.take().or(kept.err());
             }
-            if layout {
-                storage::save_layout(&model.layout());
-            }
-            if work {
-                storage::save_work(&model.work(epoch));
-            }
-            if talk {
-                storage::save_talk(&model.capri.talk, epoch);
-            }
+        };
+        tries(&mut unsaved.settings, &|model| {
+            storage::save_settings(&model.settings)
         });
+        tries(&mut unsaved.layout, &|model| {
+            storage::save_layout(&model.layout())
+        });
+        tries(&mut unsaved.work, &|model| {
+            storage::save_work(model.work(epoch))
+        });
+        tries(&mut unsaved.talk, &|model| {
+            storage::save_talk(&model.capri.talk, epoch)
+        });
+        self.unsaved.with(|of| {
+            of.settings = unsaved.settings;
+            of.layout = unsaved.layout;
+            of.work = unsaved.work;
+            of.talk = unsaved.talk;
+        });
+        if !self.closing.get() {
+            self.dispatch(Message::Unkept(UnkeptMessage::Saved(why)));
+        }
     }
 
     /// An extra window was closed.
