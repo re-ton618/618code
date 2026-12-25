@@ -72,13 +72,16 @@ fn fence(line: &str) -> Option<(char, usize, &str)> {
 /// `written` cut at the code blocks that begin at the start of a line;
 /// those within a list or a quote are the text view's. While it is still
 /// being written, the end of it that may yet become a fence is held back:
-/// it would show as text for a moment.
+/// it would show as text for a moment. Prose that nothing is added to ends in
+/// a blank line: else a text view holds back what may yet become something else,
+/// such as a number, which may be an item's of a list.
 pub(crate) fn stretches(written: &str, streaming: bool) -> Vec<Stretch> {
     let mut stretches = Vec::new();
-    let prose = |from: usize, to: usize, stretches: &mut Vec<Stretch>| {
+    let prose = |from: usize, to: usize, grows: bool, stretches: &mut Vec<Stretch>| {
         let text = written[from..to].trim_matches('\n');
         if !text.trim().is_empty() {
-            stretches.push(Stretch::Prose(text.to_owned().into()));
+            let end = if grows { "" } else { "\n\n" };
+            stretches.push(Stretch::Prose(format!("{text}{end}").into()));
         }
     };
     let code = |language: &str, from: usize, to: usize| {
@@ -101,10 +104,10 @@ pub(crate) fn stretches(written: &str, streaming: bool) -> Vec<Stretch> {
         match (open, fence(line)) {
             (None, Some(fence)) => {
                 if streaming && !whole {
-                    prose(from, start, &mut stretches);
+                    prose(from, start, false, &mut stretches);
                     return stretches;
                 }
-                prose(from, start, &mut stretches);
+                prose(from, start, false, &mut stretches);
                 open = Some(fence);
                 from = end;
             }
@@ -125,8 +128,11 @@ pub(crate) fn stretches(written: &str, streaming: bool) -> Vec<Stretch> {
     let at = at.max(from);
     match open {
         Some((.., language)) => stretches.push(code(language, from, at)),
-        None if streaming => prose(from, from + certain(&written[from..at]), &mut stretches),
-        None => prose(from, at, &mut stretches),
+        None if streaming => {
+            let to = from + certain(&written[from..at]);
+            prose(from, to, true, &mut stretches);
+        }
+        None => prose(from, at, false, &mut stretches),
     }
     stretches
 }
@@ -595,7 +601,7 @@ mod tests {
         stretches(written, streaming)
             .into_iter()
             .map(|stretch| match stretch {
-                Stretch::Prose(text) => text.to_string(),
+                Stretch::Prose(text) => text.trim_end_matches('\n').to_owned(),
                 Stretch::Code(code) => format!("[{}] {}", code.language, code.code),
             })
             .collect()
@@ -613,6 +619,16 @@ mod tests {
             cut("````md\n```\nx\n```\n````", false),
             ["[md] ```\nx\n```"]
         );
+    }
+
+    #[test]
+    fn what_was_said_shows_to_its_end_though_it_looks_like_the_beginning_of_more() {
+        for said in ["42", "So many:\n\n42", "It is\n2.", "From [0, 1)", "3 *"] {
+            let last = said.lines().last().unwrap().trim_end_matches('.');
+            let shown = plain_all(said);
+            assert!(shown.contains(last), "{said:?}: {shown:?}");
+        }
+        assert_eq!(plain_all("42\n```\nx\n```"), format!("42{BORDER}x"));
     }
 
     #[test]

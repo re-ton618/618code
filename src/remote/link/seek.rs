@@ -251,6 +251,9 @@ impl Seek<'_> {
                     }
                     if looks_at <= now || asked.is_some_and(|at| at <= now) {
                         looks_at = now + if self.goal.eager { LOOKS } else { LOOKS_ASIDE };
+                        if self.endpoint.as_ref().is_some_and(net::Phone::has_moved) {
+                            self.follows().await;
+                        }
                         self.looks(now);
                     }
                     goes_on
@@ -259,6 +262,25 @@ impl Seek<'_> {
             if !goes_on {
                 return;
             }
+        }
+    }
+
+    /// Finds out in which network the phone is. In another one the line begins
+    /// anew.
+    async fn follows(&mut self) {
+        let Some(phone) = &mut self.endpoint else {
+            return;
+        };
+        if !phone.looks_around().await {
+            return;
+        }
+        self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
+        if let Some(line) = self.line.take() {
+            line.cut(REPLACED);
+            self.asked = None;
+            self.anew = true;
+            self.again = Some(Instant::now());
+            self.tell(Event::Left(MOVED.to_owned()));
         }
     }
 
@@ -281,17 +303,7 @@ impl Seek<'_> {
                 self.anew = self.line.is_none() && self.failed > 0;
                 self.failed = 0;
                 self.told = None;
-                if let Some(phone) = &mut self.endpoint
-                    && phone.looks_around().await
-                {
-                    self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
-                    if let Some(line) = self.line.take() {
-                        line.cut(REPLACED);
-                        self.asked = None;
-                        self.anew = true;
-                        self.tell(Event::Left(MOVED.to_owned()));
-                    }
-                }
+                self.follows().await;
                 if let Some(line) = &self.line {
                     line.say_own(Own::There);
                     self.gauge.looks(&line.connection, Instant::now());

@@ -170,6 +170,15 @@ impl Phone {
         self.endpoint.network_change().await;
         moved
     }
+
+    /// Whether it goes out by another address than it knows of: Android may tell
+    /// of a network a moment before it is the one that is used. Only by its first
+    /// kind, as one of the second changes in the same network too.
+    pub(super) fn has_moved(&self) -> bool {
+        let first = |[four, six]: [Option<IpAddr>; 2]| four.or(six);
+        let now = first(is_at());
+        now.is_some() && now != first(self.is_at)
+    }
 }
 
 /// A phone's endpoint, for a computer at this relay.
