@@ -2,9 +2,10 @@
 //! here already is changed and not made anew: how its page is looked at and what
 //! is typed there are this phone's own.
 
-use serde::Deserialize;
+use std::cmp::Reverse;
 
 use nsh_core::prelude::SharedString;
+use serde::Deserialize;
 
 use super::{Left, OWN_THREADS, State, Told};
 use crate::agent::{Offered, Slash, Slashes, Task, Usage, UsageWindow};
@@ -17,7 +18,7 @@ use crate::model::settings::{Profile, ProfileId};
 use crate::model::steering::Steered;
 use crate::model::subagents::Parent;
 use crate::model::tabs::Kind;
-use crate::model::thread::{Abreast, Desk, Draft, Known, Queued, Setup, Thread, UNTITLED};
+use crate::model::thread::{Abreast, Desk, Draft, Known, Queued, Thread, UNTITLED};
 use crate::model::{Effect, EntryId, Millis, Model, Outcome, Reach, ThreadId};
 use crate::remote::docs::Fields;
 use crate::remote::told::{self, APP, End, MODELS, PROJECT, SLASHES, THREAD, USAGE, Waits};
@@ -32,28 +33,6 @@ fn read<'a, T: Deserialize<'a>>(fields: &'a Fields) -> Option<T> {
     T::deserialize(fields)
         .inspect_err(|error| log::warn!("618code: a document is passed over: {error}"))
         .ok()
-}
-
-pub(super) fn setup(of: wire::Setup) -> Setup {
-    Setup {
-        profile: ProfileId(of.profile),
-        agent: of.agent,
-        model: of.model.into(),
-        effort: of.effort,
-        permission: of.permission,
-        limits: of.limits,
-    }
-}
-
-pub(super) fn wire_setup(of: &Setup) -> wire::Setup {
-    wire::Setup {
-        profile: of.profile.0,
-        agent: of.agent,
-        model: of.model.to_string(),
-        effort: of.effort,
-        permission: of.permission,
-        limits: of.limits,
-    }
 }
 
 impl State {
@@ -133,7 +112,7 @@ impl Model {
         for name in names {
             effects.extend(self.take_doc(now, &name));
         }
-        self.sort_recent(now);
+        self.sort_recent();
         effects
     }
 
@@ -290,7 +269,7 @@ impl Model {
         }
         let desk = Desk {
             draft: Draft::default(),
-            setup: setup(told.setup),
+            setup: told.setup.into(),
             project: ProjectId(told.project),
         };
         let changed_at = told.changed_at - epoch;
@@ -473,14 +452,14 @@ impl Model {
 
     /// The threads the user did not look at here are behind the others, those that
     /// changed last first.
-    pub(super) fn sort_recent(&mut self, now: Millis) {
+    pub(super) fn sort_recent(&mut self) {
         let threads = &self.threads;
         self.recent
             .retain(|id| threads.get(id).is_some_and(|of| !of.archived));
         let is_new =
             |of: &&Thread| !of.archived && of.parent.is_none() && !self.recent.contains(&of.id);
         let mut new: Vec<_> = threads.values().filter(is_new).collect();
-        new.sort_by_key(|of| now - of.changed_at);
+        new.sort_by_key(|of| Reverse(of.changed_at));
         let new: Vec<_> = new.into_iter().map(|of| of.id).collect();
         self.recent.extend(new);
     }

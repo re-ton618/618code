@@ -12,6 +12,7 @@ use crate::remote::wire::{Folder, Folders};
 
 /// The most that are told: typing finds the others.
 const MOST: usize = 50;
+const NO_PATH: &str = "A path begins with / or ~/.";
 
 /// Where the path leads; nowhere, where it begins at neither.
 fn at(typed: &str) -> Option<PathBuf> {
@@ -29,7 +30,7 @@ fn at(typed: &str) -> Option<PathBuf> {
 /// give it; or why there is none, in a sentence.
 pub(crate) fn whole(typed: &str) -> Result<String, String> {
     let typed = typed.trim();
-    let path = at(typed).ok_or("A path begins with / or ~/.")?;
+    let path = at(typed).ok_or(NO_PATH)?;
     is_folder(&path, typed)?;
     let goes_up = |path: &Path| path.components().any(|part| part == Component::ParentDir);
     // Without what does nothing in it, as a / at its end.
@@ -73,7 +74,7 @@ pub(crate) fn find(typed: &str) -> Folders {
         ..Folders::default()
     };
     let Some(path) = at(within) else {
-        return not_there("A path begins with / or ~/.".to_owned());
+        return not_there(NO_PATH.to_owned());
     };
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
@@ -151,7 +152,7 @@ mod tests {
         let why = |typed: String| whole(&typed).unwrap_err();
         assert!(why(format!("{within}/plan.md")).ends_with("is a file and no folder."));
         assert!(why(format!("{within}/none")).starts_with("There is no folder"));
-        assert!(why("Work".to_owned()).starts_with("A path begins with"));
+        assert_eq!(why("Work".to_owned()), NO_PATH);
         assert!(find(&format!("{within}/none/")).why.is_some());
     }
 

@@ -24,7 +24,7 @@ base64 = "0.23"
 # (`src/remote/link.rs`): a phone pays for its data. NSH has it too.
 flate2 = "1.1"
 # The system's randomness, for the keys the two know each other by and the
-# secret of a code (`src/remote/pairing.rs`). iroh has it too.
+# secret of a code (`src/remote`). iroh has it too.
 getrandom = "0.4"
 # Reads the pictures in an agent's answers, and makes them small enough for a
 # phone (`src/pictures.rs`). NSH has it too.
@@ -46,7 +46,7 @@ serde_json = "1.0"
 sha2 = { version = "0.11", default-features = false }
 # Takes what OMP's processes say from their threads to the UI's, and runs what
 # carries that to a phone, which iroh builds anyway.
-tokio = { version = "1.54", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "sync", "time"] }
 # The pseudo-terminals the user's shells run in, on every system.
 portable-pty = "0.9"
 # How many cells a character takes, as NSH's emulator counts them.

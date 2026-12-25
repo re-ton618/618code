@@ -17,15 +17,16 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use nsh_core::cache_dir;
 use nsh_core::prelude::*;
 use tokio::sync::oneshot;
 
 use super::Store;
 use crate::agent::Millis;
+use crate::markdown;
 use crate::model::pictures::{Shows, shows, text};
 use crate::model::{EntryId, Model, ThreadId, computer, select};
 use crate::pictures::{self, Found, UNREADABLE};
-use crate::{device, markdown};
 
 /// What there is at an address.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -188,7 +189,7 @@ impl Store {
     /// Where the copies are, if the system gives the app a folder.
     pub(super) fn pictures_in(&self) -> Option<PathBuf> {
         let folder = match self.is_a_phones() {
-            true => device::cache_dir(),
+            true => cache_dir(),
             false => data_dir(),
         };
         Some(folder?.join("pictures"))

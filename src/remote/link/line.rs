@@ -211,10 +211,10 @@ struct Seen {
 impl Gauge {
     /// A new line, which is to be told of at once.
     pub(super) fn begins(&mut self) {
-        self.told = None;
-        self.seen = Seen::default();
-        self.window_for = None;
-        self.heard_at = None;
+        *self = Self {
+            way: self.way,
+            ..Self::default()
+        };
     }
 
     /// How many packets came over this line.

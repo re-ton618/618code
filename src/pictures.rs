@@ -26,6 +26,8 @@ use base64::prelude::BASE64_STANDARD;
 use image::{ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
 
+use crate::format::in_digits;
+
 /// What a thread's agent is told of it as it begins.
 pub(crate) const TOLD: &str = "The user reads your answers in 618code, an app that shows \
     pictures in them, on the user's phone too. To show one that is a file on this computer, such \
@@ -178,7 +180,7 @@ fn digest(file: &Path) -> io::Result<String> {
     let mut bytes = vec![0; 1 << 16];
     loop {
         match reads.read(&mut bytes)? {
-            0 => return Ok(in_letters(&digest.finalize())),
+            0 => return Ok(in_digits(&digest.finalize()[..16])),
             read => digest.update(&bytes[..read]),
         }
     }
@@ -186,14 +188,7 @@ fn digest(file: &Path) -> io::Result<String> {
 
 /// What the folder is called for what is known as `place`.
 pub(crate) fn folder_of(place: &str) -> String {
-    in_letters(&Sha256::digest(place.as_bytes()))
-}
-
-fn in_letters(digest: &[u8]) -> String {
-    digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    in_digits(&Sha256::digest(place.as_bytes())[..16])
 }
 
 fn delete(file: &Path) {
@@ -309,27 +304,8 @@ const FORMATS: [ImageFormat; 4] = [
 
 /// The kind of picture that begins so.
 fn format(bytes: &[u8]) -> Option<ImageFormat> {
-    match bytes {
-        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(ImageFormat::Png),
-        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => Some(ImageFormat::WebP),
-        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(ImageFormat::Gif),
-        _ => None,
-    }
+    let format = image::guess_format(bytes).ok();
+    format.filter(|format| FORMATS.contains(format))
 }
 
 /// Opens the file of a picture, and tells its kind by how it begins.

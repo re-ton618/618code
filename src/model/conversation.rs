@@ -335,7 +335,6 @@ impl Conversation {
         };
         let text = match &mut self.entries[at].kind {
             EntryKind::Thinking { text, .. } | EntryKind::Assistant { text, .. } => text,
-            EntryKind::Tool(call) => &mut call.output,
             _ => return false,
         };
         if text.len() != length {

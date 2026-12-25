@@ -13,11 +13,10 @@ use super::{EngineConfig, config_of, count};
 use crate::agent::Agent;
 use crate::model::catalog::Asked;
 use crate::model::{Model, ThreadId};
-use crate::remote::docs::{Change, fields};
 use crate::remote::link::phone::Event;
 use crate::remote::wire::{Said, ToPhone};
 use crate::storage::LAYOUT_KEY;
-use crate::testing::{self, Fake};
+use crate::testing::{self, Fake, document};
 
 /// As large as a Galaxy S Ultra, in points.
 const SCREEN: Size<Points> = Size {
@@ -261,18 +260,9 @@ fn the_models_show_as_the_computer_tells_them() {
         .unwrap();
     let one = json!({ "selector": "a/one", "name": "Acme One", "provider": "Acme",
         "context": 1000, "efforts": ["low"] });
-    let told = is("models/omp", json!({ "told": true, "models": [one] }));
+    let told = document("models/omp", json!({ "told": true, "models": [one] }));
     fake.computer_tells(Event::Told(told));
     app.wait_for("label:Acme One").unwrap();
-}
-
-/// A document the computer tells.
-pub(super) fn is(name: &str, set: Value) -> ToPhone {
-    ToPhone::Is(vec![Change {
-        name: name.to_owned(),
-        set: fields(&set),
-        ..Change::default()
-    }])
 }
 
 /// All that was said in the first thread.
@@ -308,8 +298,8 @@ fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
             run: 7,
             clock: None,
         },
-        is("project/0", json!({ "folder": "/nowhere/harbor" })),
-        is(
+        document("project/0", json!({ "folder": "/nowhere/harbor" })),
+        document(
             "thread/1",
             json!({ "project": 0, "title": "Fix login", "setup": setup, "status": "idle",
                 "begun": true }),

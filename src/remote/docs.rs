@@ -46,19 +46,17 @@ impl Docs {
     /// The document is `now` this: what there is to tell of that, if anything.
     pub(crate) fn is(&mut self, name: &str, now: Fields) -> Option<Change> {
         let known = self.0.get(name);
-        let known = |field: &String| known.and_then(|of| of.get(field));
+        let is_new = known.is_none();
+        let has = |field: &String| known.and_then(|of| of.get(field));
         let set = now
             .iter()
-            .filter(|(field, value)| known(field) != Some(*value));
+            .filter(|(field, value)| has(field) != Some(*value));
         let set: Fields = set
             .map(|(field, value)| (field.clone(), value.clone()))
             .collect();
-        let had = self.0.get(name).into_iter().flat_map(Map::keys);
-        let unset: Vec<String> = had
-            .filter(|field| !now.contains_key(*field))
-            .cloned()
-            .collect();
-        let is_new = !self.0.contains_key(name);
+        let had = known.into_iter().flat_map(Map::keys);
+        let unset = had.filter(|field| !now.contains_key(*field));
+        let unset: Vec<String> = unset.cloned().collect();
         self.0.insert(name.to_owned(), now);
         (is_new || !set.is_empty() || !unset.is_empty()).then(|| Change {
             name: name.to_owned(),

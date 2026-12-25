@@ -34,7 +34,8 @@ use super::line::{CLOSED, Gauge, Heard, Line, REFUSED, REPLACED, why_closed};
 use super::net::{self, ALPN, Net};
 use super::phone::{Event, Order};
 use super::{AT_ONCE, GIVEN, MOST_FILE};
-use crate::remote::pairing::{self, Computer, Place, Secret};
+use crate::format::in_digits;
+use crate::remote::pairing::{Code, Computer, Place, Secret};
 use crate::remote::wire::{ToComputer, ToPhone};
 
 /// How long nothing may come before the line is taken for gone, and how long the
@@ -95,6 +96,16 @@ struct Goal {
     pairs: Option<(Secret, String, Instant)>,
 }
 
+impl Goal {
+    fn pairs(code: Code, name: String) -> Self {
+        Self {
+            computer: code.computer,
+            eager: true,
+            pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
+        }
+    }
+}
+
 /// The link's thread: waits until a computer is looked for, and has a runtime only
 /// while one is.
 pub(super) fn run(
@@ -105,11 +116,7 @@ pub(super) fn run(
 ) {
     while let Some(order) = orders.blocking_recv() {
         let goal = match order {
-            Order::Pair(code, name) => Goal {
-                computer: code.computer,
-                eager: true,
-                pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
-            },
+            Order::Pair(code, name) => Goal::pairs(code, name),
             Order::Reach { computer, eager } => Goal {
                 computer,
                 eager,
@@ -231,9 +238,10 @@ impl Seek<'_> {
                 }
                 () = sleeps => {
                     let now = Instant::now();
+                    let mut goes_on = true;
                     if self.again.is_some_and(|at| at <= now) {
                         self.again = None;
-                        self.tries().await;
+                        goes_on = self.tries().await;
                     }
                     if self.quiet_at.is_some_and(|at| at <= now) {
                         self.quiet_at = None;
@@ -245,7 +253,7 @@ impl Seek<'_> {
                         looks_at = now + if self.goal.eager { LOOKS } else { LOOKS_ASIDE };
                         self.looks(now);
                     }
-                    true
+                    goes_on
                 }
             };
             if !goes_on {
@@ -258,11 +266,7 @@ impl Seek<'_> {
         match order {
             Order::Pair(code, name) => {
                 self.leaves();
-                self.goal = Goal {
-                    computer: code.computer,
-                    eager: true,
-                    pairs: Some((code.secret, name, Instant::now() + PAIR_TIME)),
-                };
+                self.goal = Goal::pairs(code, name);
                 self.again = Some(Instant::now());
             }
             Order::Reach { computer, eager } => {
@@ -305,26 +309,23 @@ impl Seek<'_> {
                     line.say(what);
                 }
             }
-            Order::Ask(number, want) => {
+            asked @ (Order::Ask(..) | Order::Put(..)) => {
                 let Some(line) = &self.line else {
-                    return not_there(Order::Ask(number, want), self.events);
+                    return not_there(asked, self.events);
                 };
                 let (connection, events) = (line.connection.clone(), self.events.clone());
                 let room = Arc::clone(&self.room);
                 tokio::spawn(async move {
-                    let given = asks(&connection, &room, Own::Want(want), &[]).await;
-                    let _ = events.send(Event::Given(number, given));
-                });
-            }
-            Order::Put(number, path) => {
-                let Some(line) = &self.line else {
-                    return not_there(Order::Put(number, path), self.events);
-                };
-                let (connection, events) = (line.connection.clone(), self.events.clone());
-                let room = Arc::clone(&self.room);
-                tokio::spawn(async move {
-                    let put = puts(&connection, &room, path).await;
-                    let _ = events.send(Event::IsPut(number, put));
+                    let _ = events.send(match asked {
+                        Order::Ask(number, want) => {
+                            let given = asks(&connection, &room, Own::Want(want), &[]).await;
+                            Event::Given(number, given)
+                        }
+                        Order::Put(number, path) => {
+                            Event::IsPut(number, puts(&connection, &room, path).await)
+                        }
+                        _ => return,
+                    });
                 });
             }
             Order::Rest => unreachable!("the loop ends with it"),
@@ -343,11 +344,10 @@ impl Seek<'_> {
         self.told = None;
         self.failed = 0;
         self.again = None;
-        self.gauge.begins();
     }
 
-    /// Tries once to come in.
-    async fn tries(&mut self) {
+    /// Tries once to come in. Whether there is still something to look for.
+    async fn tries(&mut self) -> bool {
         let often = self.failed > 0 && self.failed.is_multiple_of(ANEW);
         let anew = std::mem::take(&mut self.anew) || often;
         let relay = &self.goal.computer.place.relay;
@@ -362,15 +362,26 @@ impl Seek<'_> {
             };
             match made {
                 Ok(made) => self.endpoint = Some(made),
-                Err(why) => return self.fails(why),
+                // It is this phone's own trouble, which the user is to hear of.
+                Err(why) if self.goal.pairs.is_some() => {
+                    self.tell(Event::NotPaired(why));
+                    return false;
+                }
+                Err(why) => {
+                    self.fails(why);
+                    return true;
+                }
             }
             self.quiet_at = Some(Instant::now() + LOOKS_AROUND);
         }
-        let Some(made) = &self.endpoint else { return };
+        let Some(made) = &self.endpoint else {
+            return true;
+        };
         let endpoint = made.endpoint.clone();
         let Computer { key, place, .. } = &self.goal.computer;
         let Ok(id) = EndpointId::from_bytes(&key.0) else {
-            return self.fails(AWAY.to_owned());
+            self.fails(AWAY.to_owned());
+            return true;
         };
         let relay = place.relay.as_ref().and_then(|relay| relay.parse().ok());
         let ips = place
@@ -379,7 +390,7 @@ impl Seek<'_> {
             .map(|at| iroh::TransportAddr::Ip(*at));
         let at = EndpointAddr::from_parts(id, ips.chain(relay.map(iroh::TransportAddr::Relay)));
         let (secret, name) = match &self.goal.pairs {
-            Some((secret, name, _)) => (Some(super::digits(&secret.0)), pairing::called(name)),
+            Some((secret, name, _)) => (Some(in_digits(&secret.0)), name.clone()),
             None => (None, String::new()),
         };
         let most = if self.goal.eager {
@@ -395,6 +406,7 @@ impl Seek<'_> {
             let _ = met.send(Met::Tried(number, tried)).await;
         });
         self.tries = Some((number, task.abort_handle()));
+        true
     }
 
     /// It is not there, for this reason: when it is looked for next.

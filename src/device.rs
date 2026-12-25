@@ -7,8 +7,6 @@
 #[cfg(not(target_os = "android"))]
 mod computer;
 
-use std::path::PathBuf;
-
 use crate::agent::ThreadId;
 use crate::remote::wire::Notice;
 
@@ -84,10 +82,4 @@ pub(crate) async fn next_link() -> String {
             return link;
         }
     }
-}
-
-/// Where the app keeps what it can make again, which the system may empty. Asked
-/// on the engine's thread; it is made by who writes there first.
-pub(crate) fn cache_dir() -> Option<PathBuf> {
-    nsh_core::cache_dir()
 }

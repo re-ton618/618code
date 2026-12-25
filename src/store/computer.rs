@@ -99,24 +99,7 @@ impl Store {
     pub(crate) fn stays_in_touch(&self) -> Memo<Option<usize>> {
         let at_work = self.select(select::stays_in_touch);
         let rests = self.select(select::rests_with_the_agents);
-        let lingers = signal(false);
-        let ended = stored(0_u64);
-        effect(move || {
-            let works = at_work.get().is_some();
-            let mine = ended.with(|ended| {
-                *ended += 1;
-                *ended
-            });
-            if works {
-                lingers.set(true);
-                return;
-            }
-            set_timeout(LINGERS, move || {
-                if ended.get() == mine {
-                    lingers.set(false);
-                }
-            });
-        });
+        let lingers = lasts(move || at_work.get().is_some(), LINGERS, false);
         computed(move || {
             let lingers = lingers.get() && rests.get();
             at_work.get().or(lingers.then_some(0))
@@ -133,24 +116,7 @@ impl Store {
         let store = *self;
         let in_front = computed(|| lifecycle() != Lifecycle::Background);
         let keeps = self.keeps_in_touch;
-        let rests = signal(false);
-        let left = stored(0_u64);
-        effect(move || {
-            let stays = in_front.get() || keeps.get();
-            let mine = left.with(|left| {
-                *left += 1;
-                *left
-            });
-            if stays {
-                rests.set(false);
-                return;
-            }
-            set_timeout(RESTS, move || {
-                if left.get() == mine {
-                    rests.set(true);
-                }
-            });
-        });
+        let stays = lasts(move || in_front.get() || keeps.get(), RESTS, true);
         effect(move || {
             if !in_front.get() {
                 // The system may end the app there without a word.
@@ -163,7 +129,7 @@ impl Store {
         let known = self.select(computer::reached);
         let pairs = self.select(computer::is_pairing);
         effect(move || {
-            let (known, rests, eager) = (known.get(), rests.get(), in_front.get());
+            let (known, stays, eager) = (known.get(), stays.get(), in_front.get());
             // Another way may be there, or none.
             network();
             wake_count();
@@ -173,13 +139,17 @@ impl Store {
             }
             untracked(|| {
                 let computer = store.peek(|model| model.computer.as_ref()?.paired.clone());
-                let computer = computer.filter(|_| known.is_some() && !rests);
+                let computer = computer.filter(|_| known.is_some() && stays);
                 let looked = store
                     .reached_by
                     .with(|of| std::mem::replace(&mut of.looks, computer.is_some()));
                 match computer {
                     Some(computer) => store.tell_line(LineOrder::Reach { computer, eager }),
-                    None if looked => store.tell_line(LineOrder::Rest),
+                    None if looked => {
+                        store.tell_line(LineOrder::Rest);
+                        let rests = ComputerMessage::Heard(vec![Heard::Rests]);
+                        store.dispatch(Message::Computer(rests));
+                    }
                     None => {}
                 }
             });
@@ -410,6 +380,30 @@ impl Store {
             }
         });
     }
+}
+
+/// Whether it `is` so or was within this `time`; and until that is known,
+/// `at_first`.
+fn lasts(is: impl Fn() -> bool + 'static, time: Duration, at_first: bool) -> Signal<bool> {
+    let lasts = signal(at_first);
+    let changes = stored(0_u64);
+    effect(move || {
+        let is = is();
+        let mine = changes.with(|changes| {
+            *changes += 1;
+            *changes
+        });
+        if is {
+            lasts.set(true);
+            return;
+        }
+        set_timeout(time, move || {
+            if changes.get() == mine {
+                lasts.set(false);
+            }
+        });
+    });
+    lasts
 }
 
 #[cfg(test)]

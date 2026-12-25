@@ -26,8 +26,8 @@ pub(crate) const CODE_HOLDS: Millis = 10 * 60_000;
 /// that is told again is not done again.
 const MOST_DONE: usize = 500;
 
-/// What came of an act: the number of the thread it began, if it began one, or
-/// why it was not done, for the user.
+/// What came of an act: the number of the thread it began or of the folder it
+/// added, if it did, or why it was not done, for the user.
 pub(crate) type Came = Result<Option<u32>, String>;
 
 #[derive(Debug, Default)]
@@ -47,8 +47,8 @@ pub(crate) struct State {
 pub(crate) struct Own {
     /// The user looks at where a code shows.
     looked_for: bool,
-    /// The `618code` command told one, which holds until then whoever looks.
-    told_until: Option<Millis>,
+    /// The `618code` command told the one there is, which holds whoever looks.
+    told: bool,
     /// How many codes there were, and until when the last one that was made holds.
     codes: u64,
     holds_until: Millis,
@@ -144,16 +144,16 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         }
         Message::CodeWanted(false) => {
             of.own.looked_for = false;
-            if of.own.told_until.is_none() || !of.has_code() {
+            if !of.own.told || !of.has_code() {
                 of.no_code(Shown::None);
             }
         }
         Message::CodeAsked => {
             of.make_code(now);
-            of.own.told_until = Some(of.own.holds_until);
+            of.own.told = true;
         }
         Message::CodeOver => {
-            of.own.told_until = None;
+            of.own.told = false;
             match of.own.looked_for {
                 true => of.make_code(now),
                 false => of.no_code(Shown::None),
@@ -196,8 +196,8 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             return news.chain([Effect::SavePhones]).collect::<Vec<_>>().into();
         }
         Message::Named(key, name) => {
-            let phone = of.phone(key).filter(|phone| phone.name != name);
-            let Some(phone) = phone.filter(|_| !name.trim().is_empty()) else {
+            let is_news = |phone: &&mut Phone| !name.is_empty() && phone.name != name;
+            let Some(phone) = of.phone(key).filter(is_news) else {
                 return Reach::Nothing.into();
             };
             phone.name = name;
@@ -285,7 +285,7 @@ impl State {
 
     fn no_code(&mut self, shown: Shown) {
         self.code = shown;
-        self.own.told_until = None;
+        self.own.told = false;
     }
 
     /// Phones may come in from now on, or not: none is there then, and a code
@@ -293,7 +293,7 @@ impl State {
     pub(super) fn turned(&mut self, now: Millis) {
         self.there.clear();
         self.trouble = None;
-        self.own.told_until = None;
+        self.own.told = false;
         if self.has_code() {
             match self.own.looked_for {
                 true => self.make_code(now),
@@ -315,11 +315,7 @@ pub(super) fn tell(
         return Vec::new();
     }
     let notice = notice.map(|(kind, of)| wire::Notice {
-        kind: match kind {
-            news::Kind::Finished => wire::NewsKind::Finished,
-            news::Kind::Failed => wire::NewsKind::Failed,
-            news::Kind::NeedsYou => wire::NewsKind::NeedsYou,
-        },
+        kind,
         title: of.title,
         says: of.says,
     });
@@ -424,12 +420,7 @@ pub(super) fn looked_at(model: &Model) -> impl Iterator<Item = ThreadId> {
 
 /// Whether the code holds no more by `now`.
 pub(crate) fn code_is_over(model: &Model, now: Millis) -> bool {
-    let of = &model.phones;
-    match of.code {
-        Shown::Code { until, .. } => until <= now,
-        Shown::Waiting => of.own.holds_until <= now,
-        Shown::None | Shown::Taken(_) => false,
-    }
+    model.phones.has_code() && model.phones.own.holds_until <= now
 }
 
 /// Who may come in, as the line is told.

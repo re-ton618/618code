@@ -25,6 +25,7 @@ use super::frames::{self, Frame, MOST_FIRST, Own};
 use super::line::{CLOSED, Gauge, Heard, Line, REFUSED, REPLACED};
 use super::net::{self, Net};
 use super::{MOST_FILE, MOST_STREAMS, answer};
+use crate::format::in_digits;
 use crate::remote::FROM_PHONES;
 use crate::remote::pairing::{self, Code, Computer, Key, Place, Secret};
 use crate::remote::wire::{ToComputer, ToPhone, Want};
@@ -574,21 +575,10 @@ fn keep(into: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let mut random = [0; 6];
     let failed = |error: getrandom::Error| std::io::Error::other(error.to_string());
     getrandom::fill(&mut random).map_err(failed)?;
-    let prefix = super::digits(&random);
+    let prefix = in_digits(&random);
     let half = into.join(format!("{prefix}.part"));
     let path = into.join(format!("{prefix}-{}", cleaned(name)));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options
-        .open(&half)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
-        .and_then(|()| fs::rename(&half, &path));
-    if written.is_err() {
-        let _ = fs::remove_file(&half);
-    }
-    written.map(|()| path)
+    super::put_private(bytes, &half, &path).map(|()| path)
 }
 
 /// The end of a file's name with nothing in it that means something in a path or

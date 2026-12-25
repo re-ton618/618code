@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use nsh_testing::Headless;
 use serde_json::json;
 
-use super::on_a_phone::{is, phone};
+use super::on_a_phone::phone;
 use super::{bounds, count, gone, seconds};
 use crate::agent::{ApprovalRequest, Event, RequestId, Tool};
 use crate::model::computer::{Line, Pairing, State};
@@ -19,7 +19,7 @@ use crate::remote::link::Way;
 use crate::remote::link::phone::{Event as LineEvent, Order};
 use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
 use crate::remote::wire::{Act, Folder, Folders, ToComputer, ToPhone, Want};
-use crate::testing::Fake;
+use crate::testing::{Fake, document};
 
 const LOGIN: &str = "Fix login";
 const CHART: &str = "Chart axis";
@@ -191,7 +191,7 @@ fn a_folder_that_is_in_no_list_is_gone_to_and_added_for_the_new_thread() {
 
     let (number, _) = adds(&mut app);
     gone(&mut app, "text:There is no folder there.");
-    let project = is("project/9", json!({ "folder": "/nowhere/orchard" }));
+    let project = document("project/9", json!({ "folder": "/nowhere/orchard" }));
     fake.computer_tells(LineEvent::Told(project));
     let came = Ok(Some(9));
     fake.computer_tells(LineEvent::Told(ToPhone::Done { number, came }));
