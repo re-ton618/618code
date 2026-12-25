@@ -94,19 +94,25 @@ impl Desk {
         told.collect()
     }
 
-    fn wants(&mut self, want: Want) -> Result<Vec<u8>, String> {
-        self.orders();
-        self.tells(Event::Wants(PHONE, 5, want));
+    /// What `picks` knows of the orders to come: a thread may be at it.
+    fn answer<T>(&mut self, picks: impl Fn(Order) -> Option<T>) -> T {
         for _ in 0..500 {
-            self.app.run_for(FRAME).unwrap();
-            for order in self.orders() {
-                if let Order::Give(5, given) = order {
-                    return given;
-                }
+            if let Some(answer) = self.orders().into_iter().find_map(&picks) {
+                return answer;
             }
+            self.app.run_for(FRAME).unwrap();
             std::thread::sleep(Duration::from_millis(4));
         }
         panic!("it is not answered");
+    }
+
+    fn wants(&mut self, want: Want) -> Result<Vec<u8>, String> {
+        self.orders();
+        self.tells(Event::Wants(PHONE, 5, want));
+        self.answer(|order| match order {
+            Order::Give(5, given) => Some(given),
+            _ => None,
+        })
     }
 }
 
@@ -279,18 +285,10 @@ fn a_phone_looks_for_a_folder_and_has_it_added_unless_it_is_none() {
             run: 0,
             what,
         });
-        for _ in 0..500 {
-            let came = desk.told().into_iter().find_map(|told| match told {
-                ToPhone::Done { came, .. } => Some(came),
-                _ => None,
-            });
-            if let Some(came) = came {
-                return came;
-            }
-            std::thread::sleep(Duration::from_millis(4));
-            desk.app.run_for(FRAME).unwrap();
-        }
-        panic!("it is not answered");
+        desk.answer(|order| match order {
+            Order::Tell(PHONE, ToPhone::Done { came, .. }) => Some(came),
+            _ => None,
+        })
     };
     assert_eq!(adds(901, "orchard"), Ok(Some(4)));
     assert_eq!(adds(902, "orchard/"), Ok(Some(4)));

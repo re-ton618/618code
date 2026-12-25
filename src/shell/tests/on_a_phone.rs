@@ -10,12 +10,11 @@ use serde_json::{Value, json};
 use super::{config_of, count};
 use crate::model::Model;
 use crate::model::computer::State;
-use crate::remote::docs::{Change, fields};
 use crate::remote::link::phone::Event;
 use crate::remote::pairing::{Computer, Key, Place};
 use crate::remote::wire::{Said, ToPhone};
 use crate::storage::LAYOUT_KEY;
-use crate::testing::{self, Fake};
+use crate::testing::{self, Fake, document};
 
 /// As large as a Galaxy S Ultra, in points.
 const SCREEN: Size<Points> = Size {
@@ -217,15 +216,6 @@ fn what_is_picked_goes_with_the_message_and_can_be_taken_off() {
     assert_eq!(count(&app, "label:Remove file"), 0);
 }
 
-/// A document the computer tells.
-pub(super) fn is(name: &str, set: Value) -> ToPhone {
-    ToPhone::Is(vec![Change {
-        name: name.to_owned(),
-        set: fields(&set),
-        ..Change::default()
-    }])
-}
-
 /// All that was said in the first thread.
 fn said(changes: u64, kinds: &[Value]) -> ToPhone {
     let entry = |kind| serde_json::from_value(json!({ "at": 1_799_999_000_000_i64, "kind": kind }));
@@ -267,8 +257,8 @@ fn a_row_is_made_anew_where_the_computer_tells_something_else_in_its_place() {
             run: 7,
             clock: None,
         },
-        is("project/0", json!({ "folder": "/nowhere/harbor" })),
-        is(
+        document("project/0", json!({ "folder": "/nowhere/harbor" })),
+        document(
             "thread/1",
             json!({ "project": 0, "title": "Fix login", "setup": setup, "status": "idle",
                 "begun": true }),

@@ -1,7 +1,7 @@
 //! A phone's app on a line that the test is the other end of, with no more on
 //! its screen than the model says.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use nsh_core::platform::{Network, NetworkKind};
@@ -15,67 +15,36 @@ use crate::agents::Reached as Agents;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::windows::Message as WindowMessage;
 use crate::model::{EntryId, Model, ThreadId, WindowId};
-use crate::remote::docs::Change;
-use crate::remote::link::{Carrier, Line, computer as desk};
-use crate::remote::pairing::{Code, Computer, Key, Place, Secret};
+use crate::remote::pairing::{Code, Secret};
 use crate::remote::wire::{Act, Said, ToPhone};
 use crate::store::Picture;
-use crate::testing::{Fake, Folder};
+use crate::testing::{Fake, Folder, desk, document};
 use crate::ui::button;
 
 /// How long what the disk or a thread has to do may take.
 const SOON: Duration = Duration::from_secs(5);
 
-/// The other end.
-struct Far {
-    orders: UnboundedReceiver<LineOrder>,
-    events: UnboundedSender<Event>,
-}
-
-/// Each app of the tests, by its number, leaves its own here.
-static ENDS: Mutex<Vec<Option<Far>>> = Mutex::new(Vec::new());
-
-struct Wire(usize);
-
-impl Carrier for Wire {
-    fn computer(&self, _: std::path::PathBuf) -> Line<desk::Order, desk::Event> {
-        unreachable!("this is the phone's app")
-    }
-
-    fn phone(&self, _: std::path::PathBuf) -> Line<LineOrder, Event> {
-        let (orders, told) = unbounded_channel();
-        let (events, hears) = unbounded_channel();
-        let far = Far {
-            orders: told,
-            events,
-        };
-        ENDS.lock().unwrap()[self.0] = Some(far);
-        Line {
-            orders,
-            events: hears,
-        }
-    }
-}
+/// What each app of the tests runs on, by its number.
+static BENCHES: Mutex<Vec<Arc<Fake>>> = Mutex::new(Vec::new());
 
 #[derive(Debug, Clone, PartialEq, Props)]
 struct PocketProps {
-    end: Prop<u32>,
+    bench: Prop<u32>,
 }
 
 #[component]
 fn Pocket(props: PocketProps) -> impl IntoElement {
-    let end = props.end.get_untracked() as usize;
+    let fake = BENCHES.lock().unwrap()[props.bench.get_untracked() as usize].clone();
     let epoch = Store::epoch();
     let settings = storage::load_settings();
     let mut model = Model::new(settings, &storage::load_work(), epoch, None);
     model.restore_computer(storage::load_computer(), storage::load_copy(), epoch);
-    let fake: Arc<Fake> = Arc::default();
     let computer = crate::Computer {
         editors: fake.clone(),
         shells: fake.clone(),
         awake: fake.clone(),
         places: crate::ledger::Places::default(),
-        carrier: Arc::new(Wire(end)),
+        carrier: fake.clone(),
     };
     let reached = Agents {
         omp: fake.clone(),
@@ -132,7 +101,7 @@ fn Pocket(props: PocketProps) -> impl IntoElement {
 
 struct Phone {
     app: Headless,
-    far: Far,
+    fake: Arc<Fake>,
 }
 
 impl Phone {
@@ -142,13 +111,14 @@ impl Phone {
 
     /// With a folder for what it can get again.
     fn start_in(storage: Arc<MemoryStorage>, cache: Option<PathBuf>) -> Self {
-        let end = {
-            let mut ends = ENDS.lock().unwrap();
-            ends.push(None);
-            ends.len() - 1
+        let fake = Arc::<Fake>::default();
+        let bench = {
+            let mut benches = BENCHES.lock().unwrap();
+            benches.push(fake.clone());
+            benches.len() as u32 - 1
         };
         let root = Root::new::<Pocket>(move || PocketProps {
-            end: (end as u32).into(),
+            bench: bench.into(),
         });
         let mut config = EngineConfig::new(root);
         config.storage = Some(storage);
@@ -157,30 +127,27 @@ impl Phone {
         config.clock = Clock::manual(began);
         let mut app = Headless::start(config).unwrap();
         app.wait_for("label:Open").unwrap();
-        let far = ENDS.lock().unwrap()[end].take().unwrap();
-        Self { app, far }
+        Self { app, fake }
     }
 
     fn tells(&mut self, events: impl IntoIterator<Item = Event>) {
         for event in events {
-            self.far.events.send(event).unwrap();
+            self.fake.computer_tells(event);
         }
         self.app.run_for(Duration::from_millis(100)).unwrap();
     }
 
     fn orders(&mut self) -> Vec<LineOrder> {
         self.app.run_for(Duration::from_millis(100)).unwrap();
-        std::iter::from_fn(|| self.far.orders.try_recv().ok()).collect()
+        self.fake.computer_is_told()
     }
 
     /// The picture that is asked for, once it was looked for on the phone, which
     /// takes its time on a computer that is busy.
     fn asks(&mut self) -> (u64, u32) {
-        let (orders, found) = (&mut self.far.orders, Cell::new(None));
-        let orders = RefCell::new(orders);
+        let (fake, found) = (&self.fake, Cell::new(None));
         let is_asked = |_: &nsh_testing::Screen| {
-            let new = std::iter::from_fn(|| orders.borrow_mut().try_recv().ok());
-            found.set(found.get().or_else(|| asked(new.collect())));
+            found.set(found.get().or_else(|| asked(fake.computer_is_told())));
             found.get().is_some()
         };
         let took = self
@@ -191,39 +158,24 @@ impl Phone {
     }
 }
 
-fn desk() -> Computer {
-    Computer {
-        key: Key([7; 32]),
-        name: "Desk".into(),
-        place: Place::default(),
-    }
-}
-
 fn code() -> Code {
-    // Any key that is one.
-    let key = iroh::SecretKey::from_bytes(&[7; 32]).public();
     Code {
-        computer: Computer {
-            key: Key(*key.as_bytes()),
-            ..desk()
-        },
+        computer: desk(),
         secret: Secret([1; 16]),
     }
 }
 
-fn all() -> [Event; 2] {
-    let set = crate::remote::docs::fields(&json!({"project": 0, "title": "Fix login",
+fn all() -> [Event; 3] {
+    let thread = json!({"project": 0, "title": "Fix login",
         "setup": {"profile": 0, "agent": "omp", "model": "a", "effort": "low",
             "permission": "ask"},
-        "status": "idle", "begun": true, "says": "All done."}));
-    let change = |name: &str, set| Change {
-        name: name.to_owned(),
-        set,
-        ..Change::default()
-    };
-    let project = crate::remote::docs::fields(&json!({"folder": "/a/harbor"}));
-    let docs = vec![change("project/0", project), change("thread/1", set)];
-    [ToPhone::Is(docs), ToPhone::Whole].map(Event::Told)
+        "status": "idle", "begun": true, "says": "All done."});
+    let told = [
+        document("project/0", json!({"folder": "/a/harbor"})),
+        document("thread/1", thread),
+        ToPhone::Whole,
+    ];
+    told.map(Event::Told)
 }
 
 fn number_of(orders: &[LineOrder]) -> Option<u64> {
@@ -345,13 +297,8 @@ fn the_app_stays_until_what_came_of_the_last_agent_was_told() {
     phone.tells(all());
     phone.app.wait_for("text:stays: None").unwrap();
     let mut is = |status: &str, stays: &str| {
-        let set = crate::remote::docs::fields(&json!({ "status": status }));
-        let change = Change {
-            name: "thread/1".to_owned(),
-            set,
-            ..Change::default()
-        };
-        phone.tells([Event::Told(ToPhone::Is(vec![change]))]);
+        let told = document("thread/1", json!({ "status": status }));
+        phone.tells([Event::Told(told)]);
         phone.app.wait_for(stays).unwrap();
     };
     is("running", "text:stays: Some(1)");
