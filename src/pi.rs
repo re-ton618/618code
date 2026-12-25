@@ -173,6 +173,11 @@ impl Pi {
         }
     }
 
+    /// The system's clock was set anew: the app started at `epoch` by it.
+    pub(crate) fn clock_set(&mut self, epoch: Millis) {
+        self.epoch = epoch;
+    }
+
     /// Takes a command for the agent of a thread. What it has to say of
     /// that at once is added to `reports`.
     pub(crate) fn order(&mut self, now: Millis, order: Order, reports: &mut Vec<Report>) {

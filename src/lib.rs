@@ -6,6 +6,7 @@ mod agent;
 mod agents;
 pub mod app;
 mod awake;
+mod clock;
 mod editors;
 mod files;
 mod format;

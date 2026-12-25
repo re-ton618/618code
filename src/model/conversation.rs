@@ -210,6 +210,18 @@ impl Conversation {
         self.entries.push(Entry { at, kind });
     }
 
+    /// The system's clock was set `by` this much later ([`super::clock`]).
+    pub(super) fn clock_set(&mut self, by: Millis) {
+        for at in 0..self.entries.len() {
+            let entry = &mut self.entries[at];
+            let moved = super::clock::moved(entry.at, by);
+            if moved != entry.at {
+                entry.at = moved;
+                self.touch(at);
+            }
+        }
+    }
+
     /// The entries since the last turn's end are a turn: its end comes next.
     fn end_turn(&mut self) {
         let from = self.turns.last().map_or(0, |turn| turn.end.0 as usize + 1);

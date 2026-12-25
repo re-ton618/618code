@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::brief::cut;
 use crate::agent::Millis;
+use crate::model::clock::moved;
 
 /// How long a talk goes on without a word.
 pub(crate) const GOES_ON: Millis = 3 * 60 * 60_000;
@@ -137,6 +138,14 @@ impl Talk {
         let words = words.map(|words| cut(words, LETTERS).into_owned().into());
         self.entries.push(Entry { at, words });
         self.drop_first(self.entries.len().saturating_sub(KEPT));
+    }
+
+    /// The system's clock was set `by` this much later
+    /// ([`crate::model::clock`]).
+    pub(in crate::model) fn clock_set(&mut self, by: Millis) {
+        for entry in &mut self.entries {
+            entry.at = moved(entry.at, by);
+        }
     }
 
     pub(super) fn forget(&mut self) {

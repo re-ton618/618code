@@ -50,7 +50,7 @@ impl Store {
                 store.usage_awaited.replace(false);
                 match printed {
                     Ok(Ok(printed)) => {
-                        let usage = offers::usage(&printed, store.epoch);
+                        let usage = offers::usage(&printed, untracked(|| store.epoch.get()));
                         store.dispatch(Message::Offers(OfferMessage::UsageTold(usage)));
                     }
                     Ok(Err(why)) => log::warn!("618code: the usage is not known: {why}"),

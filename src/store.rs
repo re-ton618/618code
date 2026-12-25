@@ -50,6 +50,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::agent::{Agent, Millis, Order, Report};
 use crate::agents::{Agents, Heard, Reached};
+use crate::clock::Moment;
 use crate::editors::Editors;
 use crate::instance::Calls;
 use crate::model::conversation::{Entry, EntryKind};
@@ -67,6 +68,9 @@ use crate::{Computer, format, model, storage, theme};
 const FRAME: Duration = Duration::from_micros(16_667);
 /// How often the times on screen go on.
 const CLOCK_TICK: Duration = Duration::from_secs(1);
+/// How far the system's clock goes from the app's own before it is taken to
+/// be set anew, in milliseconds.
+const CLOCK_STEP: Millis = 1_000;
 /// How long the line of the pane in use stays bright.
 const PANE_LIT: Duration = Duration::from_secs(2);
 /// How long after a key a pane that comes under the pointer was brought
@@ -101,8 +105,10 @@ pub(crate) struct Store {
     wakefulness: Stored<background::Wakefulness>,
     /// Whether the last download of a speech engine still goes on.
     downloads: Stored<Arc<AtomicBool>>,
-    /// When the app started, in milliseconds of the system's clock.
-    epoch: Millis,
+    began: Moment,
+    /// When that was, in milliseconds of the system's clock as it is set
+    /// now.
+    epoch: Signal<Millis>,
     /// The time, once a second.
     clock: Signal<Millis>,
     windows: Stored<HashMap<WindowId, Handles>>,
@@ -218,7 +224,8 @@ impl Store {
             looked: stored(HashMap::new()),
             wakefulness: stored(background::Wakefulness::new(awake)),
             downloads: stored(Arc::default()),
-            epoch,
+            began: Moment::now(),
+            epoch: signal(epoch),
             clock: signal(0),
             windows: stored(HashMap::new()),
             panes: stored(HashMap::new()),
@@ -231,7 +238,7 @@ impl Store {
             owner: Owner::current(),
         };
         set_interval(CLOCK_TICK, move || {
-            store.clock.set(store.now());
+            store.read_clock();
             store.report(|agents, now, reports| agents.tidy(now, reports));
             store.renew_usage();
             store.renew_ledger();
@@ -259,6 +266,20 @@ impl Store {
     /// it is called then.
     pub(crate) fn epoch() -> Millis {
         nsh_core::time::unix_ms() as Millis
+    }
+
+    /// The time goes on. Where the system's clock was set anew, times of day
+    /// are by that from here on.
+    fn read_clock(&self) {
+        let now = self.now();
+        let epoch = Self::epoch() - now;
+        let by = epoch - untracked(|| self.epoch.get());
+        if by.abs() >= CLOCK_STEP {
+            self.epoch.set(epoch);
+            self.agents.with(|agents| agents.clock_set(epoch));
+            self.dispatch(Message::ClockSet(by));
+        }
+        self.clock.set(now);
     }
 
     // Reading.
@@ -323,11 +344,9 @@ impl Store {
     }
 
     /// Now, for what a press needs of it. What shows a time follows
-    /// [`Self::elapsed`] or [`Self::ago`]. It is the system's clock and not
-    /// an [`Instant`], which stands still while the computer sleeps: what
-    /// came after would be told as of hours before.
+    /// [`Self::elapsed`] or [`Self::ago`].
     pub(crate) fn now(&self) -> Millis {
-        Self::epoch() - self.epoch
+        self.began.elapsed().as_millis() as Millis
     }
 
     /// The time, which goes on once a second.
@@ -356,19 +375,19 @@ impl Store {
 
     /// The day and the time of day it was at `at`.
     pub(crate) fn date(&self, at: Millis) -> SharedString {
-        format::date(self.epoch + at)
+        format::date(self.epoch.get() + at)
     }
 
     /// From when to when it was, or since when it goes on.
     pub(crate) fn span(&self, from: Millis, to: Option<Millis>) -> SharedString {
-        let of = |at| self.epoch + at;
+        let of = |at| self.epoch.get() + at;
         format::span(of(from), to.map(of), of(self.now()))
     }
 
     /// The time of day it was at `at`, with the day where that is not today.
     pub(crate) fn moment(&self, at: impl Fn() -> Millis + 'static) -> Memo<SharedString> {
         let Self { clock, epoch, .. } = *self;
-        computed(move || format::moment(epoch + at(), epoch + clock.get()))
+        computed(move || format::moment(epoch.get() + at(), epoch.get() + clock.get()))
     }
 
     /// How long the thread runs, to the second, or roughly how long ago it
@@ -612,6 +631,7 @@ impl Store {
             talk,
             ..
         } = self.unsaved.replace(Unsaved::default());
+        let epoch = untracked(|| self.epoch.get());
         self.peek(|model| {
             if settings {
                 storage::save_settings(&model.settings);
@@ -620,10 +640,10 @@ impl Store {
                 storage::save_layout(&model.layout());
             }
             if work {
-                storage::save_work(&model.work(self.epoch));
+                storage::save_work(&model.work(epoch));
             }
             if talk {
-                storage::save_talk(&model.capri.talk, self.epoch);
+                storage::save_talk(&model.capri.talk, epoch);
             }
         });
     }

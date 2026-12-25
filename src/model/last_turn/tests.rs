@@ -287,6 +287,12 @@ fn the_last_turn_is_there_again_and_one_that_was_cut_ends_then() {
     assert_eq!(trees(&model, TESTS), ("c".into(), Some("d".into())));
     let notes = told(&model, TESTS).unwrap().notes;
     assert!(notes[0].starts_with("618code closed before"));
+
+    // The system's clock is set right: it was as long ago as that says.
+    update(&mut model, 0, ModelMessage::ClockSet(60_000));
+    let of = told(&model, NOTES).unwrap();
+    let before = 5_000 - 1_000_000 - 60_000;
+    assert_eq!((of.began, of.ended), (before, Some(before)));
 }
 
 #[test]

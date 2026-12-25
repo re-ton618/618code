@@ -92,6 +92,17 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     }
 }
 
+impl State {
+    /// The system's clock was set `by` this much later ([`super::clock`]).
+    pub(super) fn clock_set(&mut self, by: Millis) {
+        let windows = self.usage.iter_mut().flat_map(|of| &mut of.windows);
+        for resets_at in windows.filter_map(|window| window.resets_at.as_mut()) {
+            *resets_at -= by;
+        }
+        self.pace.clock_set(by);
+    }
+}
+
 impl Model {
     /// What was to run the agent's own default is to run what that is, once
     /// it is known.

@@ -26,6 +26,7 @@ use std::rc::Rc;
 use nsh_core::prelude::SharedString;
 use serde::{Deserialize, Serialize};
 
+use super::clock::moved;
 use super::conversation::EntryKind;
 use super::folders::is_within;
 use super::{Effect, Millis, Model, Outcome, Reach, Thread, ThreadId, select, subagents};
@@ -282,6 +283,17 @@ impl State {
             turns: saved.map(turn).collect(),
             epoch,
             next: 0,
+        }
+    }
+
+    /// The system's clock was set `by` this much later ([`super::clock`]).
+    pub(super) fn clock_set(&mut self, by: Millis) {
+        for turn in self.turns.values_mut() {
+            let ended = turn.ended.as_mut().map(|ended| &mut ended.at);
+            let times = [Some(&mut turn.began.at), ended, turn.ended_at.as_mut()];
+            for at in times.into_iter().flatten() {
+                *at = moved(*at, by);
+            }
         }
     }
 

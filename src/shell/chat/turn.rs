@@ -137,10 +137,10 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
             return None;
         };
         let stopped = *outcome == TurnOutcome::Stopped;
-        Some((entry.at, stopped, *took, *spent))
+        Some((stopped, *took, *spent))
     });
     let turn = store.peek(|model| model.threads.get(&thread)?.conversation.turn_of(id));
-    let Some(((at, stopped, time, spent), turn)) = ended.zip(turn) else {
+    let Some(((stopped, time, spent), turn)) = ended.zip(turn) else {
         return view();
     };
     let work = store.peek(|model| turns::work(model, thread, turn.first));
@@ -149,7 +149,8 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     let changed = work.map(|work| work.changed).unwrap_or_default();
     let changes = !changed.is_empty();
     let files = changes.then(|| counted(changed.len(), "file", "files"));
-    let moment = store.moment(move || at);
+    let at = store.entry(thread, id, |entry| entry.at);
+    let moment = store.moment(move || at.get());
     // It changes as a day ends, and the time is no longer today's.
     let says = computed(move || {
         let mut says: Vec<SharedString> = Vec::new();
@@ -166,7 +167,7 @@ fn figures(thread: ThreadId, id: EntryId) -> View {
     });
 
     let label = move || says.with(|says| SharedString::from(format!("Turn: {}", says.join(", "))));
-    let ended = hint(format!("Ended {}", store.date(at)));
+    let ended = hint(move || SharedString::from(format!("Ended {}", store.date(at.get()))));
     let unfolded = store.select(move |model| chat::unfolded(model, thread, id));
     let mark = view()
         .w(px(MARK_COLUMN))

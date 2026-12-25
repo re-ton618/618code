@@ -35,7 +35,7 @@ pub(super) fn until_told(app: &mut Headless, fake: &Fake, kind: &str) -> Value {
 
 /// Presses the microphone, which opens; the id of the capture. The thread
 /// works, so its composer is opened first.
-fn listen(app: &mut Headless, fake: &Fake) -> String {
+pub(super) fn listen(app: &mut Headless, fake: &Fake) -> String {
     app.hover("label:Working").unwrap();
     app.run_for(Duration::from_millis(300)).unwrap();
     app.press("label:Speak a message").unwrap();

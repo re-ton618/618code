@@ -32,9 +32,9 @@ portable-pty = "0.9"
 unicode-width = "0.2"
 
 # Ends a `git` that hangs, and a terminal, together with what was started in
-# them. NSH has it too.
+# them, and has the clock that goes on in sleep. NSH has it too.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["process", "std", "time"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 env_logger = "0.11"

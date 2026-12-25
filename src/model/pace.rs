@@ -123,6 +123,13 @@ impl Pace {
         let seen = self.limits.iter().find(|seen| seen.place == place)?;
         seen.early(now).map(roughly)
     }
+
+    /// The system's clock was set `by` this much later ([`super::clock`]).
+    pub(super) fn clock_set(&mut self, by: Millis) {
+        for seen in &mut self.limits {
+            seen.resets_at -= by;
+        }
+    }
 }
 
 impl Seen {

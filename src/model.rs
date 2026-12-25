@@ -31,6 +31,7 @@ pub(crate) mod capri;
 pub(crate) mod catalog;
 pub(crate) mod chat;
 pub(crate) mod chrome;
+mod clock;
 pub(crate) mod commands;
 pub(crate) mod conversation;
 pub(crate) mod editors;
@@ -141,6 +142,9 @@ pub(crate) enum Message {
         pick: Option<input::Pick>,
         area: Size<Points>,
     },
+    /// The system's clock was set this much later, or earlier for less
+    /// than 0.
+    ClockSet(Millis),
 }
 
 /// What an update asks the store to do.
@@ -295,6 +299,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             area,
         } => model.key_pressed(now, window, action, area).into(),
         Message::Picked { pick, area } => model.picked(now, pick, area).into(),
+        Message::ClockSet(by) => model.clock_set(by),
     };
     for mind in [voice::mind, capri::mind] {
         if let Some(effects) = mind(model, now) {

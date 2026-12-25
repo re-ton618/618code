@@ -7,6 +7,7 @@ mod background;
 mod capri;
 mod chat;
 mod chrome;
+mod clock;
 mod folder;
 mod hints;
 mod links;
