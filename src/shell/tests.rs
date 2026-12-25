@@ -24,6 +24,7 @@ mod message;
 mod news;
 mod phone;
 mod pi;
+mod pictures;
 mod run;
 mod skills_page;
 mod subagents;

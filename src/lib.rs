@@ -19,6 +19,7 @@ mod markdown;
 mod model;
 mod omp;
 mod pi;
+mod pictures;
 mod plain;
 mod programs;
 mod readable;
