@@ -4,12 +4,12 @@
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use super::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE};
+use super::parts::dismiss;
 use super::{Here, here};
 use crate::model::Message;
 use crate::model::unkept::{self, Message as UnkeptMessage};
 use crate::theme as tokens;
-use crate::ui::{Icon, Tone, chrome_button, hint, strip};
+use crate::ui::strip;
 
 pub(super) fn unkept() -> impl IntoElement {
     let Here { store, .. } = here();
@@ -18,7 +18,6 @@ pub(super) fn unkept() -> impl IntoElement {
     dynamic(move || {
         let why = told.get()?;
         let put_away = move || store.dispatch(Message::Unkept(UnkeptMessage::PutAway));
-        let close = chrome_button(Icon::Close, BAR_ICON_SIZE, "Dismiss", Tone::Quiet, put_away);
         let row = view()
             .w_full()
             .flex_shrink_0()
@@ -27,13 +26,7 @@ pub(super) fn unkept() -> impl IntoElement {
             .border_1()
             .border_color(border)
             .child(strip(why).flex_1().min_w(px(0.0)))
-            .child(
-                close
-                    .w(px(BAR_CELL_WIDTH))
-                    .tooltip(hint("Dismiss"))
-                    .border_l_1()
-                    .border_color(border),
-            );
+            .child(dismiss(put_away));
         Some(row.into_element())
     })
 }

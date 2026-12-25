@@ -2,7 +2,7 @@
 //! that has begun keeps of it.
 
 use super::*;
-use crate::agent::{Agent, Effort, Offered, Permission, Slash, Slashes};
+use crate::agent::{Agent, Effort, Limits, Offered, Permission, Slash, Slashes};
 use crate::model::capri;
 use crate::model::catalog::{self, Asked, Catalog, Message as OfferMessage};
 use crate::model::chrome;
@@ -91,9 +91,9 @@ fn a_thread_with_a_session_keeps_its_agent_and_another_does_not() {
 
     let begun = new(&mut model);
     report(&mut model, begun, [Event::SessionNamed("s-1".into())]);
-    let stays = |model: &Model, profile| stays_with(model, begun, profile);
-    assert_eq!(stays(&model, PIS), Some(Agent::Omp));
-    assert_eq!(stays(&model, ProfileId(0)), None);
+    let stays = |model: &Model, agent| stays_with(model, begun, agent);
+    assert_eq!(stays(&model, Agent::Pi), Some(Agent::Omp));
+    assert_eq!(stays(&model, Agent::Omp), None);
     let before = model.threads[&begun].desk.setup.clone();
     assert_eq!(choose(&mut model, begun), Agent::Omp);
     assert_eq!(model.threads[&begun].desk.setup, before);
@@ -109,11 +109,87 @@ fn a_thread_with_a_session_keeps_its_agent_and_another_does_not() {
     give(&mut model, PIS, Agent::Omp);
     let failed = new(&mut model);
     say(&mut model, failed, "Go");
-    let stays = |model: &Model| stays_with(model, failed, PIS);
+    let stays = |model: &Model| stays_with(model, failed, Agent::Omp);
     assert_eq!(stays(&model), Some(Agent::Pi), "it works");
     let why = TurnOutcome::Failed("Pi was not found.".into());
     report(&mut model, failed, [Event::TurnEnded(why)]);
     assert_eq!(stays(&model), None);
+}
+
+/// Takes a model of `agent`'s for the thread, as its panel does.
+fn take(model: &mut Model, id: ThreadId, agent: Agent, selector: &'static str) -> Outcome {
+    threads(
+        model,
+        ThreadMessage::AgentChosen(id, agent, selector.into()),
+    )
+}
+
+#[test]
+fn a_model_of_another_agent_takes_an_empty_thread_to_that_one() {
+    let mut model = both();
+    let limits = Limits {
+        stop: Some(2.0),
+        ..Limits::default()
+    };
+    model.settings.profiles[0].limits = limits;
+    model.start(0, MAIN, None, None);
+    let id = select::current(&model, MAIN).unwrap();
+    let setup = |model: &Model| model.threads[&id].desk.setup.clone();
+    threads(&mut model, ThreadMessage::EffortChosen(id, Effort::High));
+
+    let taken = take(&mut model, id, Agent::Pi, "acme/one");
+    assert_eq!(orders(&taken), [&Command::Leave]);
+    assert!(taken.effects.contains(&Effect::SaveWork));
+    let pis = setup(&model);
+    assert_eq!((pis.agent, pis.model.as_str()), (Agent::Pi, "acme/one"));
+    // What that model and that agent have.
+    assert_eq!(
+        (pis.effort, pis.permission),
+        (Effort::Off, Permission::Full)
+    );
+    assert_eq!(select::profile(&model, id), Some(PIS));
+
+    // Nobody chose full access, and the limit of the profile holds again.
+    take(&mut model, id, Agent::Omp, "google/flash");
+    let omps = setup(&model);
+    assert_eq!(omps.permission, Permission::Ask);
+    assert_eq!((omps.profile, omps.limits), (ProfileId(0), limits));
+
+    // Without a profile it goes by the agent's own name.
+    give(&mut model, PIS, Agent::Omp);
+    take(&mut model, id, Agent::Pi, "acme/one");
+    assert_eq!(select::profile(&model, id), None);
+    assert_eq!(select::called(&model, id).as_str(), "Pi");
+}
+
+#[test]
+fn a_begun_thread_takes_no_model_of_another_agent_and_a_new_one_begins_with_it() {
+    let mut model = both();
+    let before = model.threads[&LOGIN].desk.clone();
+    assert!(model.threads[&LOGIN].is_kept());
+    let taken = take(&mut model, LOGIN, Agent::Pi, "acme/one");
+    assert!(taken.effects.is_empty());
+    assert_eq!(model.threads[&LOGIN].desk.setup, before.setup);
+
+    let begins = |model: &mut Model| {
+        let started = ThreadMessage::StartedWith {
+            window: MAIN,
+            agent: Agent::Pi,
+            project: before.project,
+        };
+        threads(model, started);
+        let id = select::current(model, MAIN).unwrap();
+        let desk = &model.threads[&id].desk;
+        assert_eq!(desk.project, before.project);
+        assert_eq!(desk.setup.agent, Agent::Pi);
+        assert_eq!(desk.setup.model.as_str(), "acme/one");
+        assert_eq!(desk.setup.permission, Permission::Full);
+        select::profile(model, id)
+    };
+    assert_eq!(begins(&mut model), Some(PIS));
+    // No profile is needed for it.
+    give(&mut model, PIS, Agent::Omp);
+    assert_eq!(begins(&mut model), None);
 }
 
 #[test]

@@ -2,7 +2,9 @@
 //! one does. Those to the web and to mail open in the user's own programs.
 //! Any other, a path in the project before all, is no link here but the text
 //! it has: nothing else is ever opened on an agent's word. A picture from the
-//! web is a link to it, whatever this NSH could get.
+//! web is a link to it, whatever this NSH could get. One of this computer shows
+//! where it has a line to itself ([`markdown::set_apart`]), and is what it
+//! shows in words anywhere else.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -15,7 +17,8 @@ use nsh_core::open_url::check_url;
 use nsh_core::prelude::*;
 use nsh_core::time;
 
-use crate::markdown::in_place_of;
+use crate::markdown::{self, says_of};
+use crate::pictures::is_address;
 
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 /// Pressed again so soon, a link was pressed twice at once, as a word is to
@@ -31,6 +34,7 @@ pub(super) fn reader(options: MarkdownOptions) -> impl Fn(SharedString) -> Docum
         let notes = document.footnotes.iter_mut();
         let blocks = notes.flat_map(|note| &mut note.children);
         blocks.chain(&mut document.blocks).for_each(keep_in_block);
+        markdown::set_apart(&mut document);
         document
     }
 }
@@ -62,7 +66,8 @@ fn leads_out(address: &str) -> bool {
 
 fn keep_in_block(block: &mut Block) {
     match block {
-        Block::Paragraph { content, .. } | Block::Heading { content, .. } => keep(content, false),
+        Block::Paragraph { content, .. } => keep(content, Within::Paragraph),
+        Block::Heading { content, .. } => keep(content, Within::Text),
         Block::Blockquote { children, .. } => children.iter_mut().for_each(keep_in_block),
         Block::List { items, .. } => {
             let children = items.iter_mut().flat_map(|item| &mut item.children);
@@ -70,21 +75,32 @@ fn keep_in_block(block: &mut Block) {
         }
         Block::Table(table) => {
             let cells = table.rows.iter_mut().flatten().chain(&mut table.head);
-            cells.for_each(|cell| keep(&mut cell.content, false));
+            cells.for_each(|cell| keep(&mut cell.content, Within::Text));
         }
         Block::Details {
             summary, children, ..
         } => {
-            keep(summary, false);
+            keep(summary, Within::Text);
             children.iter_mut().for_each(keep_in_block);
         }
         _ => {}
     }
 }
 
+/// What the words are in that are looked at.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    /// Right in a paragraph: a picture may have a line to itself.
+    Paragraph,
+    Text,
+    /// A link that leads out.
+    Link,
+}
+
 /// Keeps the links that lead out, and of the others what they say. A picture
-/// from the web is a link, unless it is `linked` to something already.
-fn keep(inlines: &mut Vec<Inline>, linked: bool) {
+/// from the web is a link, unless it is in one already, and one of this
+/// computer stays only right in a paragraph.
+fn keep(inlines: &mut Vec<Inline>, within: Within) {
     let mut kept = Vec::with_capacity(inlines.len());
     for mut inline in inlines.drain(..) {
         match &mut inline {
@@ -96,27 +112,28 @@ fn keep(inlines: &mut Vec<Inline>, linked: bool) {
             | Inline::TextStyle { content, .. }
             | Inline::Superscript { content }
             | Inline::Subscript { content }
-            | Inline::Small { content } => keep(content, linked),
+            | Inline::Small { content } => {
+                let is_link = within == Within::Link;
+                keep(content, if is_link { within } else { Within::Text });
+            }
             Inline::Link { url, content, .. } => {
                 let is_link = leads_out(url);
-                keep(content, linked || is_link);
+                keep(content, if is_link { Within::Link } else { within });
                 if !is_link {
                     kept.append(content);
                     continue;
                 }
             }
             Inline::Image(image) => {
-                if let Some(says) = in_place_of(image) {
-                    let says = Inline::text(says);
-                    inline = if linked || !leads_out(&image.src) {
-                        says
-                    } else {
-                        Inline::Link {
-                            url: image.src.clone(),
-                            title: None,
-                            content: vec![says],
-                        }
+                let says = Inline::text(says_of(image));
+                if within != Within::Link && leads_out(&image.src) {
+                    inline = Inline::Link {
+                        url: image.src.clone(),
+                        title: None,
+                        content: vec![says],
                     };
+                } else if within != Within::Paragraph || !is_address(&image.src) {
+                    inline = says;
                 }
             }
             _ => {}
@@ -224,6 +241,49 @@ mod tests {
             // It is found by that, too, and marked there.
             let whole = crate::markdown::plain_all(text);
             assert_eq!(whole.trim(), says, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_picture_of_this_computer_shows_where_it_has_a_line_to_itself() {
+        let kinds = |text: &str| {
+            let document = reader(MarkdownOptions {
+                preserve_line_breaks: true,
+                ..MarkdownOptions::default()
+            })(text.to_owned().into());
+            let kinds: Vec<_> = document
+                .blocks
+                .iter()
+                .map(|of| of.kind().to_owned())
+                .collect();
+            // It is found by what it shows, and marked there.
+            assert_eq!(
+                document.plain_text().replace("\n\n", "\n").trim(),
+                crate::markdown::plain_all(text).trim(),
+                "{text}"
+            );
+            kinds.join(" ")
+        };
+        for (text, expected) in [
+            ("![a](/b.png)", "picture"),
+            ("![a](b.png)\n![c](d.png)", "picture picture"),
+            ("![a](b.png) ![c](d.png)", "picture picture"),
+            (
+                "So:\n![a](~/b.png)\nand\nmore",
+                "paragraph picture paragraph",
+            ),
+            ("<img src=\"/b.png\" alt=\"a\">", "picture"),
+            ("![a][x]\n\n[x]: file:///b.png", "picture"),
+            // A link that leads nowhere is what it has.
+            ("[![a](/b.png)](/b.png)", "picture"),
+            ("[![a](/b.png)](https://a.b)", "paragraph"),
+            ("See ![a](/b.png) here", "paragraph"),
+            ("**![a](/b.png)**", "paragraph"),
+            ("![](/c/b.png) is it", "paragraph"),
+            ("# ![a](/b.png)", "heading"),
+            ("| ![a](/b.png) |\n| - |", "table"),
+        ] {
+            assert_eq!(kinds(text), expected, "{text}");
         }
     }
 

@@ -91,6 +91,17 @@ impl Store {
                 let sent = self.found(&thread);
                 call.answer(sent.and_then(|id| self.send_letter(id, Letter { text, way, from })));
             }
+            Request::Pair if call.from != Asker::User => {
+                let refusal = match call.from {
+                    Asker::Unknown => outside::unknown(),
+                    _ => {
+                        let error = "An agent cannot pair a phone: that is for the user.";
+                        Refusal::new(Why::OnlyUser, error)
+                    }
+                };
+                call.answer(Err::<(), _>(refusal));
+            }
+            Request::Pair => self.ask_code(call),
             Request::Wait { thread } => {
                 let id = ThreadId(thread);
                 if call.from == Asker::Agent(id) {

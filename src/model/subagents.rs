@@ -58,6 +58,17 @@ impl Parent {
         }
     }
 
+    /// One that a phone was told of, which only shows that it is there.
+    pub(super) fn told(thread: ThreadId, task: Task) -> Self {
+        Self {
+            thread,
+            side_questions: false,
+            name: SharedString::default(),
+            task,
+            refused: None,
+        }
+    }
+
     /// Tells it `what`, by way of the thread's agent.
     pub(super) fn order(&self, what: SubagentOrder) -> Effect {
         let command = Command::Subagent {

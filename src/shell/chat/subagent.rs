@@ -11,12 +11,12 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use super::composer;
-use super::row::{END_PADDING, MARK_COLUMN, ROW_HEIGHT, ROW_TEXT_SIZE};
+use super::row::{self, END_PADDING, mark_column};
 use crate::model::chat::Message as ChatMessage;
 use crate::model::tabs::Kind;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, ThreadId, select, subagents};
-use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, STRIP_HEIGHT};
+use crate::shell::parts::{BAR_ICON_SIZE, STRIP_HEIGHT};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, chrome_button, hint, pressable, strip};
@@ -101,7 +101,7 @@ pub(super) fn whose(thread: ThreadId, says: &'static str) -> View {
                 Tone::Danger,
                 move || here.dispatch(Message::Threads(ThreadMessage::Stopped(thread))),
             )
-            .w(px(BAR_CELL_WIDTH))
+            .w(px(STRIP_HEIGHT + CHROME_BORDER_WIDTH))
             .border_l_1()
             .border_color(border)
         }))
@@ -130,7 +130,7 @@ fn task(thread: ThreadId) -> View {
     let row = move || {
         let row = button()
             .w_full()
-            .h(px(ROW_HEIGHT + CHROME_BORDER_WIDTH))
+            .h(px(row::height() + CHROME_BORDER_WIDTH))
             .flex_row()
             .items_center()
             .pr(px(END_PADDING))
@@ -141,7 +141,7 @@ fn task(thread: ThreadId) -> View {
             .on_press(move || store.dispatch(Message::Chat(ChatMessage::TaskFlipped(thread))))
             .child(
                 view()
-                    .w(px(MARK_COLUMN))
+                    .w(px(mark_column()))
                     .flex_shrink_0()
                     .items_center()
                     .child(dynamic(chevron)),
@@ -150,7 +150,7 @@ fn task(thread: ThreadId) -> View {
                 text(move || line.get())
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(row::text_size()))
                     .number_of_lines(1)
                     .text_color(move || theme().muted_foreground),
             )
@@ -164,10 +164,10 @@ fn task(thread: ThreadId) -> View {
             .border_color(border)
             .child(
                 text(move || task.with(|task| task.whole.clone()))
-                    .pl(px(MARK_COLUMN))
+                    .pl(px(mark_column()))
                     .pr(px(END_PADDING))
                     .py(px(TASK_PADDING_Y))
-                    .text_size(px(ROW_TEXT_SIZE))
+                    .text_size(px(row::text_size()))
                     .line_height(px(TASK_LINE_HEIGHT))
                     .select_text()
                     .text_color(move || theme().foreground),
@@ -213,7 +213,7 @@ fn under(thread: ThreadId) -> View {
                         text(move || SharedString::from(unsent.get()))
                             .px(px(PADDING))
                             .py(px(TASK_PADDING_Y))
-                            .text_size(px(ROW_TEXT_SIZE))
+                            .text_size(px(row::text_size()))
                             .line_height(px(TASK_LINE_HEIGHT))
                             .select_text()
                             .text_color(move || theme().foreground),

@@ -3,13 +3,46 @@
   "id": "com.code618.app",
   "version": "0.1.0",
   "build": 1,
-  "icon": "assets/icon.png",
+  "icon": {
+    "windows": "assets/icon.png",
+    "macos": "assets/icon.png",
+    "linux": "assets/icon.png",
+    "android": {
+      "foreground": "assets/icon-android.png",
+      "background": "#0d0e10",
+      "monochrome": "assets/icon-android-monochrome.png"
+    }
+  },
   "rust": ".",
   "root": "App",
   "appearance": "dark",
   "theme": "themes/dark-modern.json",
+  "schemes": [
+    "code618"
+  ],
   "window": {
     "restoreBounds": true
+  },
+  "android": {
+    "allowBackup": false,
+    "permissions": [
+      "android.permission.CAMERA",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.POST_PROMOTED_NOTIFICATIONS",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+      "android.permission.CHANGE_NETWORK_STATE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.WAKE_LOCK"
+    ],
+    "libraries": [
+      "android/phone.jar",
+      "android/sounds.aar"
+    ],
+    "application": [
+      "<service android:name=\"com.code618.StayService\" android:exported=\"false\" android:foregroundServiceType=\"connectedDevice\" />",
+      "<activity android:name=\"com.code618.ScanActivity\" android:exported=\"false\" android:theme=\"@android:style/Theme.Material.NoActionBar\" android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection\" />"
+    ]
   },
   "store": {
     "locales": {
@@ -24,7 +57,9 @@
     "linux": {
       "license": "GPL-3.0-only",
       "developer": "re-ton618",
-      "categories": ["Development"]
+      "categories": [
+        "Development"
+      ]
     }
   }
 }

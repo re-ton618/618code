@@ -46,6 +46,9 @@ pub(crate) enum Request {
     /// The thread of this number is to come to rest, with its subagents, or to
     /// need the user: [`One`], and not before that. Who asks keeps the connection open.
     Wait { thread: u32 },
+    /// A code is to be there that pairs a phone, for ten minutes: [`Pairing`].
+    /// Only the user is told one.
+    Pair,
 }
 
 /// The answer to one.
@@ -228,6 +231,15 @@ pub(crate) struct Whole {
 pub(crate) struct Sent {
     pub(crate) went: Went,
     pub(crate) thread: Line,
+}
+
+/// What pairs a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Pairing {
+    /// As the phone takes it, scanned or pasted.
+    pub(crate) code: String,
+    /// It holds until then, in seconds of the system's clock.
+    pub(crate) until: i64,
 }
 
 /// Where a message went.

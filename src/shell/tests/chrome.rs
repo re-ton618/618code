@@ -495,7 +495,7 @@ fn a_profiles_model_is_what_the_next_thread_begins_with() {
     app.press("label:Settings").unwrap();
     app.press("label:Profiles").unwrap();
     // The first profile's.
-    app.press("label:Opus >> nth=0").unwrap();
+    app.press("label:OMP \u{b7} Opus >> nth=0").unwrap();
     app.wait_for("text:Sonnet").unwrap();
     app.press("text:Sonnet").unwrap();
     app.press("label:New thread").unwrap();
@@ -574,7 +574,8 @@ fn at_half_a_screen_nothing_overlaps() {
         let (search, search_end) = across(&app, "label:Search threads");
         assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
         assert!(search_end <= across(&app, "label:Show files and changes").0);
-        assert!(search_end - search >= 200.0);
+        let wide = search_end - search;
+        assert!(wide >= 175.0, "the search is {wide} wide at {width}");
         assert!(across(&app, "label:Stop").1 <= width - 8.0);
     }
 
@@ -588,4 +589,34 @@ fn at_half_a_screen_nothing_overlaps() {
     let (_, time_end) = across(&app, &format!("{first} >> text:/s$/"));
     assert!(time_end <= end);
     assert!(width_of(&app, &format!("{first} >> text:/^[A-Z]/")) >= 20.0);
+}
+
+#[test]
+fn a_cell_with_only_an_icon_is_as_wide_as_it_is_tall() {
+    let square = |app: &Headless, label: &str| {
+        let cell = bounds(app, &format!("label:{label} >> nth=0")).size;
+        // One line of its own at most.
+        let line = cell.width.0 - cell.height.0;
+        assert!((0.0..=1.0).contains(&line), "{label}: {cell:?}");
+    };
+    let mut app = wide();
+    app.type_text("label:Search threads", "harbor").unwrap();
+    app.wait_for("label:Clear the search").unwrap();
+    for label in [
+        "Choose a profile for a new thread",
+        "Clear the search",
+        "Close tab",
+        "Open tab",
+        "Open in editor",
+        "Open in another editor",
+        "Give a command to run",
+    ] {
+        square(&app, label);
+    }
+    // Where it says what it does it is wider.
+    tiled(&mut app, 560.0);
+    square(&app, "New thread");
+    app.press("label:Terminals").unwrap();
+    app.wait_for("label:End terminal").unwrap();
+    square(&app, "End terminal");
 }

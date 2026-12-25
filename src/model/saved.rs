@@ -12,9 +12,11 @@ use serde_json::Value;
 
 use super::aim::Aimed;
 use super::aside::Aside;
+use super::computer::OWN_THREADS;
 use super::conversation::Conversation;
 use super::last_turn::{self, SavedTurn};
 use super::pasted::Paste;
+use super::phones;
 use super::projects::{Project, ProjectId};
 use super::settings::ProfileId;
 use super::side_questions;
@@ -135,7 +137,11 @@ struct SavedThread {
 impl SavedThread {
     fn of(model: &Model, thread: &Thread, epoch: Millis) -> Self {
         let Desk { setup, project, .. } = &thread.desk;
-        let draft = thread.unsent();
+        // On a phone, what was sent is kept apart until the computer has it.
+        let draft = match model.computer {
+            Some(_) => thread.desk.draft.clone(),
+            None => thread.unsent(),
+        };
         let side_questions = side_questions::of(model, thread.id).map(|id| {
             let typed = model.threads[&id].unsent();
             (id.0, typed.whole().into_owned())
@@ -394,7 +400,12 @@ impl Model {
     /// What is to be kept, at a time when the app started at `epoch`.
     pub(crate) fn work(&self, epoch: Millis) -> Work {
         let kept = |thread: &&Thread| {
-            thread.parent.is_none() && (thread.begun() || !thread.desk.draft.is_empty())
+            let is_kept = match self.computer {
+                // What was said there is told again.
+                Some(_) => thread.id.0 >= OWN_THREADS && thread.begun(),
+                None => thread.begun() || !thread.unsent().is_empty(),
+            };
+            thread.parent.is_none() && (is_kept || !thread.desk.draft.is_empty())
         };
         let threads = self.threads.values().filter(kept);
         let threads = threads.map(|thread| SavedThread::of(self, thread, epoch));
@@ -453,9 +464,11 @@ impl Model {
             finishes.retain(|(of, _)| *of != id);
         }
         let closed = self.news.forget(id);
+        let over = phones::tell(self, id, None);
         let read = self.read(id);
         let readies = self.readies(now, id);
-        closed.into_iter().chain(read).chain(readies).collect()
+        let closed = closed.into_iter().chain(over);
+        closed.chain(read).chain(readies).collect()
     }
 }
 

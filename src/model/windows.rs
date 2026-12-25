@@ -626,11 +626,12 @@ impl Model {
         if self.opening.is_some_and(|opening| opening.window == window) {
             self.opening = None;
         }
+        self.pictures.leave(window);
         self.terminals.leave(window);
         Some(gone)
     }
 
-    /// Threads nothing was ever said in, nor typed, go with their tab, and
+    /// Threads nothing was ever said in, typed or to be sent, go with their tab, and
     /// so does what a tab showed of a file.
     fn forget_unused(&mut self) {
         let windows = &self.windows;
@@ -638,6 +639,7 @@ impl Model {
             thread.begun()
                 || thread.parent.is_some()
                 || !thread.desk.draft.is_empty()
+                || !thread.queue.is_empty()
                 || windows.window_of(Kind::Thread(id)).is_some()
         });
         let threads = &self.threads;

@@ -34,8 +34,8 @@ fn a_clock_set_back_holds_no_message() {
     app.wait_for("text:1 subagent").unwrap();
     app.type_text("label:Message", "/permission").unwrap();
     app.press("label:Send").unwrap();
-    app.press("label:Accept edits").unwrap();
-    gone(&mut app, "label:Models");
+    app.press("text:Accept edits").unwrap();
+    gone(&mut app, "text:Accept edits");
     set(&mut app, BEGAN - 2 * HOUR);
     app.type_text("label:Message", "Next").unwrap();
     app.press("label:Send").unwrap();

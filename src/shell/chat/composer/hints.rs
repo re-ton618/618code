@@ -1,7 +1,8 @@
 //! The menu over a composer while an `@` or a `/` is typed in it: files or
 //! commands, the chosen one in the accent. The keyboard stays in the field:
 //! while the menu is open its keys are bound over the field's own. What it
-//! offers and does is in [`crate::model::hints`].
+//! offers and does is in [`crate::model::hints`]. On a phone it takes room of its
+//! own over the field and binds no keys: Enter is a new line there.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use nsh_base::{button, theme};
 use nsh_core::EllipsizeMode;
+use nsh_core::element::KeyboardTaps;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
@@ -17,17 +19,30 @@ use crate::model::commands::Kind;
 use crate::model::field::Message as FieldMessage;
 use crate::model::hints::{self, Message as HintMessage, Row, What};
 use crate::model::{Message, ThreadId, recall};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::theme as tokens;
 use crate::ui::Icon;
 
 /// As the rows of the app's menus are.
-const ROW_HEIGHT: f32 = 30.0;
+fn row_height() -> f32 {
+    phone::size(30.0, phone::CELL_HEIGHT)
+}
+
 const PADDING: f32 = 10.0;
 const GAP: f32 = 8.0;
-const TEXT_SIZE: f32 = 11.0;
-const ABOUT_SIZE: f32 = 10.0;
-const ICON_SIZE: f32 = 12.0;
+
+fn text_size() -> f32 {
+    phone::size(11.0, 14.0)
+}
+
+fn about_size() -> f32 {
+    phone::size(10.0, 12.0)
+}
+
+fn icon_size() -> f32 {
+    phone::size(12.0, 16.0)
+}
+
 /// The most rows in sight.
 const MOST_ROWS: usize = 8;
 /// The most where it takes room from what waits for the user.
@@ -44,12 +59,15 @@ const REPEATS_WITHIN: Duration = Duration::from_millis(80);
 /// Where the menu goes, and the menu while there is one: over the top of
 /// what it is put in, from `left` on. What waits to be allowed is not to be
 /// covered: then it is the first of what it is put in.
-pub(super) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
+pub(in crate::shell) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
     let Here { store, .. } = here();
     let rows = store.select(move |model| hints::rows(model, thread));
     let open = computed(move || rows.with(|rows| !rows.is_empty()));
-    let takes_room = store.select(move |model| hints::takes_room(model, thread));
-    bind(thread, open);
+    let takes_room =
+        store.select(move |model| phone::is_drawn() || hints::takes_room(model, thread));
+    if !phone::is_drawn() {
+        bind(thread, open);
+    }
     let place = element_ref();
     let width = signal(MOST_WIDTH);
     // How many rows there is room for.
@@ -86,7 +104,7 @@ pub(super) fn hints(thread: ThreadId, left: Signal<f32>) -> [AnyElement; 2] {
             .on_position(move |at: &OverlayPosition| {
                 let room = at.available.height.0 - 2.0 * tokens::CHROME_BORDER_WIDTH;
                 let fit = match at.placement {
-                    Placement::Top => (room / ROW_HEIGHT) as usize,
+                    Placement::Top => (room / row_height()) as usize,
                     // Too tall, it went over the field: a shorter one is
                     // told what room there is above.
                     _ => most.get_untracked() / 2,
@@ -211,10 +229,10 @@ fn menu(thread: ThreadId, rows: Rows, most: impl Fn() -> usize + 'static) -> Vie
     let offset = stored(0.0_f32);
     // The chosen row comes into view by the shortest way.
     effect(move || {
-        let top = chosen.get() as f32 * ROW_HEIGHT;
-        let height = in_sight.get() as f32 * ROW_HEIGHT;
+        let top = chosen.get() as f32 * row_height();
+        let height = in_sight.get() as f32 * row_height();
         let at = offset.get();
-        let to = at.clamp((top + ROW_HEIGHT - height).max(0.0), top);
+        let to = at.clamp((top + row_height() - height).max(0.0), top);
         if to != at {
             offset.replace(to);
             reach.scroll_to(point(px(0.0), px(to)), false);
@@ -225,12 +243,13 @@ fn menu(thread: ThreadId, rows: Rows, most: impl Fn() -> usize + 'static) -> Vie
         line(row, computed(move || chosen.get() == at.index()))
     })
     .element_ref(&reach)
-    .estimated_item_size(px(ROW_HEIGHT))
+    .keyboard_taps(KeyboardTaps::Always)
+    .estimated_item_size(px(row_height()))
     .on_scroll(move |event: &ScrollEvent| {
         offset.replace(event.offset.y.0);
     })
     .w_full()
-    .h(move || px(in_sight.get() as f32 * ROW_HEIGHT));
+    .h(move || px(in_sight.get() as f32 * row_height()));
     view()
         .bg(move || theme().popover)
         .role(AccessibilityRole::List)
@@ -262,7 +281,7 @@ fn line(row: Memo<Option<Row>>, chosen: Memo<bool>) -> impl IntoElement {
     };
     button()
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(row_height()))
         .flex_row()
         .items_center()
         .gap(px(GAP))
@@ -289,23 +308,26 @@ fn line(row: Memo<Option<Row>>, chosen: Memo<bool>) -> impl IntoElement {
                 ..
             } = row;
             let one_line = |text: Text| text.number_of_lines(1);
-            let name = one_line(marked(name).text_size(px(TEXT_SIZE)).text_color(color));
+            let name = one_line(marked(name).text_size(px(text_size())).text_color(color));
             let cut = match what {
                 What::File | What::Folder => EllipsizeMode::Head,
                 What::Command(_) => EllipsizeMode::Tail,
             };
-            let about = one_line(marked(about).text_size(px(ABOUT_SIZE)))
+            let about = one_line(marked(about).text_size(px(about_size())))
                 .text_overflow(cut)
                 .flex_1()
                 .min_w(px(0.0))
                 .text_right()
                 .text_color(tokens::text_faint);
             let mut shown = vec![
-                icon(what).view(ICON_SIZE).text_color(quiet).into_element(),
+                icon(what)
+                    .view(icon_size())
+                    .text_color(quiet)
+                    .into_element(),
                 name.min_w(relative(NAME_SHARE)).into_element(),
             ];
             if !takes.is_empty() {
-                let takes = one_line(text(takes).text_size(px(ABOUT_SIZE)))
+                let takes = one_line(text(takes).text_size(px(about_size())))
                     .flex_shrink_0()
                     .text_color(tokens::text_faint);
                 shown.push(takes.into_element());

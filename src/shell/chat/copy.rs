@@ -6,11 +6,19 @@ use std::time::Duration;
 use nsh_base::{ButtonElement, button, theme};
 use nsh_core::prelude::*;
 
+use crate::shell::phone;
 use crate::ui::pressable;
 
 /// "Copied" fits: the cell stands still as it says so.
-const WIDTH: f32 = 60.0;
-const TEXT_SIZE: f32 = 10.0;
+fn width() -> f32 {
+    phone::size(60.0, 72.0)
+}
+
+fn text_size() -> f32 {
+    phone::size(10.0, 13.0)
+}
+
+const PATH_WIDTH: f32 = 84.0;
 const COPIED_SHOWN: Duration = Duration::from_millis(1600);
 
 /// Copies what `copies` gives as it is pressed, and says so for a moment.
@@ -19,15 +27,40 @@ pub(super) fn copy_cell(
     label: &'static str,
     copies: impl Fn() -> String + 'static,
 ) -> ButtonElement {
+    copying(label, "Copy", copies).w(px(width()))
+}
+
+/// The same for the path of what is shown.
+pub(in crate::shell) fn copy_path_cell(copies: impl Fn() -> String + 'static) -> ButtonElement {
+    copying("Copy path", "Copy path", copies).w(px(PATH_WIDTH))
+}
+
+fn copying(
+    label: &'static str,
+    says: &'static str,
+    copies: impl Fn() -> String + 'static,
+) -> ButtonElement {
     let copied = signal(0u32);
     let copy = move || {
         drop(set_clipboard_text(copies()));
         copied.update(|times| *times += 1);
         set_timeout(COPIED_SHOWN, move || copied.update(|times| *times -= 1));
     };
+    let says = text(move || if copied.get() > 0 { "Copied" } else { says });
+    cell(label, says, copy)
+}
+
+/// A cell beside that one, as it looks.
+pub(in crate::shell) fn bar_text_cell(
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
+    cell(label, text(label), on_press).w(px(PATH_WIDTH))
+}
+
+fn cell(label: &'static str, says: Text, on_press: impl Fn() + 'static) -> ButtonElement {
     let cell = button()
         .group()
-        .w(px(WIDTH))
         .h_full()
         .flex_shrink_0()
         .items_center()
@@ -36,10 +69,9 @@ pub(super) fn copy_cell(
         .border_color(move || theme().border);
     pressable!(cell, background)
         .accessibility_label(label)
-        .on_press(copy)
+        .on_press(on_press)
         .child(
-            text(move || if copied.get() > 0 { "Copied" } else { "Copy" })
-                .text_size(px(TEXT_SIZE))
+            says.text_size(px(text_size()))
                 .text_color(move || theme().muted_foreground)
                 .group_hover(|s| s.text_color(move || theme().foreground)),
         )

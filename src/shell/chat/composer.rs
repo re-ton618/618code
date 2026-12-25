@@ -18,9 +18,12 @@
 //! What is typed while the thread works can go into the turn that runs, or wait
 //! for its end ([`crate::model::steering`]). The cell that sends does what a
 //! mere Enter does; one before it sends the other way.
+//!
+//! A phone has a box of its own around the same field and strips
+//! (`shell/phone/composer.rs`).
 
-mod field;
-mod hints;
+pub(in crate::shell) mod field;
+pub(in crate::shell) mod hints;
 mod limit;
 mod pastes;
 mod strips;
@@ -31,7 +34,7 @@ use std::time::Duration;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use self::field::{LINE_HEIGHT, PADDING_Y, field};
+use self::field::{PADDING_Y, field, line_height};
 use self::hints::hints;
 use self::limit::limit;
 use self::strips::{attached, queue};
@@ -48,7 +51,7 @@ use crate::model::steering;
 use crate::model::threads::Message as ThreadMessage;
 use crate::model::{Message, Model, Status, ThreadId, commands, subagents, voice as speech};
 use crate::shell::parts::{BAR_CELL_WIDTH, BAR_ICON_SIZE, keys};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, phone};
 use crate::store::Composer;
 use crate::theme::CHROME_BORDER_WIDTH;
 use crate::ui::{Icon, Tone, chrome_button, hint, strip, warning_strip};
@@ -65,7 +68,7 @@ const CLOSES_AFTER: Duration = Duration::from_millis(250);
 const OPENS_MS: f32 = 140.0;
 const RISE: f32 = 10.0;
 /// A tab narrower than this has an icon for its model.
-const NARROW: f32 = 420.0;
+const NARROW: f32 = 460.0;
 
 /// Whether the composer gives its room to the conversation. A thread that
 /// waits for an answer in words has the whole of it, whatever else it `asks`.
@@ -77,18 +80,20 @@ fn makes_room(status: Status, asks: bool, composer: WhileWorking) -> bool {
 
 /// The composer, and before it the room its line takes of the tab while it
 /// opens over the conversation. Both are the tab's own children.
-pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
+pub(in crate::shell) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let Here { store, .. } = here();
     let Composer {
         written,
         setup,
         commanded,
+        permissions,
         ..
     } = store.composer(thread);
-    // A tab that comes back does so without its panel.
+    // A tab that comes back does so without its panel or menu.
     cleanup(move || {
         commanded.replace(false);
         setup.close();
+        permissions.set(false);
     });
     effect(move || {
         if !setup.is_open() {
@@ -115,7 +120,8 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
             || costs.get()
             || goes.with(Option::is_some)
             || outlived.with(Option::is_some);
-        let used = pointed.get() || written.get() || setup.is_open() || tells;
+        let hangs = setup.is_open() || permissions.get();
+        let used = pointed.get() || written.get() || hangs || tells;
         compacts.get() && !used
     });
     let asks = move || status.get() == Status::AwaitsApproval;
@@ -142,17 +148,14 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     let width = signal(NARROW);
     let spoken = computed(move || width.get() >= NARROW);
     // How tall the field's text is: the bar grows with it.
-    let typed = signal(LINE_HEIGHT);
+    let typed = signal(line_height());
     let begins = signal(0.0);
-    let border = move || theme().border;
-    let waits = store.select(move |model| subagents::waited_for(model, thread));
-    let refused = store.select(move |model| commands::refused(model, thread));
     let whole = view()
         .w_full()
         .flex_shrink_0()
         .bg(move || theme().card)
         .border_t_1()
-        .border_color(border)
+        .border_color(move || theme().border)
         .opacity(move || if small.get() { 0.0_f32 } else { 1.0 })
         .translate_y(move || px(if small.get() { RISE } else { 0.0 }))
         .pointer_events(move || {
@@ -166,36 +169,7 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
         .duration(OPENS_MS)
         .ease_out()
         .children(hints(thread, begins))
-        .child(dynamic(move || {
-            let still = match outlived.get()? {
-                Permission::Full => "has full access",
-                Permission::Edit | Permission::Ask => "edits without asking",
-            };
-            let says = format!("What works here now still {still}, until it ends.");
-            Some(strip(says).border_b_1().border_color(border))
-        }))
-        .child(when(waits, move || {
-            strip("Sent once the subagents are done, as the permission or the limit changed.")
-                .border_b_1()
-                .border_color(border)
-        }))
-        .child(dynamic(move || {
-            refused
-                .get()
-                .map(|why| strip(why).border_b_1().border_color(border))
-        }))
-        .child(dynamic(move || {
-            let aim::Line { says, held_back } = goes.get()?;
-            let line = if held_back {
-                warning_strip(says)
-            } else {
-                strip(says)
-            };
-            Some(line.border_b_1().border_color(border))
-        }))
-        .child(limit(thread))
-        .child(queue(thread))
-        .child(attached(thread))
+        .children(notices(thread))
         .child(voice::strip(thread))
         .child(
             view()
@@ -210,7 +184,8 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
                         .h(px(CELLS_HEIGHT))
                         .flex_row()
                         .flex_shrink_0()
-                        .child(menus::model(thread, spoken, setup)),
+                        .child(menus::model(thread, spoken, setup))
+                        .child(menus::permission(thread, permissions)),
                 )
                 .child(field(thread, typed, begins))
                 .child(
@@ -283,10 +258,63 @@ pub(super) fn composer(thread: ThreadId) -> [AnyElement; 2] {
     [room.into_element(), dock.into_element()]
 }
 
+/// The strips over a field: what is to be known of what is written, what waits
+/// to be sent, and what goes with the message.
+pub(in crate::shell) fn notices(thread: ThreadId) -> [AnyElement; 7] {
+    let Here { store, .. } = here();
+    let border = move || theme().border;
+    let outlived = store.select(move |model| subagents::outlived(model, thread));
+    let waits = store.select(move |model| subagents::waited_for(model, thread));
+    let refused = store.select(move |model| commands::refused(model, thread));
+    let goes = store.select(move |model| aim::line(model, thread));
+    [
+        dynamic(move || {
+            let still = match outlived.get()? {
+                Permission::Full => "has full access",
+                Permission::Edit | Permission::Ask => "edits without asking",
+            };
+            let says = format!("What works here now still {still}, until it ends.");
+            Some(strip(says).border_b_1().border_color(border))
+        })
+        .into_element(),
+        when(waits, move || {
+            strip("Sent once the subagents are done, as the permission or the limit changed.")
+                .border_b_1()
+                .border_color(border)
+        })
+        .into_element(),
+        dynamic(move || {
+            refused
+                .get()
+                .map(|why| strip(why).border_b_1().border_color(border))
+        })
+        .into_element(),
+        dynamic(move || {
+            let aim::Line { says, held_back } = goes.get()?;
+            // Enter sends nothing on a phone.
+            let says = if phone::is_drawn() {
+                says.replace("Enter now", "Send now").into()
+            } else {
+                says
+            };
+            let line = if held_back {
+                warning_strip(says)
+            } else {
+                strip(says)
+            };
+            Some(line.border_b_1().border_color(border))
+        })
+        .into_element(),
+        limit(thread),
+        queue(thread),
+        attached(thread),
+    ]
+}
+
 /// What is written to an agent that another one handed work to: how it works
 /// is not the user's to choose, so there is a field and the cell that sends.
 pub(super) fn telling(thread: ThreadId) -> View {
-    let typed = signal(LINE_HEIGHT);
+    let typed = signal(line_height());
     let begins = signal(0.0);
     let line = view()
         .w_full()
@@ -333,12 +361,46 @@ fn attach_cell(thread: ThreadId) -> impl IntoElement {
 
 /// What the last cell of a composer does.
 #[derive(Clone, Copy, PartialEq)]
-enum Sends {
+pub(in crate::shell) enum Sends {
     Nothing,
     Message,
     /// To a thread that works.
     While(Sending),
     Stop,
+}
+
+impl Sends {
+    pub(in crate::shell) fn of(model: &Model, thread: ThreadId) -> Self {
+        if can_send(model, thread) {
+            let ways = steering::ways(model, thread);
+            ways.first().map_or(Self::Message, |way| Self::While(*way))
+        } else if model.threads.get(&thread).is_some_and(|of| {
+            of.status.in_turn() && (of.parent.is_none() || of.is_side_questions())
+        }) {
+            Self::Stop
+        } else {
+            Self::Nothing
+        }
+    }
+
+    pub(in crate::shell) const fn looks(self) -> (Icon, &'static str, Tone) {
+        match self {
+            Self::Nothing => (Icon::Send, "Send", Tone::Quiet),
+            Self::Message => (Icon::Send, "Send", Tone::Accent),
+            Self::While(way) => {
+                let (icon, label, _) = told(way);
+                (icon, label, Tone::Accent)
+            }
+            Self::Stop => (Icon::Stop, "Stop", Tone::Danger),
+        }
+    }
+
+    pub(in crate::shell) const fn message(self, thread: ThreadId) -> ThreadMessage {
+        match self {
+            Self::Stop => ThreadMessage::Stopped(thread),
+            _ => ThreadMessage::Sent(thread),
+        }
+    }
 }
 
 /// Whether there is something to send in the thread.
@@ -381,35 +443,12 @@ fn other_cell(thread: ThreadId) -> impl IntoElement {
 fn send_cell(thread: ThreadId) -> impl IntoElement {
     let Here { store, .. } = here();
     let Composer { written, .. } = store.composer(thread);
-    let sends = store.select(move |model| {
-        if can_send(model, thread) {
-            let ways = steering::ways(model, thread);
-            ways.first()
-                .map_or(Sends::Message, |way| Sends::While(*way))
-        } else if model.threads.get(&thread).is_some_and(|of| {
-            of.status.in_turn() && (of.parent.is_none() || of.is_side_questions())
-        }) {
-            Sends::Stop
-        } else {
-            Sends::Nothing
-        }
-    });
+    let sends = store.select(move |model| Sends::of(model, thread));
     dynamic(move || {
         let sends = sends.get();
-        let (icon, label, tone) = match sends {
-            Sends::Nothing => (Icon::Send, "Send", Tone::Quiet),
-            Sends::Message => (Icon::Send, "Send", Tone::Accent),
-            Sends::While(way) => {
-                let (icon, label, _) = told(way);
-                (icon, label, Tone::Accent)
-            }
-            Sends::Stop => (Icon::Stop, "Stop", Tone::Danger),
-        };
+        let (icon, label, tone) = sends.looks();
         let cell = cell(icon, label, tone, move || {
-            store.dispatch(Message::Threads(match sends {
-                Sends::Stop => ThreadMessage::Stopped(thread),
-                _ => ThreadMessage::Sent(thread),
-            }));
+            store.dispatch(Message::Threads(sends.message(thread)));
             written.set(false);
         });
         match sends {

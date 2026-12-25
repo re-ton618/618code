@@ -148,7 +148,7 @@ impl Cells {
             - part(there.usage, BAR_CELL_WIDTH)
             - part(there.terminal, terminals::WIDTH)
             - part(there.microphone, BAR_CELL_WIDTH);
-        let needs = run::width(true);
+        let needs = run::WIDTH;
         let mut run = there.run == Some(true) && left - needs - handed(false) >= least_thread;
         left -= part(run, needs);
         let editor = there.editor && left - editor::WIDTH - handed(false) >= least_thread;
@@ -173,9 +173,9 @@ impl Cells {
         let changes = there.changes && (width >= CHANGES_FROM || to_spare);
         left -= part(changes && width < CHANGES_FROM, figures::CHANGES_WIDTH);
         // One that only asks for a command takes what is to spare.
-        if there.run == Some(false) && left >= run::width(false) {
+        if there.run == Some(false) && left >= run::WIDTH {
             run = true;
-            left -= run::width(false);
+            left -= run::WIDTH;
         }
         // What the folder leaves as it goes is the threads'.
         let whole = !there.folder || folder == Some(INFO_WIDTH);
@@ -459,7 +459,7 @@ mod tests {
             - cells.folder.unwrap_or_default()
             - part(cells.editor, editor::WIDTH)
             - part(there.terminal, terminals::WIDTH)
-            - part(cells.run, run::width(there.run == Some(true)))
+            - part(cells.run, run::WIDTH)
             - part(there.subagents, subagents::width(cells.spoken))
             - part(there.microphone, BAR_CELL_WIDTH)
             - part(cells.changes, figures::CHANGES_WIDTH)

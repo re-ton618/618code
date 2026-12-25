@@ -38,6 +38,7 @@ impl Model {
         self.capri.talk.clock_set(by);
         self.last_turns.clock_set(by);
         self.offers.clock_set(by);
+        self.computers_clock_set(by);
         Vec::new().into()
     }
 }

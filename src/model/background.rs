@@ -9,7 +9,7 @@
 //! in a turn.
 
 use super::settings::WhenClosed;
-use super::{Effect, Millis, Model, Outcome, Reach, Status, WindowId, subagents};
+use super::{Effect, Millis, Model, Outcome, Reach, Status, WindowId, phones, subagents};
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -92,6 +92,7 @@ impl Model {
         self.background.away = true;
         self.background.asks = None;
         self.opening = None;
+        self.pictures.leave_all();
         self.windows.has_keyboard(None);
         self.terminals.leave_all();
         // Nobody would see that the microphone is open. What was said goes
@@ -150,9 +151,11 @@ pub(crate) fn at_work(model: &Model) -> usize {
     own.len()
 }
 
-/// Whether the computer is to stay awake: an agent works. One that waits
-/// for the user does not, and may do so all night.
+/// Whether the computer is to stay awake: an agent works, or the user may come
+/// in from a phone. An agent that waits for the user does not work, and may do
+/// so all night.
 pub(crate) fn keeps_awake(model: &Model) -> bool {
     let mut threads = model.threads.values();
     model.settings.stay_awake && threads.any(|thread| thread.status == Status::Running)
+        || model.settings.phones.awake && phones::may_come(model).any
 }

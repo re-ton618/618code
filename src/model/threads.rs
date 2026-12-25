@@ -4,6 +4,7 @@
 use nsh_core::prelude::SharedString;
 
 use super::aim::{Aim, Aimed};
+use super::computer::does::{Goes, goes};
 use super::projects::Purpose;
 use super::settings::{Profile, ProfileId, RunningSubagents};
 use super::spending::CameTo;
@@ -30,6 +31,13 @@ pub(crate) enum Message {
     },
     /// Its tab shows: what was said in it is to be there.
     Shown(ThreadId),
+    /// One is to begin with this agent in the project, by its first profile or,
+    /// where it has none, with the model it begins with by itself.
+    StartedWith {
+        window: WindowId,
+        agent: Agent,
+        project: ProjectId,
+    },
     /// The agent is to be asked once more for what it could not tell.
     ReadAgain(ThreadId),
     DraftChanged(ThreadId, String),
@@ -67,6 +75,8 @@ pub(crate) enum Message {
     },
     ProfileChosen(ThreadId, ProfileId),
     ModelChosen(ThreadId, SharedString),
+    /// Another agent is to have the thread, with this model of its.
+    AgentChosen(ThreadId, Agent, SharedString),
     EffortChosen(ThreadId, Effort),
     PermissionChosen(ThreadId, Permission),
     /// What the thread may cost from now on.
@@ -86,12 +96,27 @@ pub(crate) enum Message {
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
+    let goes = goes(model, now, &message);
+    if matches!(goes, Goes::Nowhere) {
+        return Reach::Model.into();
+    }
+    let outcome = change(model, now, message);
+    model.went(now, goes, outcome.reach);
+    outcome
+}
+
+fn change(model: &mut Model, now: Millis, message: Message) -> Outcome {
     let effects = match message {
         Message::Started {
             window,
             profile,
             project,
         } => return model.start(now, window, profile, project).into(),
+        Message::StartedWith {
+            window,
+            agent,
+            project,
+        } => return model.start_with(now, window, agent, project).into(),
         Message::Shown(id) => {
             let unread = |thread: &Thread| thread.known == Known::Unread;
             if !model.threads.get(&id).is_some_and(unread) {
@@ -196,25 +221,17 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             effects
         }
         Message::ProfileChosen(target, id) => {
-            // The other's profile is for another thread.
-            if stays_with(model, target, id).is_some() {
-                return Reach::Nothing.into();
-            }
-            let setup = model.settings.profile(id).map(Setup::of);
-            let (Some(thread), Some(setup)) = (model.threads.get_mut(&target), setup) else {
+            let Some(setup) = model.settings.profile(id).map(Setup::of) else {
                 return Reach::Nothing.into();
             };
-            let mut effects = Vec::new();
-            // What the one before still says is not to be taken for this one's.
-            if thread.desk.setup.agent != setup.agent {
-                effects.push(order(target, Command::Leave));
-            }
-            thread.limits_are(setup.limits);
-            thread.desk.setup = setup;
-            effects.extend(model.go_on(now, target));
-            effects.extend(model.permit(target));
-            effects.push(Effect::SaveWork);
-            effects
+            return model.set_up(now, target, setup);
+        }
+        Message::AgentChosen(target, agent, selector) => {
+            let Some(setup) = model.desk(target).map(|desk| &desk.setup) else {
+                return Reach::Nothing.into();
+            };
+            let setup = model.given_to(setup, agent, selector, setup.effort);
+            return model.set_up(now, target, setup);
         }
         Message::ModelChosen(target, selector) => {
             if let Some(Setup { agent, effort, .. }) = model.desk(target).map(|desk| &desk.setup) {
@@ -547,6 +564,71 @@ impl Model {
         effects
     }
 
+    /// The same with this agent, whether it has a profile or not.
+    fn start_with(
+        &mut self,
+        now: Millis,
+        window: WindowId,
+        agent: Agent,
+        project: ProjectId,
+    ) -> Vec<Effect> {
+        let profile = self.settings.profile_with(agent).map(|of| of.id);
+        let id = ThreadId(self.next_thread);
+        let effects = self.start(now, window, profile, Some(project));
+        if profile.is_none() {
+            let default = self.offers.of(agent).catalog.default.clone();
+            let (selector, effort) = default.unwrap_or_default();
+            let setup = self.desk(id).map(|desk| &desk.setup);
+            let setup = setup.map(|of| self.given_to(of, agent, selector, effort));
+            if let (Some(desk), Some(setup)) = (self.desk_mut(id), setup) {
+                desk.setup = setup;
+            }
+        }
+        effects
+    }
+
+    /// `setup` as it is once `agent` has it, with this model of its. It goes by
+    /// the first of that agent's profiles then, and may cost what that says.
+    fn given_to(
+        &self,
+        setup: &Setup,
+        agent: Agent,
+        selector: SharedString,
+        effort: Effort,
+    ) -> Setup {
+        let profile = self.settings.profile_with(agent);
+        Setup {
+            profile: profile.map_or(setup.profile, |of| of.id),
+            agent,
+            effort: catalog::effort_for(self, agent, &selector, effort),
+            model: selector,
+            permission: agent.permission_after(setup.agent, setup.permission),
+            limits: profile.map_or(setup.limits, |of| of.limits),
+        }
+    }
+
+    /// The thread goes on with `setup`, unless another agent has its
+    /// conversation: that is for another thread.
+    pub(super) fn set_up(&mut self, now: Millis, id: ThreadId, setup: Setup) -> Outcome {
+        if stays_with(self, id, setup.agent).is_some() {
+            return Reach::Nothing.into();
+        }
+        let Some(thread) = self.threads.get_mut(&id) else {
+            return Reach::Nothing.into();
+        };
+        let mut effects = Vec::new();
+        // What the one before still says is not to be taken for this one's.
+        if thread.desk.setup.agent != setup.agent {
+            effects.push(order(id, Command::Leave));
+        }
+        thread.limits_are(setup.limits);
+        thread.desk.setup = setup;
+        effects.extend(self.go_on(now, id));
+        effects.extend(self.permit(id));
+        effects.push(Effect::SaveWork);
+        effects.into()
+    }
+
     /// An empty thread, which no tab shows yet.
     pub(super) fn add_thread(&mut self, desk: Desk, now: Millis) -> ThreadId {
         let id = ThreadId(self.next_thread);
@@ -627,7 +709,7 @@ impl Model {
         effects.into()
     }
 
-    /// Sends it to what it is meant for.
+    /// Sends it to what it is meant for: on a phone, by way of the computer.
     pub(super) fn send(
         &mut self,
         now: Millis,
@@ -636,6 +718,13 @@ impl Model {
         way: Way,
         aim: Aim,
     ) -> Vec<Effect> {
+        let says = self.says(id, &draft, way, aim);
+        let effects = self.give(now, id, draft, way, aim);
+        self.said(now, id, says);
+        effects
+    }
+
+    fn give(&mut self, now: Millis, id: ThreadId, draft: Draft, way: Way, aim: Aim) -> Vec<Effect> {
         let mut effects = Vec::new();
         let steers = self.steers(id, &draft, way);
         let Some(thread) = self.threads.get_mut(&id) else {
@@ -844,11 +933,10 @@ impl Model {
 
 // Selects.
 
-/// The agent that has the conversation of the thread, where `profile` is of
-/// another: it cannot be chosen for it then.
-pub(crate) fn stays_with(model: &Model, thread: ThreadId, profile: ProfileId) -> Option<Agent> {
+/// The agent that has the conversation of the thread, where that is not
+/// `other`: it cannot be chosen for it then.
+pub(crate) fn stays_with(model: &Model, thread: ThreadId, other: Agent) -> Option<Agent> {
     let thread = model.threads.get(&thread)?;
     let agent = thread.desk.setup.agent;
-    let other = model.settings.profile(profile)?.agent != agent;
-    (other && thread.is_kept()).then_some(agent)
+    (other != agent && thread.is_kept()).then_some(agent)
 }

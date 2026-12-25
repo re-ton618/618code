@@ -10,7 +10,7 @@ use crate::files::Contents;
 use crate::git::PatchLine;
 use crate::model::Message;
 use crate::model::folders::{self, FileId, Message as FolderMessage};
-use crate::shell::chat::{CODE_LINE_HEIGHT, CODE_TEXT_SIZE, MONO, change_tint, sign, sign_color};
+use crate::shell::chat::{MONO, change_tint, code_line_height, code_text_size, sign, sign_color};
 use crate::shell::{Here, here};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 
@@ -50,7 +50,7 @@ pub(super) fn changes(id: FileId, contents: Shown) -> impl IntoElement {
             })
         })
         .element_ref(&rows)
-        .estimated_item_size(px(CODE_LINE_HEIGHT))
+        .estimated_item_size(px(code_line_height()))
         .initial_scroll_index(first as usize)
         .on_scroll(move |_: &ScrollEvent| {
             spawn(async move {
@@ -110,8 +110,8 @@ fn code(line: DiffLine) -> View {
     let cell = |says: SharedString| {
         text(says)
             .font_family(MONO)
-            .text_size(px(CODE_TEXT_SIZE))
-            .line_height(px(CODE_LINE_HEIGHT))
+            .text_size(px(code_text_size()))
+            .line_height(px(code_line_height()))
     };
     // What git says of a line is not one of the file.
     let of_file = number > 0;
@@ -139,7 +139,7 @@ fn code(line: DiffLine) -> View {
         );
     view()
         .w_full()
-        .min_h(px(CODE_LINE_HEIGHT))
+        .min_h(px(code_line_height()))
         // The sign comes after the line: before it, it would be taken for
         // the mark of a list and be copied with the line.
         .flex_row_reverse()

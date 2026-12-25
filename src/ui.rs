@@ -10,6 +10,7 @@ mod keyboard;
 mod menus;
 mod panel;
 mod popup;
+mod qr;
 mod rows;
 mod scrollbar;
 mod slider;
@@ -20,11 +21,12 @@ use nsh_core::prelude::*;
 pub(crate) use icons::Icon;
 pub(crate) use keyboard::Typing;
 pub(crate) use menus::{
-    MenuRows, bar_menu, menu_choice, menu_divider, menu_more, menu_note, menu_row, menu_title,
-    subject_menu,
+    MenuRows, bar_menu, bar_menu_of, menu_choice, menu_divider, menu_more, menu_note, menu_row,
+    menu_title, subject_menu,
 };
 pub(crate) use panel::window_panel;
 pub(crate) use popup::{Popup, anchored_popup, bar_popup};
+pub(crate) use qr::qr;
 pub(crate) use rows::{
     ROW_HEIGHT, SECTION_TITLE_HEIGHT, accent_button, button, cells, choice, edged,
     label_column_row, label_column_row_of, section_title,
@@ -32,10 +34,14 @@ pub(crate) use rows::{
 pub(crate) use scrollbar::use_app_scrollbars;
 pub(crate) use slider::percent_slider;
 
+use crate::shell::phone;
 use crate::theme as tokens;
 
 /// The text of a strip.
-const STRIP_TEXT_SIZE: f32 = 11.0;
+fn strip_text_size() -> f32 {
+    phone::size(11.0, 13.0)
+}
+
 /// A strip's inset: 10 across, 5 down.
 const STRIP_PADDING_X: f32 = 10.0;
 const STRIP_PADDING_Y: f32 = 5.0;
@@ -252,7 +258,7 @@ fn message(
         .role(AccessibilityRole::Text)
         .child(
             text(said)
-                .text_size(px(STRIP_TEXT_SIZE))
+                .text_size(px(strip_text_size()))
                 .line_height(nsh_core::LineHeight::Multiple(1.5))
                 .text_color(color),
         )

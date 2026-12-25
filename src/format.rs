@@ -141,6 +141,15 @@ pub(crate) fn count(number: u64) -> SharedString {
     .into()
 }
 
+/// How much data it is: "812 bytes", "34.2 KB", "1.5 MB".
+pub(crate) fn bytes(count: u64) -> String {
+    match count {
+        0..1_000 => format!("{count} bytes"),
+        1_000..1_000_000 => format!("{:.1} KB", count as f64 / 1e3),
+        _ => format!("{:.1} MB", count as f64 / 1e6),
+    }
+}
+
 /// An amount of dollars, to the cent.
 pub(crate) fn dollars(amount: f64) -> SharedString {
     if amount < 0.01 {

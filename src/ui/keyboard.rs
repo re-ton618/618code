@@ -105,13 +105,31 @@ impl Back {
         back
     }
 
-    pub(super) fn opens(&self) {
+    /// Takes and gives it as `open` says.
+    pub(super) fn follows(self, open: impl Fn() -> bool + 'static) {
+        let was_open = Cell::new(false);
+        effect(move || {
+            let open = open();
+            if was_open.replace(open) == open {
+                return;
+            }
+            untracked(|| {
+                if open {
+                    self.opens();
+                } else {
+                    self.closes();
+                }
+            });
+        });
+    }
+
+    fn opens(&self) {
         self.had.set(had(self.here));
     }
 
     /// It closes. Whatever else took the keyboard by the next frame keeps it:
     /// a dialog, a tab, a field that was pressed.
-    pub(super) fn closes(&self) {
+    fn closes(&self) {
         let Some(had) = self.had.take() else {
             return;
         };

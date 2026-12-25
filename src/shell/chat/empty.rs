@@ -4,7 +4,7 @@
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use super::row::{Loudness, Mark, mark_cell};
+use super::row::{self, Loudness, Mark, mark_cell};
 use crate::agent::Limits;
 use crate::format;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
@@ -32,6 +32,7 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
 
     let profiles = store.select(select::profiles);
     let profile = store.select(move |model| select::profile(model, thread));
+    let agent = store.select(move |model| select::agent(model, thread));
     let project = store.select(move |model| Some(model.threads.get(&thread)?.desk.project));
     let projects = store.select(select::projects);
     // How the profile runs, and where the project is.
@@ -80,7 +81,9 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
                 };
                 send(ThreadMessage::Prompted(thread, draft));
             })
-            .child(mark_cell(move || Mark::Of(icon, Loudness::Faint)))
+            .child(mark_cell(row::height(), move || {
+                Mark::Of(icon, Loudness::Faint)
+            }))
             .child(said(move || says.into()).flex_1().min_w(px(0.0)))
     };
 
@@ -101,9 +104,10 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
             })
         })))
         .child(label_column_row("Model").child(quiet(runs)))
-        // Another profile has limits of its own.
+        // Another profile, or agent, has limits of its own.
         .child(dynamic(move || {
             profile.get();
+            agent.get();
             untracked(|| {
                 let setup = store.peek(|model| Some(model.desk(thread)?.setup.clone()))?;
                 let set = move |change: &dyn Fn(&mut Limits)| {

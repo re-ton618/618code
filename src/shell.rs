@@ -27,6 +27,7 @@
 //! reads what it shows through selects.
 
 mod add_tab_menu;
+mod agent_models;
 mod agents;
 mod beat;
 mod bottom_bar;
@@ -41,6 +42,7 @@ mod model_list;
 mod open_tab;
 mod parts;
 pub(crate) mod phone;
+mod picture;
 mod run_command;
 mod settings;
 mod sidebar;
@@ -163,7 +165,8 @@ pub(crate) fn window(store: Store, id: WindowId) -> impl IntoElement {
         attributes.frame = Some(WindowFrameStyle::None);
     }
     attributes.close_on_press = Some(!id.is_main());
-    attributes.min_size = Some(Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))));
+    let least = phone::size(MIN_SIZE.0, 0.0);
+    attributes.min_size = Some(Some(size(px(least), px(MIN_SIZE.1))));
 
     app_window()
         .id(id.name())
@@ -234,6 +237,7 @@ fn root(id: WindowId) -> impl IntoElement {
     #[cfg(not(target_os = "macos"))]
     let root = root.child(window_frame::resize_edges());
     root.child(open_tab::open_tab())
+        .child(picture::picture())
         .child(leaving::leaving())
         .child(snooze::picker())
 }
