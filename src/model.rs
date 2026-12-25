@@ -366,7 +366,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
             area,
         } => model.key_pressed(now, window, action, area).into(),
         Message::Picked { pick, area } => model.picked(now, pick, area).into(),
-        Message::ClockSet(by) => model.clock_set(by),
+        Message::ClockSet(by) => model.clock_set(now, by),
         Message::Find(message) => find::update(model, message),
         Message::Search(message) => search::update(model, message),
         Message::Aside(message) => {

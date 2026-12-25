@@ -477,6 +477,24 @@ fn the_files_of_a_message_go_first_and_it_can_be_taken_back_until_then() {
 }
 
 #[test]
+fn a_message_on_its_way_stays_of_now_as_the_clock_is_set() {
+    const LATER: Millis = 3 * 3_600_000;
+    let mut model = there();
+    show(&mut model, LOGIN);
+    told(&mut model, [ToPhone::Said(login())]);
+    hear(&mut model, [Heard::Left("No network.".into())]);
+    let draft = ThreadMessage::DraftChanged(LOGIN, "And now?".into());
+    for message in [draft, ThreadMessage::Sent(LOGIN)] {
+        update(&mut model, LATER, crate::model::Message::Threads(message));
+    }
+    let set = crate::model::Message::ClockSet(60_000);
+    update(&mut model, LATER, set);
+    let thread = &model.threads[&LOGIN];
+    let (_, said) = thread.conversation.last().unwrap();
+    assert_eq!((thread.turn_began, said.at), (Some(LATER), LATER));
+}
+
+#[test]
 fn a_message_with_files_of_the_computers_is_sent_once_more_as_it_is() {
     let mut model = there();
     show(&mut model, LOGIN);

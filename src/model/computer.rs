@@ -483,21 +483,21 @@ impl Model {
 
     /// The system's clock was set: every time the computer told is anew, as long as
     /// its own clock is taken for the same.
-    pub(super) fn computers_clock_set(&mut self, by: Millis) {
+    pub(super) fn computers_clock_set(&mut self, now: Millis, by: Millis) {
         let Some(of) = &mut self.computer else {
             return;
         };
         if let Some(ahead) = &mut of.ahead {
             // That of the computer is what it was.
             *ahead -= by;
-            self.take_docs(0);
+            self.take_docs(now);
             return;
         }
         of.epoch += by;
         if let Some(open) = of.open {
             of.open_anew(open);
         }
-        self.take_docs(0);
+        self.take_docs(now);
     }
 
     /// The user unfolded the entry, or folded it.
