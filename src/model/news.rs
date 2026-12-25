@@ -38,12 +38,17 @@ use crate::plain;
 const ASKS_MORE: Millis = 300;
 const GOES_ON: Millis = 1_000;
 /// What is asked this soon after the user's answer was behind that: a form's
-/// next question, or the next of several calls. They look at it.
+/// next question, or the next of several calls. They look at it, but may
+/// have left as they answered: it is told once it stays open for this long
+/// and they did not come back to it.
 const BEHIND: Millis = 100;
+const STAYS_OPEN: Millis = 10_000;
 /// How long one sound does for what comes after it.
 const TOGETHER: Millis = 3_000;
 /// The longest a sound lasts, with the time it takes to begin.
 const SOUNDS: Millis = 1_500;
+/// One that was ended this soon was not heard to its end.
+const CUT: Millis = 600;
 /// The most letters of a line of a notification.
 const MOST: usize = 200;
 
@@ -79,17 +84,30 @@ struct Noticed {
 #[derive(Debug)]
 struct Told {
     news: News,
+    /// The thread was in front of the user as it was told.
+    in_front: bool,
     /// The system was given a notification of it.
     noted: bool,
     /// Its sound is still to be made.
     to_sound: bool,
+    /// The last sound was of this too.
+    sounded: bool,
+}
+
+/// Something that waits to be told.
+#[derive(Debug, Clone, Copy)]
+struct Waiting {
+    news: News,
+    /// Until when.
+    due: Millis,
+    /// It is not told once the user came to the thread.
+    if_unseen: bool,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
     noticed: BTreeMap<ThreadId, Noticed>,
-    /// What waits to be told, and until when.
-    waits: BTreeMap<ThreadId, (News, Millis)>,
+    waits: BTreeMap<ThreadId, Waiting>,
     told: BTreeMap<ThreadId, Told>,
     /// The thread in front of the user, and the last one that was.
     front: Option<ThreadId>,
@@ -190,7 +208,10 @@ impl State {
     /// something else than the time is looked at with every change.
     fn wake(&mut self, now: Millis) -> Option<Effect> {
         self.wakes.take_if(|at| *at <= now);
-        let times = self.waits.values().map(|(_, due)| *due);
+        let to_sound = self.told.values().any(|told| told.to_sound);
+        let sound = self.sounded.filter(|_| to_sound);
+        let times = self.waits.values().map(|waiting| waiting.due);
+        let times = times.chain(sound.map(|(_, at)| at + TOGETHER));
         let next = times.filter(|due| *due > now).min()?;
         if self.wakes.is_some_and(|at| at <= next) {
             return None;
@@ -212,13 +233,14 @@ impl Model {
     fn look(&mut self) -> Vec<Effect> {
         let front = self.windows.focused();
         let front = front.and_then(|window| select::focused(self, window)?.thread());
-        let mut seen = None;
+        // The thread the user came to, and the one they were at before: of
+        // that they saw what was told while it was in front.
+        let (mut seen, mut left) = (None, None);
         if front != self.news.front {
             self.news.front = front;
             if front.is_some() {
-                // The one before it was in front as the user went on.
-                let last = std::mem::replace(&mut self.news.last_front, front);
-                seen = Some([front, last]);
+                seen = front;
+                left = std::mem::replace(&mut self.news.last_front, front);
             }
         }
         let threads = &self.threads;
@@ -227,20 +249,28 @@ impl Model {
             thread.is_none_or(|thread| !is_so(thread, news))
         };
         let is_aside = |id: &ThreadId| threads.get(id).is_some_and(|of| of.aside.is_some());
-        let is_seen = |id: ThreadId| seen.is_some_and(|seen| seen.contains(&Some(id)));
-        let waits = &mut self.news.waits;
-        waits.retain(|id, (news, _)| !is_over(id, *news) && !(is_aside(id) && is_seen(*id)));
+        let is_seen =
+            |id: ThreadId, told: &Told| seen == Some(id) || (left == Some(id) && told.in_front);
+        self.news.waits.retain(|id, waiting| {
+            let is_seen = seen == Some(*id) && (waiting.if_unseen || is_aside(id));
+            !is_seen && !is_over(id, waiting.news)
+        });
         let told = &mut self.news.told;
         let gone: Vec<_> = told
             .extract_if(.., |id, told| {
-                is_seen(*id) || is_aside(id) || is_over(id, told.news)
+                is_seen(*id, told) || is_aside(id) || is_over(id, told.news)
             })
             .collect();
         let mut effects = Vec::new();
         for (id, told) in gone {
-            if is_aside(&id) && !is_seen(id) && !is_over(&id, told.news) {
+            if is_aside(&id) && !is_seen(id, &told) && !is_over(&id, told.news) {
                 // It is told again as the thread is back by itself.
-                self.news.waits.insert(id, (told.news, 0));
+                let waiting = Waiting {
+                    news: told.news,
+                    due: 0,
+                    if_unseen: true,
+                };
+                self.news.waits.insert(id, waiting);
             }
             effects.extend(told.close(id));
         }
@@ -265,7 +295,11 @@ impl Model {
             };
             let entry = news.entry;
             let last = state.noticed.get(&id);
-            if last.is_some_and(|last| last.entry >= entry) {
+            // One that was asked before is new as the last is taken back.
+            let is_old = |last: &Noticed| {
+                last.entry >= entry && !(last.entry > entry && was_withdrawn(thread, last.entry))
+            };
+            if last.is_some_and(is_old) {
                 continue;
             }
             let noticed = Noticed {
@@ -274,15 +308,22 @@ impl Model {
                 answered,
             };
             state.noticed.insert(id, noticed);
+            let is_behind = answered.is_some_and(|at| now - at <= BEHIND);
+            let if_unseen = news.kind == Kind::NeedsYou && is_behind;
             let settles = match news.kind {
-                Kind::NeedsYou if answered.is_some_and(|at| now - at <= BEHIND) => continue,
+                Kind::NeedsYou if is_behind => STAYS_OPEN,
                 // It is the answer to what the user just typed.
-                Kind::Finished if thread.only_printed() => continue,
+                Kind::Finished if thread.has_no_answer() => continue,
                 Kind::NeedsYou => ASKS_MORE,
                 Kind::Finished | Kind::Failed => GOES_ON,
             };
             if can_be_told(thread) {
-                state.waits.insert(id, (news, now + settles));
+                let waiting = Waiting {
+                    news,
+                    due: now + settles,
+                    if_unseen,
+                };
+                state.waits.insert(id, waiting);
             }
         }
     }
@@ -291,11 +332,12 @@ impl Model {
     fn tell_due(&mut self, now: Millis) -> Vec<Effect> {
         let due = self.news.waits.iter();
         let due: Vec<_> = due
-            .filter(|(_, (_, due))| *due <= now)
-            .map(|(&id, &(news, _))| (id, news))
+            .filter(|(_, waiting)| waiting.due <= now)
+            .map(|(&id, &waiting)| (id, waiting))
             .collect();
         let mut effects = Vec::new();
-        for (id, news) in due {
+        for (id, waiting) in due {
+            let news = waiting.news;
             let thread = self.threads.get(&id);
             if thread.is_some_and(|thread| thread.aside.is_some()) {
                 continue;
@@ -305,7 +347,11 @@ impl Model {
                     Busy::No => {}
                     Busy::Working => continue,
                     Busy::Until(then) => {
-                        self.news.waits.insert(id, (news, then));
+                        let waiting = Waiting {
+                            due: then,
+                            ..waiting
+                        };
+                        self.news.waits.insert(id, waiting);
                         continue;
                     }
                 }
@@ -314,8 +360,10 @@ impl Model {
             let alerts = self.settings.alerts;
             let told = Told {
                 news,
+                in_front: self.news.front == Some(id),
                 noted: alerts.notifies(news.kind),
                 to_sound: alerts.sounds(news.kind),
+                sounded: false,
             };
             if told.noted
                 && let Some(notice) = self.write(id, news)
@@ -343,17 +391,32 @@ impl Model {
         let alerts = self.settings.alerts;
         let state = &mut self.news;
         if !quiet {
-            let goes = state.sounded.take_if(|(_, at)| now - *at < SOUNDS);
-            return goes.map(|_| Effect::News(Order::Quiet));
+            let (_, at) = state.sounded.take_if(|(_, at)| now - *at < SOUNDS)?;
+            if now - at < CUT {
+                for told in state.told.values_mut() {
+                    told.to_sound |= told.sounded;
+                }
+            }
+            return Some(Effect::News(Order::Quiet));
         }
-        let wanted = state.told.values_mut().filter_map(|told| {
+        for told in state.told.values_mut() {
             // It may be turned off since.
-            let wanted = std::mem::take(&mut told.to_sound) && alerts.sounds(told.news.kind);
-            wanted.then_some(told.news.kind)
-        });
-        let kind = wanted.max()?;
+            told.to_sound &= alerts.sounds(told.news.kind);
+        }
+        let wanted = state.told.values().filter(|told| told.to_sound);
+        let kind = wanted.map(|told| told.news.kind).max()?;
         let does = |(last, at): (Kind, Millis)| now - at < TOGETHER && last >= kind;
-        if state.sounded.is_some_and(does) {
+        let waits = state.sounded.is_some_and(does);
+        for told in state.told.values_mut() {
+            if waits {
+                // That one needs the user is not to be missed: it is heard
+                // after the last.
+                told.to_sound &= told.news.kind == Kind::NeedsYou;
+            } else {
+                told.sounded = std::mem::take(&mut told.to_sound);
+            }
+        }
+        if waits {
             return None;
         }
         state.sounded = Some((kind, now));
@@ -440,6 +503,23 @@ fn is_so(thread: &Thread, news: News) -> bool {
     }
 }
 
+/// Whether what was asked is not any more, and nobody answered it.
+fn was_withdrawn(thread: &Thread, entry: EntryId) -> bool {
+    let entry = thread.conversation.get(entry);
+    entry.is_some_and(|entry| {
+        matches!(
+            entry.kind,
+            EntryKind::Approval {
+                answer: Answer::Withdrawn,
+                ..
+            } | EntryKind::Question {
+                answer: Answer::Withdrawn,
+                ..
+            }
+        )
+    })
+}
+
 /// Whether the user gave what was waited for.
 fn was_answered(thread: &Thread, entry: EntryId) -> bool {
     let entry = thread.conversation.get(entry);
@@ -469,14 +549,17 @@ fn answer(thread: &Thread) -> SharedString {
     said.unwrap_or_default()
 }
 
-/// `text` in one line of a sensible length, cut at a word.
+/// `text` in one line of a sensible length, cut at a word where that keeps
+/// most of it.
 fn cut(text: &str) -> String {
     let line = one_line(text);
     let Some((end, _)) = line.char_indices().nth(MOST) else {
         return line;
     };
     let line = &line[..end];
-    let whole = line.rsplit_once(' ').map_or(line, |(words, _)| words);
+    let words = line.rsplit_once(' ').map(|(words, _)| words);
+    let whole = words.filter(|words| words.len() * 2 > line.len());
+    let whole = whole.unwrap_or(line);
     format!("{whole}\u{2026}")
 }
 

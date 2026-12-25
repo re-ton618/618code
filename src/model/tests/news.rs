@@ -103,8 +103,10 @@ fn ended(outcome: TurnOutcome) -> [Event; 1] {
     [Event::TurnEnded(outcome)]
 }
 
-fn finished() -> [Event; 1] {
-    ended(TurnOutcome::Finished)
+/// The agent answers, and is done.
+fn finished() -> [Event; 2] {
+    let [end] = ended(TurnOutcome::Finished);
+    [Event::TextChunk("Done.".into()), end]
 }
 
 fn question(request: u32, text: &'static str) -> Event {
@@ -143,7 +145,10 @@ fn each_kind_is_told_once_with_what_it_is_about() {
 
     world.now += 60_000;
     let said = Event::TextChunk("It is **fixed**.".into());
-    world.says(LOGIN, [said].into_iter().chain(finished()));
+    world.says(
+        LOGIN,
+        [said].into_iter().chain(ended(TurnOutcome::Finished)),
+    );
     let done = "Fix login \u{b7} harbor: Finished\nIt is fixed.";
     assert_eq!(world.after(2_000), [done, DONE]);
 
@@ -197,7 +202,10 @@ fn a_turn_the_user_stopped_or_that_goes_on_is_no_news() {
     world.now += 60_000;
     say(&mut world.model, LOGIN, "/context");
     let printed = Event::Printed("12% used".into());
-    world.says(LOGIN, [printed].into_iter().chain(finished()));
+    world.says(
+        LOGIN,
+        [printed].into_iter().chain(ended(TurnOutcome::Finished)),
+    );
     assert!(world.after(60_000).is_empty());
 }
 
@@ -251,7 +259,7 @@ fn several_at_once_are_one_sound_and_the_most_urgent() {
 }
 
 #[test]
-fn the_same_approval_is_told_once_and_the_next_of_a_form_not_at_all() {
+fn the_same_approval_is_told_once_and_the_next_of_a_form_only_if_it_stays_open() {
     let mut world = World::new();
     world.says(LOGIN, [approval(1), approval(2)]);
     assert_eq!(world.after(500).len(), 2);
@@ -262,7 +270,7 @@ fn the_same_approval_is_told_once_and_the_next_of_a_form_not_at_all() {
     // It was behind the one that was answered.
     world.now += 5;
     world.says(LOGIN, [approval(3)]);
-    assert!(world.after(60_000).is_empty());
+    assert!(world.after(9_000).is_empty());
     world.decide(LOGIN, 3);
     // This one the agent came upon.
     world.now += 800;
@@ -494,4 +502,136 @@ fn a_thread_out_of_the_way_is_told_of_as_it_comes_back_by_itself() {
     let back = Message::Aside(AsideMessage::BroughtBack(LOGIN));
     assert!(world.does(back).is_empty());
     assert!(world.after(60_000).is_empty());
+}
+
+#[test]
+fn one_right_behind_an_answer_is_told_if_it_stays_open_and_is_not_looked_at() {
+    for looks in [false, true] {
+        let mut world = World::new();
+        world.says(LOGIN, [approval(1)]);
+        world.after(500);
+        world.decide(LOGIN, 1);
+        world.now += 60;
+        world.says(LOGIN, [approval(2)]);
+        world.is_left();
+        assert!(world.after(9_000).is_empty());
+        if looks {
+            world.windows(WindowMessage::Focused(MAIN));
+        }
+        assert_eq!(world.after(60_000).is_empty(), looks);
+    }
+}
+
+#[test]
+fn a_press_on_one_leaves_the_other_that_nobody_saw() {
+    let mut world = World::new();
+    world.is_left();
+    world.windows(WindowMessage::Focused(MAIN));
+    world.is_left();
+    // It was in front before they left, and not as it was told.
+    world.says(LOGIN, [approval(1)]);
+    assert_eq!(world.after(5_000).len(), 2);
+    say(&mut world.model, RESTING, "Go on");
+    world.says(RESTING, [approval(2)]);
+    assert_eq!(world.after(5_000).len(), 2);
+    let pressed = Message::News(NewsMessage::Pressed(RESTING));
+    assert_eq!(world.does(pressed), ["close 8"]);
+    assert!(world.windows(WindowMessage::Focused(MAIN)).is_empty());
+    let front = WindowMessage::Show(MAIN, tab(LOGIN));
+    assert_eq!(world.windows(front), ["close 1"]);
+}
+
+#[test]
+fn another_window_leaves_what_was_told_since_the_first_was_left() {
+    let mut world = World::new();
+    world.windows(WindowMessage::Show(MAIN, tab(RESTING)));
+    world.windows(WindowMessage::Moved(tab(RESTING), None));
+    let own = world.model.windows.window_of(tab(RESTING)).unwrap();
+    world.windows(WindowMessage::Focused(own));
+    world.windows(WindowMessage::Focused(MAIN));
+    world.windows(WindowMessage::Show(MAIN, tab(LOGIN)));
+    world.is_left();
+    world.says(LOGIN, [approval(1)]);
+    assert_eq!(world.after(5_000).len(), 2);
+    assert!(world.windows(WindowMessage::Focused(own)).is_empty());
+}
+
+#[test]
+fn one_that_is_withdrawn_has_the_one_before_it_told() {
+    // Before it was told, and after.
+    for wait in [100, 5_000] {
+        let mut world = World::new();
+        let Event::ApprovalAsked(mut first) = approval(1) else {
+            unreachable!();
+        };
+        first.tool = command("make clean");
+        world.says(LOGIN, [Event::ApprovalAsked(first), approval(2)]);
+        world.after(wait);
+        world.says(LOGIN, [Event::Withdrawn(RequestId(2))]);
+        let told = world.after(60_000);
+        assert!(told[0].contains("Wants to run make clean"), "{told:?}");
+        assert_eq!(told.len(), 2);
+    }
+}
+
+#[test]
+fn a_command_that_says_nothing_is_not_finished() {
+    let mut world = World::all_shown();
+    say(&mut world.model, RESTING, "/plan");
+    world.says(RESTING, ended(TurnOutcome::Finished));
+    assert!(world.after(60_000).is_empty());
+}
+
+#[test]
+fn a_word_that_is_most_of_a_line_is_cut_and_not_left_out() {
+    let mut world = World::new();
+    let Event::ApprovalAsked(mut asked) = approval(1) else {
+        unreachable!();
+    };
+    let line = format!("/opt/{}/run.sh", "a".repeat(230));
+    asked.tool = Tool::Command { line: line.into() };
+    asked.reason = SharedString::default();
+    world.says(LOGIN, [Event::ApprovalAsked(asked)]);
+    let told = world.after(500);
+    assert!(told[0].contains("Wants to run /opt/aaa") && told[0].ends_with("a\u{2026}"));
+
+    let ask = "\u{6d88}\u{3057}\u{3066}\u{3082}\u{3044}\u{3044}".repeat(40);
+    let asked = Question {
+        request: RequestId(2),
+        text: format!("Q: {ask}").into(),
+        choices: Vec::new(),
+        many: false,
+    };
+    world.now += 5_000;
+    world.says(LOGIN, [Event::QuestionAsked(asked)]);
+    let told = world.after(500);
+    let says = told[0].split_once("harbor: ").unwrap().1;
+    assert_eq!(says.chars().count(), 201);
+}
+
+#[test]
+fn a_sound_that_one_needs_the_user_is_put_off_and_not_lost() {
+    let mut world = World::new();
+    world.model.settings.alerts.needs_you = false;
+    say(&mut world.model, RESTING, "Go on");
+    world.says(LOGIN, [approval(1)]);
+    assert_eq!(world.after(2_000), [NEEDS]);
+    world.says(RESTING, [approval(2)]);
+    assert!(world.after(1_000).is_empty());
+    assert_eq!(world.after(60_000), [NEEDS]);
+}
+
+#[test]
+fn a_sound_that_was_cut_is_made_afterwards_and_one_that_was_heard_is_not() {
+    for heard in [false, true] {
+        let mut world = World::new();
+        world.says(LOGIN, [approval(1)]);
+        assert_eq!(world.after(300).len(), 2);
+        world.now += if heard { 1_000 } else { 100 };
+        let press = Message::Voice(VoiceMessage::Pressed(LOGIN));
+        assert_eq!(world.does(press), ["Quiet"]);
+        let told = world.does(Message::Voice(VoiceMessage::Discarded(LOGIN)));
+        assert_eq!(told.contains(&NEEDS.to_owned()), !heard);
+        assert!(world.after(60_000).is_empty());
+    }
 }

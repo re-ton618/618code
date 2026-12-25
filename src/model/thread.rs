@@ -642,11 +642,19 @@ impl Thread {
 impl Thread {
     /// Whether a command that no agent was needed for is all there was to the
     /// last turn: what it says is not what the thread is about.
-    pub(super) fn only_printed(&self) -> bool {
+    fn only_printed(&self) -> bool {
+        let turns = self.conversation.turns();
+        let empty = turns.last().is_some_and(|turn| turn.first == turn.end);
+        !empty && self.has_no_answer()
+    }
+
+    /// Whether no agent did or said anything in the last turn: a command that
+    /// needed none printed something, or nothing.
+    pub(super) fn has_no_answer(&self) -> bool {
         let printed = |entry: &Entry| matches!(entry.kind, EntryKind::Printed(_));
         self.conversation.turns().last().is_some_and(|turn| {
             let done = self.conversation.between(turn.first, turn.end);
-            !done.is_empty() && done.iter().all(printed)
+            done.iter().all(printed)
         })
     }
 }
