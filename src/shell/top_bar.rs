@@ -195,6 +195,7 @@ fn file_rows(here: Here) -> Vec<AnyElement> {
     };
     rows.push(menu_row(folder, move || store.press(window, Action::ToggleFolder)).into_element());
     rows.push(menu_row("Agents", move || here.show(Kind::Agents)).into_element());
+    rows.push(menu_row("Usage", move || here.show(Kind::Usage)).into_element());
     rows.push(menu_row("Settings", move || here.show(Kind::Settings)).into_element());
     rows.push(menu_divider().into_element());
     rows.push(menu_row("Quit", move || store.close()).into_element());

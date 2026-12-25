@@ -70,7 +70,8 @@ pub(crate) fn date(time: Millis) -> SharedString {
         .into()
 }
 
-/// How many there are of something, roughly: "840", "1.2k", "42k", "1.3M".
+/// How many there are of something, roughly: "840", "1.2k", "42k", "1.3M",
+/// "2.2B".
 pub(crate) fn count(number: u64) -> SharedString {
     let tenths = |unit: u64| (number + unit / 20) / (unit / 10);
     let short = |unit: u64, name: char| match tenths(unit) {
@@ -80,7 +81,8 @@ pub(crate) fn count(number: u64) -> SharedString {
     match number {
         0..1_000 => number.to_string(),
         1_000..999_500 => short(1_000, 'k'),
-        _ => short(1_000_000, 'M'),
+        999_500..999_500_000 => short(1_000_000, 'M'),
+        _ => short(1_000_000_000, 'B'),
     }
     .into()
 }
@@ -153,6 +155,8 @@ mod tests {
             (999_499, "999k"),
             (999_500, "1M"),
             (1_260_000, "1.3M"),
+            (999_500_000, "1B"),
+            (2_186_000_000, "2.2B"),
         ] {
             assert_eq!(count(number).as_str(), says);
         }

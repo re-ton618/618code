@@ -38,6 +38,17 @@ fn git_folder(git: &Path) -> Option<PathBuf> {
     Some(git.parent()?.join(named))
 }
 
+/// The folder of the repository that `folder` is a worktree of; none where
+/// it is no worktree's.
+pub(crate) fn repository(folder: &Path) -> Option<PathBuf> {
+    let git = folder.join(".git");
+    let named = git_folder(&git).filter(|_| git.is_file())?;
+    let worktrees = named.parent()?;
+    let repository = worktrees.ends_with(".git/worktrees");
+    let repository = repository.then(|| worktrees.ancestors().nth(2))??;
+    repository.canonicalize().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,7 +64,10 @@ mod tests {
         fs::write(git.join("worktrees/b/HEAD"), "0123456789abcdef\n").unwrap();
         fs::write(root.join("b/.git"), "gitdir: ../app/.git/worktrees/b\n").unwrap();
         let found = ["app", "app/src", "b", ""].map(|folder| branch(&root.join(folder)));
+        let app = root.join("app").canonicalize().unwrap();
+        let of = ["app", "b", ""].map(|folder| repository(&root.join(folder)));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(found, ["fix/login", "fix/login", "01234567", ""]);
+        assert_eq!(of, [None, Some(app), None]);
     }
 }

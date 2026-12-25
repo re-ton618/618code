@@ -18,9 +18,13 @@ const CELL_TEXT_SIZE: f32 = 11.0;
 const SECTION_TITLE_HEIGHT: f32 = 29.0;
 
 /// A flat, borderless text cell of a row, in the text color.
-pub(crate) fn button(label: &'static str, on_press: impl Fn() + 'static) -> ButtonElement {
-    let says = said(label).text_color(move || theme().foreground);
-    cell(label.into(), says, on_press)
+pub(crate) fn button(
+    label: impl Into<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> ButtonElement {
+    let label: SharedString = label.into();
+    let says = said(label.clone()).text_color(move || theme().foreground);
+    cell(label, says, on_press)
 }
 
 /// A [`button`] in the accent, semibold: the action a row is for.

@@ -147,7 +147,7 @@ fn capital(word: &str) -> String {
 }
 
 /// The name of a provider as it is written.
-pub(super) fn written(provider: &str) -> SharedString {
+pub(crate) fn written(provider: &str) -> SharedString {
     let known = match provider {
         "openai" => "OpenAI",
         "openai-codex" => "OpenAI Codex",

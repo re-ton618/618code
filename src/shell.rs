@@ -10,7 +10,7 @@
 //! ┌─────────────┐ ┌──────────────┬──────────┬───┬────┐ ┌───────────┐
 //! │ harbor      │ │ ■ Fix login  │ Agents   │ + │    │ │ Files│Git │  32  workspace
 //! │ ■ Fix login │ ├──────────────┴──────────┴───┴────┤ ├───────────┤
-//! │ ! Rate lim… │8│ chat, settings, agents or a file │8│ > src     │
+//! │ ! Rate lim… │8│ chat, settings, agents, a file … │8│ > src     │
 //! │   sidebar   │ │                                  │ │  folder   │
 //! └─────────────┘ └──────────────────────────────────┘ └───────────┘
 //!   8
@@ -42,6 +42,7 @@ mod terminals;
 #[cfg(test)]
 mod tests;
 mod top_bar;
+mod usage;
 #[cfg(not(target_os = "macos"))]
 mod window_frame;
 mod workspace;

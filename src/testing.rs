@@ -20,6 +20,7 @@ use crate::agent::{
     Permission, Question, RequestId, ThreadId, Tool, TurnOutcome, Usage, UsageWindow,
 };
 use crate::editors::{Editor, Editors};
+use crate::ledger::Places;
 use crate::model::Model;
 use crate::model::catalog::{Asked, Catalog};
 use crate::model::projects::{Project, ProjectId};
@@ -330,6 +331,8 @@ pub(crate) struct Fake {
     players: Mutex<Vec<Begun>>,
     /// The shells that were started, in their order.
     pub(crate) shells: Mutex<Vec<Arc<FakeShell>>>,
+    /// Where the app looks for what agents used: nowhere, unless a test says.
+    pub(crate) places: Mutex<Places>,
 }
 
 type Run = (String, Vec<(String, String)>);
@@ -747,7 +750,8 @@ pub(crate) fn TestApp(props: TestAppProps) -> impl IntoElement {
     } else {
         model(settings, layout.as_ref())
     };
-    crate::root(model, fake.clone(), fake.clone(), fake)
+    let places = fake.places.lock().unwrap().clone();
+    crate::root(model, fake.clone(), fake.clone(), fake, places)
 }
 
 /// The words for a decision, as OMP offers them.

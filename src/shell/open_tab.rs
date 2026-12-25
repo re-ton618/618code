@@ -52,7 +52,7 @@ fn list(Here { store, window }: Here, spot: Spot) -> impl IntoElement {
             .recent
             .iter()
             .map(|&thread| Kind::Thread(thread))
-            .chain([Kind::Agents, Kind::Settings])
+            .chain([Kind::Agents, Kind::Usage, Kind::Settings])
             .map(|kind| {
                 CommandItem::new(kind.slug(), select::tab_title(model, kind))
                     .checked(model.windows.window_of(kind).is_some())

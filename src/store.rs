@@ -26,6 +26,7 @@ mod folders;
 mod hints;
 mod offers;
 mod terminals;
+mod usage;
 mod voice;
 mod voice_engines;
 mod windows;
@@ -46,6 +47,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::agent::{Millis, Order, Report};
 use crate::editors::Editors;
+use crate::ledger::Places;
 use crate::model::conversation::{Entry, EntryKind};
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::tabs::Kind;
@@ -86,6 +88,8 @@ pub(crate) struct Store {
     editors: Stored<Arc<dyn Editors>>,
     /// When the providers' limits were last asked for.
     usage_asked: Stored<Option<Instant>>,
+    /// What the agents used, as far as it was read.
+    books: Stored<usage::Books>,
     /// When each project's folder was last looked at.
     looked: Stored<HashMap<ProjectId, Instant>>,
     /// Whether the last download of a speech engine still goes on.
@@ -165,12 +169,14 @@ pub(crate) fn store() -> Store {
 impl Store {
     /// Made once, by the root: draws the app of `model` in its theme, asks
     /// the agents, which `programs` reach, what they offer, and looks which
-    /// `editors` there are. Its terminals run `shells`.
+    /// `editors` there are. Its terminals run `shells`, and what the agents
+    /// used is read in `places`.
     pub(crate) fn new(
         mut model: Model,
         programs: Arc<dyn Programs>,
         editors: Arc<dyn Editors>,
         shells: Arc<dyn Shells>,
+        places: Places,
     ) -> Self {
         theme::apply(model.settings.theme);
         model.commands.refuse(crate::omp::commands::REFUSED);
@@ -189,6 +195,7 @@ impl Store {
             programs: stored(programs),
             editors: stored(editors),
             usage_asked: stored(None),
+            books: stored(usage::Books::new(places)),
             looked: stored(HashMap::new()),
             downloads: stored(Arc::default()),
             began: nsh_core::time::now(),
@@ -207,6 +214,7 @@ impl Store {
             store.clock.set(store.now());
             store.report(|agents, now, reports| agents.tidy(now, reports));
             store.renew_usage();
+            store.renew_ledger();
             store.tidy_voice();
             store.tidy_capri();
             store.look_at_terminals();
@@ -427,6 +435,7 @@ impl Store {
                 Effect::EndTerminal(id) => self.end_terminal(id),
                 Effect::EnterTerminal(window) => self.enter_terminal(window),
                 Effect::LeaveTerminal(window) => self.leave_terminal(window),
+                Effect::ReadUsage => self.read_usage(),
                 Effect::SaveSettings => self.save_soon(|unsaved| unsaved.settings = true),
                 Effect::SaveLayout => self.save_soon(|unsaved| unsaved.layout = true),
                 Effect::SaveWork => self.save_soon(|unsaved| unsaved.work = true),
@@ -574,6 +583,7 @@ impl Store {
     pub(crate) fn close(&self) {
         if !self.closing.replace(true) {
             self.save();
+            self.close_usage();
             nsh_core::element::desktop::quit();
         }
     }

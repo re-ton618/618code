@@ -53,6 +53,7 @@ mod tests;
 pub(crate) mod thread;
 pub(crate) mod threads;
 pub(crate) mod turns;
+pub(crate) mod usage;
 pub(crate) mod voice;
 pub(crate) mod windows;
 
@@ -95,6 +96,7 @@ pub(crate) struct Model {
     pub(crate) field: field::State,
     pub(crate) hints: hints::State,
     pub(crate) terminals: terminals::State,
+    pub(crate) usage: usage::State,
     /// The list of tabs a key opened, and where the one picked goes.
     pub(crate) opening: Option<input::Opening>,
 }
@@ -119,6 +121,7 @@ pub(crate) enum Message {
     Field(field::Message),
     Hints(hints::Message),
     Terminals(terminals::Message),
+    Usage(usage::Message),
     /// A key of `action` was pressed in a window whose workspace is laid
     /// out as large as `area`.
     Key {
@@ -202,6 +205,8 @@ pub(crate) enum Effect {
     /// The window shows a terminal, which has the keyboard, or none any more.
     EnterTerminal(WindowId),
     LeaveTerminal(WindowId),
+    /// Reads what the agents used from the files they keep.
+    ReadUsage,
     SaveSettings,
     SaveLayout,
     /// Keeps the folders and the threads.
@@ -265,6 +270,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Field(message) => field::update(model, now, message),
         Message::Hints(message) => hints::update(model, now, message),
         Message::Terminals(message) => terminals::update(model, message),
+        Message::Usage(message) => usage::update(model, now, message),
         Message::Key {
             window,
             action,
@@ -283,6 +289,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     }
     if outcome.reach != Reach::Entries {
         outcome.effects.extend(model.see_folders());
+        outcome.effects.extend(model.see_usage(now));
         if let Some(effects) = model.follow_typing(now) {
             outcome.reach = Reach::Model;
             outcome.effects.extend(effects);
@@ -326,6 +333,7 @@ impl Model {
             field: field::State::default(),
             hints: hints::State::default(),
             terminals: terminals::State::default(),
+            usage: usage::State::default(),
             opening: None,
         };
         model.look_at_focused();

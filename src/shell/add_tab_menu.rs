@@ -83,6 +83,7 @@ fn rows(here: Here, beside: Option<Kind>) -> Vec<AnyElement> {
     }
     rows.push(menu_divider().into_element());
     rows.push(menu_row("Agents", move || open(Kind::Agents)).into_element());
+    rows.push(menu_row("Usage", move || open(Kind::Usage)).into_element());
     rows.push(menu_row("Settings", move || open(Kind::Settings)).into_element());
     rows
 }

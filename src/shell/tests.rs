@@ -12,6 +12,7 @@ mod message;
 mod subagents;
 mod terminals;
 mod turns;
+mod usage;
 mod voice;
 mod voice_page;
 

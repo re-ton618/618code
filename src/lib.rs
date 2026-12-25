@@ -8,6 +8,7 @@ mod editors;
 mod files;
 mod format;
 mod git;
+mod ledger;
 mod model;
 mod omp;
 mod plain;
@@ -48,6 +49,10 @@ pub fn App() -> impl IntoElement {
         Arc::new(omp::process::Installed),
         Arc::new(editors::Installed),
         Arc::new(terminals::Installed),
+        ledger::Places {
+            home: std::env::home_dir(),
+            data: data_dir(),
+        },
     )
 }
 
@@ -58,10 +63,11 @@ fn root(
     programs: Arc<dyn omp::process::Programs>,
     editors: Arc<dyn editors::Editors>,
     shells: Arc<dyn terminals::Shells>,
+    places: ledger::Places,
 ) -> impl IntoElement {
     // Before any scroll view is drawn.
     ui::use_app_scrollbars();
-    let store = store::Store::new(model, programs, editors, shells);
+    let store = store::Store::new(model, programs, editors, shells, places);
     provide_context(store);
     let windows = store.select(|model| {
         model

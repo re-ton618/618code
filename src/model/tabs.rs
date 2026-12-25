@@ -33,13 +33,15 @@ pub(crate) enum Kind {
     /// A file, or its changes ([`super::folders`]). Not kept for the next
     /// run.
     File(FileId),
+    /// What the agents used ([`super::usage`]).
+    Usage,
 }
 
 impl Kind {
     pub(crate) fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
-            Self::Settings | Self::Agents | Self::File(_) => None,
+            Self::Settings | Self::Agents | Self::File(_) | Self::Usage => None,
         }
     }
 
@@ -50,6 +52,7 @@ impl Kind {
             Self::Settings => "settings".to_owned(),
             Self::Agents => "agents".to_owned(),
             Self::File(FileId(number)) => format!("{FILE_SLUG}{number}"),
+            Self::Usage => "usage".to_owned(),
         }
     }
 
@@ -57,6 +60,7 @@ impl Kind {
         match slug {
             "settings" => Some(Self::Settings),
             "agents" => Some(Self::Agents),
+            "usage" => Some(Self::Usage),
             _ => {
                 let number = |start| slug.strip_prefix(start)?.parse().ok();
                 let thread = number(THREAD_SLUG).map(|of| Self::Thread(ThreadId(of)));
@@ -622,7 +626,13 @@ mod tests {
 
     #[test]
     fn a_slug_names_one_tab() {
-        for kind in [L, Kind::Settings, Kind::Agents, Kind::File(FileId(1))] {
+        for kind in [
+            L,
+            Kind::Settings,
+            Kind::Agents,
+            Kind::File(FileId(1)),
+            Kind::Usage,
+        ] {
             assert_eq!(Kind::from_slug(&kind.slug()), Some(kind));
             assert_eq!(Kind::of(&kind.panel()), Some(kind));
         }

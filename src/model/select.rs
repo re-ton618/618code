@@ -70,6 +70,7 @@ pub(crate) fn tab_title(model: &Model, kind: Kind) -> SharedString {
         Kind::File(id) => folders::open(model, id)
             .map(folders::title)
             .unwrap_or_default(),
+        Kind::Usage => "Usage".into(),
     }
 }
 
