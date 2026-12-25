@@ -401,6 +401,7 @@ impl Begun {
 }
 
 struct Process {
+    folder: String,
     args: Vec<String>,
     heard: Heard,
     told: Arc<Mutex<Told>>,
@@ -453,6 +454,7 @@ impl Programs for Fake {
         }
         let told = Arc::new(Mutex::new(Told::default()));
         self.processes.lock().unwrap().push(Process {
+            folder: folder.to_owned(),
             args: args.to_vec(),
             heard,
             told: told.clone(),
@@ -698,6 +700,12 @@ impl Fake {
         processes.last().expect("one was started").args.join(" ")
     }
 
+    /// Where the last process was started.
+    pub(crate) fn folder(&self) -> String {
+        let processes = self.processes.lock().unwrap();
+        processes.last().expect("one was started").folder.clone()
+    }
+
     /// Whether the process of this number, from 0, was told to end.
     pub(crate) fn ended(&self, process: usize) -> bool {
         self.processes.lock().unwrap()[process]
@@ -786,16 +794,51 @@ impl Folder {
             .args(["-c", "user.name=a", "-c", "user.email=a@b"])
             .args(args)
             .output();
-        assert!(done.unwrap().status.success(), "git {args:?}");
+        let done = done.unwrap();
+        let why = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "git {args:?}: {why}");
     }
 
-    /// A filter for `git` that lets nothing through until there is a file
-    /// `go`, from the root of the repository on. It ends with this process,
-    /// however that ends.
+    /// Has every `git` wait that compares files in the repository at `within`:
+    /// where it looks how they are to be read there is a pipe.
     #[cfg(unix)]
-    pub(crate) fn filter_until(go: &str) -> String {
-        let test = std::process::id();
-        format!("until [ -e {go} ]; do kill -0 {test} || exit 1; sleep 0.02; done; cat")
+    pub(crate) fn gate(&self, within: &str) -> Gate {
+        let at = self.join(within).join(".git/gate");
+        let made = Command::new("mkfifo").arg(&at).status();
+        assert!(made.unwrap().success());
+        let set = ["config", "core.attributesFile", at.to_str().unwrap()];
+        self.git(&[&["-C", within], &set[..]].concat());
+        Gate { at, held: None }
+    }
+}
+
+/// What a `git` waits at ([`Folder::gate`]).
+#[cfg(unix)]
+pub(crate) struct Gate {
+    at: PathBuf,
+    /// The other end, for as long as one is to wait.
+    held: Option<fs::File>,
+}
+
+#[cfg(unix)]
+impl Gate {
+    /// Whether one does by now. It goes on doing so.
+    pub(crate) fn is_waited_at(&mut self) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Without waiting it can only be opened where somebody reads.
+        let without_waiting = rustix::fs::OFlags::NONBLOCK.bits() as i32;
+        self.held = self.held.take().or_else(|| {
+            let mut options = fs::File::options();
+            options.write(true).custom_flags(without_waiting);
+            options.open(&self.at).ok()
+        });
+        self.held.is_some()
+    }
+
+    /// Lets all of them through, and those to come.
+    pub(crate) fn open(mut self) {
+        self.is_waited_at();
+        fs::remove_file(&self.at).unwrap();
     }
 }
 

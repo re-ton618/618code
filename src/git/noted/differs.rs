@@ -11,7 +11,6 @@
 //! before is no news as it is ignored no more, unless it was written since.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,13 +18,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::SharedString;
 
-use super::super::run::{Env, Output};
+use super::super::run::{Env, Output, REPOSITORY, path};
 use super::{
-    LARGE, MOST_COPIED, MOST_FILES, Place, copy_index, done, git, is_gone, path, unwritten,
+    LARGE, MOST_COPIED, MOST_FILES, OBJECTS, Place, copy_index, done, git, is_gone, unwritten,
 };
 
-/// The mode of a repository within another, as git has it, and of a file.
-const REPOSITORY: &str = "160000";
+/// The mode of a file, as git has it.
 const FILE: &str = "100644";
 /// How many files are copied, in number and in bytes, without a look which of
 /// them are committed: that takes longer.
@@ -121,8 +119,8 @@ impl Differs {
         env: &Env,
         before: Option<&Before>,
     ) -> Result<Self, SharedString> {
-        let index = env.iter().find(|(name, _)| name == "GIT_INDEX_FILE");
-        let begun = index.map(|(_, index)| Path::new(index).with_extension("begun"));
+        let index = env.var("GIT_INDEX_FILE").map(Path::new);
+        let begun = index.map(|index| index.with_extension("begun"));
         let begun = begun.ok_or_else(SharedString::default)?;
         let at = File::create(begun).and_then(|file| file.metadata()?.modified());
         let told = done(status_in(folder, env)?)?.written;
@@ -460,10 +458,7 @@ fn status_in(folder: &Path, env: &Env) -> Result<Output, SharedString> {
 /// tell all of it, and when something in it that is not committed was last
 /// written.
 fn state_within(folder: &Path, env: &Env) -> (Option<Vec<u8>>, SystemTime) {
-    let own = |(name, _): &&(String, OsString)| {
-        name != "GIT_INDEX_FILE" && name != "GIT_OBJECT_DIRECTORY"
-    };
-    let env: Vec<_> = env.iter().filter(own).cloned().collect();
+    let env = env.without(&["GIT_INDEX_FILE", OBJECTS]);
     let told = match status_in(folder, &env).and_then(done) {
         Ok(told) => told.written,
         Err(why) => return (Some(why.as_bytes().to_owned()), UNIX_EPOCH),

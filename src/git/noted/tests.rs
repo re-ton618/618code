@@ -739,16 +739,3 @@ fn a_repository_that_is_ignored_no_more_is_not_new() {
     let other = one("other", What::Added, (1, 0));
     assert_eq!(turn.changed(), [ignore(), other]);
 }
-
-#[test]
-fn settings_the_app_was_started_with_hold_too() {
-    let ours = vec![("core.fsmonitor".to_owned(), "false".into())];
-    let env = after(2, ours);
-    let env: Vec<_> = env.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(
-        env,
-        ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"]
-    );
-    let count = after(2, Vec::new());
-    assert_eq!(count, [("GIT_CONFIG_COUNT".to_owned(), "2".into())]);
-}

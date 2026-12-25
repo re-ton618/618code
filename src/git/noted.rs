@@ -21,7 +21,6 @@
 
 mod differs;
 
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -32,7 +31,7 @@ use nsh_core::prelude::SharedString;
 
 use self::differs::{Before, Differs, StandIn};
 use super::changes::{PLAIN, Patch, PatchLine, Status, changed, read_patch};
-use super::run::{Env, Output, run_for};
+use super::run::{Env, Output, path, run_for};
 use crate::files::MOST_BYTES;
 
 /// How long a `git` may take here: nobody waits for it, and a large folder
@@ -49,6 +48,8 @@ const LOOK: &str = "now";
 const SCRATCH: &str = "scratch";
 /// What a changed line of a repository within this one begins with.
 const COMMIT: &str = "Subproject commit ";
+/// The variable that names a store.
+const OBJECTS: &str = "GIT_OBJECT_DIRECTORY";
 
 /// Counts what is made in a place, for names of its own.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
@@ -82,7 +83,7 @@ pub(crate) struct Between {
     folder: PathBuf,
     from: String,
     to: String,
-    env: Vec<(String, OsString)>,
+    env: Env,
     /// Has what only the second of them needs, if that is of now.
     _now: Option<Passing>,
 }
@@ -158,7 +159,7 @@ impl Place {
             folder: folder.to_owned(),
             from: from.to_owned(),
             to,
-            env: vec![in_objects(objects)],
+            env: in_objects(objects),
             _now: now,
         })
     }
@@ -199,36 +200,13 @@ impl Place {
 
     /// What every `git` that notes something runs with: objects go to this
     /// place, and nothing of the user's is started.
-    fn quiet(&self, folder: &Path) -> Result<Vec<(String, OsString)>, SharedString> {
-        let asks = r"^filter\..*\.(clean|process|required)$";
-        let args = ["config", "-z", "--name-only", "--get-regexp", asks];
-        let named = git(&[], folder, args, Vec::new())?;
-        let filters = named.written.split(|&byte| byte == 0);
-        let filters = filters.filter_map(|name| std::str::from_utf8(name).ok());
-        let without = |name: &str| {
-            let value = if name.ends_with(".required") {
-                "false"
-            } else {
-                ""
-            };
-            (name.to_owned(), OsString::from(value))
-        };
-        let mut settings: Vec<(String, OsString)> = vec![
-            // Where there are none. Those that are settings are told by event.
-            ("core.hooksPath".to_owned(), self.0.join("hooks").into()),
-            ("hook.post-index-change.enabled".to_owned(), "false".into()),
-            ("core.fsmonitor".to_owned(), "false".into()),
+    fn quiet(&self) -> Env {
+        in_objects(self.objects())
+            .unfiltered()
             // It would be shared by a file in the repository.
-            ("core.splitIndex".to_owned(), "false".into()),
+            .set("core.splitIndex", "false")
             // Refuses files over their line ends.
-            ("core.safecrlf".to_owned(), "false".into()),
-        ];
-        settings.extend(filters.filter(|name| !name.is_empty()).map(without));
-        let there = std::env::var("GIT_CONFIG_COUNT").ok();
-        let there = there.and_then(|count| count.parse().ok());
-        let mut env = after(there.unwrap_or(0), settings);
-        env.push(in_objects(self.objects()));
-        Ok(env)
+            .set("core.safecrlf", "false")
     }
 
     /// Writes a note, with the files in the store `files`. Another that
@@ -241,7 +219,7 @@ impl Place {
         files: &Path,
         kept: bool,
     ) -> Result<String, SharedString> {
-        let env = self.quiet(folder)?;
+        let env = self.quiet();
         let write = |files: &Path| self.write_in(folder, of, before, &env, files, kept);
         // Once more, as a file may go, or be cut, as it is read; and where
         // git needs the repository's objects to write the index, as one that
@@ -262,10 +240,8 @@ impl Place {
         let index = scratch.0.0.join("index");
         let first = before.map_or(&of.index, |before| &before.index);
         copy_index(first, &index).map_err(unwritten)?;
-        let mut env = users.to_vec();
-        env.push(("GIT_INDEX_FILE".to_owned(), index.clone().into()));
-        let mut apart = env.clone();
-        apart.push(in_objects(files.to_owned()));
+        let env = users.with("GIT_INDEX_FILE", &index);
+        let apart = env.with(OBJECTS, files);
         let top = &*of.top;
         let set = |told| {
             let args = ["update-index", "-z", "--add", "--replace", "--index-info"];
@@ -423,7 +399,7 @@ impl Repository {
             "--git-path",
             "objects",
         ];
-        let told = done(git(&[], folder, args, Vec::new())?)?;
+        let told = done(git(&Env::default(), folder, args, Vec::new())?)?;
         let mut lines = told.written.split(|&byte| byte == b'\n');
         let mut next = || Some(folder.join(path(lines.next()?)?));
         let mut found = || {
@@ -467,19 +443,9 @@ fn done(output: Output) -> Result<Output, SharedString> {
     }
 }
 
-fn in_objects(folder: PathBuf) -> (String, OsString) {
-    ("GIT_OBJECT_DIRECTORY".to_owned(), folder.into())
-}
-
-/// The settings for a `git`, after as many as the app was started with.
-fn after(there: usize, settings: Vec<(String, OsString)>) -> Vec<(String, OsString)> {
-    let count = (there + settings.len()).to_string();
-    let mut env = vec![("GIT_CONFIG_COUNT".to_owned(), count.into())];
-    for (at, (name, value)) in (there..).zip(settings) {
-        env.push((format!("GIT_CONFIG_KEY_{at}"), name.into()));
-        env.push((format!("GIT_CONFIG_VALUE_{at}"), value));
-    }
-    env
+/// A `git` that has its objects in `folder`.
+fn in_objects(folder: PathBuf) -> Env {
+    Env::default().with(OBJECTS, folder)
 }
 
 /// How many bytes the objects of a store take.
@@ -493,14 +459,6 @@ fn size_of(store: &Path) -> u64 {
 
 fn is_gone(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-}
-
-fn path(written: &[u8]) -> Option<PathBuf> {
-    #[cfg(unix)]
-    let path = Some(std::os::unix::ffi::OsStrExt::from_bytes(written));
-    #[cfg(not(unix))]
-    let path = std::str::from_utf8(written).ok().map(std::ffi::OsStr::new);
-    path.map(|path: &std::ffi::OsStr| PathBuf::from(path))
 }
 
 fn unwritten(error: io::Error) -> SharedString {

@@ -1,6 +1,7 @@
 //! The sidebar on the right and the tabs it opens, on a folder that is
 //! really there.
 
+use std::cell::RefCell;
 use std::fs;
 use std::sync::Arc;
 use std::thread;
@@ -99,10 +100,7 @@ fn a_file_and_its_changes_open_and_follow_it() {
 fn the_files_are_there_while_git_does_not_answer() {
     let files = [("a.txt", "one\n"), ("b.txt", "one\n")];
     let folder = Folder::repository("waits", &files);
-    // A filter of the user's, which `git` waits for.
-    let waits = Folder::filter_until("go");
-    folder.git(&["config", "filter.waits.clean", &waits]);
-    fs::write(folder.join(".git/info/attributes"), "a.txt filter=waits\n").unwrap();
+    let gate = folder.gate(".");
     fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
     let (mut app, _) = app_in(&folder);
     app.press("label:Show files and changes").unwrap();
@@ -116,7 +114,7 @@ fn the_files_are_there_while_git_does_not_answer() {
     app.press("label:Show files and changes").unwrap();
     look_finds(&mut app, "label:c.txt");
     assert_eq!(count(&app, "label:a.txt, modified"), 0);
-    fs::write(folder.join("go"), "").unwrap();
+    gate.open();
     look_finds(&mut app, "label:a.txt, modified");
 }
 
@@ -242,21 +240,19 @@ fn all_changes_are_there_while_the_last_turn_is_looked_up() {
     wait_for_git(&mut app, "its beginning is noted", |_| {
         storage.entries()[WORK_KEY].contains("\"began\"")
     });
-    // A repository within, with a filter of its own that git waits for.
+    // A repository within, where git waits.
     let within = folder.join("within");
     fs::create_dir(&within).unwrap();
     folder.git(&["-C", "within", "init", "-q"]);
     fs::write(within.join("b.txt"), "one\n").unwrap();
     folder.git(&["-C", "within", "add", "-A"]);
     folder.git(&["-C", "within", "commit", "-qm", "First"]);
-    let waits = format!("touch ../waits; {}", Folder::filter_until("../go"));
-    folder.git(&["-C", "within", "config", "filter.waits.clean", &waits]);
-    fs::write(within.join(".git/info/attributes"), "b.txt filter=waits\n").unwrap();
+    let gate = RefCell::new(folder.gate("within"));
     fs::write(within.join("b.txt"), "two\n").unwrap();
     app.press("label:Hide files and changes").unwrap();
     app.press("label:Show files and changes").unwrap();
     wait_for_git(&mut app, "the turn is looked up", |_| {
-        folder.join("waits").exists()
+        gate.borrow_mut().is_waited_at()
     });
     // What changes from here on is in all changes, though that goes on.
     fs::write(folder.join("a.txt"), "two\n").unwrap();
@@ -266,7 +262,7 @@ fn all_changes_are_there_while_the_last_turn_is_looked_up() {
     look_finds(&mut app, "label:a.txt, modified");
     app.press("label:This turn").unwrap();
     assert_eq!(count(&app, "label:a.txt, modified"), 0);
-    fs::write(folder.join("go"), "").unwrap();
+    gate.into_inner().open();
     look_finds(&mut app, "label:a.txt, modified");
     look_finds(&mut app, "label:within, added");
 }
