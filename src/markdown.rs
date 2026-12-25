@@ -274,7 +274,12 @@ fn walk_block(block: &mut Block, tell: &mut dyn FnMut(Leaf)) {
 /// or, where it does not, by its address. One from the web shows no other way,
 /// as to get it could tell whoever wrote its address what the agent had read.
 pub(crate) fn says_of(image: &Image) -> &str {
-    let (says, address) = (image.alt.trim(), image.src.trim());
+    shows(&image.alt, &image.src)
+}
+
+/// The same of a picture at `address` that `says` what it shows.
+pub(crate) fn shows<'a>(says: &'a str, address: &'a str) -> &'a str {
+    let (says, address) = (says.trim(), address.trim());
     if !says.is_empty() || !is_address(address) {
         return if says.is_empty() { address } else { says };
     }
