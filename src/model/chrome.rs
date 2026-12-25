@@ -8,7 +8,7 @@ use nsh_core::prelude::SharedString;
 
 use super::conversation::EntryKind;
 use super::voice::engines::Task;
-use super::{Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
+use super::{Millis, Model, Outcome, ProjectId, Status, Thread, ThreadId, WindowId};
 use super::{catalog, select};
 use crate::agent::{Ability, RequestId, Usage, UsageWindow};
 
@@ -304,18 +304,63 @@ pub(crate) fn changes(model: &Model, id: ThreadId) -> (u32, u32) {
         })
 }
 
-/// A limit, and the provider whose it is.
-pub(crate) type Limit = (SharedString, UsageWindow);
+/// A limit to tell of.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Limit {
+    pub(crate) provider: SharedString,
+    pub(crate) window: UsageWindow,
+    /// How long before it starts over it runs out, where it does.
+    pub(crate) early: Option<Millis>,
+}
 
-/// The limit that is used up the most of all there are.
-pub(crate) fn tightest_limit(model: &Model) -> Option<Limit> {
-    tightest(&model.offers.usage, |_| true)
+/// The limit that matters the most of all there are: one that is nearly used
+/// up, then one that runs out before it starts over, and then the one that
+/// is used up the most.
+pub(crate) fn tightest_limit(model: &Model, now: Millis) -> Option<Limit> {
+    tightest(model, now, &model.offers.usage, |_| true)
 }
 
 /// The one of those that the thread's model counts against; none where its
-/// provider tells of none, nor where its agent does not: that may have
-/// another account with it.
-pub(crate) fn limit_of(model: &Model, thread: ThreadId) -> Option<Limit> {
+/// provider tells of none, nor where its agent does not.
+pub(crate) fn limit_of(model: &Model, thread: ThreadId, now: Millis) -> Option<Limit> {
+    let (own, name) = usage_of(model, thread)?;
+    tightest(model, now, std::slice::from_ref(own), |window| {
+        counts(window, &name)
+    })
+}
+
+/// How long before `window`, a limit of `provider`, starts over it runs out
+/// at the present pace; none where it does not, and while no thread that
+/// counts against it runs.
+pub(crate) fn runs_out_early(
+    model: &Model,
+    provider: &SharedString,
+    window: &UsageWindow,
+    now: Millis,
+) -> Option<Millis> {
+    let early = model.offers.pace.early(provider, window, now)?;
+    let used = |thread: &Thread| {
+        let own = usage_of(model, thread.id);
+        own.is_some_and(|(own, name)| own.provider == *provider && counts(window, &name))
+    };
+    running(model).any(used).then_some(early)
+}
+
+/// Whether a thread runs that counts against a limit.
+pub(crate) fn uses_limits(model: &Model) -> bool {
+    running(model).any(|thread| usage_of(model, thread.id).is_some())
+}
+
+/// The threads that run, and the ones they handed work to.
+fn running(model: &Model) -> impl Iterator<Item = &Thread> {
+    let threads = model.threads.values();
+    threads.filter(|thread| thread.status == Status::Running)
+}
+
+/// The limits of the provider of the thread's model, and that one's name in
+/// lower case; none where its agent tells of no limits: that may have another
+/// account with the provider.
+fn usage_of(model: &Model, thread: ThreadId) -> Option<(&Usage, String)> {
     let setup = &model.desk(thread)?.setup;
     if !setup.agent.can(Ability::Limits) {
         return None;
@@ -324,20 +369,42 @@ pub(crate) fn limit_of(model: &Model, thread: ThreadId) -> Option<Limit> {
     let mut usage = model.offers.usage.iter();
     let own = usage.find(|usage| usage.provider == runs.provider)?;
     let name = runs.selector.split_once('/').map_or("", |(_, name)| name);
-    let name = name.to_lowercase();
-    tightest(std::slice::from_ref(own), |window| {
-        let mut models = window.models.iter();
-        window.models.is_empty() || models.any(|model| name.contains(&model.to_lowercase()))
-    })
+    Some((own, name.to_lowercase()))
 }
 
-fn tightest(usage: &[Usage], counts: impl Fn(&UsageWindow) -> bool) -> Option<Limit> {
+/// Whether the model called `name` counts against the limit.
+fn counts(window: &UsageWindow, name: &str) -> bool {
+    let mut models = window.models.iter();
+    window.models.is_empty() || models.any(|model| name.contains(&model.to_lowercase()))
+}
+
+fn tightest(
+    model: &Model,
+    now: Millis,
+    usage: &[Usage],
+    counts: impl Fn(&UsageWindow) -> bool,
+) -> Option<Limit> {
+    let runs_out = |of: &Limit| Some(of.window.resets_at? - of.early?);
     usage
         .iter()
         .flat_map(|of| of.windows.iter().map(move |window| (&of.provider, window)))
         .filter(|(_, window)| counts(window))
-        .max_by(|(_, one), (_, other)| one.used.total_cmp(&other.used))
-        .map(|(provider, window)| (provider.clone(), window.clone()))
+        .map(|(provider, window)| Limit {
+            provider: provider.clone(),
+            window: window.clone(),
+            early: runs_out_early(model, provider, window, now),
+        })
+        .max_by(|one, other| {
+            let nearly = |of: &Limit| of.window.used >= NEARLY_USED;
+            let used = one.window.used.total_cmp(&other.window.used);
+            if nearly(one) || nearly(other) {
+                return used;
+            }
+            match (runs_out(one), runs_out(other)) {
+                (Some(one), Some(other)) => other.cmp(&one).then(used),
+                (one, other) => one.is_some().cmp(&other.is_some()).then(used),
+            }
+        })
 }
 
 #[cfg(test)]
@@ -434,14 +501,14 @@ mod tests {
         let mut model = model();
         let thread = ThreadId(1);
         let told = |limit: Option<Limit>| {
-            let (provider, window) = limit?;
-            Some((provider.to_string(), window.used))
+            let limit = limit?;
+            Some((limit.provider.to_string(), limit.window.used))
         };
         // The test world's threads run on Anthropic's Opus.
         let own = |used| Some(("Anthropic".to_owned(), used));
-        assert_eq!(told(limit_of(&model, thread)), own(0.62));
+        assert_eq!(told(limit_of(&model, thread, 0)), own(0.62));
         let all = Some(("OpenAI".to_owned(), 0.87));
-        assert_eq!(told(tightest_limit(&model)), all);
+        assert_eq!(told(tightest_limit(&model, 0)), all);
         // One for other models is not its, nor one of another provider.
         let sonnets = UsageWindow {
             used: 0.95,
@@ -456,8 +523,62 @@ mod tests {
             ("acme/one", None),
         ] {
             model.desk_mut(thread).unwrap().setup.model = selector.into();
-            assert_eq!(told(limit_of(&model, thread)), limit, "{selector}");
+            assert_eq!(told(limit_of(&model, thread, 0)), limit, "{selector}");
         }
+    }
+
+    #[test]
+    fn a_limit_that_runs_out_is_told_while_a_thread_that_counts_against_it_runs() {
+        const HOUR: Millis = 3_600_000;
+        let now = 2 * HOUR;
+        let window = |lasts: &'static str, used, hours, of: &[&'static str]| UsageWindow {
+            label: format!("{lasts} {}", of.join(" ")).into(),
+            lasts: lasts.into(),
+            models: of.iter().map(|of| (*of).into()).collect(),
+            used,
+            resets_at: Some(hours * HOUR),
+        };
+        let told = |windows: Vec<UsageWindow>| {
+            let mut model = model();
+            let usage = Usage {
+                provider: "Anthropic".into(),
+                windows,
+            };
+            let told = catalog::Message::UsageTold(vec![usage]);
+            update(&mut model, now, ModelMessage::Offers(told));
+            model
+        };
+        let tells = |model: &Model| {
+            let limit = limit_of(model, ThreadId(1), now).unwrap();
+            (limit.window.lasts.to_string(), limit.early.is_some())
+        };
+        let hours = || window("5 hours", 0.5, 5, &[]);
+        let week = |used| window("week", used, 10, &[]);
+
+        // It comes before one that lasts though more of that is used.
+        let mut model = told(vec![week(0.7), hours()]);
+        assert_eq!(tells(&model), ("5 hours".to_owned(), true));
+        // Unless that is nearly used up.
+        let nearly = told(vec![week(0.9), hours()]);
+        assert_eq!(tells(&nearly), ("week".to_owned(), false));
+
+        // One for other models is not this thread's, nor used by it.
+        let of_sonnet = window("5 hours", 0.6, 5, &["Sonnet"]);
+        let other = told(vec![week(0.2), of_sonnet.clone()]);
+        assert_eq!(tells(&other), ("week".to_owned(), false));
+        let early =
+            |model: &Model| runs_out_early(model, &"Anthropic".into(), &of_sonnet, now).is_some();
+        assert!(!early(&other));
+        let mut other = other;
+        other.desk_mut(ThreadId(1)).unwrap().setup.model = "anthropic/sonnet".into();
+        assert!(early(&other));
+
+        // Nothing runs any more.
+        for id in group(&model, Group::Running) {
+            model.threads.get_mut(&id).unwrap().status = Status::Idle;
+        }
+        assert_eq!(tells(&model), ("week".to_owned(), false));
+        assert!(!uses_limits(&model));
     }
 
     #[test]

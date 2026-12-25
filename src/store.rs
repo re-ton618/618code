@@ -16,7 +16,8 @@
 //! in what they said, at most once a frame and for all threads together,
 //! and dispatches it as one message. It sleeps while none says anything: an
 //! app at rest only tells the time, once a second, and asks for the limits
-//! again as one of them starts over.
+//! again as one of them starts over. While they are used it asks every few
+//! minutes.
 
 mod background;
 mod capri;

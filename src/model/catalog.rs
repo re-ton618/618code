@@ -4,6 +4,7 @@
 
 use nsh_core::prelude::SharedString;
 
+use super::pace::Pace;
 use super::{Effect, Millis, Model, Outcome, Reach};
 use crate::agent::{Agent, Effort, Offered, Usage};
 
@@ -33,6 +34,8 @@ pub(crate) struct State {
     agents: [Offers; Agent::ALL.len()],
     /// What is used up of each provider's limits.
     pub(crate) usage: Vec<Usage>,
+    /// At what pace that goes.
+    pub(super) pace: Pace,
 }
 
 impl State {
@@ -60,7 +63,7 @@ pub(crate) enum Message {
     UsageTold(Vec<Usage>),
 }
 
-pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
+pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
     match message {
         Message::Told(agent, Ok(catalog)) => {
             *model.offers.of_mut(agent) = Offers {
@@ -77,8 +80,12 @@ pub(super) fn update(model: &mut Model, message: Message) -> Outcome {
             model.offers.of_mut(agent).asked = Asked::Failed(why);
             Reach::Model.into()
         }
-        Message::UsageTold(usage) if usage == model.offers.usage => Reach::Nothing.into(),
         Message::UsageTold(usage) => {
+            // That it is what it was tells of the pace too.
+            model.offers.pace.told(now, &usage);
+            if usage == model.offers.usage {
+                return Reach::Nothing.into();
+            }
             model.offers.usage = usage;
             Reach::Model.into()
         }

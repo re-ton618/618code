@@ -2,13 +2,15 @@
 //! model counts against, in words where there is room for them, else as an
 //! icon. A thread whose provider tells of no limit has the icon at any
 //! width, which then speaks for all providers. Either is in the warning's
-//! color once its limit is nearly used up. In the popup is how much of each
-//! provider's limits is, and when they start over.
+//! color once its limit is nearly used up. That it runs out before it starts
+//! over, at the present pace, is in the words and the tooltip, and is no
+//! warning yet. In the popup is how much of each provider's limits is, and
+//! when they start over.
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::agent::{Usage, UsageWindow};
+use crate::agent::{Millis, UsageWindow};
 use crate::format;
 use crate::model::ThreadId;
 use crate::model::chrome::{self, Limit, NEARLY_USED};
@@ -23,20 +25,24 @@ pub(super) const WIDTH: f32 = INFO_WIDTH;
 const SHARE_GAP: f32 = 4.0;
 const LASTS_TEXT_SIZE: f32 = 10.0;
 const POPUP_WIDTH: f32 = 320.0;
-/// A limit: its line of text over its line of progress.
+/// A limit: its line of text over its line of progress, and with a line more
+/// where it runs out early.
 const ROW_HEIGHT: f32 = 44.0;
+const EARLY_ROW_HEIGHT: f32 = 64.0;
 const PADDING: f32 = 10.0;
 const GAP: f32 = 6.0;
 const TEXT_SIZE: f32 = 11.0;
 /// The share's column: "100%" stands still as it counts.
 const SHARE_WIDTH: f32 = 32.0;
+const HOUR: Millis = 3_600_000;
 
 /// The cell, in words while there is `room` for them and the thread has
 /// a limit.
 pub(super) fn usage_cell(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> impl IntoElement {
     let Here { store, .. } = here();
-    let own = store.select(move |model| chrome::limit_of(model, current.get()?));
-    let all = store.select(chrome::tightest_limit);
+    let clock = store.clock();
+    let own = store.select(move |model| chrome::limit_of(model, current.get()?, clock.get()));
+    let all = store.select(move |model| chrome::tightest_limit(model, clock.get()));
     let limit = computed(move || own.get().or_else(|| all.get()));
     let spoken = computed(move || room.get() && own.with(Option::is_some));
     let popup = Popup::new();
@@ -54,7 +60,10 @@ pub(super) fn usage_cell(current: Memo<Option<ThreadId>>, room: Memo<bool>) -> i
 
 fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
     let nearly = computed(move || {
-        limit.with(|limit| matches!(limit, Some((_, window)) if window.used >= NEARLY_USED))
+        limit.with(|limit| {
+            let limit = limit.as_ref();
+            limit.is_some_and(|limit| limit.window.used >= NEARLY_USED)
+        })
     });
     let color = move |quiet: fn() -> AdaptiveColor| {
         move || {
@@ -69,11 +78,18 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
         .border_l_1()
         .border_color(move || theme().border)
         .tooltip(hint(move || match limit.get() {
-            Some((provider, window)) => SharedString::from(format!(
-                "{provider} \u{b7} {}: {} used",
-                window.label,
-                percent(window.used)
-            )),
+            Some(Limit {
+                provider,
+                window,
+                early,
+            }) => {
+                let used = percent(window.used);
+                let mut says = format!("{provider} \u{b7} {}: {used} used", window.label);
+                if let Some(early) = early {
+                    says = format!("{says}. {}", runs_out(early));
+                }
+                SharedString::from(says)
+            }
             None => "Usage limits".into(),
         }));
     if !spoken {
@@ -87,12 +103,19 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
     let clock = here().store.clock();
     let says = computed(move || {
         limit.with(|limit| {
-            let (provider, window) = limit.as_ref()?;
+            let Limit {
+                provider,
+                window,
+                early,
+            } = limit.as_ref()?;
             let name = window.models.first().unwrap_or(provider);
             let lasts = &window.lasts;
-            let under = match window.resets_at {
-                Some(at) => format!("{lasts} \u{b7} {}", format::left(at - clock.get())),
-                None => lasts.to_string(),
+            let under = match (early, window.resets_at) {
+                // There is no room for minutes, which the tooltip has.
+                (Some(early), _) if *early < HOUR => "Runs out early".to_owned(),
+                (Some(early), _) => format!("Runs out {} early", format::ago(*early)),
+                (None, Some(at)) => format!("{lasts} \u{b7} {}", format::left(at - clock.get())),
+                (None, None) => lasts.to_string(),
             };
             Some((name.to_string(), percent(window.used), under))
         })
@@ -137,6 +160,11 @@ fn cell(spoken: bool, limit: Memo<Option<Limit>>) -> View {
         )
 }
 
+fn runs_out(early: Millis) -> String {
+    let early = format::ago(early);
+    format!("At this pace it runs out about {early} before the reset.")
+}
+
 fn percent(used: f32) -> String {
     format!("{}%", (used * 100.0).round())
 }
@@ -152,18 +180,17 @@ fn limits() -> impl IntoElement {
         }))
         .child(dynamic(move || {
             (0..count.get())
-                .map(|at| {
-                    let usage = store.select(move |model| model.offers.usage.get(at).cloned());
-                    untracked(|| provider(usage))
-                })
+                .map(|at| untracked(|| provider(at)))
                 .collect::<Vec<_>>()
         }))
 }
 
-/// A provider's limits under its name.
-fn provider(usage: Memo<Option<Usage>>) -> View {
-    let (name, windows) = usage.with(|usage| {
-        let usage = usage.as_ref();
+/// The limits of the provider at `of` under its name.
+fn provider(of: usize) -> View {
+    let Here { store, .. } = here();
+    let clock = store.clock();
+    let (name, windows) = store.peek(|model| {
+        let usage = model.offers.usage.get(of);
         usage.map_or_else(Default::default, |usage| {
             (usage.provider.clone(), usage.windows.len())
         })
@@ -172,14 +199,20 @@ fn provider(usage: Memo<Option<Usage>>) -> View {
         .w_full()
         .child(section_title(name))
         .children((0..windows).map(|at| {
-            limit(computed(move || {
-                usage.with(|usage| usage.as_ref()?.windows.get(at).cloned())
-            }))
+            let window =
+                store.select(move |model| model.offers.usage.get(of)?.windows.get(at).cloned());
+            let early = store.select(move |model| {
+                let usage = model.offers.usage.get(of)?;
+                let window = usage.windows.get(at)?;
+                chrome::runs_out_early(model, &usage.provider, window, clock.get())
+            });
+            limit(window, early)
         }))
 }
 
-/// A limit: how long it lasts, when it starts over, and how much is used.
-fn limit(window: Memo<Option<UsageWindow>>) -> View {
+/// A limit: how long it lasts, when it starts over, how much is used and, where
+/// it runs out before that, how `early`.
+fn limit(window: Memo<Option<UsageWindow>>, early: Memo<Option<Millis>>) -> View {
     let clock = here().store.clock();
     let used =
         computed(move || window.with(|window| window.as_ref().map_or(0.0, |window| window.used)));
@@ -187,7 +220,13 @@ fn limit(window: Memo<Option<UsageWindow>>) -> View {
     let line = |says: Text| says.text_size(px(TEXT_SIZE)).number_of_lines(1);
     view()
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(move || {
+            px(if early.get().is_some() {
+                EARLY_ROW_HEIGHT
+            } else {
+                ROW_HEIGHT
+            })
+        })
         .justify_center()
         .gap(px(GAP))
         .px(px(PADDING))
@@ -239,4 +278,13 @@ fn limit(window: Memo<Option<UsageWindow>>) -> View {
                 ),
         )
         .child(progress(used, nearly))
+        .child(when(
+            move || early.get().is_some(),
+            move || {
+                let says = move || early.get().map(runs_out).unwrap_or_default();
+                line(text(move || SharedString::from(says())))
+                    .tabular_nums()
+                    .text_color(move || theme().popover_foreground)
+            },
+        ))
 }

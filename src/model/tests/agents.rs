@@ -193,11 +193,11 @@ fn what_is_typed_after_a_slash_is_what_the_threads_agent_has() {
 #[test]
 fn a_thread_of_an_agent_without_limits_is_told_of_none() {
     let mut model = both();
-    assert!(chrome::limit_of(&model, LOGIN).is_some());
+    assert!(chrome::limit_of(&model, LOGIN, 0).is_some());
     let setup = &mut model.desk_mut(LOGIN).unwrap().setup;
     (setup.agent, setup.model) = (Agent::Pi, "acme/one".into());
     // OMP tells of Anthropic's, but of its own account there.
-    assert_eq!(chrome::limit_of(&model, LOGIN), None);
+    assert_eq!(chrome::limit_of(&model, LOGIN, 0), None);
     model.threads.get_mut(&LOGIN).unwrap().context_used = 500;
     assert_eq!(select::context_share(&model, LOGIN), Some(0.5));
     // Nor is it asked for them as a turn of it ends.

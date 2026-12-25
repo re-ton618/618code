@@ -41,6 +41,7 @@ pub(crate) mod input;
 pub(crate) mod keybinds;
 pub(crate) mod last_turn;
 pub(crate) mod layout_text;
+pub(crate) mod pace;
 pub(crate) mod pasted;
 pub(crate) mod projects;
 pub(crate) mod recall;
@@ -273,7 +274,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Threads(message) => threads::update(model, now, message),
         Message::Windows(message) => windows::update(model, message),
         Message::Projects(message) => projects::update(model, now, message),
-        Message::Offers(message) => catalog::update(model, message),
+        Message::Offers(message) => catalog::update(model, now, message),
         Message::Editors(message) => editors::update(model, message),
         Message::Settings(message) => settings::update(model, now, message),
         Message::Chat(message) => chat::update(model, message),

@@ -178,6 +178,37 @@ fn a_limit_that_starts_over_is_asked_for_again() {
 }
 
 #[test]
+fn a_limit_that_runs_out_before_it_starts_over_is_told_until_it_lasts() {
+    let fake = Arc::<Fake>::default();
+    // Of five hours three are left.
+    let tells = |used: f32| {
+        let printed = json!({ "reports": [{ "provider": "anthropic", "limits": [{
+            "label": "5 Hour", "amount": { "usedFraction": used },
+            "window": { "label": "5 Hour", "resetsAt": (1_800_000_000 + 3 * 3_600) * 1_000_u64 },
+        }] }] });
+        let mut prints = fake.prints.lock().unwrap();
+        prints.insert("usage --json".to_owned(), printed.to_string());
+    };
+    tells(0.6);
+    let mut app = start_on(MemoryStorage::new(None), fake.clone(), false);
+    tiled(&mut app, 1440.0);
+    let cell = "label:Usage limits";
+    app.wait_for(&format!("{cell} >> text:Runs out 2h early"))
+        .unwrap();
+    app.press(cell).unwrap();
+    let says = "text:At this pace it runs out about 2h before the reset.";
+    app.wait_for(says).unwrap();
+    // Threads run on, and next to nothing more is used: nobody has to end a
+    // turn for that to be seen.
+    tells(0.61);
+    seconds(&mut app, 30 * 60);
+    app.wait_for("text:61%").unwrap();
+    gone(&mut app, says);
+    app.wait_for(&format!("{cell} >> text:5 hour \u{b7} 2h left"))
+        .unwrap();
+}
+
+#[test]
 fn the_bar_opens_the_current_folder_in_the_editor_that_is_chosen() {
     let storage = MemoryStorage::new(None);
     let fake = Arc::<Fake>::default();

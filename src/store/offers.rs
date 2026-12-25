@@ -9,11 +9,15 @@ use super::Store;
 use crate::agent::Agent;
 use crate::model::Message;
 use crate::model::catalog::{self, Message as OfferMessage};
+use crate::model::chrome;
 use crate::omp::offers;
 
 /// How long the providers' limits are not asked for again: that goes over
 /// the network.
 const USAGE_KEEPS: Duration = Duration::from_secs(60);
+/// How often they are while a thread runs that counts against one: a turn
+/// may take hours, and nothing else tells at what pace they are used.
+const USAGE_RENEWS: Duration = Duration::from_secs(5 * 60);
 
 impl Store {
     /// Asks the agent which models there are.
@@ -33,12 +37,10 @@ impl Store {
 
     /// Asks what is left of the providers' limits, unless it was just asked.
     pub(super) fn ask_usage(&self) {
-        let now = nsh_core::time::now();
-        let asked = self.usage_asked.get();
-        if asked.is_some_and(|at| now.saturating_duration_since(at) < USAGE_KEEPS) {
+        if !self.usage_older_than(USAGE_KEEPS) {
             return;
         }
-        self.usage_asked.replace(Some(now));
+        self.usage_asked.replace(Some(nsh_core::time::now()));
         let store = *self;
         let programs = self.reached.get().of(Agent::OF_THE_APP).clone();
         self.owner.run(|| {
@@ -56,11 +58,19 @@ impl Store {
         });
     }
 
-    /// Asks for the limits again once one of those known started over: no
-    /// turn has to end for that.
+    fn usage_older_than(&self, time: Duration) -> bool {
+        let asked = self.usage_asked.get();
+        asked.is_none_or(|at| nsh_core::time::now().saturating_duration_since(at) >= time)
+    }
+
+    /// Asks for the limits again once one of those known started over, and
+    /// now and then while they are used: no turn has to end for that.
     pub(super) fn renew_usage(&self) {
         let now = self.now();
-        if self.peek(|model| catalog::usage_is_past(model, now)) {
+        let old = self.usage_older_than(USAGE_RENEWS);
+        if self
+            .peek(|model| catalog::usage_is_past(model, now) || old && chrome::uses_limits(model))
+        {
             self.ask_usage();
         }
     }
