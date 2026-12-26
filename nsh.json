@@ -20,6 +20,10 @@
   "schemes": [
     "code618"
   ],
+  "updater": {
+    "github": "re-ton618/618code",
+    "publicKey": "DcWGGOnGK4ObRm9E0DnMvuckY4eI9Bt/gU4xea003qk="
+  },
   "window": {
     "restoreBounds": true
   },

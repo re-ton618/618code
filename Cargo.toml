@@ -19,6 +19,9 @@ nsh-core = "=0.11.0"
 # a file in a tab, of any length. How one changed is rows of the app's own, as
 # in the chat, so that both look alike. `term` draws a terminal and emulates it.
 nsh-base = { version = "=0.11.0", default-features = false, features = ["editor", "highlight", "term"] }
+# Reads and checks what a release says of itself (`src/updates.rs`), as NSH's
+# own updater does, which is built on it.
+nsh-updater = "=0.11.0"
 base64 = "0.23"
 # Makes what a phone and the computer tell each other a fraction as long
 # (`src/remote/link.rs`): a phone pays for its data. NSH has it too.
@@ -62,22 +65,24 @@ rustix = { version = "1.1", default-features = false, features = ["event", "fs",
 env_logger = "0.11"
 
 # `svg` draws the icons. Linux alone needs to be told to show WebP too, which an
-# agent's picture may be. Nothing else of the platforms' optional parts
-# (updater, network, WebView, media, shaders) is linked: what reaches the
-# network is OMP, in processes of its own, and the way to the user's phones.
+# agent's picture may be. `updater` puts a newer release in the app's place, and
+# `net` asks for it, where the system has no HTTP of its own for that. Nothing
+# else of the platforms' optional parts (WebView, media, shaders) is linked: all
+# else that reaches the network is OMP, in processes of its own, and the way to
+# the user's phones.
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["net", "svg", "updater"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "=0.11.0", default-features = false, features = ["svg", "updater"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["svg", "webp"] }
+nsh-platform-linux = { version = "=0.11.0", default-features = false, features = ["net", "svg", "updater", "webp"] }
 
 # The app on a phone, which drives the one on the computer. Named here, as its
 # library's own name (`nsh`) is lost to the crate NSH generates from this file.
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-android = { package = "nsh-platform-android", version = "=0.11.0", default-features = false, features = ["svg"] }
+nsh-android = { package = "nsh-platform-android", version = "=0.11.0", default-features = false, features = ["svg", "updater"] }
 # The application's `Context`, which NSH sets, for what is Java (`src/android.rs`).
 ndk-context = "0.1.1"
 
