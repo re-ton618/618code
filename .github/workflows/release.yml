@@ -1,0 +1,416 @@
+# Builds 618code for Windows, Linux and Android and publishes them as a GitHub
+# Release when a version tag is pushed:
+#
+#   1. raise "version" in nsh.json and in Cargo.toml, and "build" in nsh.json
+#      (Android's versionCode, which only goes up), and write RELEASE_NOTES.txt
+#   2. commit, then: git tag v0.2.0 && git push origin main v0.2.0
+#
+# The release holds what each system installs, and what an installed app updates
+# from: the Windows zip, the Linux .tar.gz and the Android APK. latest.json tells
+# of these three. It is signed with the update key, and the apps ask for it
+# (nsh.json "updater"). SHA256SUMS.txt is what scripts/install-linux.sh begins
+# with, so that name and the archives' stay. Every file gets an attestation of
+# where it was built, signed by GitHub
+# (`gh attestation verify <file> --repo <owner>/<repo>`).
+#
+# Run it by hand (Actions > Release > Run workflow) to try all of it without
+# releasing: what it would publish is attached to the run instead.
+#
+# Needs the repository secrets:
+#   NSH_UPDATE_KEY         the contents of the `update.secret` that `nsh keygen`
+#                          made for nsh.json's "publicKey"
+#   ANDROID_KEYSTORE       the release keystore (`.jks`), base64
+#   ANDROID_KEY_ALIAS      its key's alias
+#   NSH_KEYSTORE_PASSWORD  its password
+# Installed apps take updates by these two keys alone: neither may ever change.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The nsh that packages the app, the version of the nsh crates in Cargo.toml:
+  # raise both together.
+  NSH_VERSION: v0.11.0
+  CARGO_TERM_COLOR: always
+  # The workspace nsh builds the app in does not see Cargo.toml's
+  # [profile.release], so cargo is told here: the whole program optimized as one
+  # unit, and no symbols, for a smaller download.
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+defaults:
+  run:
+    # With pipefail, which it has only when it is named.
+    shell: bash
+
+jobs:
+  # What would stop the release is said now, not once everything is built.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: read
+        run: |
+          version=$(jq -r .version nsh.json)
+          crate=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$crate" != "$version" ]; then
+            echo "::error::nsh.json has version $version, Cargo.toml $crate"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not nsh.json's version $version"
+            exit 1
+          fi
+          if [ ! -s RELEASE_NOTES.txt ]; then
+            echo "::error::RELEASE_NOTES.txt is missing"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # That they are there, that the first is the key the apps know, and that the
+      # others open the keystore.
+      - name: Try the secrets
+        env:
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+        run: |
+          for name in NSH_UPDATE_KEY ANDROID_KEYSTORE ANDROID_KEY_ALIAS NSH_KEYSTORE_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is not set"
+              exit 1
+            fi
+          done
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          tr -d '[:space:]' <<< "$NSH_UPDATE_KEY" > "$work/update.secret"
+          nsh update-manifest --link android=https://example.com --base-url https://example.com \
+            --key "$work/update.secret" -o "$work"
+          base64 -d <<< "$ANDROID_KEYSTORE" > "$work/release.jks"
+          keytool -list -keystore "$work/release.jks" -alias "$ANDROID_KEY_ALIAS" \
+            -storepass:env NSH_KEYSTORE_PASSWORD > /dev/null || {
+            echo "::error::The keystore does not open with its password, or has no such key"
+            exit 1
+          }
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install nsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Test
+        run: cargo test --locked
+
+      # The folder, the same as a zip, and (with Inno Setup) the installer.
+      - name: Package
+        run: nsh package --target windows
+
+      - name: Gather
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $out = ".nsh\out"
+          $archive = "$out\618code-$env:VERSION-windows-x86_64.zip"
+          if (-not (Test-Path $archive)) { Get-ChildItem $out; throw "nsh package wrote no $archive" }
+          # Inno Setup's output, wherever nsh had it written.
+          $setup = Get-ChildItem $out -Recurse -Filter "618code-setup.exe" | Select-Object -First 1
+          if (-not $setup) { Get-ChildItem $out; throw "nsh package wrote no installer: is Inno Setup there?" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $archive, $setup.FullName dist
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist
+          if-no-files-found: error
+
+  # Built on the oldest Ubuntu with GTK 4.14: a newer glibc than the user's stops
+  # the app from starting, and Arch, Fedora and the rest are newer.
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # GTK 4, with what it brings, is all the app links besides glibc. rpm is for
+      # packaging/linux.sh.
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config rpm
+
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: cargo test --locked
+
+      # The folder, the archive, and a .deb that packaging/linux.sh begins with.
+      - name: Package
+        run: nsh package --target linux --format deb
+
+      - name: Gather
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          out=.nsh/out
+          archive="618code-$VERSION-linux-x86_64.tar"
+          mkdir -p dist
+          cp "$out/$archive.gz" dist/
+          # The same, a quarter smaller, for the install script. The app updates
+          # itself from the .tar.gz, all that nsh's updater reads.
+          gzip -dc "$out/$archive.gz" | xz -9 > "dist/$archive.xz"
+          packaging/linux.sh "$out/618code_${VERSION}_amd64.deb" dist
+          ls -l dist
+          # It starts, with all it links, and what that is.
+          LD_BIND_NOW=1 "$out/618code/618code" --help > /dev/null
+          readelf -d "$out/618code/618code" | grep NEEDED
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      NDK: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Platform 36 is what nsh compiles the app against, 35 what
+      # android/build.sh compiles the Java against.
+      - name: Install the Android SDK's parts
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "platforms;android-35" "build-tools;35.0.1" "ndk;$NDK" > /dev/null
+          [ -d "$ANDROID_HOME/ndk/$NDK" ] || { echo "There is no NDK $NDK"; exit 1; }
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Compared by what is in them: in what order a jar has its files is the
+      # file system's.
+      - name: Hold the committed Java against its sources
+        run: |
+          unpacked() { mkdir -p "$2" && unzip -q "$1" -d "$2"; }
+          for file in phone.jar sounds.aar; do unpacked "android/$file" "$RUNNER_TEMP/kept/$file"; done
+          android/build.sh
+          for file in phone.jar sounds.aar; do unpacked "android/$file" "$RUNNER_TEMP/made/$file"; done
+          diff -r "$RUNNER_TEMP/kept" "$RUNNER_TEMP/made" || {
+            echo "::error::Run android/build.sh and commit what it makes"
+            exit 1
+          }
+
+      # 64-bit ARM alone: every phone of the last years. Built with a key that is
+      # good for nothing, as a build runs the code of others.
+      - name: Build
+        run: nsh package --target android --abi arm64-v8a
+
+      # The same again, of which only the packing is left to do.
+      - name: Package with the release key
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          (umask 077; base64 -d <<< "$ANDROID_KEYSTORE" > "$keystore")
+          nsh package --target android --abi arm64-v8a \
+            --keystore "$keystore" --key-alias "$ANDROID_KEY_ALIAS"
+          mkdir -p dist
+          cp ".nsh/out/618code-$VERSION-android-aarch64.apk" dist/
+          ls -l dist
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs dist/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: v${{ needs.version.outputs.version }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # latest.json with its signature, and a patch from each of the last release's
+      # desktop archives, which the apps running it download in place of the whole.
+      # nsh makes none for Android.
+      - name: Write the update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+        run: |
+          previous=()
+          for end in windows-x86_64.zip linux-x86_64.tar.gz; do
+            gh release download --repo "$REPO" --pattern "618code-*-$end" --dir previous ||
+              echo "No earlier release has a $end: no patch for it."
+          done
+          for archive in previous/*; do
+            if [ -f "$archive" ]; then previous+=(--previous "$archive"); fi
+          done
+          key="$RUNNER_TEMP/update.secret"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; tr -d '[:space:]' <<< "$NSH_UPDATE_KEY" > "$key")
+          nsh update-manifest "${previous[@]}" \
+            "dist/618code-$VERSION-windows-x86_64.zip" \
+            "dist/618code-$VERSION-linux-x86_64.tar.gz" \
+            "dist/618code-$VERSION-android-aarch64.apk" \
+            --key "$key" --notes RELEASE_NOTES.txt \
+            --base-url "https://github.com/$REPO/releases/download/$TAG" -o dist
+          cat dist/latest.json
+
+      - name: Write the checksums
+        run: |
+          cd dist
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
+      # Signed by GitHub with this workflow's identity: no key of ours to keep.
+      - name: Attest where the files were built
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+
+      - name: Write the release's text
+        run: |
+          {
+            cat RELEASE_NOTES.txt
+            cat <<EOF
+
+          ## Download
+
+          The app runs the coding agents on your computer, so [OMP](https://omp.sh) or [Pi](https://pi.dev) has to be installed there.
+
+          ### Windows (10 1809+, 64-bit)
+
+          - **618code-setup.exe** installs for your user, without an administrator, and adds a Start menu entry.
+          - **618code-$VERSION-windows-x86_64.zip** is portable: unzip it anywhere you can write to and run \`618code.exe\`.
+
+          The app is not code-signed, so SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
+
+          ### Linux (x86_64, GTK 4.14+, glibc 2.39+)
+
+          - Any distribution, for your user, without root: \`curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install-linux.sh | sh\`
+          - **618code-$VERSION-linux-amd64.deb** for Ubuntu 24.04+ and Debian 13+: \`sudo apt install ./618code-$VERSION-linux-amd64.deb\`
+          - **618code-$VERSION-linux-x86_64.rpm** for Fedora and openSUSE: \`sudo dnf install ./618code-$VERSION-linux-x86_64.rpm\`
+          - **618code-$VERSION-linux-x86_64.tar.gz** (or the smaller \`.tar.xz\`) is portable: unpack it and run \`618code/618code\`.
+
+          ### Android (8.0+, 64-bit ARM)
+
+          - **618code-$VERSION-android-aarch64.apk** drives the app on your computer, and does nothing without it. Open it on the phone, and allow your browser to install apps when Android asks.
+
+          ### Verify
+
+          \`SHA256SUMS.txt\` has every file's SHA-256. \`gh attestation verify <file> --repo $REPO\` tells that this repository's Release workflow built it.
+          EOF
+          } > release-body.md
+          cat release-body.md
+
+      - name: Keep what a release would hold (a run by hand)
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: 618code-${{ needs.version.outputs.version }}
+          path: |
+            dist
+            release-body.md
+
+      - name: Publish the release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$REPO" \
+            --title "618code $VERSION" \
+            --notes-file release-body.md \
+            --verify-tag

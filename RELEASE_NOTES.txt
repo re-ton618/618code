@@ -1,0 +1,35 @@
+618code runs several coding agents at once, each in a tab of its own, and has an Android app to go on with them away from the desk. This is its first release.
+
+It needs OMP (https://omp.sh) or Pi (https://pi.dev) on your computer. They do the work, with the accounts and settings you have there already.
+
+## Agents
+
+- Each thread is an agent in a folder of yours. Threads are tabs that you split, tile and tear off into windows of their own
+- Profiles keep an agent, a model, its effort and what it may do without asking
+- OMP can ask before it changes files or runs commands. You allow, deny and answer in the thread. Pi never asks
+- A message can steer an agent while it works, or wait until it is done. A question on the side does not disturb it
+- Subagents open in tabs of their own
+- A spending limit stops a thread before it costs more than you want
+- The sidebar lists what waits for you first, then what finished, then what works
+
+## Around them
+
+- Terminals that hide when you do not need them, and a button that runs your project
+- The files of the folder, what Git says changed, and what the last turn changed, to look at
+- Search in everything that was said
+- The usage limits of your accounts, and what OMP, Pi and Claude Code used
+- Speech to text, and Capri, an assistant you ask aloud how your threads are doing. Both need OMP
+- Skills and MCP servers of OMP
+
+## On your phone
+
+- Scan the code that the phone in the top bar shows, and the Android app drives the app on your computer
+- Read along, answer, allow or deny, and begin new threads, at home as on mobile data
+- It tells you when a thread needs you, also in the background while agents work
+- What the two say to each other is encrypted from one to the other. There is no account and no server of ours
+
+## Good to know
+
+- 618code looks for a newer version by itself and tells you of it
+- The Windows app is not code-signed, so SmartScreen warns when you first run it
+- There is no release for macOS or iOS
