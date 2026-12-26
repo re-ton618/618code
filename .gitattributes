@@ -1,0 +1,3 @@
+# The same bytes on every system: what is compiled in and what tests compare would
+# be others with the line ends that Git gives Windows.
+* text=auto eol=lf
