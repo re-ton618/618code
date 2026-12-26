@@ -12,7 +12,8 @@ use serde_json::json;
 
 use super::on_a_phone::phone;
 use super::{bounds, count, gone, seconds};
-use crate::agent::{ApprovalRequest, Event, RequestId, Tool};
+use crate::agent::{Agent, ApprovalRequest, Effort, Event, RequestId, Tool};
+use crate::model::catalog::{Asked, Offers};
 use crate::model::computer::{Line, Pairing, State};
 use crate::model::{Model, Status, ThreadId};
 use crate::remote::link::Way;
@@ -226,11 +227,11 @@ fn a_thread_begins_in_the_folder_it_is_begun_in_and_goes_unless_something_is_sai
     let before = count(&app, "label:New thread here");
     app.press("label:New thread here >> nth=1").unwrap();
     app.wait_for("label:Folder: 618player").unwrap();
-    app.wait_for("label:Agent: Claude").unwrap();
+    app.wait_for("label:Profile: Claude").unwrap();
     app.press("label:Folder: 618player").unwrap();
     app.press("label:lattice").unwrap();
     app.wait_for("label:Folder: lattice").unwrap();
-    app.press("label:Agent: Claude").unwrap();
+    app.press("label:Profile: Claude").unwrap();
     app.press("label:Google").unwrap();
     app.wait_for("label:Model: Gemini Flash").unwrap();
     app.press("label:Back").unwrap();
@@ -241,9 +242,60 @@ fn a_thread_begins_in_the_folder_it_is_begun_in_and_goes_unless_something_is_sai
     app.press("label:New thread").unwrap();
     app.type_text("label:Message", "Tidy up the logs").unwrap();
     app.press("label:Send").unwrap();
-    gone(&mut app, "label:Agent: Claude");
+    gone(&mut app, "label:Profile: Claude");
     app.back().unwrap();
     app.wait_for(&row("Tidy up the logs")).unwrap();
+}
+
+/// Pi is on the computer too, and no profile is its.
+fn beside_pi(model: &mut Model) {
+    there(model);
+    model.threads.get_mut(&ThreadId(10)).unwrap().session = Some("kept".into());
+    let mut catalog = model.offers.of(Agent::Omp).catalog.clone();
+    catalog.models.truncate(1);
+    catalog.models[0].selector = "acme/one".into();
+    catalog.models[0].name = "Acme One".into();
+    catalog.default = Some(("acme/one".into(), Effort::Low));
+    let asked = Asked::Told;
+    *model.offers.of_mut(Agent::Pi) = Offers { catalog, asked };
+}
+
+#[test]
+fn a_model_of_another_agent_takes_a_new_thread_to_that_one() {
+    let mut app = list(beside_pi);
+    app.press("label:New thread").unwrap();
+    app.press("label:Model: Opus").unwrap();
+    app.press("label:Pi").unwrap();
+    app.press("label:Acme One").unwrap();
+    app.wait_for("label:Model: Acme One").unwrap();
+    app.wait_for("label:Profile: Pi").unwrap();
+}
+
+#[test]
+fn a_begun_thread_says_why_another_agent_cannot_have_it_and_begins_one_with_it() {
+    let mut app = phone("thread-10", Arc::default(), beside_pi);
+    app.wait_for("label:Message").unwrap();
+    app.press("label:What to do with it").unwrap();
+    app.press("label:/^Model: /").unwrap();
+    app.press("label:Pi").unwrap();
+    app.wait_for("text:/^OMP keeps the conversation.* Pi can only begin a new one/")
+        .unwrap();
+    assert_eq!(count(&app, "label:Acme One"), 0);
+    app.press("label:Start a new thread").unwrap();
+    app.wait_for("label:Model: Acme One").unwrap();
+}
+
+#[test]
+fn the_profile_is_in_a_threads_menu_only_where_it_could_have_another() {
+    let menu = |change| {
+        let mut app = phone("thread-10", Arc::default(), change);
+        app.wait_for("label:Message").unwrap();
+        app.press("label:What to do with it").unwrap();
+        app.wait_for("label:/^Model: /").unwrap();
+        count(&app, "label:/^Profile: /")
+    };
+    assert_eq!(menu(there), 1);
+    assert_eq!(menu(|model| model.settings.profiles.truncate(1)), 0);
 }
 
 #[test]

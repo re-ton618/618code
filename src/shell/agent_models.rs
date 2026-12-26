@@ -16,7 +16,7 @@ use crate::ui::{Icon, Tone, glyph, hint, pressable};
 const CELL: f32 = 40.0;
 const LOGO_SIZE: f32 = 18.0;
 
-const fn logo(agent: Agent) -> Icon {
+pub(super) const fn logo(agent: Agent) -> Icon {
     match agent {
         Agent::Omp => Icon::Omp,
         Agent::Pi => Icon::Pi,

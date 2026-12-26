@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::agent::{Decision, Event, Report, RequestId, TurnOutcome};
+use crate::agent::{Agent, Decision, Event, Permission, Report, RequestId, TurnOutcome};
 use crate::model::phones::{self, tells::Telling};
 use crate::model::projects::ProjectId;
 use crate::model::saved::Work;
@@ -437,6 +437,27 @@ fn a_thread_that_begins_here_gets_the_computers_number_with_all_said_in_it_since
     assert!(then.contains(&opens), "{then:?}");
     let (_, act) = one_act(then);
     assert!(matches!(act, Act::Send { thread: 40, ref text, .. } if text == "Go on."));
+}
+
+#[test]
+fn a_thread_begins_there_with_the_agent_whose_model_was_taken_here() {
+    let mut model = there();
+    let start = ThreadMessage::Started {
+        window: MAIN,
+        profile: None,
+        project: Some(ProjectId(0)),
+    };
+    does(&mut model, start);
+    let own = select::current(&model, MAIN).unwrap();
+    let taken = ThreadMessage::AgentChosen(own, Agent::Pi, "acme/one".into());
+    // The computer has no such thread to set up.
+    assert!(acts(does(&mut model, taken)).is_empty());
+    let (_, act) = one_act(send(&mut model, own, "Begin."));
+    let Act::Start { setup, .. } = act else {
+        panic!("it does not begin: {act:?}");
+    };
+    assert_eq!((setup.agent, &*setup.model), (Agent::Pi, "acme/one"));
+    assert_eq!(setup.permission, Permission::Full);
 }
 
 #[test]
