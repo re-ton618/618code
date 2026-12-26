@@ -65,6 +65,7 @@ pub(crate) const FACTS: Facts = Facts {
 
 pub(crate) static PROGRAM: Program = Program {
     name: "Pi",
+    page: "pi.dev",
     file: "pi",
     named_by: "PI_BIN",
     homes: &[

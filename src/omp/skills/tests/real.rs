@@ -47,6 +47,7 @@ impl Home {
         fs::write(at.join("tides/SKILL.md"), skill).unwrap();
         let program = Program {
             name: "OMP",
+            page: "",
             file: "omp",
             named_by: "",
             homes: &[],

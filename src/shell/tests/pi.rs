@@ -178,8 +178,16 @@ fn without_pi_the_page_says_so_and_the_profile_can_go_to_omp() {
     let kept = json!({
         "profiles": [{ "id": 0, "name": "Quick", "agent": "pi", "model": "acme/a/one" }],
     });
-    let storage = MemoryStorage::new([(SETTINGS_KEY.to_owned(), kept.to_string())]);
+    let work = json!({ "projects": [{ "id": 0, "folder": "/work/harbor" }] });
+    let storage = MemoryStorage::new([
+        (SETTINGS_KEY.to_owned(), kept.to_string()),
+        (WORK_KEY.to_owned(), work.to_string()),
+    ]);
     let mut app = start_on(storage, omp, true);
+    app.press("label:New thread").unwrap();
+    app.wait_for("text:Pi was not found on this computer.")
+        .unwrap();
+    app.wait_for("label:Look again").unwrap();
     open_profiles(&mut app);
     app.wait_for("text:/^Pi was not found on this computer. Threads with this profile/")
         .unwrap();

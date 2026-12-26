@@ -33,6 +33,8 @@ use crate::programs;
 pub(crate) struct Program {
     /// As it is written.
     pub(crate) name: &'static str,
+    /// Where one gets it.
+    pub(crate) page: &'static str,
     pub(crate) file: &'static str,
     /// The variable that names another one to run in its place.
     pub(crate) named_by: &'static str,
@@ -51,6 +53,7 @@ pub(crate) struct Program {
 
 pub(crate) static PROGRAM: Program = Program {
     name: "OMP",
+    page: "omp.sh",
     file: "omp",
     named_by: "OMP_BIN",
     homes: &[
@@ -80,10 +83,10 @@ impl Program {
             homes.find_map(|at| programs::at(&at))
         };
         // One that is not there may be installed while the app runs.
-        let at = named()
-            .or_else(on_path)
-            .or_else(at_home)
-            .ok_or_else(|| format!("{} was not found on this computer.", self.name))?;
+        let at = named().or_else(on_path).or_else(at_home).ok_or_else(|| {
+            let Self { name, page, .. } = self;
+            format!("{name} was not found on this computer. Install it from {page}.")
+        })?;
         Ok(self.found.get_or_init(|| at))
     }
 }
@@ -716,6 +719,7 @@ mod tests {
     fn a_run_for_no_project_is_where_nothing_is() {
         let pwd = Program {
             name: "pwd",
+            page: "",
             file: "pwd",
             named_by: "",
             homes: &[],

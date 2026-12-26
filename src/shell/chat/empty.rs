@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 use super::row::{self, Loudness, Mark, mark_cell};
 use crate::agent::Limits;
 use crate::format;
+use crate::model::catalog::Asked;
 use crate::model::projects::{Message as ProjectMessage, Purpose};
 use crate::model::thread::Draft;
 use crate::model::threads::Message as ThreadMessage;
@@ -14,7 +15,10 @@ use crate::model::{Message, ThreadId, catalog, select};
 use crate::shell::limits::limits_row;
 use crate::shell::{Here, here};
 use crate::theme::CHROME_BORDER_WIDTH;
-use crate::ui::{Icon, ROW_HEIGHT, cells, choice, label_column_row, pressable, section_title};
+use crate::ui::{
+    Icon, ROW_HEIGHT, accent_button, cells, choice, edged, label_column_row, pressable,
+    section_title, warning_strip,
+};
 
 const TEXT_SIZE: f32 = 11.0;
 const CELL_PADDING: f32 = 10.0;
@@ -87,10 +91,38 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
             .child(said(move || says.into()).flex_1().min_w(px(0.0)))
     };
 
+    let missing = store.select(move |model| {
+        let agent = select::agent(model, thread);
+        match &model.offers.of(agent).asked {
+            Asked::Failed(why) => Some((agent, why.clone())),
+            _ => None,
+        }
+    });
+
     scroll()
         .flex_1()
         .min_h(px(0.0))
         .child(section_title("New thread"))
+        // Who starts the app for the first time may not have it yet.
+        .child(dynamic(move || {
+            let (agent, why) = missing.get()?;
+            let again = move || store.ask_offers(agent);
+            Some(untracked(|| {
+                view()
+                    .w_full()
+                    .flex_row()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(
+                        warning_strip(why)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .justify_center(),
+                    )
+                    .child(edged(accent_button("Look again", again)).h(px(ROW_HEIGHT)))
+                    .into_element()
+            }))
+        }))
         .child(label_column_row("Profile").child(dynamic(move || {
             let profiles = profiles.get().into_iter();
             untracked(|| {
