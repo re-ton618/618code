@@ -239,11 +239,19 @@ jobs:
 
       # Platform 36 is what nsh compiles the app against, 35 what
       # android/build.sh compiles the Java against.
+      # A download is broken now and then.
       - name: Install the Android SDK's parts
         run: |
-          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platforms;android-36" "platforms;android-35" "build-tools;35.0.1" "ndk;$NDK" > /dev/null
-          [ -d "$ANDROID_HOME/ndk/$NDK" ] || { echo "There is no NDK $NDK"; exit 1; }
+          for try in 1 2 3; do
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+              "platforms;android-36" "platforms;android-35" "build-tools;35.0.1" "ndk;$NDK" > /dev/null &&
+              break
+            echo "Try $try failed"
+            sleep 10
+          done
+          for part in platforms/android-36 platforms/android-35 build-tools/35.0.1 "ndk/$NDK"; do
+            [ -d "$ANDROID_HOME/$part" ] || { echo "::error::There is no $part"; exit 1; }
+          done
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
 
