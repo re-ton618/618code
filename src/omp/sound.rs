@@ -6,10 +6,9 @@
 
 use std::process::Command;
 
-use crate::TITLE;
-use crate::app::APP_ID;
 use crate::model::capri::Cue;
 use crate::model::news::Kind;
+use crate::programs;
 
 /// The samples a second, each of 16 bits and all of one channel: as OMP's
 /// voices are.
@@ -40,9 +39,12 @@ const RING_FALLS: f32 = 0.14;
 const RING_ENDS: f32 = 0.03;
 const NEWS_LOUDNESS: f32 = 0.7;
 
-/// What plays the samples it is given to read, and ends after the last.
-pub(super) fn player() -> Command {
-    let mut player = Command::new("paplay");
+/// What plays these samples, and what it is given to read for that. It ends after
+/// the last.
+#[cfg(not(windows))]
+pub(super) fn player(samples: Vec<u8>) -> (Command, Vec<u8>) {
+    use crate::{TITLE, app::APP_ID};
+    let mut player = programs::command("paplay");
     player
         .args(["--raw", "--format=s16le", "--channels=1"])
         .arg(format!("--rate={RATE}"))
@@ -51,7 +53,24 @@ pub(super) fn player() -> Command {
         // Else some mixers call it by the player's name.
         .arg(format!("--property=application.process.binary={TITLE}"))
         .arg(format!("--property=application.icon_name={APP_ID}"));
-    player
+    (player, samples)
+}
+
+/// The same on Windows, where each has the player that comes with PowerShell. In
+/// the system's mixer it is that one's.
+#[cfg(windows)]
+pub(super) fn player(samples: Vec<u8>) -> (Command, Vec<u8>) {
+    const PLAYS: &str = "$ErrorActionPreference = 'Stop'; \
+        (New-Object Media.SoundPlayer ([Console]::OpenStandardInput())).PlaySync()";
+    let mut player = programs::command("powershell");
+    player.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        PLAYS,
+    ]);
+    (player, wav(&samples))
 }
 
 /// `samples` as loud as `volume`, in percent, has them: squared, which is
@@ -139,9 +158,8 @@ fn made(seconds: f32, of: impl Fn(f32) -> f32) -> Vec<u8> {
 }
 
 /// A file of these samples, as OMP writes one.
-#[cfg(test)]
-pub(crate) fn wav(samples: &[i16]) -> Vec<u8> {
-    let data: Vec<u8> = samples.iter().flat_map(|of| of.to_le_bytes()).collect();
+#[cfg(any(test, windows))]
+pub(crate) fn wav(data: &[u8]) -> Vec<u8> {
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + data.len() as u32).to_le_bytes());
     wav.extend(b"WAVEfmt ");
@@ -168,7 +186,11 @@ mod tests {
 
     #[test]
     fn the_volume_scales_the_samples_and_never_past_their_own() {
-        let loud = || wav(&[10_000, -10_000, i16::MIN]);
+        let loud = || {
+            wav(&[10_000_i16, -10_000, i16::MIN]
+                .map(i16::to_le_bytes)
+                .concat())
+        };
         let at = |volume| peak(&at_volume(samples(&loud()).unwrap(), volume));
         assert_eq!(at(0), 0);
         assert_eq!(at(20), 1_311);
@@ -202,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_file_the_player_cannot_play_is_not_played() {
-        let whole = wav(&[1, 2, 3]);
+        let whole = wav(&[1, 0, 2, 0, 3, 0]);
         assert_eq!(samples(&whole).unwrap(), [1, 0, 2, 0, 3, 0]);
         // What was cut short, has two channels, or is something else.
         assert_eq!(samples(&whole[..whole.len() - 1]), None);

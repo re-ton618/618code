@@ -152,7 +152,10 @@ impl Capri {
             args.extend(["--model", &model]);
         }
         args.extend(["--thinking", effort.slug()]);
-        args.extend(["--system-prompt", CHARACTER]);
+        // In a file: it has many lines, which Windows takes in no argument of a
+        // script, as npm puts one in OMP's place.
+        let character = own::settings("character.md", CHARACTER)?;
+        args.extend(["--system-prompt", &character]);
         let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
         self.run += 1;
         let run = self.run;
@@ -363,7 +366,11 @@ mod tests {
         bench.ask(1, "acme/fast");
         let args = bench.fake.args();
         assert!(args.contains("--no-tools"), "{args}");
-        assert!(args.contains("--model acme/fast --thinking off --system-prompt You are Capri"));
+        let (_, character) = args
+            .split_once("--model acme/fast --thinking off --system-prompt ")
+            .unwrap();
+        let character = std::fs::read_to_string(character).unwrap();
+        assert!(character.starts_with("You are Capri"));
         assert_eq!(
             bench.told(),
             ["set_event_filter", "clear_context", "prompt"]

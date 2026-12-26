@@ -46,6 +46,8 @@ use std::time::Duration;
 
 use nsh_core::prelude::SharedString;
 
+use crate::programs;
+
 /// How long a `git` may take. One that takes longer waits for something that
 /// may never come.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -267,17 +269,7 @@ fn start<A: AsRef<OsStr>>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: every `git` would flash a console.
-        command.creation_flags(0x0800_0000);
-    }
+    programs::apart(&mut command);
     let mut child = command.spawn().map_err(|error| match error.kind() {
         ErrorKind::NotFound if !folder.is_dir() => "This folder is not there.".into(),
         ErrorKind::NotFound => SharedString::from("Git is not installed."),
@@ -325,7 +317,7 @@ fn start<A: AsRef<OsStr>>(
 /// A `git` that works in `folder` and nowhere else, whatever the app was
 /// started with, and with these settings before all others.
 fn command(env: &Env, settings: &[(OsString, OsString)], folder: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = programs::command("git");
     command.current_dir(folder).arg("--no-pager");
     for name in ELSEWHERE {
         command.env_remove(name);
@@ -487,14 +479,7 @@ pub(super) fn path(written: &[u8]) -> Option<PathBuf> {
 /// user's, say. One that waits for a disk does not even end then, so nobody
 /// waits for that.
 fn end(mut child: Child) {
-    #[cfg(unix)]
-    let killed = rustix::process::kill_process_group(
-        rustix::process::Pid::from_child(&child),
-        rustix::process::Signal::KILL,
-    );
-    #[cfg(not(unix))]
-    let killed = child.kill();
-    if let Err(error) = killed {
+    if let Err(error) = programs::end(&mut child) {
         log::warn!("618code: a git that hangs is not ended: {error}");
     }
     thread::spawn(move || child.wait());
@@ -510,5 +495,5 @@ pub(super) fn all(folder: &Path, args: &[&str]) -> Result<Vec<u8>, SharedString>
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

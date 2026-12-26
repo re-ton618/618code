@@ -54,6 +54,11 @@ fn a_git_that_hangs_is_given_up() {
     assert!(began.elapsed() < Duration::from_secs(30));
 }
 
+/// The path as a shell takes it, which git brings its own of on Windows.
+fn in_a_shell(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}
+
 /// Where a command of a repository's leaves that it ran.
 struct Trap(Folder);
 
@@ -65,7 +70,7 @@ impl Trap {
 
     /// A command that says it was `by` this, and passes on what it is given.
     fn command(&self, by: &str) -> String {
-        format!("touch '{}'; cat; :", self.0.join(by).display())
+        format!("touch '{}'; cat; :", in_a_shell(&self.0.join(by)))
     }
 
     fn ran(&self) -> Vec<String> {
@@ -360,9 +365,9 @@ fn an_extension_of_git_lfs_is_the_users_or_does_nothing() {
     let users = |name: &str, does: &str| {
         folder.git(&["config", "-f", config.to_str().unwrap(), name, does]);
     };
-    users("filter.lfs.clean", &format!("sh '{}'", lfs.display()));
+    users("filter.lfs.clean", &format!("sh '{}'", in_a_shell(&lfs)));
     users("filter.lfs.required", "true");
-    let ran = |by: &str| format!("touch {}", trap.0.join(by).display());
+    let ran = |by: &str| format!("touch {}", in_a_shell(&trap.0.join(by)));
     users("lfs.extension.users.clean", &ran("users"));
     folder.git(&["config", "lfs.extension.users.clean", &ran("in-its-place")]);
     folder.git(&["config", "lfs.extension.own.clean", &ran("own")]);

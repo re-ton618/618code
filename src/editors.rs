@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
@@ -69,7 +69,7 @@ impl Editors for Installed {
         if !path.exists() {
             return Err(format!("{} is not there.", path.display()));
         }
-        let mut command = Command::new(&editor.program);
+        let mut command = programs::command(&editor.program);
         command
             .arg(path)
             .stdin(Stdio::null())
@@ -80,8 +80,7 @@ impl Editors for Installed {
             command.current_dir(path);
         }
         // What ends the app from its terminal is not to end the editor.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        programs::apart(&mut command);
         let mut child = command
             .spawn()
             .map_err(|error| format!("{} did not start: {error}", editor.name))?;

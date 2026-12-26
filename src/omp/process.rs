@@ -37,7 +37,8 @@ pub(crate) struct Program {
     /// The variable that names another one to run in its place.
     pub(crate) named_by: &'static str,
     /// Where it is looked for after the `PATH`, in the user's folder: an app
-    /// started from the desktop may not have the shell's.
+    /// started from the desktop may not have the shell's. As on Unix: what
+    /// Windows has at the end of the name is not in it.
     pub(crate) homes: &'static [&'static str],
     /// Where it keeps its conversations on this computer.
     pub(crate) sessions: fn() -> PathBuf,
@@ -57,6 +58,8 @@ pub(crate) static PROGRAM: Program = Program {
         ".local/bin/omp",
         ".bun/bin/omp",
         ".omp/bin/omp",
+        // OMP's own installer on Windows.
+        "AppData/Local/omp/omp",
     ],
     sessions: sessions::folder,
     loads_code: true,
@@ -74,7 +77,7 @@ impl Program {
         let at_home = || {
             let home = std::env::home_dir()?;
             let mut homes = self.homes.iter().map(|at| home.join(at));
-            homes.find(|at| programs::can_run(at))
+            homes.find_map(|at| programs::at(&at))
         };
         // One that is not there may be installed while the app runs.
         let at = named()
@@ -223,7 +226,7 @@ pub(crate) struct Installed(pub(crate) &'static Program);
 impl Installed {
     /// A run that has nothing to do with any project.
     fn anywhere(&self, args: &[&str]) -> Result<Command, String> {
-        let mut command = Command::new(self.0.at()?);
+        let mut command = programs::command(self.0.at()?);
         command.args(args).current_dir(own::nowhere()?);
         Ok(command)
     }
@@ -249,7 +252,7 @@ impl Programs for Installed {
         if !Path::new(folder).is_dir() {
             return Err(format!("{folder} is not there."));
         }
-        let mut command = Command::new(self.0.at()?);
+        let mut command = programs::command(self.0.at()?);
         command
             .args(args)
             .envs(env.iter().map(|(name, value)| (name, value)))
@@ -295,11 +298,12 @@ impl Programs for Installed {
     }
 
     fn play(&self, samples: Vec<u8>, ended: Ended) -> Result<Box<dyn Any>, String> {
-        Ok(Box::new(begin(sound::player(), "paplay", samples, ended)?))
+        let (player, input) = sound::player(samples);
+        Ok(Box::new(begin(player, "The player", input, ended)?))
     }
 
     fn microphones(&self) -> Result<String, String> {
-        let output = Command::new("pactl")
+        let output = programs::command("pactl")
             .args(["-f", "json", "list", "sources"])
             .stdin(Stdio::null())
             .output()
@@ -319,12 +323,9 @@ fn spawn(mut command: Command, called: &str, apart: bool) -> Result<Child, Strin
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
     if apart {
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        programs::apart(&mut command);
     }
-    #[cfg(not(unix))]
-    let _ = apart;
     command
         .spawn()
         .map_err(|error| format!("{called} did not start: {error}"))
@@ -442,14 +443,7 @@ impl Running {
         if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
-        #[cfg(unix)]
-        let killed = rustix::process::kill_process_group(
-            rustix::process::Pid::from_child(&child),
-            rustix::process::Signal::KILL,
-        );
-        #[cfg(not(unix))]
-        let killed = child.kill();
-        if let Err(error) = killed {
+        if let Err(error) = programs::end(&mut child) {
             log::warn!("618code: one that hangs is not ended: {error}");
         }
         // It is gone at once then.
@@ -663,42 +657,57 @@ mod tests {
         assert_eq!(reason("Warning: No models match\n"), None);
     }
 
-    #[cfg(unix)]
+    /// What the system's shell makes of one of these: Unix's, or that of Windows.
+    fn script(unix: &str, windows: &str) -> Command {
+        let (shell, takes, script) = match cfg!(windows) {
+            true => ("cmd", "/c", windows),
+            false => ("sh", "-c", unix),
+        };
+        let mut command = programs::command(shell);
+        command.args([takes, script]);
+        command
+    }
+
+    /// One that says something and does not end, nor does what it started.
+    fn hangs() -> Command {
+        script(
+            "echo 1; sleep 60; sleep 60",
+            "echo 1& ping -n 60 127.0.0.1 >nul& ping -n 60 127.0.0.1 >nul",
+        )
+    }
+
     #[test]
     fn a_run_tells_its_end_and_is_killed_as_it_is_dropped() {
         let (says, ended) = channel();
-        let start = |script: &str| {
-            let mut command = Command::new("sh");
-            command.args(["-c", script]);
+        let start = |command: Command| {
             let says = says.clone();
             let says = Box::new(move |how| drop(says.send(how)));
             begin(command, "sh", b"hello".to_vec(), says).unwrap()
         };
-        let soon = Duration::from_secs(2);
-        let run = start("test \"$(cat)\" = hello");
+        let soon = Duration::from_secs(5);
+        let run = start(script("test \"$(cat)\" = hello", "findstr hello >nul"));
         assert_eq!(ended.recv_timeout(soon), Ok(Ok(())));
         drop(run);
-        let run = start("echo; echo why >&2; exit 1");
+        let run = start(script(
+            "echo; echo why >&2; exit 1",
+            "echo.& echo why>&2& exit 1",
+        ));
         assert_eq!(ended.recv_timeout(soon), Ok(Err("why".to_owned())));
         drop(run);
-        drop(start("sleep 60; sleep 60"));
+        drop(start(hangs()));
         assert!(matches!(ended.recv_timeout(soon), Ok(Err(_))));
     }
 
-    #[cfg(unix)]
     #[test]
     fn one_that_is_to_answer_in_time_is_killed_after_it() {
-        let ask = |script: &str| {
-            let mut command = Command::new("sh");
-            command.args(["-c", script]);
-            printed_within(command, "sh", Duration::from_millis(300))
-        };
-        assert_eq!(ask("cat; echo hello"), Ok("hello\n".to_owned()));
-        assert_eq!(ask("echo; echo why >&2; exit 1"), Err("why".to_owned()));
+        let ask = |command| printed_within(command, "sh", Duration::from_millis(1_500));
+        let said = ask(script("cat; echo hello", "findstr x& echo hello& exit 0"));
+        assert_eq!(said.as_deref().map(str::trim_end), Ok("hello"));
+        let failed = script("echo; echo why >&2; exit 1", "echo.& echo why>&2& exit 1");
+        assert_eq!(ask(failed), Err("why".to_owned()));
         let began = Instant::now();
         // What it started has its output too.
-        let hangs = ask("sleep 60; sleep 60");
-        assert_eq!(hangs, Err("sh did not answer.".to_owned()));
+        assert_eq!(ask(hangs()), Err("sh did not answer.".to_owned()));
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
@@ -731,15 +740,12 @@ mod tests {
     }
 
     /// One that does not care that its input ended, and has started another.
-    #[cfg(unix)]
     #[test]
     fn one_that_hangs_is_killed_as_its_pipe_goes_or_at_once() {
         for at_once in [false, true] {
             let (says, heard) = channel();
-            let mut command = Command::new("sh");
-            command.args(["-c", "echo '{\"type\":\"ready\"}'; sleep 60; sleep 60"]);
             let says = Box::new(move |frame| drop(says.send(frame)));
-            let pipe = open(command, "sh", Ends::Soon, says).unwrap();
+            let pipe = open(hangs(), "sh", Ends::Soon, says).unwrap();
             let soon = LEAVES + Duration::from_secs(2);
             assert!(matches!(heard.recv_timeout(soon), Ok(Frame::Said(_))));
             if at_once {

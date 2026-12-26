@@ -71,10 +71,13 @@ pub(super) fn settings(name: &str, contents: &str) -> Result<String, String> {
     ))
 }
 
-/// The same where the system has no such files.
+/// The same where the system has no such files. Others have a place of their own
+/// there too: what a process reads again is what it was started with.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn settings(name: &str, contents: &str) -> Result<String, String> {
-    keep(name, contents)
+    use sha2::{Digest, Sha256};
+    let mark = crate::format::in_digits(&Sha256::digest(contents)[..8]);
+    keep(&format!("{mark}-{name}"), contents)
 }
 
 #[cfg(target_os = "linux")]
@@ -108,10 +111,16 @@ fn put(folder: &Path, name: &str, contents: &str, mode: u32) -> Result<String, S
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let next = folder.join(format!("{name}.{}.{count}", std::process::id()));
-        make_private(folder)
+        let put = make_private(folder)
             .and_then(|()| private_file(&next, contents, mode))
-            .and_then(|()| fs::rename(&next, &at))
-            .map_err(unwritten)?;
+            .and_then(|()| fs::rename(&next, &at));
+        if let Err(error) = put {
+            // Windows may refuse the second of two that keep the same.
+            let _ = fs::remove_file(&next);
+            if !is_kept() {
+                return Err(unwritten(error));
+            }
+        }
     }
     Ok(at.to_string_lossy().into_owned())
 }
@@ -185,13 +194,15 @@ fn private_file(at: &Path, contents: &str, _: u32) -> io::Result<()> {
     fs::write(at, contents)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
     use crate::testing::Folder;
 
+    #[cfg(unix)]
     #[test]
     fn what_is_where_nothing_is_to_be_goes() {
         let folder = Folder::new("nowhere", &[(".omp/extensions/x.ts", ""), ("a", "")]);
@@ -217,6 +228,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&at).unwrap(), "one: 1");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_can_be_renewed_by_the_app_and_written_by_nobody() {
         let folder = Folder::new("own-kept", &[("a.js", "old")]);
@@ -233,6 +245,32 @@ mod tests {
         }
     }
 
+    /// Where the system has no files that nobody can write in.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn settings_of_one_process_are_not_written_over_for_another() {
+        let [one, other] = ["one: 1", "one: 2"].map(|of| settings("b.yml", of).unwrap());
+        assert_ne!(one, other);
+        assert_eq!(fs::read_to_string(&one).unwrap(), "one: 1");
+        assert!(one.ends_with("b.yml"));
+    }
+
+    #[test]
+    fn a_file_that_many_keep_at_once_is_there_for_all() {
+        let folder = Folder::new("own-same", &[("a", "")]);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for turn in 0..60 {
+                        put(&folder, &format!("{turn}.js"), "same", LOCKED).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(&*folder).unwrap().count(), 61);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_file_is_written_by_many_at_once() {
         let folder = Folder::new("own-many", &[("a", "")]);

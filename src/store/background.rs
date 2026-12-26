@@ -10,7 +10,7 @@ use nsh_core::element::desktop::{on_app_quit, on_reopen, set_quit_mode};
 use nsh_core::prelude::*;
 
 use super::Store;
-use crate::awake::Awake;
+use crate::awake::{self, Awake};
 use crate::model::Message;
 use crate::model::background::{self, Message as BackgroundMessage};
 
@@ -77,7 +77,11 @@ impl Store {
                     match held {
                         // The agent may be done by now.
                         Ok(held) => of.held = of.wanted.then_some(held),
-                        Err(error) => log::warn!("618code: the computer may sleep: {error}"),
+                        Err(error) if awake::CAN => {
+                            log::warn!("618code: the computer may sleep: {error}");
+                        }
+                        // OMP sees to it by itself there.
+                        Err(_) => {}
                     }
                 });
             });

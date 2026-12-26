@@ -19,7 +19,7 @@ use crate::omp::{own, sound};
 
 /// Whose voice she has, of those OMP has on this computer.
 const VOICE: &str = "delia";
-/// `omp say` reads what it is to say from a file, not from its input.
+/// `omp say` reads what it is to say from a file. Unix has one that is its input.
 const INPUT: &str = "/dev/stdin";
 /// The least letters of what is made first: it has to last until the rest
 /// is there.
@@ -56,9 +56,9 @@ struct Part {
     /// Its sound, or why there is none, once that is known.
     made: Option<Result<Vec<u8>, String>>,
     /// What makes that, which ends as this is dropped; and only then the
-    /// file goes that it writes.
+    /// files go that it reads and writes.
     _makes: Box<dyn Any>,
-    _file: Scratch,
+    _files: Vec<Scratch>,
 }
 
 /// A file that is gone as this is dropped.
@@ -137,12 +137,21 @@ fn make(
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     // Another copy of the app may speak too.
-    let name = format!("say-{}-{number}.wav", std::process::id());
-    let file = Scratch(own::file(&name)?);
-    let (at, out) = (file.0.clone(), file.0.to_string_lossy().into_owned());
+    let name = format!("say-{}-{number}", std::process::id());
+    let at = own::file(&format!("{name}.wav"))?;
+    let out = at.to_string_lossy().into_owned();
+    let mut files = vec![Scratch(at.clone())];
+    let words = if cfg!(unix) {
+        INPUT.to_owned()
+    } else {
+        let words = own::file(&format!("{name}.txt"))?;
+        fs::write(&words, what).map_err(|error| error.to_string())?;
+        files.push(Scratch(words.clone()));
+        words.to_string_lossy().into_owned()
+    };
     let heard = heard.clone();
     let makes = programs.begin(
-        &["say", "--file", INPUT, "--out", &out, "--voice", VOICE],
+        &["say", "--file", &words, "--out", &out, "--voice", VOICE],
         what,
         Box::new(move |how| {
             let samples = how.and_then(|()| {
@@ -157,7 +166,7 @@ fn make(
         number,
         made: None,
         _makes: makes,
-        _file: file,
+        _files: files,
     })
 }
 

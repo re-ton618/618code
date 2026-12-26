@@ -67,7 +67,13 @@ pub(crate) static PROGRAM: Program = Program {
     name: "Pi",
     file: "pi",
     named_by: "PI_BIN",
-    homes: &[".local/bin/pi", ".pi/agent/bin/pi", ".bun/bin/pi"],
+    homes: &[
+        ".local/bin/pi",
+        ".pi/agent/bin/pi",
+        ".bun/bin/pi",
+        // Where npm puts what it installs for all of Windows.
+        "AppData/Roaming/npm/pi",
+    ],
     sessions: sessions::folder,
     // Over RPC it passes over all that a project brings, unless the user said
     // otherwise in Pi itself (1.10.0).
