@@ -160,7 +160,7 @@ fn rows(here: Here, thread: ThreadId) -> View {
             rows.child(row("Copy the last answer", copy))
         })
         .child(menu::thread_rows(here, thread))
-        .child(setup::rows(thread))
+        .child(setup::of_begun(thread))
         .child(limit::of_thread(thread))
         .child(told("Context", context))
         .child(told("Cost", cost))

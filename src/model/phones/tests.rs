@@ -732,10 +732,15 @@ fn a_setup_changes_what_differs_and_never_the_agent_of_a_thread_that_began() {
         permission: Permission::Full,
         ..setup()
     };
-    let (came, _) = pair.acts(set(other));
+    let (came, _) = pair.acts(set(other.clone()));
     assert!(came.unwrap_err().contains("stays with it"));
     pair.tells();
     assert_eq!(pair.phone.thread(FLAKY).unwrap().setup, wanted);
+    // No agent has the conversation of one whose first message was not taken.
+    pair.model.threads.get_mut(&FLAKY).unwrap().session = None;
+    pair.done(set(other.clone()));
+    pair.tells();
+    assert_eq!(pair.phone.thread(FLAKY).unwrap().setup, other);
 }
 
 #[test]

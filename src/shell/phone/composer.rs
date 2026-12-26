@@ -53,7 +53,7 @@ pub(super) fn composer(thread: ThreadId) -> View {
             untracked(|| match commanded.replace(None) {
                 Some(Choice::Model) => sheet.open("Model", move || setup::models(thread)),
                 Some(Choice::Effort) => sheet.open("Effort", move || setup::efforts(thread)),
-                None => sheet.open("What it runs with", move || setup::rows(thread)),
+                None => sheet.open("What it runs with", move || setup::of_begun(thread)),
             });
         }
     });

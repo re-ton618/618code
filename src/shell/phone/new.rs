@@ -30,6 +30,7 @@ pub(super) fn page(thread: ThreadId) -> View {
                 .min_h(px(0.0))
                 .keyboard_taps(KeyboardTaps::Handled)
                 .child(folder(thread))
+                .child(setup::profile(thread))
                 .child(setup::rows(thread)),
         )
         .child(composer::composer(thread))
