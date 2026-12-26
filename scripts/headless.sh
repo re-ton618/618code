@@ -27,11 +27,12 @@
 #
 # Needs sway, grim, xkbcli and python3. Several may run at once, each with a RUN of its
 # own: RUN=chat scripts/headless.sh start.
+# BINARY=/path runs that binary, such as a packaged one, and builds none.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="${TMPDIR:-/tmp}/618code-headless-${RUN:-main}"
-binary="$root/target/${PROFILE:-debug}/618code"
+binary=${BINARY:-$root/target/${PROFILE:-debug}/618code}
 
 session() { # shellcheck disable=SC1091
   source "$dir/session"
@@ -59,7 +60,7 @@ start() { # LOG: the app, in a process group of its own
   export OMP_BIN PI_BIN
   WAYLAND_DISPLAY=$WAYLAND_DISPLAY SWAYSOCK=$SWAYSOCK GDK_BACKEND=wayland \
     XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" \
-    XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state" DISPLAY= \
+    XDG_CACHE_HOME="$dir/cache" XDG_STATE_HOME="$dir/state" DISPLAY='' \
     GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS="${BUS:-unix:path=/nonexistent}" \
     exec setsid "$binary" >"$1" 2>&1
 }
@@ -81,7 +82,7 @@ end() { # the process group of a pid file, waited for: an app saves as it goes
 case "${1:-}" in
   start)
     size=${2:-1280x800}
-    (cd "$root" && cargo build ${PROFILE:+--profile "$PROFILE"})
+    [ -n "${BINARY:-}" ] || (cd "$root" && cargo build ${PROFILE:+--profile "$PROFILE"})
     end app; end input; end sway
     rm -rf "$dir"
     mkdir -p "$dir"/{config,data,cache,state}
@@ -94,7 +95,7 @@ seat * hide_cursor 0
 exec sh -c 'printf "WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n" "\$WAYLAND_DISPLAY" "\$SWAYSOCK" >$dir/session'
 CONF
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-      WAYLAND_DISPLAY= DISPLAY= setsid sway -c "$dir/sway.conf" >"$dir/sway.log" 2>&1 &
+      WAYLAND_DISPLAY='' DISPLAY='' setsid sway -c "$dir/sway.conf" >"$dir/sway.log" 2>&1 &
     echo $! >"$dir/sway.pid"
     for _ in $(seq 50); do [ -s "$dir/session" ] && break; sleep 0.1; done
     session
@@ -125,5 +126,5 @@ CONF
     sleep 0.8
     ;;
   msg) session; shift; swaymsg -s "$SWAYSOCK" -- "$@" ;;
-  *) sed -n '2,28p' "$0"; exit 2 ;;
+  *) sed -n '2,30p' "$0"; exit 2 ;;
 esac
