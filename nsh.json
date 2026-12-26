@@ -20,6 +20,7 @@
   "schemes": [
     "code618"
   ],
+  "singleInstance": true,
   "updater": {
     "github": "re-ton618/618code",
     "publicKey": "DcWGGOnGK4ObRm9E0DnMvuckY4eI9Bt/gU4xea003qk="
@@ -54,8 +55,8 @@
         "name": "618code",
         "subtitle": "Drives several coding agents at once",
         "shortDescription": "Drives several coding agents at once.",
-        "description": "618code drives several coding agents at once, each in a tab that tiles and tears off. The agents are OMP's, which has to be installed: they work in the folders you add, with your OMP accounts and settings.",
-        "keywords": "agents,coding,omp"
+        "description": "618code drives several coding agents at once, each in a tab that tiles and tears off. The agents are OMP's and Pi's, one of which has to be installed: they work in the folders you add, with the accounts and settings you gave them.",
+        "keywords": "agents,coding,omp,pi"
       }
     },
     "linux": {
