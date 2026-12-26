@@ -68,6 +68,8 @@ pub(crate) enum Icon {
     More,
     /// A phone, held upright.
     Phone,
+    /// Down into a tray: a newer version of the app.
+    Update,
     /// A shield with a question mark in it.
     AskFirst,
     /// A lock that is open.
@@ -134,6 +136,7 @@ impl Icon {
                 r#"<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" fill="currentColor" stroke="none"/>"#
             }
             Self::Phone => r#"<path d="M6 2h12v20H6zM11 18h2"/>"#,
+            Self::Update => r#"<path d="M12 3v12M6 9l6 6 6-6M4 21h16"/>"#,
             Self::AskFirst => {
                 r#"<path d="M12 2 3 5v7c0 5 4 8.500 9 10 5-1.500 9-5 9-10V5z"/><path d="M9.500 9a2.500 2.500 0 1 1 3.500 2.300c-.7.400-1 .9-1 1.900M12 16.700v.01" stroke-width="1.700"/>"#
             }

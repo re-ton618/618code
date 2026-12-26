@@ -40,6 +40,7 @@ mod search;
 mod skills;
 mod terminals;
 mod titles;
+mod updates;
 mod usage;
 mod voice;
 mod voice_engines;
@@ -164,6 +165,8 @@ pub(crate) struct Store {
     keeps_in_touch: Signal<bool>,
     /// The line to the phones, on the computer.
     phones: Stored<Option<phones::Phones>>,
+    /// The newer release of the app that was found.
+    offer: Stored<updates::Offer>,
     /// The root's owner, which the store was made under: what its effects
     /// start lives as long as it does.
     owner: Owner,
@@ -318,6 +321,7 @@ impl Store {
             reached_by: stored(computer::Reached::default()),
             keeps_in_touch: signal(false),
             phones: stored(None),
+            offer: stored(updates::Offer::default()),
             owner: Owner::current(),
         };
         store.run_news(told);
@@ -335,6 +339,7 @@ impl Store {
             store.look_at_terminals();
             store.end_snoozes();
             store.renew_code();
+            store.renew_release();
         });
         spawn(store.hear(hears));
         spawn(store.hear_branches(hears_branches));
@@ -623,6 +628,7 @@ impl Store {
                 Effect::Computer(order) => self.order_computer(order),
                 Effect::Phones(order) => self.order_phones(order),
                 Effect::SavePhones => self.save_soon(|unsaved| unsaved.phones = true),
+                Effect::Updates(order) => self.order_update(order),
             }
         }
     }

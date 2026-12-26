@@ -75,6 +75,7 @@ pub(crate) mod threads;
 mod trust;
 pub(crate) mod turns;
 pub(crate) mod unkept;
+pub(crate) mod updates;
 pub(crate) mod usage;
 pub(crate) mod voice;
 pub(crate) mod windows;
@@ -132,6 +133,7 @@ pub(crate) struct Model {
     pub(crate) news: news::State,
     pub(crate) unkept: unkept::State,
     pub(crate) phones: phones::State,
+    pub(crate) updates: updates::State,
     /// On a phone, whose copy this is; none on the computer.
     pub(crate) computer: Option<computer::State>,
 }
@@ -185,6 +187,7 @@ pub(crate) enum Message {
     Phones(phones::Message),
     Computer(computer::Message),
     Pictures(pictures::Message),
+    Updates(updates::Message),
 }
 
 /// What an update asks the store to do.
@@ -298,6 +301,8 @@ pub(crate) enum Effect {
     Phones(phones::Order),
     /// Keeps which phones are paired.
     SavePhones,
+    /// Looks for a newer release of the app, or has it come.
+    Updates(updates::Order),
 }
 
 /// Who is to hear of an update.
@@ -382,6 +387,7 @@ pub(crate) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::Computer(message) => computer::update(model, now, message),
         Message::Phones(message) => phones::update(model, now, message),
         Message::Pictures(message) => pictures::update(model, message),
+        Message::Updates(message) => updates::update(model, now, message),
     };
     // What the computer minds, a phone is told of.
     let is_computer = model.computer.is_none();
@@ -481,6 +487,7 @@ impl Model {
             news: news::State::default(),
             unkept: unkept::State::default(),
             phones: phones::State::default(),
+            updates: updates::State::default(),
             computer: None,
         };
         model.look_at_focused();

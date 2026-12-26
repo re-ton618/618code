@@ -77,6 +77,7 @@ impl Store {
             store.read_clock();
             store.end_snoozes();
             store.keep_copy(false);
+            store.renew_release();
         });
         on_app_quit(move || {
             store.keep_copy(true);

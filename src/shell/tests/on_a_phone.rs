@@ -34,7 +34,7 @@ pub(super) fn phone(tab: &str, fake: Arc<Fake>, change: fn(&mut Model)) -> Headl
     Headless::start(config(tab, fake, change)).unwrap()
 }
 
-fn config(tab: &str, fake: Arc<Fake>, change: fn(&mut Model)) -> EngineConfig {
+pub(super) fn config(tab: &str, fake: Arc<Fake>, change: fn(&mut Model)) -> EngineConfig {
     let storage = MemoryStorage::new([(LAYOUT_KEY.to_owned(), layout(tab))]);
     let mut config = config_of(testing::phone_root(fake, false, change), storage, None);
     config.viewport = SCREEN;

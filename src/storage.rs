@@ -24,7 +24,8 @@ use crate::model::keybinds::{Base, Keybinds, Preset, STEPS};
 use crate::model::saved::Work;
 use crate::model::settings::{
     Alerts, Capri, FIRST_VOLUME, Figures, InTouch, Phones, Profile, ProfileId, RunningSubagents,
-    Sending, Server, Settings, ToolDensity, Voice, WhenClosed, WhileWorking, next_profile,
+    Sending, Server, Settings, ToolDensity, Updates, Updating, Voice, WhenClosed, WhileWorking,
+    next_profile,
 };
 use crate::model::windows::SavedLayout;
 use crate::readable::{self, LeftOut, List, Readable};
@@ -80,10 +81,13 @@ struct SavedSettings {
     in_touch: InTouch,
     #[serde(deserialize_with = "readable::fields")]
     phones: SavedPhones,
+    #[serde(deserialize_with = "readable::fields")]
+    updates: SavedUpdates,
 }
 
 impl Readable for SavedSettings {}
 impl Readable for SavedPhones {}
+impl Readable for SavedUpdates {}
 impl Readable for SavedVoice {}
 impl Readable for SavedCapri {}
 impl Readable for SavedBar {}
@@ -173,6 +177,13 @@ impl From<&Phones> for SavedPhones {
             relay: phones.relay.to_string(),
         }
     }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedUpdates {
+    how: Updating,
+    ignored: String,
 }
 
 /// The phones that are paired. One that cannot be read is to be paired again.
@@ -289,6 +300,10 @@ pub(crate) fn load_settings() -> Settings {
             awake: saved.phones.awake,
             relay: saved.phones.relay.into(),
         },
+        updates: Updates {
+            how: saved.updates.how,
+            ignored: saved.updates.ignored.into(),
+        },
     }
 }
 
@@ -346,6 +361,10 @@ pub(crate) fn save_settings(settings: &Settings) -> Kept {
             bar: SavedBar { order, hidden },
             in_touch: settings.in_touch,
             phones: SavedPhones::from(&settings.phones),
+            updates: SavedUpdates {
+                how: settings.updates.how,
+                ignored: settings.updates.ignored.to_string(),
+            },
         },
     )
 }

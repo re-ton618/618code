@@ -37,6 +37,7 @@ mod terminals;
 mod testing;
 mod theme;
 mod ui;
+mod updates;
 mod words;
 
 use std::sync::Arc;

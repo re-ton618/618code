@@ -34,6 +34,7 @@ mod subagents;
 mod terminals;
 mod trust;
 mod turns;
+mod updates;
 mod usage;
 mod voice;
 mod voice_page;

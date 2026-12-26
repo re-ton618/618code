@@ -13,11 +13,12 @@ use super::rows::{does, note, opens, pick, section, tells, warning};
 use crate::model::chrome::{Category, Message as ChromeMessage};
 use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::phones;
-use crate::model::settings::{InTouch, Message as SettingsMessage, ToolDensity};
+use crate::model::settings::{InTouch, Message as SettingsMessage, ToolDensity, Updating};
+use crate::model::updates::{self, Answer, Message as UpdateMessage};
 use crate::model::{Message, Model};
 use crate::remote::link::Way;
 use crate::shell::settings::notifications::{Switch, alert};
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, release};
 use crate::theme::Id;
 use crate::{TITLE, format};
 
@@ -225,5 +226,53 @@ fn about() -> View {
         .child(when(
             move || !theirs.with(|of| of.is_empty()),
             move || tells("On the computer", theirs),
+        ))
+        .child(newer())
+}
+
+/// Whether there is a newer version of the app, which only the phone's system
+/// can put in its place.
+fn newer() -> View {
+    let here = here();
+    let Here { store, .. } = here;
+    let says = store.select(release::says);
+    let there = store.select(|model| updates::answers(model).contains(&Answer::Get));
+    let looks = store.select(|model| model.settings.updates.how != Updating::Never);
+    let answer = move |answer| move || release::answer(here, answer);
+    view()
+        .w_full()
+        .child(
+            when(there, move || {
+                view()
+                    .w_full()
+                    .child(note(move || says.get()))
+                    .child(does(
+                        || "Install it".into(),
+                        || theme().primary,
+                        answer(Answer::Get),
+                    ))
+                    .child(does(
+                        || "Ignore this version".into(),
+                        || theme().foreground,
+                        answer(Answer::Ignore),
+                    ))
+            })
+            .otherwise(move || {
+                opens("Look for a newer version", says, move || {
+                    store.dispatch(Message::Updates(UpdateMessage::Asked));
+                })
+            }),
+        )
+        .child(pick(
+            "Tell me of newer versions",
+            move || looks.get(),
+            move || {
+                let how = if looks.get_untracked() {
+                    Updating::Never
+                } else {
+                    Updating::ByItself
+                };
+                store.dispatch(Message::Settings(SettingsMessage::UpdatingChosen(how)));
+            },
         ))
 }

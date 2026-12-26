@@ -262,6 +262,17 @@ pub(in crate::shell) fn plain_prose(says: SharedString) -> View {
         )
 }
 
+/// Markdown that no agent wrote: what is new in a release of the app.
+pub(in crate::shell) fn news_prose(says: SharedString) -> TextViewElement {
+    provide_context(parts());
+    let read = links::reader(markdown::options());
+    text_view()
+        .document(move || read(says.clone()))
+        .options(markdown::options())
+        .on_link_press(links::follow())
+        .selectable(true)
+}
+
 /// `of` is the thread, and the entry the text is of.
 fn markdown(of: (ThreadId, EntryId), text: impl Fn() -> SharedString + 'static) -> TextViewElement {
     let read = links::reader(markdown::options());

@@ -257,6 +257,7 @@ impl Effect {
                 | Self::Quit
                 | Self::FocusFind(_)
                 | Self::RestFind(_)
+                | Self::Updates(_)
         )
     }
 }

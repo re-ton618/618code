@@ -279,6 +279,39 @@ impl InTouch {
     }
 }
 
+/// What becomes of a newer release of the app ([`super::updates`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Updates {
+    pub(crate) how: Updating,
+    /// The version the user does not want to be told of again.
+    pub(crate) ignored: SharedString,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Updating {
+    /// It comes, and takes the app's place as that quits. A phone is only told
+    /// of it.
+    #[default]
+    ByItself,
+    /// The user is told, and has it come.
+    Asks,
+    /// It is not looked for.
+    Never,
+}
+
+impl Updating {
+    pub(crate) const ALL: [Self; 3] = [Self::ByItself, Self::Asks, Self::Never];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::ByItself => "By itself",
+            Self::Asks => "Ask first",
+            Self::Never => "Never",
+        }
+    }
+}
+
 /// The language of [`Voice`] that is found out.
 pub(crate) const ANY_LANGUAGE: &str = "auto";
 
@@ -432,6 +465,7 @@ pub(crate) struct Settings {
     /// A phone's alone.
     pub(crate) in_touch: InTouch,
     pub(crate) phones: Phones,
+    pub(crate) updates: Updates,
 }
 
 impl Default for Settings {
@@ -466,6 +500,7 @@ impl Default for Settings {
             bar: Bar::default(),
             in_touch: InTouch::default(),
             phones: Phones::default(),
+            updates: Updates::default(),
         }
     }
 }
@@ -534,6 +569,7 @@ pub(crate) enum Message {
     PhonesAwakeChosen(bool),
     /// The relay at this address, or the public ones for none.
     PhonesRelayChosen(SharedString),
+    UpdatingChosen(Updating),
 }
 
 pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcome {
@@ -676,6 +712,12 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
         Message::PhonesRelayChosen(relay) => {
             settings.phones.relay = relay;
             vec![Effect::SaveSettings]
+        }
+        Message::UpdatingChosen(how) => {
+            settings.updates.how = how;
+            let mut effects = model.updating_chosen();
+            effects.push(Effect::SaveSettings);
+            effects
         }
     };
     effects.into()

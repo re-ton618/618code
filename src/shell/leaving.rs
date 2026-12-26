@@ -118,14 +118,18 @@ pub(super) fn cell(button: ButtonElement) -> ButtonElement {
     edged(button).focus_visible(|s| s.outline_offset(px(-1.0)))
 }
 
-/// What becomes of the agents.
-fn says(asks: Asks, at_work: usize) -> SharedString {
-    let agents = match at_work {
+/// How many agents are not done yet, if any.
+pub(super) fn not_done(at_work: usize) -> Option<String> {
+    match at_work {
         0 => None,
         1 => Some("1 agent is not done yet.".to_owned()),
         count => Some(format!("{count} agents are not done yet.")),
-    };
-    match (asks, agents) {
+    }
+}
+
+/// What becomes of the agents.
+fn says(asks: Asks, at_work: usize) -> SharedString {
+    match (asks, not_done(at_work)) {
         (Asks::Closing, None) => format!(
             "Agents and terminals go on in the background. The tray icon opens the window again, \
              and so does starting {TITLE}."

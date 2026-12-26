@@ -15,9 +15,10 @@ use super::{BAR_TEXT_MOST, CELL_HEIGHT, PADDING, SMALL_SIZE, bar};
 use crate::model::chrome::{self, Group, Message as ChromeMessage, Section};
 use crate::model::computer::{self, Line, Message as ComputerMessage};
 use crate::model::threads::Message as ThreadMessage;
+use crate::model::updates::{self, Answer};
 use crate::model::{Message, Model, ThreadId, WindowId, unkept};
 use crate::shell::sidebar::shelves;
-use crate::shell::{Here, here};
+use crate::shell::{Here, here, release};
 use crate::theme::{self as tokens, CHROME_BORDER_WIDTH};
 use crate::ui::{Icon, Tone, accent_button, caption, chrome_button, pressable};
 
@@ -60,6 +61,7 @@ pub(super) fn page(was: Stored<f32>) -> View {
         .min_h(px(0.0))
         .child(bar::everything())
         .child(trouble())
+        .child(newer())
         .child(
             scroll()
                 .element_ref(&list)
@@ -168,6 +170,62 @@ fn trouble() -> impl IntoElement {
                 )
                 .into_element(),
         }))
+    })
+}
+
+/// A newer version of the app, until the user has it or does not want it.
+fn newer() -> impl IntoElement {
+    let here = here();
+    let Here { store, .. } = here;
+    let there = store.select(|model| updates::told(model).is_some());
+    let waits = store.select(|model| updates::answers(model).contains(&Answer::Get));
+    let says = store.select(release::says);
+    let row = move || {
+        view()
+            .w_full()
+            .h(px(CELL_HEIGHT + CHROME_BORDER_WIDTH))
+            .flex_shrink_0()
+            .flex_row()
+            .bg(move || theme().card)
+            .border_b_1()
+            .border_color(move || theme().border)
+            .child(
+                pressable!(button().flex_1().min_w(px(0.0)).h_full(), background)
+                    .flex_row()
+                    .items_center()
+                    .gap(px(GAP))
+                    .px(px(PADDING))
+                    .accessibility_label(move || says.get())
+                    .on_press(move || release::answer(here, Answer::Get))
+                    .child(
+                        Icon::Update
+                            .view(ADD_ICON_SIZE)
+                            .text_color(move || theme().primary),
+                    )
+                    .child(
+                        text(move || says.get())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(SMALL_SIZE))
+                            .number_of_lines(1)
+                            .text_color(move || theme().primary),
+                    ),
+            )
+            .child(
+                chrome_button(
+                    Icon::Close,
+                    ADD_ICON_SIZE,
+                    "Ignore this version",
+                    Tone::Quiet,
+                    move || release::answer(here, Answer::Ignore),
+                )
+                .w(px(CELL_HEIGHT))
+                .border_l_1()
+                .border_color(move || theme().border),
+            )
+    };
+    when(there, move || {
+        when(waits, row).otherwise(move || note(move || says.get()).bg(move || theme().card))
     })
 }
 

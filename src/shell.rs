@@ -43,6 +43,7 @@ mod open_tab;
 mod parts;
 pub(crate) mod phone;
 mod picture;
+mod release;
 mod run_command;
 mod settings;
 mod sidebar;

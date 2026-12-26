@@ -31,7 +31,7 @@ mod turn;
 pub(super) use copy::{bar_text_cell, copier, copy_path_cell};
 pub(super) use entries::{spoken, users_words};
 pub(super) use passed_on::passed_on;
-pub(super) use prose::{code_line_height, code_text_size, plain_prose};
+pub(super) use prose::{code_line_height, code_text_size, news_prose, plain_prose};
 pub(super) use row::MONO;
 pub(super) use tools::{change_tint, sign, sign_color};
 pub(super) use turn::failed;

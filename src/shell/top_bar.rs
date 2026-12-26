@@ -1,9 +1,11 @@
 //! The window's title bar: the File menu, the thread sidebar's toggle and a
 //! new thread on the left, the search centered, the folder sidebar's toggle,
-//! the phones, Settings and the window buttons on the right.
+//! a newer release while there is one, the phones, Settings and the window
+//! buttons on the right.
 
 mod found;
 mod phone;
+mod release;
 mod search;
 
 use nsh_base::{button, theme};
@@ -88,6 +90,7 @@ pub(super) fn top_bar() -> impl IntoElement {
                 .border_l_1()
                 .border_color(border),
         )
+        .child(release::cell())
         .child(phone::cell(phones))
         .child(
             chrome_button(
