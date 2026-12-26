@@ -876,6 +876,8 @@ impl Folder {
     pub(crate) fn git(&self, args: &[&str]) {
         let done = Command::new("git")
             .current_dir(&self.0)
+            // Some systems have Git LFS set up for everybody.
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["-c", "user.name=a", "-c", "user.email=a@b"])
             .args(args)
             .output();

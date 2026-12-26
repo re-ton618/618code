@@ -338,6 +338,12 @@ fn a_file_that_is_called_as_an_option_is_none() {
     assert!(reads(&["diff", "--", STAYS_OUT]) == Reads::Repositories);
 }
 
+/// Where the user's settings are those at `config`, and the system has none.
+fn the_users(config: &Path) -> Env {
+    let env = Env::default().with("GIT_CONFIG_GLOBAL", config);
+    env.with("GIT_CONFIG_NOSYSTEM", "1")
+}
+
 #[test]
 fn an_extension_of_git_lfs_is_the_users_or_does_nothing() {
     let trap = Trap::new("extension");
@@ -364,7 +370,7 @@ fn an_extension_of_git_lfs_is_the_users_or_does_nothing() {
     folder.git(&["config", "some.thing", &line]);
     let named = format!("lfs.extension.named.clean={} .thing", ran("named"));
     folder.git(&["config", &named, "a"]);
-    let env = Env::default().with("GIT_CONFIG_GLOBAL", &config);
+    let env = the_users(&config);
     let look = |settings: &[(OsString, OsString)]| {
         touch(&folder.join("a.txt"));
         let args = ["diff", "HEAD", "--raw"];
@@ -402,7 +408,7 @@ fn a_filter_of_the_users_goes_on_and_no_repository_has_another_in_its_place() {
     set("filter.lfs.clean", "users");
     set("filter.other.clean", "users-other");
     folder.git(&["config", "filter.lfs.clean", &trap.command("own")]);
-    let env = Env::default().with("GIT_CONFIG_GLOBAL", &config);
+    let env = the_users(&config);
     for (unfiltered, runs) in [(false, &["users", "users-other"][..]), (true, &[])] {
         for name in ["a.txt", "b.txt"] {
             touch(&folder.join(name));
