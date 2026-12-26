@@ -125,6 +125,17 @@ fn bounds(app: &Headless, selector: &str) -> Bounds<Points> {
         .bounds
 }
 
+/// Has popups go where a screen much larger than the window has the room for
+/// them, as Linux does.
+fn on_a_large_screen(app: &Headless) {
+    let control = app.engine().control();
+    for view in app.screen().layout_nodes() {
+        if view.parent == nsh_core::ROOT_ID {
+            control.set_root_overlay_room(view.id, Some(size(px(4000.0), px(4000.0))));
+        }
+    }
+}
+
 /// The tab called `title`, dragged up and out of the window.
 fn tear_off(app: &mut Headless, title: &str) {
     let tab = format!("role:tab >> text:{title}");

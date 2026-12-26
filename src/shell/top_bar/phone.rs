@@ -49,7 +49,8 @@ pub(super) fn cell(popup: Popup) -> impl IntoElement {
         .w(px(BAR_CELL_WIDTH))
         .border_l_1()
         .border_color(move || theme().border)
-        .tooltip(hint(says))
+        // It would be over the code.
+        .tooltip(dynamic(move || (!popup.is_open()).then(|| hint(says))))
         .style_when(
             move || popup.is_open(),
             |s| s.bg(move || theme().background),

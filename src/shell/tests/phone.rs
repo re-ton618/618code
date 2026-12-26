@@ -77,6 +77,21 @@ fn without_a_phone_the_panel_shows_a_code_at_once_which_is_worth_nothing_once_it
 }
 
 #[test]
+fn the_panel_is_in_the_window_where_the_screen_has_room_over_it() {
+    let mut app = started(State {
+        code: code("618code:one"),
+        ..State::default()
+    });
+    on_a_large_screen(&app);
+    app.press("label:Pair a phone").unwrap();
+    app.wait_for("label:The code to scan").unwrap();
+    let cell = bounds(&app, "label:Pair a phone");
+    let code = bounds(&app, "label:The code to scan");
+    assert!(code.origin.y >= cell.bottom(), "{code:?} under {cell:?}");
+    assert!(code.bottom() <= WINDOW.height && code.right() <= WINDOW.width);
+}
+
+#[test]
 fn a_phone_that_came_in_is_told_for_a_moment() {
     let mut app = started(State {
         code: Shown::Taken("Galaxy S25".into()),

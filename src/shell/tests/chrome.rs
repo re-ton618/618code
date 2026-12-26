@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
 use serde_json::json;
 
-use super::{bounds, count, fresh, gone, seconds, start, start_on};
+use super::{bounds, count, fresh, gone, on_a_large_screen, seconds, start, start_on};
 use crate::storage::SETTINGS_KEY;
 use crate::testing::Fake;
 
@@ -196,6 +196,26 @@ fn a_popup_of_the_bar_ends_with_it_and_scrolls_where_the_window_is_low() {
         assert!(over <= bar(&app).origin.y.0, "{width}: {last:?}");
         app.press_key("escape").unwrap();
         gone(&mut app, "text:Limit 0");
+    }
+}
+
+#[test]
+fn a_popup_goes_by_its_window_where_the_screen_has_more_room() {
+    let mut app = fresh();
+    on_a_large_screen(&app);
+    let folder = "label:Collapse fieldnotes";
+    for (height, under) in [(1000.0, true), (680.0, false)] {
+        app.set_viewport(size(px(1280.0), px(height))).unwrap();
+        seconds(&mut app, 1);
+        app.right_click(folder).unwrap();
+        app.press("text:Run command\u{2026}").unwrap();
+        app.wait_for("label:Run command").unwrap();
+        let (folder, field) = (bounds(&app, folder), bounds(&app, "label:Run command"));
+        let is_under = field.origin.y > folder.origin.y;
+        assert_eq!(is_under, under, "{height}: {field:?} at {folder:?}");
+        assert!(field.bottom() < px(height), "{height}: {field:?}");
+        app.press_key("escape").unwrap();
+        gone(&mut app, "label:Run command");
     }
 }
 
