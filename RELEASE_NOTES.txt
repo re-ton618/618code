@@ -30,6 +30,6 @@ It needs OMP (https://omp.sh) or Pi (https://pi.dev) on your computer. They do t
 
 ## Good to know
 
-- 618code looks for a newer version by itself and tells you of it
+- 618code updates itself: a newer version is downloaded while you work and is there the next time the app starts. Settings, About has it ask first or not look at all. The phone app tells you of a newer version, and installs it when you say so
 - The Windows app is not code-signed, so SmartScreen warns when you first run it
 - There is no release for macOS or iOS

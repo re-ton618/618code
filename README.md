@@ -51,7 +51,9 @@ Android 8 or newer, 64-bit ARM. Open `618code-*-android-aarch64.apk` on the phon
 
 ### Updates
 
-The app looks for a newer version by itself. An update has to be signed with this project's key to be installed. A `.deb` or `.rpm` is not replaced by the app: install the new one as you did the first.
+The app updates itself. It looks for a newer version every hour, downloads it while you work, and is that version the next time it starts, or at once with **Restart now**. In Settings, About you can have it ask first, or not look at all. The Android app tells you of a newer version and installs it when you say so. An update has to be signed with this project's key to be installed.
+
+A `.deb` or `.rpm` is not replaced by the app, which only tells you of a newer version: install that as you did the first.
 
 ## Pair a phone
 
