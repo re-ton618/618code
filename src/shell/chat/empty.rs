@@ -113,12 +113,7 @@ pub(super) fn empty(thread: ThreadId) -> impl IntoElement {
                     .flex_row()
                     .border_b_1()
                     .border_color(move || theme().border)
-                    .child(
-                        warning_strip(why)
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .justify_center(),
-                    )
+                    .child(warning_strip(why).flex_1().min_w(px(0.0)).justify_center())
                     .child(edged(accent_button("Look again", again)).h(px(ROW_HEIGHT)))
                     .into_element()
             }))
