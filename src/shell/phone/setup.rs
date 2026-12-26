@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 use super::menu::{self, choice, choice_with, row};
 use super::rows::{field, note, opens, warning};
 use super::{CELL_HEIGHT, TEXT_SIZE};
-use crate::agent::Agent;
+use crate::agent::{Agent, Offered};
 use crate::model::catalog::{self, Asked};
 use crate::model::settings::ProfileId;
 use crate::model::threads::{self, Message as ThreadMessage};
@@ -243,11 +243,13 @@ fn of_agent(thread: ThreadId, agent: Agent) -> View {
     }))
 }
 
-/// Those there are, which typing narrows. The chosen one comes first.
+/// Those there are, which typing narrows. The chosen one comes first. The
+/// computer may tell of others while they show.
 fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
     let Here { store, .. } = here;
     let typed = signal(String::new());
-    let count = store.peek(|model| model.offers.of(agent).catalog.models.len());
+    let models = store.select(move |model| model.offers.of(agent).catalog.models.clone());
+    let many = computed(move || models.with(|models| models.len() >= SEARCHED_FROM));
     let field = move || {
         field("Search models")
             .placeholder("Search models")
@@ -258,9 +260,10 @@ fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
             .border_color(move || theme().border)
     };
     view()
-        .when(count >= SEARCHED_FROM, |list| list.child(field()))
+        .w_full()
+        .child(when(many, field))
         .child(dynamic(move || {
-            let typed = typed.get();
+            let (models, typed) = (models.get(), typed.get());
             untracked(|| {
                 // A selector of another agent's means nothing to this one.
                 let chosen = store.peek(|model| {
@@ -268,7 +271,7 @@ fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
                     (setup.agent == agent).then(|| setup.model.clone())
                 });
                 let (is_own, chosen) = (chosen.is_some(), chosen.unwrap_or_default());
-                let (found, more) = store.peek(|model| found(model, agent, &chosen, &typed));
+                let (found, more) = found(&models, &chosen, &typed);
                 view()
                     .w_full()
                     .when(found.is_empty(), |list| {
@@ -296,13 +299,11 @@ fn told(here: Here, thread: ThreadId, agent: Agent) -> View {
 /// The first of the models that have every word of what is `typed`, each with
 /// its selector, its name and whose it is, and how many more do.
 fn found(
-    model: &Model,
-    agent: Agent,
+    models: &[Offered],
     chosen: &str,
     typed: &str,
 ) -> (Vec<(SharedString, SharedString, SharedString)>, usize) {
     let typed = typed.to_lowercase();
-    let models = &model.offers.of(agent).catalog.models;
     let mut found: Vec<_> = models
         .iter()
         .filter(|of| {

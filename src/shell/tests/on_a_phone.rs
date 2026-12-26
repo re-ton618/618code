@@ -272,10 +272,8 @@ fn the_models_show_as_the_computer_tells_them() {
         json!({ "told": true, "models": many.collect::<Vec<_>>() }),
     );
     fake.computer_tells(Event::Told(told));
-    app.press("label:Close").unwrap();
-    app.wait_for_gone("label:Acme One", super::SOON).unwrap();
-    app.press("label:Model").unwrap();
-    app.press("label:/^Model: /").unwrap();
+    // The list that is open has them, too.
+    app.wait_for("label:Acme 9").unwrap();
     app.type_text("label:Search models", "nobody's").unwrap();
     app.wait_for("text:No models found.").unwrap();
 }
