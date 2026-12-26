@@ -194,11 +194,14 @@ impl Store {
     }
 
     /// The system tells of no process while the shell of a run is at a
-    /// command of its own, such as a loop: the shell does.
+    /// command of its own, such as a loop: the shell does. Windows tells of none
+    /// at all.
     pub(super) fn see_command(&self, id: TerminalId, foreground: &mut Foreground) {
         let at_one = self.terminals.with(|terminals| {
             let held = terminals.held.get(&id);
-            held.is_some_and(|held| held.run.is_some() && held.screen.borrow().is_in_command())
+            held.is_some_and(|held| {
+                (held.run.is_some() || cfg!(windows)) && held.screen.borrow().is_in_command()
+            })
         });
         if at_one && *foreground == Foreground::Shell {
             *foreground = Foreground::Program(None);

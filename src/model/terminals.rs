@@ -252,8 +252,6 @@ impl Terminal {
             Foreground::Program(None) => "A program".into(),
             Foreground::Behind(Some(line)) => format!("{line} &").into(),
             Foreground::Behind(None) => "A program &".into(),
-            // Windows does not tell what runs, but consoles are titled by it.
-            Foreground::Shell if cfg!(windows) && !self.title.is_empty() => self.title.clone(),
             Foreground::Shell => shell,
         }
     }

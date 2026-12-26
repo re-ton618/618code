@@ -9,6 +9,7 @@
 //! one does that writes to a slow terminal. What a screen makes of it is in
 //! [`screen`].
 
+mod powershell;
 mod rewrap;
 pub(crate) mod screen;
 mod sessions;
@@ -137,7 +138,7 @@ pub(crate) trait Shell: Send + Sync {
 }
 
 /// What has a terminal. A program is told of by its command line, where the
-/// system has it; Windows does not even tell that there is one.
+/// system has it; on Windows only the shell tells that there is one.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum Foreground {
@@ -257,6 +258,9 @@ enum Tell {
     Resize(TerminalSize),
 }
 
+/// The app's end of a terminal; none once that is closed, as Windows ends one.
+type Master = Mutex<Option<Box<dyn MasterPty + Send>>>;
+
 struct Started {
     name: String,
     /// The process of the shell, which its session is named by.
@@ -266,8 +270,7 @@ struct Started {
     jobs: Mutex<sessions::Jobs>,
     #[cfg(not(unix))]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
-    #[cfg(unix)]
-    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    master: Arc<Master>,
     tells: Mutex<Sender<Tell>>,
 }
 
@@ -289,7 +292,7 @@ impl Started {
         #[cfg(not(unix))]
         let killer = Mutex::new(child.clone_killer());
 
-        let master = Arc::new(Mutex::new(pair.master));
+        let master = Arc::new(Mutex::new(Some(pair.master)));
         let (tells, told) = channel();
         let for_writer = master.clone();
         thread::spawn(move || write(writer, &for_writer, &told));
@@ -313,10 +316,14 @@ impl Started {
             jobs: Mutex::default(),
             #[cfg(not(unix))]
             killer,
-            #[cfg(unix)]
             master,
             tells: Mutex::new(tells),
         })
+    }
+
+    #[cfg(unix)]
+    fn leader_in_front(&self) -> Option<i32> {
+        locked(&self.master).as_ref()?.process_group_leader()
     }
 
     fn tell(&self, tell: Tell) {
@@ -340,7 +347,7 @@ impl Shell for Started {
 
     #[cfg(unix)]
     fn foreground(&self, behind: bool) -> Option<Foreground> {
-        let leader = locked(&self.master).process_group_leader();
+        let leader = self.leader_in_front();
         let leader = leader.and_then(|leader| u32::try_from(leader).ok());
         match leader {
             Some(leader) if Some(leader) != self.process => {
@@ -364,7 +371,7 @@ impl Shell for Started {
         let all = |shell| locked(&self.jobs).all(shell);
         let mut jobs = self.process.map(all).unwrap_or_default();
         if !in_front {
-            let front = locked(&self.master).process_group_leader();
+            let front = self.leader_in_front();
             jobs.retain(|&job| i32::try_from(job).ok() != front);
         }
         jobs
@@ -386,7 +393,7 @@ impl Shell for Started {
         Vec::new()
     }
 
-    /// Windows does not tell.
+    /// Windows does not tell: only the shell may, by its marks.
     #[cfg(not(unix))]
     fn foreground(&self, _: bool) -> Option<Foreground> {
         Some(Foreground::Shell)
@@ -399,9 +406,10 @@ impl Shell for Started {
         }
     }
 
-    /// What is in its console ends with that, as this is dropped.
+    /// What is in a console ends with that. It waits for it.
     #[cfg(not(unix))]
     fn end(&self) {
+        drop(locked(&self.master).take());
         if let Err(error) = locked(&self.killer).kill() {
             log::debug!("618code: a shell is not ended: {error}");
         }
@@ -453,7 +461,10 @@ fn shell(folder: &str, run: bool) -> (CommandBuilder, String) {
     let name = Path::new(&path)
         .file_stem()
         .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-    if run && let Some(args) = tells_when_ready(&name, &path) {
+    // One of Windows always does: what runs in it nobody else tells.
+    if (run || cfg!(windows))
+        && let Some(args) = tells_when_ready(&name, &path)
+    {
         command = CommandBuilder::new(&path);
         command.args(args);
     }
@@ -474,7 +485,7 @@ fn shell(folder: &str, run: bool) -> (CommandBuilder, String) {
 
 /// Whether a shell of this name tells of its prompts.
 pub(crate) fn tells_of_prompts(name: &str) -> bool {
-    matches!(name, "bash" | "zsh" | "fish")
+    matches!(name, "bash" | "zsh" | "fish" | "pwsh" | "powershell")
 }
 
 /// What a shell is started with to tell when its files are done: before that,
@@ -496,6 +507,7 @@ fn tells_when_ready(name: &str, path: &str) -> Option<Vec<String>> {
         }
         "fish" if cfg!(target_vendor = "apple") => vec!["-l", "-C", FISH_READY],
         "fish" => vec!["-C", FISH_READY],
+        "pwsh" | "powershell" => vec!["-NoLogo", "-NoExit", "-Command", powershell::READY],
         _ => return None,
     };
     Some(args.into_iter().map(str::to_owned).collect())
@@ -508,11 +520,7 @@ fn read(mut reader: Box<dyn Read + Send>, output: &Output) {
     }
 }
 
-fn write(
-    mut writer: Box<dyn Write + Send>,
-    master: &Mutex<Box<dyn MasterPty + Send>>,
-    told: &Receiver<Tell>,
-) {
+fn write(mut writer: Box<dyn Write + Send>, master: &Master, told: &Receiver<Tell>) {
     for tell in told {
         match tell {
             Tell::Write(bytes) => {
@@ -521,7 +529,9 @@ fn write(
                 }
             }
             Tell::Resize(size) => {
-                if let Err(error) = locked(master).resize(pty_size(size)) {
+                if let Some(master) = &*locked(master)
+                    && let Err(error) = master.resize(pty_size(size))
+                {
                     log::debug!("618code: a terminal is not resized: {error}");
                 }
             }

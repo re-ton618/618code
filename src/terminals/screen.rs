@@ -392,11 +392,15 @@ fn sequence(bytes: &[u8]) -> Sequence {
                 [b'A', ..] => Sequence::Prompt,
                 [b'C', ..] => Sequence::Began,
                 [b'D', b';', ..] => {
-                    let from = 2 + MARKS.len() + 2;
-                    match number(from) {
-                        (_, end) if end == bytes.len() => Sequence::Begun,
-                        (code, _) => Sequence::Ended(code.unwrap_or_default() as i32),
+                    // A program of Windows that broke down ends with one below 0.
+                    let code = &bytes[2 + MARKS.len() + 2..];
+                    let is_of_it = |byte: &&u8| byte.is_ascii_digit() || **byte == b'-';
+                    let end = code.iter().take_while(is_of_it).count();
+                    if end == code.len() {
+                        return Sequence::Begun;
                     }
+                    let code = str::from_utf8(&code[..end]).ok();
+                    Sequence::Ended(code.and_then(|code| code.parse().ok()).unwrap_or(0))
                 }
                 [b'D', ..] => Sequence::Ended(0),
                 _ => Sequence::Other,
@@ -542,6 +546,10 @@ mod tests {
                 (line(screen, 0), line(screen, 1)),
                 ("$ no".into(), "$ $".into())
             );
+        });
+        // One of Windows that broke down.
+        in_pieces("\x1b]133;C\x07\x1b]133;D;-1073741819\x07> ", |_, told| {
+            assert_eq!(told.ended, Some(-1_073_741_819));
         });
         // As zsh tells it, with nothing as one begins.
         in_pieces("\x1b]133;D;0\x07$ ", |screen, told| {
