@@ -61,7 +61,6 @@ impl Store {
             };
             // NSH looks once more, for what it then downloads. It was looked
             // before, as this says nothing where it finds none.
-            store.offer.with(|of| of.of = None);
             set_update_presenter(move |offer| {
                 store.offer.with(|of| of.of = Some(offer.clone()));
                 true

@@ -158,8 +158,20 @@ pub(super) fn update(model: &mut Model, now: Millis, message: Message) -> Outcom
     .into()
 }
 
+impl State {
+    /// Whether the release there is has this version.
+    fn is_of(&self, version: &SharedString) -> bool {
+        let release = self.release.as_ref();
+        release.is_some_and(|release| release.version == *version)
+    }
+}
+
 impl Model {
     fn look_for_a_release(&mut self, now: Millis, by_user: bool) -> Vec<Effect> {
+        if self.updates.step == Step::Ready {
+            self.updates.looked = Some(now);
+            return vec![Order::Look.into()];
+        }
         self.updates = State {
             step: Step::Looking,
             release: None,
@@ -173,6 +185,20 @@ impl Model {
     fn release_found(&mut self, found: Result<(Newest, bool), SharedString>) -> Vec<Effect> {
         let Updates { how, ignored } = &self.settings.updates;
         let state = &mut self.updates;
+        match (&state.step, &found) {
+            (Step::Looking, _) => {}
+            // It is not the newest any more, or was taken back: it is not to
+            // take the app's place.
+            (Step::Ready, Ok((Newest::Newer(version, _), true)))
+                if !state.is_of(version) && version != ignored => {}
+            (Step::Ready, Ok((Newest::This, _))) => {
+                state.step = Step::Newest;
+                state.release = None;
+                return vec![Order::ThrowAway.into()];
+            }
+            // The user said something to it meanwhile, or it is still the one.
+            _ => return Vec::new(),
+        }
         let unwanted = |version| !state.by_user && (*how == Updating::Never || version == ignored);
         let step = match found {
             Err(why) => Step::NotLooked(why),
@@ -209,11 +235,12 @@ impl Model {
     }
 
     /// Has the release come that waits for the user, where that is not for them
-    /// to say.
+    /// to say, or was said of the one before it.
     fn release_comes_by_itself(&mut self) -> Vec<Effect> {
         let state = &self.updates;
         let fits = state.release.as_ref().is_some_and(|of| of.fits);
-        let by_itself = self.settings.updates.how == Updating::ByItself && self.computer.is_none();
+        let asks = self.settings.updates.how != Updating::ByItself && !state.wanted;
+        let by_itself = !asks && self.computer.is_none();
         if state.step != Step::There || !fits || !by_itself {
             return Vec::new();
         }
@@ -257,12 +284,13 @@ impl Model {
 // Selects.
 
 /// Whether it is time to look for a newer release. One that failed is looked
-/// for again too, and comes again by itself.
+/// for again too, and comes again by itself; and one that is ready may not be
+/// the newest any more, in an app that runs for weeks.
 pub(crate) fn is_due(model: &Model, now: Millis) -> bool {
     let state = &model.updates;
     let looks = match state.step {
         Step::Looking | Step::OfNoRelease => false,
-        Step::Failed(_) => true,
+        Step::Failed(_) | Step::Ready => true,
         _ => state.release.is_none(),
     };
     looks
@@ -354,7 +382,6 @@ mod tests {
 
         send(&mut model, FIRST, Message::IsReady(Ok(())));
         assert_eq!(told(&model).unwrap().version, "0.2.0");
-        assert!(!is_due(&model, FIRST + EVERY));
         let restart = Message::Answered(Answer::Restart);
         assert_eq!(
             send(&mut model, FIRST, restart.clone()),
@@ -369,6 +396,41 @@ mod tests {
         assert_eq!(send(&mut model, later, Message::Due), asks(Order::Look));
         assert_eq!(finds(&mut model, "0.2.0"), asks(Order::Get));
         assert_eq!(told(&model), None);
+    }
+
+    #[test]
+    fn one_that_is_ready_gives_way_to_a_newer_one_and_goes_where_it_is_taken_back() {
+        let mut model = world();
+        send(&mut model, FIRST, Message::Due);
+        finds(&mut model, "0.2.0");
+        send(&mut model, FIRST, Message::IsReady(Ok(())));
+        assert!(!is_due(&model, FIRST + EVERY - 1));
+        let later = FIRST + EVERY;
+        // It stays in sight meanwhile, and as long as nothing else is found.
+        assert_eq!(send(&mut model, later, Message::Due), asks(Order::Look));
+        assert!(told(&model).is_some());
+        assert_eq!(finds(&mut model, "0.2.0"), []);
+        send(&mut model, later, Message::Looked(Err("No network".into())));
+        assert_eq!(answers(&model), [Answer::Ignore, Answer::Restart]);
+
+        assert_eq!(finds(&mut model, "0.3.0"), asks(Order::Get));
+        send(&mut model, later, Message::IsReady(Ok(())));
+        assert_eq!(told(&model).unwrap().version, "0.3.0");
+        let this = Message::Looked(Ok((Newest::This, true)));
+        assert_eq!(send(&mut model, later, this), asks(Order::ThrowAway));
+        assert_eq!(told(&model), None);
+        // What is found once the user said something else is of no use.
+        assert_eq!(finds(&mut model, "0.2.0"), []);
+
+        // They had one come, and so its successor.
+        let mut model = world();
+        chooses(&mut model, Updating::Asks);
+        send(&mut model, FIRST, Message::Due);
+        finds(&mut model, "0.2.0");
+        send(&mut model, FIRST, Message::Answered(Answer::Get));
+        send(&mut model, FIRST, Message::IsReady(Ok(())));
+        assert_eq!(send(&mut model, later, Message::Due), asks(Order::Look));
+        assert_eq!(finds(&mut model, "0.3.0"), asks(Order::Get));
     }
 
     #[test]
