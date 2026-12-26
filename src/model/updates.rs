@@ -25,6 +25,8 @@ pub(crate) struct State {
     pub(crate) release: Option<Release>,
     /// The user looks for it or has it come, and is told how that goes.
     by_user: bool,
+    /// They said themselves that it is to come.
+    wanted: bool,
     /// When it was last looked for.
     looked: Option<Millis>,
 }
@@ -162,6 +164,7 @@ impl Model {
             step: Step::Looking,
             release: None,
             by_user,
+            wanted: false,
             looked: Some(now),
         };
         vec![Order::Look.into()]
@@ -194,7 +197,7 @@ impl Model {
     pub(super) fn updating_chosen(&mut self) -> Vec<Effect> {
         let how = self.settings.updates.how;
         let state = &mut self.updates;
-        if how == Updating::ByItself || state.by_user || state.release.is_none() {
+        if how == Updating::ByItself || state.wanted || state.release.is_none() {
             return self.release_comes_by_itself();
         }
         state.step = Step::There;
@@ -231,6 +234,7 @@ impl Model {
 
     fn answered(&mut self, answer: Answer) -> Vec<Effect> {
         self.updates.by_user = true;
+        self.updates.wanted |= matches!(answer, Answer::Get | Answer::Restart);
         match answer {
             Answer::Get => self.get_release(),
             Answer::Open => vec![Order::OpenPage.into()],
@@ -386,6 +390,16 @@ mod tests {
         send(&mut model, FIRST, Message::IsReady(Ok(())));
         chooses(&mut model, Updating::Never);
         assert_eq!(answers(&model), [Answer::Ignore, Answer::Restart]);
+
+        // To look for one is not to have it come.
+        for (how, left) in [(Updating::Asks, 2), (Updating::Never, 0)] {
+            let mut model = world();
+            send(&mut model, FIRST, Message::Asked);
+            assert_eq!(finds(&mut model, "0.2.0"), asks(Order::Get));
+            assert!(chooses(&mut model, how).contains(&Order::ThrowAway.into()));
+            assert_eq!(answers(&model).len(), left);
+            assert_ne!(model.updates.step, Step::Ready);
+        }
 
         // A package of the system's is not the app's to replace.
         let mut model = world();
