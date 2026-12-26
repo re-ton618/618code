@@ -231,6 +231,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # What the app is, nsh learns from one it builds for this computer first.
+      - name: Install GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config
+
       # Platform 36 is what nsh compiles the app against, 35 what
       # android/build.sh compiles the Java against.
       - name: Install the Android SDK's parts
