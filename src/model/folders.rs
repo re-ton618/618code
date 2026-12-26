@@ -22,7 +22,7 @@ use super::select;
 use super::tabs::Kind;
 use super::windows::{Page, Region, Since};
 use super::{Effect, Model, Outcome, Reach, ThreadId, WindowId, last_turn};
-use crate::files::{Contents, Found, Listing, Request, Wanted, WantedTurn};
+use crate::files::{self, Contents, Found, Listing, Request, Wanted, WantedTurn};
 use crate::git::{Status, What};
 
 /// A file that is open in a tab. Given once in a run.
@@ -573,7 +573,7 @@ fn turns(model: &Model, open: &[Wanted], shown: &[ThreadId]) -> Vec<WantedTurn> 
 pub(crate) fn full_path(model: &Model, id: FileId) -> Option<SharedString> {
     let open = open(model, id)?;
     let folder = &model.project(open.project)?.folder;
-    Some(format!("{folder}/{}", open.path).into())
+    Some(files::whole(folder, &open.path).into())
 }
 
 /// What there is to look up of an open file, by itself.

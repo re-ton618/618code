@@ -1,6 +1,7 @@
 //! The sidebar on the right and the tabs it opens, on a folder that is
 //! really there.
 
+#[cfg(unix)]
 use std::cell::RefCell;
 use std::fs;
 use std::sync::Arc;

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nsh_base::TerminalSize;
 use nsh_core::prelude::*;
@@ -726,7 +726,11 @@ impl Fake {
     /// The sound of the speech of this number, from 0, is there, and `loud`.
     pub(crate) fn has_made(&self, number: usize, loud: i16) {
         let begun = self.begun.lock().unwrap();
-        fs::write(begun[number].out.as_ref().unwrap(), sound::wav(&[loud])).unwrap();
+        fs::write(
+            begun[number].out.as_ref().unwrap(),
+            sound::wav(&loud.to_le_bytes()),
+        )
+        .unwrap();
         begun[number].end(None);
     }
 
@@ -968,7 +972,16 @@ impl Deref for Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        let mut removed = fs::remove_dir_all(&self.0);
+        // On Windows nothing goes that a `git` still works in.
+        let began = Instant::now();
+        while cfg!(windows) && removed.is_err() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+            removed = fs::remove_dir_all(&self.0);
+        }
+        if !std::thread::panicking() {
+            removed.unwrap();
+        }
     }
 }
 

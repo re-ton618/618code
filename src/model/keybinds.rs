@@ -187,9 +187,10 @@ pub(crate) enum Base {
 }
 
 impl Default for Base {
-    /// Windows tiles with the Windows key alone, so Alt is free there.
+    /// Windows tiles with the Windows key alone, so Alt is free there. The tests
+    /// press one row of keys everywhere.
     fn default() -> Self {
-        if cfg!(target_os = "windows") {
+        if cfg!(all(windows, not(test))) {
             Self::Alt
         } else {
             Self::CtrlShift

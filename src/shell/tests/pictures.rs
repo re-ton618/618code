@@ -1,6 +1,7 @@
 //! Pictures in what an agent writes: that they show, when they are looked for,
 //! and what a press on one does.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use image::{ImageFormat, RgbImage};
@@ -22,7 +23,9 @@ const SHOT: &str = "label:Open The sign-in page";
 fn with_picture(name: &str, width: u32, height: u32) -> (Folder, String) {
     let folder = Folder::new(name, &[("a", "")]);
     put(&folder, width, height);
-    let shows = format!("![The sign-in page]({}/shot.png)", folder.display());
+    // Markdown takes a backslash for a sign of its own.
+    let at = folder.to_str().unwrap().replace('\\', "/");
+    let shows = format!("![The sign-in page]({at}/shot.png)");
     (folder, shows)
 }
 
@@ -62,8 +65,9 @@ fn a_picture_shows_in_the_answer_and_opens_large() {
     app.press(SHOT).unwrap();
     app.wait_for("label:Copy path").unwrap();
     app.press("label:Copy path").unwrap();
-    let path = folder.join("shot.png");
-    assert_eq!(app.screen().clipboard(), path.to_str());
+    let copied = app.screen().clipboard().map(PathBuf::from);
+    let path = copied.unwrap();
+    assert_eq!(path, folder.join("shot.png"));
     // Else the system is not asked for anything.
     app.on_open_dialog(Vec::new()).unwrap();
     app.press("label:Open file").unwrap();

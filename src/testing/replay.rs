@@ -374,7 +374,14 @@ pub(crate) fn go_on_from(
     let file = within.join(format!("-app/2026_{session}.jsonl"));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let thread = ThreadId(1);
-    let has = |text: &str| std::fs::write(&file, text).unwrap();
+    // Each time a second later: a clock may not go on between two writes.
+    let written = std::cell::Cell::new(std::time::UNIX_EPOCH);
+    let has = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        written.set(written.get() + std::time::Duration::from_secs(1));
+        let file = std::fs::File::options().write(true).open(&file);
+        file.unwrap().set_modified(written.get()).unwrap();
+    };
     let start = |work: &str| {
         let mut app = App::new(agent, &serde_json::from_str(work).unwrap(), 0);
         *app.fake.sessions.lock().unwrap() = within.to_path_buf();

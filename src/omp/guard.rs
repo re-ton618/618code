@@ -258,20 +258,24 @@ mod tests {
             ("plugins/installed_plugins.json", plugin),
         ];
         let own = Folder::new("guard-own", &own);
+        let whole = if cfg!(windows) { "C:/y" } else { "/y" };
         let list = json!({
-            "extensions": { "value": ["~/x.ts", "/y", "./.omp/z.ts"] },
+            "extensions": { "value": ["~/x.ts", whole, "./.omp/z.ts"] },
             "shellPath": { "value": "/bin/fish" },
         });
         let list = (LIST.to_owned(), list.to_string());
         omp.prints.lock().unwrap().extend([list]);
-        let agent = own.join("agent").to_string_lossy().into_owned();
-        let theirs = format!("-e {agent} -e {agent}/extensions -e ~/x.ts -e /y -e /p");
+        let agent = own.join("agent");
+        let beside = agent.join("extensions");
+        let (agent, beside) = (agent.display(), beside.display());
+        let theirs = format!("-e {agent} -e {beside} -e ~/x.ts -e {whole} -e /p");
         for (folder, runs) in [(&brings, false), (&brings, true), (&nothing, false)] {
             let args = args(&own, folder, &omp, runs);
             let named = format!(" --no-extensions {theirs}");
             assert!(args.contains(&named), "{args}");
             assert!(!args.contains("z.ts"));
-            let hook = format!("-e {}/.omp/hooks/pre/a.ts", brings.to_str().unwrap());
+            let hook = brings.join(".omp").join("hooks/pre").join("a.ts");
+            let hook = format!("-e {}", hook.display());
             assert_eq!(args.contains(&hook), runs);
             // What names a program is the user's, or none.
             let settings = settings_in(&args);

@@ -71,7 +71,7 @@ fn a_message_waits_for_the_answer_and_goes_then() {
         );
         assert!(looked(&mut bench).is_empty());
         let args = bench.fake.args();
-        let named = format!("-e {within}/{EXTENSION}");
+        let named = ["-e ", &crate::files::whole(&within, EXTENSION)].concat();
         assert!(args.contains("--no-extensions"), "{args}");
         assert_eq!(args.contains(&named), runs, "{args}");
         assert_eq!(args.contains(&format!("--cwd {within}")), !runs, "{args}");

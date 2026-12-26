@@ -1,5 +1,6 @@
 //! The Usage tab, on files that the agents wrote.
 
+#[cfg(unix)]
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};

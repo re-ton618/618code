@@ -1,6 +1,6 @@
 //! The folders of this computer by a path that is typed, for who has no dialog
-//! to choose one in: a phone. A path begins at the root or, with `~`, at the
-//! user's own folder.
+//! to choose one in: a phone. A path begins at the root, or that of a drive, or
+//! with `~` at the user's own folder.
 
 use std::cmp::Reverse;
 use std::fs;
@@ -12,7 +12,10 @@ use crate::remote::wire::{Folder, Folders};
 
 /// The most that are told: typing finds the others.
 const MOST: usize = 50;
+#[cfg(not(windows))]
 const NO_PATH: &str = "A path begins with / or ~/.";
+#[cfg(windows)]
+const NO_PATH: &str = "A path begins with a drive, as in C:/, or ~/.";
 
 /// Where the path leads; nowhere, where it begins at neither.
 fn at(typed: &str) -> Option<PathBuf> {
@@ -35,7 +38,7 @@ pub(crate) fn whole(typed: &str) -> Result<String, String> {
     let goes_up = |path: &Path| path.components().any(|part| part == Component::ParentDir);
     // Without what does nothing in it, as a / at its end.
     let path = match goes_up(&path) {
-        true => path.canonicalize().map_err(|error| error.to_string())?,
+        true => super::real(&path).map_err(|error| error.to_string())?,
         false => path.components().collect(),
     };
     let path = path.into_os_string().into_string();
@@ -141,14 +144,16 @@ mod tests {
         assert_eq!(names("/."), [".hidden"]);
         assert_eq!(names(""), ["Work"]);
         let found = find(&format!("{within}/"));
-        assert_eq!(found.folder.as_deref(), Some(&*within));
+        assert_eq!(found.folder.map(PathBuf::from), Some(root.join("Work")));
         assert_eq!(found.found[0].branch.as_deref(), Some("main"));
         assert_eq!(found.found[1].branch, None);
         assert_eq!(find(&format!("{within}/pl")).folder, None);
 
         let up = whole(&format!("{within}/app/../player//")).unwrap();
-        let player = root.join("Work/player").canonicalize().unwrap();
-        assert_eq!(Path::new(&up), player);
+        assert_eq!(
+            Path::new(&up),
+            crate::files::real(&root.join("Work/player")).unwrap()
+        );
         let why = |typed: String| whole(&typed).unwrap_err();
         assert!(why(format!("{within}/plan.md")).ends_with("is a file and no folder."));
         assert!(why(format!("{within}/none")).starts_with("There is no folder"));

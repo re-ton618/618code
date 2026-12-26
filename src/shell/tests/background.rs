@@ -7,8 +7,10 @@ use std::time::Duration;
 use nsh_testing::{Headless, MemoryStorage};
 use serde_json::json;
 
+#[cfg(target_os = "linux")]
+use super::SOON;
 use super::agents::{AUDIO, app, chunk, result, send};
-use super::{SOON, count, gone, seconds, start_on};
+use super::{count, gone, seconds, start_on};
 use crate::storage::{SETTINGS_KEY, WORK_KEY};
 use crate::testing::Fake;
 
@@ -127,6 +129,8 @@ fn enter_answers_the_question_and_sends_nothing_that_is_typed_behind_it() {
     assert!(!app.quit());
 }
 
+/// Elsewhere the app does not see to that, and has no setting for it.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_computer_stays_awake_while_an_agent_works_and_not_longer() {
     let fake = Arc::<Fake>::default();

@@ -198,6 +198,23 @@ pub(super) fn plan(phases: &Value) -> Option<Vec<PlanStep>> {
 
 /// `path` as it is from `folder`, where it is in it.
 pub(crate) fn within(folder: &str, path: &str) -> SharedString {
+    // Windows has two ways to write a path and hardly minds how large the letters
+    // are, so an agent may tell of the folder in other words than the app does.
+    #[cfg(windows)]
+    {
+        let is = |of: &str| of.replace('\\', "/").to_ascii_lowercase();
+        let rest = path.get(folder.len()..).filter(|_| {
+            let begins = path.get(..folder.len());
+            begins.is_some_and(|begins| is(begins) == is(folder))
+        });
+        let rest = rest.and_then(|rest| rest.strip_prefix(['/', '\\']));
+        let rest = rest.filter(|rest| !rest.is_empty());
+        let relative = |path: &str| !std::path::Path::new(path).is_absolute();
+        rest.or(Some(path).filter(|path| relative(path) && !path.contains("://")))
+            .map_or_else(|| path.to_owned(), |rest| rest.replace('\\', "/"))
+            .into()
+    }
+    #[cfg(not(windows))]
     path.strip_prefix(folder)
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| !rest.is_empty())

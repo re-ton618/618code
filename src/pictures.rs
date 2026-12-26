@@ -29,10 +29,17 @@ use sha2::{Digest, Sha256};
 use crate::format::in_digits;
 
 /// What a thread's agent is told of it as it begins.
+#[cfg(not(windows))]
 pub(crate) const TOLD: &str = "The user reads your answers in 618code, an app that shows \
     pictures in them, on the user's phone too. To show one that is a file on this computer, such \
     as a screenshot, write `![what it shows](/absolute/path.png)` on a line of its own: naming \
     the path alone shows nothing.";
+/// The same with a path of Windows. Markdown takes a backslash for a sign of its own.
+#[cfg(windows)]
+pub(crate) const TOLD: &str = "The user reads your answers in 618code, an app that shows \
+    pictures in them, on the user's phone too. To show one that is a file on this computer, such \
+    as a screenshot, write `![what it shows](C:/absolute/path.png)`, with forward slashes, on a \
+    line of its own: naming the path alone shows nothing.";
 
 /// The largest file that is read, and the most pixels a picture may have.
 const MOST_BYTES: u64 = 30 * 1024 * 1024;
@@ -73,10 +80,12 @@ pub(crate) fn is_address(address: &str) -> bool {
     !address.is_empty() && !address.starts_with("//") && scheme(address).is_none_or(is_here)
 }
 
-/// What is before the colon of an address that is no path: "12:30.png" is one.
+/// What is before the colon of an address that is no path: "12:30.png" is one, and
+/// so is "C:/a.png", of a computer with Windows.
 fn scheme(address: &str) -> Option<&str> {
     let (scheme, _) = address.split_once(':')?;
-    let is_one = scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+    let is_one = scheme.len() > 1
+        && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
         && scheme
             .chars()
             .all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter));
@@ -258,11 +267,16 @@ fn places(address: &str, folder: Option<&Path>, home: Option<&Path>) -> Vec<Path
             None => rest,
         };
         let path = decoded(path).filter(|path| path.starts_with('/'));
-        return path.map(PathBuf::from).into_iter().collect();
+        // Before a drive it is not of the path.
+        let drive = |path: String| match path[1..].contains(':') {
+            true if cfg!(windows) => path[1..].into(),
+            _ => PathBuf::from(path),
+        };
+        return path.map(drive).into_iter().collect();
     }
     let at = |path: &str| match path.strip_prefix("~/") {
         Some(rest) => Some(home?.join(rest)),
-        None if path.starts_with('/') => Some(PathBuf::from(path)),
+        None if Path::new(path).has_root() => Some(PathBuf::from(path)),
         None => Some(folder?.join(path)),
     };
     let other = decoded(address).filter(|other| other != address);

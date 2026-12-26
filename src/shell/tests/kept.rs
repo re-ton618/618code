@@ -1,6 +1,7 @@
 //! What is kept for the next run, and what the user is told where something
 //! cannot be.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -329,6 +330,7 @@ fn of_many_texts_only_those_go_that_nothing_named_for_days() {
     assert_eq!(files, stay);
 }
 
+#[cfg(unix)]
 #[test]
 fn no_text_is_deleted_where_the_save_is_not_read_whole() {
     let folder = a_text_waits("kept-not-whole");
@@ -369,6 +371,7 @@ fn no_text_is_deleted_where_the_save_is_not_read_whole() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_text_that_cannot_be_read_for_once_is_there_the_next_time() {
     let folder = a_text_waits("kept-unread-text");

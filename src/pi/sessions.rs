@@ -4,7 +4,7 @@
 
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 
 use serde_json::Value;
 
@@ -29,8 +29,8 @@ fn variable(name: &str) -> Option<String> {
 /// The place that a variable or a setting of Pi's names.
 fn at(home: &Path, place: String) -> PathBuf {
     match place.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            home.join(rest.trim_start_matches('/'))
+        Some(rest) if rest.is_empty() || rest.starts_with(is_separator) => {
+            home.join(rest.trim_start_matches(is_separator))
         }
         _ => PathBuf::from(place),
     }

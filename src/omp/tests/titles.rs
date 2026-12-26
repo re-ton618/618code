@@ -120,7 +120,7 @@ fn asks(
         said: vec!["hi".into(), "The build\nis red".into()],
         at: 0,
     };
-    let at = data.join("title/session.jsonl");
+    let at = data.join("title").join("session.jsonl");
     let read = |at: &Path| -> Vec<Value> {
         let lines = fs::read_to_string(at).unwrap_or_default();
         let lines = lines

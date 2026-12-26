@@ -433,6 +433,12 @@ mod tests {
 
     #[test]
     fn a_status_tells_what_happened_to_every_file() {
+        // More than a name to git, where a file may be called so.
+        const ODD: &str = if cfg!(windows) {
+            "^not told.txt"
+        } else {
+            ":not told.txt"
+        };
         let long = "one\ntwo\nthree\nfour\n";
         let folder = Folder::repository(
             "status",
@@ -454,7 +460,7 @@ mod tests {
         fs::write(folder.join("logo"), "a\0c").unwrap();
         fs::write(folder.join("staged.txt"), "new\n").unwrap();
         folder.git(&["add", "staged.txt"]);
-        fs::write(folder.join(":not told.txt"), "a\nb").unwrap();
+        fs::write(folder.join(ODD), "a\nb").unwrap();
         fs::create_dir(folder.join("target")).unwrap();
         fs::write(folder.join("target/out"), "a").unwrap();
 
@@ -463,7 +469,7 @@ mod tests {
         assert_eq!(
             told(&whole),
             [
-                (":not told.txt", What::Added, Some((2, 0))),
+                (ODD, What::Added, Some((2, 0))),
                 ("gone.txt", What::Deleted, Some((0, 2))),
                 ("logo", What::Modified, None),
                 ("src/gr\u{fc}n.txt", What::Modified, Some((1, 0))),
@@ -529,8 +535,10 @@ mod tests {
         );
         assert_eq!((changed.count, changed.cut), (Some((2, 1)), false));
 
-        fs::write(folder.join("*.txt"), "new\n").unwrap();
-        let new = patch("*.txt");
+        // A name that is a pattern as well, where a file may have it.
+        let name = if cfg!(windows) { "[a].txt" } else { "*.txt" };
+        fs::write(folder.join(name), "new\n").unwrap();
+        let new = patch(name);
         assert_eq!(
             (written(&new).as_slice(), new.count),
             (&["1-1 ", "+1|new"].map(String::from)[..], Some((1, 0)))

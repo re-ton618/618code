@@ -73,6 +73,7 @@ fn a_download_that_was_cut_short_is_not_taken_for_whole() {
     let part = large.with_file_name("decoder_model_merged_quantized.onnx.tmp.7.x1");
     let file = fs::File::create(&part).unwrap();
     file.set_len(40_000_000).unwrap();
+    drop(file);
     assert_eq!(known.ready(&cache), Ready::Missing(80));
     assert_eq!(known.percent(&cache), 50);
     known.sweep(&cache);

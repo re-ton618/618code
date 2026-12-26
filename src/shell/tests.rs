@@ -16,7 +16,6 @@ mod figures;
 mod find;
 mod folder;
 mod hints;
-#[cfg(unix)]
 mod kept;
 mod keyboard;
 mod line;

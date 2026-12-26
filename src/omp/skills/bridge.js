@@ -350,8 +350,8 @@ async function remove(folder, request) {
 
 async function addSkill(folder, { from, scope }) {
   const now = await look(folder);
-  let source = from.trim().replace(/^~(?=\/|$)/, os.homedir());
-  if (!path.isAbsolute(source)) throw new Error("Give the whole path, from / or ~ on.");
+  let source = from.trim().replace(/^~(?=[\\/]|$)/, os.homedir());
+  if (!path.isAbsolute(source)) throw new Error(`Give the whole path, from ${path.resolve("/")} or ~ on.`);
   const named = path.resolve(source);
   // Where a link leads: it is what the user means, and a copy of the link is none.
   source = await fs.realpath(named).catch(() => null);

@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub(crate) use changes::{Changed, Patch, PatchLine, Status, What, ignored, patch, status};
 pub(crate) use names::{Touched, names, touched};
 
+use crate::files;
+
 /// The branch that is checked out where `folder` is, or the short name of
 /// the commit where none is; empty outside of a repository.
 pub(crate) fn branch(folder: &Path) -> String {
@@ -48,7 +50,7 @@ pub(crate) fn repository(folder: &Path) -> Option<PathBuf> {
     let worktrees = named.parent()?;
     let repository = worktrees.ends_with(".git/worktrees");
     let repository = repository.then(|| worktrees.ancestors().nth(2))??;
-    repository.canonicalize().ok()
+    files::real(repository).ok()
 }
 
 #[cfg(test)]
@@ -66,7 +68,7 @@ mod tests {
         fs::write(git.join("worktrees/b/HEAD"), "0123456789abcdef\n").unwrap();
         fs::write(root.join("b/.git"), "gitdir: ../app/.git/worktrees/b\n").unwrap();
         let found = ["app", "app/src", "b", ""].map(|folder| branch(&root.join(folder)));
-        let app = root.join("app").canonicalize().unwrap();
+        let app = files::real(&root.join("app")).unwrap();
         let of = ["app", "b", ""].map(|folder| repository(&root.join(folder)));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(found, ["fix/login", "fix/login", "01234567", ""]);

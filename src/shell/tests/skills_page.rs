@@ -109,6 +109,13 @@ fn a_server_is_added_only_once_the_user_saw_what_will_run() {
     assert_eq!(typed.unwrap_or_default(), "");
 }
 
+/// Where that is. Only a whole path goes to the trash.
+const TIDES: &str = if cfg!(windows) {
+    "C:/app/.omp/skills/tides"
+} else {
+    "/app/.omp/skills/tides"
+};
+
 /// A skill that lies in a repository of its own, behind a link.
 fn skill() -> Value {
     json!({
@@ -116,7 +123,7 @@ fn skill() -> Value {
         "path": "/app/.omp/skills/tides/SKILL.md", "level": "folder", "by": "", "all": null,
         "here": true, "why": "",
         "removable": {
-            "path": "/app/.omp/skills/tides", "leads": "/dotfiles/tides", "link": false,
+            "path": TIDES, "leads": "/dotfiles/tides", "link": false,
             "repository": true,
         },
     })
@@ -143,7 +150,7 @@ fn a_skill_goes_to_the_trash_with_a_second_press_that_is_not_of_a_double_one() {
         let remove = asked(&mut app, &fake);
         assert_eq!(remove["do"], "remove");
         assert_eq!(remove["goes"], skill()["removable"]);
-        fake.says(json!({ "type": "skills", "trash": "/app/.omp/skills/tides" }));
+        fake.says(json!({ "type": "skills", "trash": TIDES }));
         // Then it is looked again what there is, whatever came of it.
         assert_eq!(asked(&mut app, &fake)["do"], "list");
         let trashed = app.screen().file_requests().len();
@@ -175,7 +182,7 @@ fn a_skill_in_the_trash_is_told_as_moved_though_the_list_fails() {
     seconds(&mut app, 1);
     app.press("label:Remove tides").unwrap();
     asked(&mut app, &fake);
-    fake.says(json!({ "type": "skills", "trash": "/app/.omp/skills/tides" }));
+    fake.says(json!({ "type": "skills", "trash": TIDES }));
     asked(&mut app, &fake);
     fake.says(json!({ "type": "skills", "error": "It is broken." }));
     app.wait_for("text:/was moved to the trash.*It is broken/")

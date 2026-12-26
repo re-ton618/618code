@@ -328,7 +328,9 @@ fn work_in_a_worktree_is_of_its_repository() {
     let app = Folder::repository("ledger-worktree", &[("a.txt", "a\n")]);
     app.git(&["worktree", "add", "-q", "tree"]);
     let tree = app.join("tree");
-    let omp = OMP.replace("/tmp/618-usage/harbor", tree.to_str().unwrap());
+    // As it stands in JSON.
+    let at = tree.to_str().unwrap().replace('\\', "\\\\");
+    let omp = OMP.replace("/tmp/618-usage/harbor", &at);
     let home = Folder::new("ledger-worktree-home", &[(FIRST, &omp)]);
     let mut ledger = ledger(&home);
     ledger.read();
@@ -376,6 +378,7 @@ fn a_save_that_was_cut_leaves_nothing_behind() {
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
     let file = OpenOptions::new().write(true).open(&cut).unwrap();
     file.set_modified(long_ago).unwrap();
+    drop(file);
     read(&home);
     assert!(home.join("data").join(KEPT_IN).exists());
     assert!(!cut.exists());

@@ -164,14 +164,30 @@ fn there_is_no_page_where_no_profile_runs_an_agent_that_has_them_managed() {
 fn a_command_is_taken_apart_as_a_shell_would() {
     let of = |typed| words(typed).unwrap_or_else(|| vec!["(open)".to_owned()]);
     assert_eq!(of("npx -y  @a/b"), ["npx", "-y", "@a/b"]);
+    assert_eq!(of(r#"a "b c" 'd "e' """#), ["a", "b c", "d \"e", ""]);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(of(r"a\ b"), ["a b"]);
+        assert_eq!(of(r#"a "b\"c\n""#), ["a", "b\"c\\n"]);
+    }
+    // There it is a path as it stands.
+    #[cfg(windows)]
     assert_eq!(
-        of(r#"a "b c" 'd "e' f\ g """#),
-        ["a", "b c", "d \"e", "f g", ""]
+        of(r#"C:\new\srv.exe "C:\my dir\\" '\'"#),
+        [r"C:\new\srv.exe", r"C:\my dir\\", r"\"]
     );
-    assert_eq!(of(r#"a "b\"c\n""#), ["a", "b\"c\\n"]);
     assert_eq!(of("a 'b"), ["(open)"]);
     assert_eq!(of("  "), Vec::<String>::new());
-    let odd = ["a b", "it's", "", "$HOME", "x"].map(str::to_owned);
+    let odd = [
+        "a b",
+        "it's",
+        "",
+        "$HOME",
+        "x",
+        r"C:\my dir\a",
+        "${A} \"b\"",
+    ];
+    let odd = odd.map(str::to_owned);
     assert_eq!(words(&typed(&odd)).unwrap(), odd);
 }
 

@@ -173,6 +173,27 @@ pub(crate) fn compare_turns(request: &Request) -> Found {
 pub(crate) const NOWHERE: SharedString =
     SharedString::new_static("There is no folder to keep how it was.");
 
+/// Where a file is, whose `path` is told from the `folder` on, as the system writes
+/// it: all paths in a folder have a `/` here.
+pub(crate) fn whole(folder: &str, path: &str) -> String {
+    let path = Path::new(path).components().collect::<PathBuf>();
+    Path::new(folder).join(path).to_string_lossy().into_owned()
+}
+
+/// Where the path leads, with no link in it. Windows tells that in a way of its
+/// own, which few programs take, so it is told as they are used to.
+pub(crate) fn real(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(named) = real.to_str().and_then(|real| real.strip_prefix(r"\\?\")) {
+        return Ok(match named.strip_prefix(r"UNC\") {
+            Some(server) => format!(r"\\{server}").into(),
+            None => named.into(),
+        });
+    }
+    Ok(real)
+}
+
 /// What is in `folder` that git is not told to leave alone.
 pub(crate) fn list(folder: &Path) -> Listing {
     let entries = fs::read_dir(folder).map_err(|error| told(&error, "folder", folder))?;
@@ -401,11 +422,17 @@ mod tests {
 
     #[test]
     fn a_folder_is_listed_without_what_git_leaves_alone() {
+        // More than a name to git, where a file may be called so.
+        const ODD: &str = if cfg!(windows) {
+            "^odd.txt"
+        } else {
+            ":odd.txt"
+        };
         let files = [
             ("b.txt", ""),
             ("A.txt", ""),
             ("z/a", ""),
-            (":odd.txt", ""),
+            (ODD, ""),
             ("out/a.log", ""),
             ("out/kept/a.log", ""),
             (".gitignore", "*.log\nout\n"),
@@ -415,7 +442,7 @@ mod tests {
             let items = list(&folder.join(path)).unwrap();
             items.iter().map(|item| item.name.to_string()).collect()
         };
-        let all = ["out", "z", ".gitignore", ":odd.txt", "A.txt", "b.txt"];
+        let all = ["out", "z", ".gitignore", ODD, "A.txt", "b.txt"];
         assert_eq!(names(""), all);
         folder.git(&["init", "-q"]);
         assert_eq!(names(""), all[1..]);

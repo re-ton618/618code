@@ -229,7 +229,12 @@ mod tests {
         let caches = home.join("caches");
         let caches = (CACHES, caches.to_str().unwrap());
         let work = ("OMP_PROFILE", "work");
-        let agent = ("PI_CODING_AGENT_DIR", "/elsewhere");
+        const ELSEWHERE: &str = if cfg!(windows) {
+            "C:/elsewhere"
+        } else {
+            "/elsewhere"
+        };
+        let agent = ("PI_CODING_AGENT_DIR", ELSEWHERE);
         for (set, expected) in [
             (&[][..], ".omp/agent"),
             (&[work], ".omp/profiles/work/agent"),
@@ -241,11 +246,11 @@ mod tests {
                 &[("PI_CONFIG_DIR", ".mine"), work],
                 ".mine/profiles/work/agent",
             ),
-            (&[agent], "/elsewhere"),
+            (&[agent], ELSEWHERE),
             // A profile is where it is, whatever else is told.
             (&[agent, work], ".omp/profiles/work/agent"),
             (&[caches], "caches/omp"),
-            (&[caches, agent], "/elsewhere"),
+            (&[caches, agent], ELSEWHERE),
             (&[caches, work], "caches/omp/profiles/work"),
             (
                 &[caches, ("OMP_PROFILE", "home")],

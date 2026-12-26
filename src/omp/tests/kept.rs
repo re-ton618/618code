@@ -2,6 +2,7 @@
 //! where it may not ([`crate::kept`]). The sessions here are real ones of 19.8,
 //! without what no past is told of and what nobody looks at.
 
+#[cfg(unix)]
 mod real;
 
 use serde_json::{Value, json};

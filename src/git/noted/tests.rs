@@ -93,7 +93,9 @@ fn one(path: &str, what: What, lines: (u32, u32)) -> Told {
 fn all_in(folder: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
     let mut all = BTreeMap::new();
     for entry in fs::read_dir(folder).unwrap().flatten() {
-        let (path, of) = (entry.path(), entry.metadata().unwrap());
+        let path = entry.path();
+        // The list of a folder may have it as it was a moment ago on Windows.
+        let of = fs::symlink_metadata(&path).unwrap();
         if of.is_dir() {
             all.insert(path.clone(), (Vec::new(), of.modified().unwrap()));
             all.extend(all_in(&path));
@@ -439,8 +441,8 @@ fn whatever_a_folder_has_in_it_is_noted() {
 fn a_change_as_long_and_as_old_as_the_index_is_found() {
     let folder = Folder::repository("racy", &[("a.txt", "one\n")]);
     // Written at the very time of the index, as an agent that is quick does.
-    let index = File::open(folder.join(".git/index")).unwrap();
-    let at = index.metadata().unwrap().modified().unwrap();
+    let index = fs::metadata(folder.join(".git/index")).unwrap();
+    let at = index.modified().unwrap();
     let file = File::create(folder.join("a.txt")).unwrap();
     io::Write::write_all(&mut &file, b"one\n").unwrap();
     file.set_modified(at).unwrap();
@@ -464,7 +466,15 @@ fn what_was_left_behind_goes_and_what_is_used_stays() {
     let kept = Folder::new("tidy", &files);
     let day = Duration::from_hours(24);
     for name in ["used", "left"] {
-        let of = File::open(kept.join(name)).unwrap();
+        let mut options = File::options();
+        options.read(true);
+        // Windows opens a folder only for who says that it may be one.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(
+            options.write(true),
+            0x0200_0000, // FILE_FLAG_BACKUP_SEMANTICS
+        );
+        let of = options.open(kept.join(name)).unwrap();
         of.set_modified(SystemTime::now() - 2 * day).unwrap();
     }
     tidy(&kept, &["used".into()], day);

@@ -78,7 +78,8 @@ fn its_folder_is_where_pi_itself_would_look() {
         home.join("other/sessions")
     );
     assert_eq!(of(&[(agent, &own)]), home.join("kept"));
-    assert_eq!(of(&[(agent, &own), (sessions, "/all")]), Path::new("/all"));
+    let all = if cfg!(windows) { "C:/all" } else { "/all" };
+    assert_eq!(of(&[(agent, &own), (sessions, all)]), Path::new(all));
     // It would be another one in each folder that Pi runs in.
     assert_eq!(of(&[(sessions, "here")]), home.join(".pi/agent/sessions"));
 }

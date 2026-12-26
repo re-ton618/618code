@@ -32,6 +32,9 @@ fn an_address_is_a_path_of_this_computer_or_the_picture_itself() {
         "data:image/png;base64,AAAA",
         "/tmp/shot 12:30.png",
         "12:30.png",
+        // Told on a phone, too, of a computer with Windows.
+        "C:/shots/a.png",
+        "file:///C:/shots/a.png",
     ] {
         assert!(is_address(address), "{address}");
     }
@@ -55,7 +58,9 @@ fn an_address_is_looked_for_where_it_says() {
             Some(Path::new("/work")),
             Some(Path::new("/home/me")),
         );
-        let places = places.iter().map(|at| at.to_str().unwrap().to_owned());
+        let places = places
+            .iter()
+            .map(|at| at.to_str().unwrap().replace('\\', "/"));
         places.collect::<Vec<_>>()
     };
     for (address, expected) in [
@@ -70,6 +75,14 @@ fn an_address_is_looked_for_where_it_says() {
         ("/a%ff.png", &["/a%ff.png"]),
         // Another computer's.
         ("file://tmp/a.png", &[]),
+    ] {
+        assert_eq!(places(address), expected, "{address}");
+    }
+    #[cfg(windows)]
+    for (address, expected) in [
+        ("C:/shots/a.png", &["C:/shots/a.png"][..]),
+        ("C:\\shots\\a.png", &["C:/shots/a.png"]),
+        ("file:///C:/my%20shots/a.png", &["C:/my shots/a.png"]),
     ] {
         assert_eq!(places(address), expected, "{address}");
     }
@@ -154,7 +167,7 @@ fn one_that_is_too_large_is_not_read() {
     assert_eq!(says(6_000), Ok(6_000));
     assert_eq!(says(6_001), Err(TOO_LARGE.into()));
 
-    let long = File::options().append(true).open(&at).unwrap();
+    let long = File::options().write(true).open(&at).unwrap();
     long.set_len(MOST_BYTES + 1).unwrap();
     assert_eq!(found(&at, &folder), Err(TOO_LARGE.into()));
 }

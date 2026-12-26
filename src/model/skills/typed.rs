@@ -4,6 +4,10 @@
 
 use unicode_width::UnicodeWidthChar;
 
+/// Whether a backslash has the next character stand for itself. On Windows it is
+/// what the folders of a path are parted by.
+const ESCAPES: bool = !cfg!(windows);
+
 /// The words of a command as a shell would take them, but that nothing in
 /// them is replaced; none where a quote is not closed.
 pub(crate) fn words(typed: &str) -> Option<Vec<String>> {
@@ -18,7 +22,7 @@ pub(crate) fn words(typed: &str) -> Option<Vec<String>> {
                 loop {
                     match chars.next()? {
                         end if end == char => break,
-                        '\\' if char == '"' => {
+                        '\\' if ESCAPES && char == '"' => {
                             let next = chars.next()?;
                             if !matches!(next, '"' | '\\' | '$' | '`') {
                                 word.push('\\');
@@ -29,7 +33,7 @@ pub(crate) fn words(typed: &str) -> Option<Vec<String>> {
                     }
                 }
             }
-            '\\' => word.get_or_insert_default().push(chars.next()?),
+            '\\' if ESCAPES => word.get_or_insert_default().push(chars.next()?),
             other => word.get_or_insert_default().push(other),
         }
     }
@@ -43,16 +47,23 @@ pub(crate) fn typed(words: &[impl AsRef<str>]) -> String {
     let word = |word: &str| {
         let plain = |char: char| {
             !is_unseen(char)
-                && (char.is_alphanumeric() || !char.is_ascii() || "_-./:=@%+,~".contains(char))
+                && (char.is_alphanumeric()
+                    || !char.is_ascii()
+                    || "_-./:=@%+,~".contains(char)
+                    || !ESCAPES && char == '\\')
         };
         if !word.is_empty() && word.chars().all(plain) {
             word.to_owned()
         } else if is_filled_in(word) {
             // A shell would put something in its place too in these.
+            if !ESCAPES {
+                return format!("\"{}\"", seen(&word.replace('"', "\"'\"'\"")));
+            }
             let escaped = word.replace('\\', "\\\\").replace('"', "\\\"");
             format!("\"{}\"", seen(&escaped.replace('`', "\\`")))
         } else {
-            format!("'{}'", seen(&word.replace('\'', "'\\''")))
+            let quote = if ESCAPES { "'\\''" } else { "'\"'\"'" };
+            format!("'{}'", seen(&word.replace('\'', quote)))
         }
     };
     let words: Vec<_> = words.iter().map(|of| word(of.as_ref())).collect();

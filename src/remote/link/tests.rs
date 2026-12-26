@@ -232,7 +232,7 @@ fn pictures_come_and_files_go_beside_the_line() {
         answered += 1;
     }
 
-    let file = both.there.join("a \"photo\".png");
+    let file = both.there.join("a 'photo'.png");
     std::fs::write(&file, &picture).unwrap();
     both.pocket.orders.send(Order::Put(8, file)).unwrap();
     let path = hears!(both.pocket, Event::IsPut(8, put) => put.clone()).unwrap();

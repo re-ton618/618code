@@ -30,7 +30,14 @@ fn says(home: &Path, folder: &Path) -> String {
     let theirs = [folder.join(brought::OMP), home.to_owned()].map(|at| at.join(THEIRS));
     match theirs.iter().find(|at| at.exists()) {
         Some(at) => {
-            let at = at.to_string_lossy().replace(' ', "\\ ");
+            let at = at.to_string_lossy();
+            // A backslash is before what would end the path.
+            let at = if cfg!(windows) {
+                at.replace('\\', "/")
+            } else {
+                at.into()
+            };
+            let at = at.replace(' ', "\\ ");
             format!("{}\n\n@{at}\n", pictures::TOLD)
         }
         None => pictures::TOLD.to_owned(),
@@ -52,7 +59,13 @@ mod tests {
             std::fs::write(at.join(THEIRS), "Be brief.").unwrap();
         };
         puts(&home);
-        let own = format!("\n\n@{}/{THEIRS}\n", home.display());
+        let at = home.to_str().unwrap();
+        let at = if cfg!(windows) {
+            at.replace('\\', "/")
+        } else {
+            at.into()
+        };
+        let own = format!("\n\n@{at}/{THEIRS}\n");
         assert_eq!(says(&home, &folder), format!("{}{own}", pictures::TOLD));
         // Of two OMP takes the project's.
         puts(&folder.join(".omp"));

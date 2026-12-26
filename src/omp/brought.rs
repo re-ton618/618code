@@ -310,9 +310,15 @@ impl Look<'_> {
         };
         let (mut steering, mut addresses) = (Vec::new(), Vec::new());
         for name in set_in(&text) {
-            let to = if ADDRESSES.contains(&name) {
+            // To Windows the names are the same however large their letters are.
+            let is = match cfg!(windows) {
+                true => name.to_ascii_uppercase(),
+                false => name.to_owned(),
+            };
+            let is = is.as_str();
+            let to = if ADDRESSES.contains(&is) {
                 &mut addresses
-            } else if STEER.contains(&name) || STEERS.iter().any(|of| name.starts_with(of)) {
+            } else if STEER.contains(&is) || STEERS.iter().any(|of| is.starts_with(of)) {
                 &mut steering
             } else {
                 continue;
@@ -371,7 +377,7 @@ impl Look<'_> {
         let ends = |of: char| of.is_whitespace() || "\"'`,;=[]{}()".contains(of);
         for word in text.split(ends) {
             // A path, and not one of a letter or a dot.
-            let is_path = word.contains(['/', '.']) && word.len() < 1_000;
+            let is_path = word.contains(['/', '\\', '.']) && word.len() < 1_000;
             let inner = |of: Component<'_>| matches!(of, Component::Normal(_));
             if !is_path || !Path::new(word).components().any(inner) {
                 continue;
