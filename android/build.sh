@@ -4,7 +4,8 @@
 # changing what is in android/java or android/sounds.
 #
 #   android/phone.jar    the app's own Java, with the part of ZXing that reads
-#                        QR codes (Apache License 2.0, github.com/zxing/zxing)
+#                        QR codes (github.com/zxing/zxing, Apache License 2.0:
+#                        LICENSE-ZXING)
 #   android/sounds.aar   the sounds of its notifications, as Android's resources
 #
 # Needs JAVA_HOME and ANDROID_HOME with platforms;android-35 (`wt android` sets
