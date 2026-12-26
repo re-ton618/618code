@@ -11,6 +11,8 @@ use nsh_testing::{DialogAnswer, StubNetwork, StubResponse, WAIT};
 
 use super::phone_frame::there;
 use super::*;
+use crate::model::Model;
+use crate::model::computer::State;
 
 const PAGE: &str = "https://github.com/someone/app/releases/latest/download/latest.json";
 
@@ -145,15 +147,30 @@ fn a_release_of_another_app_is_none_of_this_one() {
         .unwrap();
 }
 
+/// The app on a phone, where version 1.1.0 is there.
+fn phone(change: fn(&mut Model), files: Option<PathBuf>) -> Headless {
+    let mut config = on_a_phone::config("agents", Arc::default(), change);
+    config.environment.os = Os::Android;
+    config.environment.idiom = Idiom::Phone;
+    config.data_dir = files;
+    packaged(config, Some(release("com.example.app", "1.1.0")))
+}
+
+#[test]
+fn a_phone_that_cannot_pair_yet_is_told_of_it_too() {
+    let unpaired = |model: &mut Model| model.computer = Some(State::default());
+    let mut app = phone(unpaired, None);
+    app.wait_for("text:/^This app drives 618code/").unwrap();
+    seconds(&mut app, 6);
+    app.press("label:Ignore this version").unwrap();
+    gone(&mut app, "label:Version 1.1.0 is available");
+}
+
 #[test]
 fn on_a_phone_its_system_asks_and_skipping_it_there_is_ignoring_it() {
     let cell = "label:Version 1.1.0 is available";
     let files = testing::Folder::new("skips-a-release", &[("keep", "")]);
-    let mut config = on_a_phone::config("agents", Arc::default(), there);
-    config.environment.os = Os::Android;
-    config.environment.idiom = Idiom::Phone;
-    config.data_dir = Some(files.to_path_buf());
-    let mut app = packaged(config, Some(release("com.example.app", "1.1.0")));
+    let mut app = phone(there, Some(files.to_path_buf()));
     app.answer_dialogs_myself();
     app.wait_for("label:Search threads").unwrap();
     seconds(&mut app, 6);

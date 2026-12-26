@@ -6,6 +6,7 @@ use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use super::bar::{bar, title};
+use super::newer::newer;
 use super::rows::{field, note, section, warning, wide};
 use super::{CELL_HEIGHT, PADDING};
 use crate::model::Message;
@@ -49,6 +50,7 @@ pub(super) fn page() -> View {
         .flex_1()
         .min_h(px(0.0))
         .child(bar().child(title(TITLE)))
+        .child(newer())
         .child(
             scroll()
                 .flex_1()
