@@ -595,7 +595,10 @@ fn at_half_a_screen_nothing_overlaps() {
         assert!(search >= across(&app, "label:Choose a profile for a new thread").1);
         assert!(search_end <= across(&app, "label:Show files and changes").0);
         let wide = search_end - search;
-        assert!(wide >= 175.0, "the search is {wide} wide at {width}");
+        // The window has two buttons more where nothing tiles it.
+        let tiles = count(&app, "label:Minimize") == 0;
+        let least = if tiles { 175.0 } else { 100.0 };
+        assert!(wide >= least, "the search is {wide} wide at {width}");
         assert!(across(&app, "label:Stop").1 <= width - 8.0);
     }
 

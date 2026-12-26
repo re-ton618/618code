@@ -96,7 +96,8 @@ fn the_last_words_of_a_shell_are_there_as_it_is_gone() {
         all.extend(taken.bytes);
         taken.gone.is_some()
     });
-    assert!(String::from_utf8_lossy(&all).contains("\nno such\r\n"));
+    // Some shells still ask for more on that line.
+    assert!(String::from_utf8_lossy(&all).contains("no such\r\n"));
     shell.end();
 }
 
