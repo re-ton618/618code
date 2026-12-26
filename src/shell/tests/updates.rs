@@ -30,31 +30,41 @@ impl nsh_engine::Assets for Packaged {
     }
 }
 
-/// The app of `config` as version 1.0.0, whose newest release is `newest`; none
-/// where that cannot be reached.
-fn packaged(mut config: EngineConfig, newest: Option<&str>) -> Headless {
-    let newest = newest.map(|version| {
-        let mut says = StubResponse::default();
-        says.status = 200;
-        says.body = format!(
-            r###"{{"id":"com.example.app","version":"{version}",
-                "notes":"## What is new\n- **Faster** starts",
-                "platforms":{{"{}":{{"url":"app.tar.gz","sha256":"00"}}}}}}"###,
-            nsh_updater::platform()
-        )
-        .into();
-        (PAGE.to_owned(), says)
-    });
+/// What the page says of `version` of the app called `id`.
+fn release(id: &str, version: &str) -> StubResponse {
+    let mut says = StubResponse::default();
+    says.status = 200;
+    says.body = format!(
+        r###"{{"id":"{id}","version":"{version}",
+            "notes":"## What is new\n- **Faster** starts",
+            "platforms":{{"{}":{{"url":"app.tar.gz","sha256":"00"}}}}}}"###,
+        nsh_updater::platform()
+    )
+    .into();
+    says
+}
+
+/// The app of `config` as version 1.0.0, where its page says this; none where
+/// that cannot be reached.
+fn packaged(mut config: EngineConfig, says: Option<StubResponse>) -> Headless {
+    let says = says.map(|says| (PAGE.to_owned(), says));
     config.assets = Some(Arc::new(Packaged));
-    config.network = Some(Arc::new(StubNetwork::new(newest)));
+    config.network = Some(Arc::new(StubNetwork::new(says)));
     Headless::start(config).unwrap()
 }
 
-fn on_a_computer(storage: Arc<MemoryStorage>, newest: Option<&str>) -> Headless {
-    let mut app = packaged(config(storage, Arc::default(), false, None), newest);
+fn that_reads(storage: Arc<MemoryStorage>, says: Option<StubResponse>) -> Headless {
+    let mut app = packaged(config(storage, Arc::default(), false, None), says);
     app.wait_for("label:File").unwrap();
     seconds(&mut app, 6);
     app
+}
+
+fn on_a_computer(storage: Arc<MemoryStorage>, newest: Option<&str>) -> Headless {
+    that_reads(
+        storage,
+        newest.map(|newest| release("com.example.app", newest)),
+    )
 }
 
 fn about(app: &mut Headless) {
@@ -113,6 +123,29 @@ fn about_says_what_was_found() {
 }
 
 #[test]
+fn a_page_that_stops_halfway_is_not_waited_for_without_end() {
+    let mut half = release("com.example.app", "1.1.0");
+    half.body.truncate(9);
+    half.open = true;
+    let mut app = that_reads(MemoryStorage::new(None), Some(half));
+    about(&mut app);
+    app.wait_for("text:Looking\u{2026}").unwrap();
+    seconds(&mut app, 120);
+    app.wait_for("text:Not found out: GitHub does not answer")
+        .unwrap();
+    app.wait_for("label:Look now").unwrap();
+}
+
+#[test]
+fn a_release_of_another_app_is_none_of_this_one() {
+    let theirs = release("com.example.player", "1.1.0");
+    let mut app = that_reads(MemoryStorage::new(None), Some(theirs));
+    about(&mut app);
+    app.wait_for("text:Not found out: The release is of another app")
+        .unwrap();
+}
+
+#[test]
 fn on_a_phone_its_system_asks_and_skipping_it_there_is_ignoring_it() {
     let cell = "label:Version 1.1.0 is available";
     let files = testing::Folder::new("skips-a-release", &[("keep", "")]);
@@ -120,7 +153,7 @@ fn on_a_phone_its_system_asks_and_skipping_it_there_is_ignoring_it() {
     config.environment.os = Os::Android;
     config.environment.idiom = Idiom::Phone;
     config.data_dir = Some(files.to_path_buf());
-    let mut app = packaged(config, Some("1.1.0"));
+    let mut app = packaged(config, Some(release("com.example.app", "1.1.0")));
     app.answer_dialogs_myself();
     app.wait_for("label:Search threads").unwrap();
     seconds(&mut app, 6);
@@ -136,6 +169,13 @@ fn on_a_phone_its_system_asks_and_skipping_it_there_is_ignoring_it() {
     app.wait_for(cell).unwrap();
     answers(&mut app, "Skip This Version");
     gone(&mut app, cell);
+    // What they told it then is not what they tell it now.
+    app.press("label:Settings").unwrap();
+    app.press("text:Look for a newer version").unwrap();
+    app.wait_for("text:Install it").unwrap();
+    app.press("label:Back").unwrap();
+    answers(&mut app, "Remind Me Later");
+    app.wait_for(cell).unwrap();
 }
 
 /// What the phone's system asks, once it does: NSH looks for the release on a
