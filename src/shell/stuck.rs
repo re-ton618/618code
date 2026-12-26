@@ -49,6 +49,7 @@ pub(crate) fn stuck(data: PathBuf, taken: impl Fn(Ours) + Clone + 'static) -> im
                 match blocking(move || instance::end(&data)).await {
                     Ok(Claim::Ours(ours)) => taken(ours),
                     // It came to itself, or another start was first.
+                    #[cfg(unix)]
                     Ok(Claim::Theirs) => quit(),
                     Ok(Claim::Stuck) | Err(_) => step.set(Step::Failed),
                 }
@@ -105,6 +106,9 @@ fn body(step: Signal<Step>, end: impl Fn() + Clone + 'static) -> View {
 
 fn says(step: Step) -> &'static str {
     match step {
+        _ if cfg!(windows) => {
+            "Two cannot run on the same data. End 618code in the Task Manager, then start it again."
+        }
         Step::Told | Step::Asked => {
             "Two cannot run on the same data. Ending it stops its agents and terminals; what was \
              said in the threads stays."

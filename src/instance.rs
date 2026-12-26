@@ -30,21 +30,26 @@
 //! either: the user is asked whether to end it ([`end`]). What was asked by
 //! one that left since is not done: they were told that it was not.
 //!
-//! Windows has the lock and no socket: there the tray's icon is the way back
-//! to a window.
+//! Windows has the lock and no socket, so nothing here can ask or be asked: a
+//! later start is NSH's to see to (`singleInstance` in `nsh.json`), which has the
+//! first open its window before this is come to.
 
 mod asker;
+#[cfg(unix)]
 pub(crate) mod client;
 pub(crate) mod said;
 
 use std::fs::{self, File, TryLockError};
-use std::io::{self, BufRead, Write};
+#[cfg(unix)]
+use std::io::BufRead;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+#[cfg(unix)]
 use serde::de::IgnoredAny;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -63,7 +68,9 @@ const PATIENCE: Duration = Duration::from_secs(15);
 const AGAIN: Duration = Duration::from_millis(100);
 /// How long one that was told to end has to do so by itself, and then how
 /// long the system may take to end it.
+#[cfg(unix)]
 const LEAVES: Duration = Duration::from_secs(3);
+#[cfg(unix)]
 const ENDS: Duration = Duration::from_secs(5);
 /// The longest line that is read, in bytes.
 #[cfg(unix)]
@@ -144,6 +151,7 @@ impl Ours {
 pub(crate) enum Claim {
     Ours(Ours),
     /// That of one that runs, which opens its window.
+    #[cfg(unix)]
     Theirs,
     /// That of one that runs and does not answer.
     Stuck,
@@ -209,6 +217,9 @@ fn claim_within(data: &Path, patience: Duration, asks: bool) -> (Claim, Option<F
             }
             Err(TryLockError::WouldBlock) => {}
         }
+        #[cfg(not(unix))]
+        let _ = asks;
+        #[cfg(unix)]
         if asks {
             match client::ask(data, &Request::Open { thread: None }) {
                 Ok(IgnoredAny) => return (Claim::Theirs, None),
@@ -550,5 +561,25 @@ mod tests {
         assert!(!ends.join().unwrap().success());
         let pid = fs::read_to_string(data.join(FOLDER).join(LOCK)).unwrap();
         assert_eq!(pid, std::process::id().to_string());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    #[test]
+    fn a_later_start_takes_over_from_one_that_ends_and_not_from_one_that_runs() {
+        const SHORT: Duration = Duration::from_millis(300);
+        let data = Folder::new("instance", &[]);
+        let (first, lock) = claim_within(&data, SHORT, true);
+        assert!(matches!(first, Claim::Ours(Ours { reached: true, .. })));
+        assert!(matches!(claim_within(&data, SHORT, true).0, Claim::Stuck));
+        drop(lock);
+        assert!(matches!(
+            claim_within(&data, SHORT, true),
+            (Claim::Ours(_), Some(_))
+        ));
     }
 }

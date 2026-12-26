@@ -22,20 +22,18 @@ pub(crate) enum Failed {
 }
 
 /// Asks the app that has the data folder, and waits until it did that.
-#[cfg(unix)]
 pub(crate) fn ask<T: DeserializeOwned>(data: &Path, request: &Request) -> Result<T, Failed> {
-    unix::Asked::new(data, request)?.answer()
+    asked::Asked::new(data, request)?.answer()
 }
 
 /// The same of what takes its time: none where it was not done by `until`. It
 /// looks now and then whether the app is well.
-#[cfg(unix)]
 pub(crate) fn wait<T: DeserializeOwned>(
     data: &Path,
     request: &Request,
     until: Option<Instant>,
 ) -> Result<Option<T>, Failed> {
-    let mut asked = unix::Asked::new(data, request)?;
+    let mut asked = asked::Asked::new(data, request)?;
     while !asked.is_answered(until)? {
         if until.is_some_and(|until| until <= Instant::now()) {
             return Ok(None);
@@ -46,22 +44,7 @@ pub(crate) fn wait<T: DeserializeOwned>(
     asked.answer().map(Some)
 }
 
-#[cfg(not(unix))]
-pub(crate) fn ask<T: DeserializeOwned>(_: &Path, _: &Request) -> Result<T, Failed> {
-    Err(Failed::Other(io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn wait<T: DeserializeOwned>(
-    _: &Path,
-    _: &Request,
-    _: Option<Instant>,
-) -> Result<Option<T>, Failed> {
-    Err(Failed::Other(io::ErrorKind::Unsupported.into()))
-}
-
-#[cfg(unix)]
-mod unix {
+mod asked {
     use std::fs::{File, TryLockError};
     use std::io::BufRead;
     use std::os::unix::net::UnixStream;
@@ -156,7 +139,7 @@ mod unix {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::fs::File;
     use std::time::Duration;

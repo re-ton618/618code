@@ -50,7 +50,7 @@ fn written(thread: ThreadId, process: u32, data: &str) -> String {
 }
 
 /// The thread that `mark` is of, where that is one of `data`.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn read(mark: &str, data: &str) -> Option<ThreadId> {
     let (thread, rest) = mark.split_once(':')?;
     let (_, of) = rest.split_once(':')?;

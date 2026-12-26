@@ -16,6 +16,7 @@ pub fn run() -> impl std::process::Termination {
     #[cfg(target_os = "windows")]
     use nsh_platform_windows as platform;
 
+    #[cfg(unix)]
     crate::cli::run_if_asked();
     env_logger::init();
     platform::run_app(
@@ -25,6 +26,10 @@ pub fn run() -> impl std::process::Termination {
             title: crate::TITLE.to_owned(),
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             app_id: APP_ID.to_owned(),
+            // As `nsh.json` has it. Elsewhere the app sees to that itself, by the
+            // folder of its data ([`crate::instance`]).
+            #[cfg(target_os = "windows")]
+            single_instance: true,
             size: crate::shell::DEFAULT_SIZE,
             ..Default::default()
         },

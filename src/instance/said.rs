@@ -6,6 +6,7 @@
 //! or denies what an agent asks for, answers a question, or changes a setting,
 //! a profile or a permission.
 
+#[cfg(any(test, unix))]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,6 +83,7 @@ impl Answer {
     }
 
     /// What it tells, for who asked.
+    #[cfg(any(test, unix))]
     pub(crate) fn read<T: DeserializeOwned>(self) -> Result<T, Refusal> {
         if self.ok {
             let other = |_| Refusal::new(Why::Refused, "The app that runs is of another version.");

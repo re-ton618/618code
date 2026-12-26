@@ -8,6 +8,7 @@ mod agents;
 mod android;
 pub mod app;
 mod awake;
+#[cfg(unix)]
 mod cli;
 mod clock;
 mod device;
@@ -42,7 +43,6 @@ mod words;
 
 use std::sync::Arc;
 
-use nsh_core::element::desktop::quit;
 use nsh_core::prelude::*;
 
 /// What the app is called.
@@ -51,8 +51,8 @@ pub(crate) const TITLE: &str = "618code";
 #[native_module("618code/native")]
 fn native(registry: &mut Registry) {
     // The first of the app's own that the `main` of NSH calls. The tests have
-    // arguments of their own.
-    #[cfg(not(test))]
+    // arguments of their own, and Windows has nothing to ask with.
+    #[cfg(all(unix, not(test)))]
     cli::run_if_asked();
     #[cfg(target_os = "android")]
     android::set_up_log();
@@ -101,8 +101,9 @@ pub fn App() -> impl IntoElement {
     };
     match instance::claim(&data) {
         instance::Claim::Ours(ours) => begin(ours).into_element(),
+        #[cfg(unix)]
         instance::Claim::Theirs => {
-            quit();
+            nsh_core::element::desktop::quit();
             view().into_element()
         }
         instance::Claim::Stuck => {

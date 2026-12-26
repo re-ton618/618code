@@ -1,7 +1,8 @@
 //! The `618code` command: `618code list` and the like, typed in a shell or a
 //! script. It is the app's own binary, which asks the app that runs on the
 //! same data folder over its socket ([`crate::instance`]), prints what that
-//! tells and ends. It draws nothing, starts no app and needs no display.
+//! tells and ends. It draws nothing, starts no app and needs no display. Windows
+//! has no such socket, and so no command.
 //!
 //! What may be done is for the app to decide ([`crate::model::outside`]): here
 //! is only how it is asked for and told. [`args::HELP`] has all of it, and the
@@ -276,8 +277,6 @@ fn data_folder() -> Option<PathBuf> {
     let in_home = |folder| Some(PathBuf::from(set("HOME")?).join(folder));
     let all = if cfg!(target_os = "macos") {
         in_home("Library/Application Support")
-    } else if cfg!(windows) {
-        set("APPDATA").map(PathBuf::from)
     } else {
         let set = set("XDG_DATA_HOME").map(PathBuf::from);
         set.or_else(|| in_home(".local/share"))
